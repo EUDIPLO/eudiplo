@@ -168,7 +168,10 @@
             <dd>
               @if (client.subject) {
                 Stable per user: a hash of
-                <code>{{ client.subject.claim }}</code> from
+                @for (path of client.subject.claims ?? [client.subject.claim]; track $index) {
+                  <code>{{ path }}</code>{{ $last ? '' : ',' }}
+                }
+                from
                 <code>{{ client.subject.credentialId }}</code>
               } @else {
                 New for every sign-in

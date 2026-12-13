@@ -18221,12 +18221,18 @@ export const OidcSubjectClaimDtoSchema = {
         },
         claim: {
             type: 'string',
-            description: 'Dot-separated path to the claim'
+            description: 'Dot-separated path to the claim; absent when `claims` is set'
+        },
+        claims: {
+            description: 'Dot-separated paths to several claims, hashed together in this order; absent when `claim` is set',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
         }
     },
     required: [
-        'credentialId',
-        'claim'
+        'credentialId'
     ]
 } as const;
 
@@ -18266,7 +18272,7 @@ export const OidcClientResponseDtoSchema = {
             }
         },
         subject: {
-            description: 'Claim whose hash becomes `sub`; null for a new `sub` per sign-in',
+            description: 'Claims whose hash becomes `sub`; null for a new `sub` per sign-in',
             anyOf: [
                 {
                     $ref: '#/components/schemas/OidcSubjectClaimDto'
@@ -18370,18 +18376,28 @@ export const CreateOidcClientDtoSchema = {
                         credentialId: {
                             type: 'string',
                             minLength: 1,
-                            description: 'ID of the credential query (DCQL) that holds the claim.'
+                            description: 'ID of the credential query (DCQL) that holds the claims.'
                         },
                         claim: {
+                            description: 'Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number. Set this or `claims`.',
                             type: 'string',
                             minLength: 1,
-                            maxLength: 200,
-                            description: 'Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number.'
+                            maxLength: 200
+                        },
+                        claims: {
+                            description: 'Dot-separated paths to several claims that only together identify a user, e.g. `given_name`, `family_name`, `birthdate`, `place_of_birth.locality`. Each a string or number; hashed in this order. The presentation configs of all scopes must request them. Set this or `claim`.',
+                            minItems: 2,
+                            maxItems: 10,
+                            type: 'array',
+                            items: {
+                                type: 'string',
+                                minLength: 1,
+                                maxLength: 200
+                            }
                         }
                     },
                     required: [
-                        'credentialId',
-                        'claim'
+                        'credentialId'
                     ],
                     additionalProperties: false
                 },
@@ -18389,7 +18405,7 @@ export const CreateOidcClientDtoSchema = {
                     type: 'null'
                 }
             ],
-            description: 'Claim that identifies a user across sign-ins. `sub` becomes a hash of it, the same for each sign-in of that user with this client; a sign-in whose presentation lacks it fails. Without it, `sub` is new for every sign-in.'
+            description: 'Claims that identify a user across sign-ins. `sub` becomes a hash of them, the same for each sign-in of that user with this client; a sign-in whose presentation lacks one of them fails. Without it, `sub` is new for every sign-in.'
         },
         claimsFrom: {
             anyOf: [
@@ -18449,7 +18465,7 @@ export const CreatedOidcClientResponseDtoSchema = {
             }
         },
         subject: {
-            description: 'Claim whose hash becomes `sub`; null for a new `sub` per sign-in',
+            description: 'Claims whose hash becomes `sub`; null for a new `sub` per sign-in',
             anyOf: [
                 {
                     $ref: '#/components/schemas/OidcSubjectClaimDto'
@@ -18556,18 +18572,28 @@ export const UpdateOidcClientDtoSchema = {
                         credentialId: {
                             type: 'string',
                             minLength: 1,
-                            description: 'ID of the credential query (DCQL) that holds the claim.'
+                            description: 'ID of the credential query (DCQL) that holds the claims.'
                         },
                         claim: {
+                            description: 'Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number. Set this or `claims`.',
                             type: 'string',
                             minLength: 1,
-                            maxLength: 200,
-                            description: 'Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number.'
+                            maxLength: 200
+                        },
+                        claims: {
+                            description: 'Dot-separated paths to several claims that only together identify a user, e.g. `given_name`, `family_name`, `birthdate`, `place_of_birth.locality`. Each a string or number; hashed in this order. The presentation configs of all scopes must request them. Set this or `claim`.',
+                            minItems: 2,
+                            maxItems: 10,
+                            type: 'array',
+                            items: {
+                                type: 'string',
+                                minLength: 1,
+                                maxLength: 200
+                            }
                         }
                     },
                     required: [
-                        'credentialId',
-                        'claim'
+                        'credentialId'
                     ],
                     additionalProperties: false
                 },
@@ -18575,7 +18601,7 @@ export const UpdateOidcClientDtoSchema = {
                     type: 'null'
                 }
             ],
-            description: 'Claim that identifies a user across sign-ins. `sub` becomes a hash of it, the same for each sign-in of that user with this client; a sign-in whose presentation lacks it fails. Without it, `sub` is new for every sign-in.'
+            description: 'Claims that identify a user across sign-ins. `sub` becomes a hash of them, the same for each sign-in of that user with this client; a sign-in whose presentation lacks one of them fails. Without it, `sub` is new for every sign-in.'
         },
         claimsFrom: {
             anyOf: [

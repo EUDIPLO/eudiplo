@@ -8,6 +8,8 @@ import type { PresentationConfig } from '@eudiplo/sdk-core';
 export const MAX_REDIRECT_URIS = 20;
 export const MAX_SCOPES = 20;
 export const MAX_SECRETS = 2;
+const MAX_SUBJECT_CLAIMS = 10;
+const MAX_CLAIM_PATH_LENGTH = 200;
 
 /** Labels of the profiles, the same on every screen. */
 export const PROFILE_LABELS: Record<'secure' | 'basic', string> = {
@@ -62,6 +64,47 @@ export const scopeNameValidator: ValidatorFn = (control) => {
   const problem = scopeNameProblem(value);
   return problem ? { scopeName: problem } : null;
 };
+
+/** The claim paths of the subject field: separated by commas, trimmed, empty ones dropped. */
+export function subjectClaimPaths(text: string): string[] {
+  return text
+    .split(',')
+    .map((path) => path.trim())
+    .filter((path) => path !== '');
+}
+
+/** Why the subject's claim paths cannot be saved, or '' when they can. */
+export function subjectClaimsProblem(paths: string[]): string {
+  if (paths.length === 0) return 'Enter at least one claim path';
+  if (paths.length > MAX_SUBJECT_CLAIMS) return `At most ${MAX_SUBJECT_CLAIMS} claims`;
+  if (paths.some((path) => path.length > MAX_CLAIM_PATH_LENGTH)) {
+    return `Each path at most ${MAX_CLAIM_PATH_LENGTH} characters`;
+  }
+  if (new Set(paths).size !== paths.length) return 'Each claim can be named once';
+  return '';
+}
+
+export const subjectClaimsValidator: ValidatorFn = (control) => {
+  const value = typeof control.value === 'string' ? control.value : '';
+  // An empty field is `required`'s to report.
+  if (value.trim() === '') return null;
+  const problem = subjectClaimsProblem(subjectClaimPaths(value));
+  return problem ? { subjectClaims: problem } : null;
+};
+
+/** The subject as the API takes it: one path as `claim`, several as `claims`. */
+export function subjectPayload(
+  credentialId: string,
+  text: string
+): { credentialId: string; claim: string } | { credentialId: string; claims: string[] } {
+  const paths = subjectClaimPaths(text);
+  return paths.length === 1 ? { credentialId, claim: paths[0] } : { credentialId, claims: paths };
+}
+
+/** The subject's claim paths as the form shows them. */
+export function subjectClaimsText(subject: { claim?: string; claims?: string[] }): string {
+  return subject.claims?.join(', ') ?? subject.claim ?? '';
+}
 
 /**
  * Flags a value that occurs in more than one control of a list: `field` names

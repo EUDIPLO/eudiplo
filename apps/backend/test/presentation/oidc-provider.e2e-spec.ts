@@ -460,6 +460,27 @@ describe("OpenID Provider", () => {
         });
         expect(first.vct).toBeUndefined();
 
+        // Several claims together give another subject, stable as well.
+        await request(app.getHttpServer())
+            .patch(`/verifier/oidc-clients/${clientId}`)
+            .set("Authorization", auth)
+            .send({
+                subject: {
+                    credentialId: "pid",
+                    claims: ["birthdate", "address.country"],
+                },
+            })
+            .expect(200)
+            .expect(({ body }) => {
+                expect(body.subject).toEqual({
+                    credentialId: "pid",
+                    claims: ["birthdate", "address.country"],
+                });
+            });
+        const combined = await signIn();
+        expect(combined.sub).not.toBe(first.sub);
+        expect((await signIn()).sub).toBe(combined.sub);
+
         await request(app.getHttpServer())
             .patch(`/verifier/oidc-clients/${clientId}`)
             .set("Authorization", auth)
@@ -488,6 +509,77 @@ describe("OpenID Provider", () => {
         expect(JSON.stringify(refused.body)).toContain(
             "no credential query 'membership'",
         );
+
+        // The config "pid" requests only address.locality.
+        const unrequested = await request(app.getHttpServer())
+            .post("/verifier/oidc-clients")
+            .set("Authorization", auth)
+            .send({
+                name: "Unrequested subject claim",
+                redirectUris: [REDIRECT],
+                scopes: [{ scope: "pid", presentationConfigId: "pid" }],
+                subject: {
+                    credentialId: "pid",
+                    claims: ["address.locality", "birthdate"],
+                },
+            })
+            .expect(400);
+        expect(JSON.stringify(unrequested.body)).toContain(
+            "does not request the subject claim 'birthdate'",
+        );
+        const both = await request(app.getHttpServer())
+            .post("/verifier/oidc-clients")
+            .set("Authorization", auth)
+            .send({
+                name: "Claim and claims",
+                redirectUris: [REDIRECT],
+                scopes: [{ scope: "pid", presentationConfigId: "pid-no-hook" }],
+                subject: {
+                    credentialId: "pid",
+                    claim: "birthdate",
+                    claims: ["birthdate", "address.country"],
+                },
+            })
+            .expect(400);
+        expect(JSON.stringify(both.body)).toContain("either claim or claims");
+        for (const [subject, message] of [
+            [{ credentialId: "pid" }, "either claim or claims"],
+            [{ credentialId: "pid", claims: ["birthdate"] }, "claims"],
+            [
+                { credentialId: "pid", claims: ["birthdate", "birthdate"] },
+                "must not repeat a path",
+            ],
+        ] as const) {
+            const res = await request(app.getHttpServer())
+                .post("/verifier/oidc-clients")
+                .set("Authorization", auth)
+                .send({
+                    name: "Invalid subject",
+                    redirectUris: [REDIRECT],
+                    scopes: [
+                        { scope: "pid", presentationConfigId: "pid-no-hook" },
+                    ],
+                    subject,
+                })
+                .expect(400);
+            expect(JSON.stringify(res.body)).toContain(message);
+        }
+        // A single claim is not checked against the query, as before: it
+        // may rest on a claim the credential always discloses.
+        const single = await request(app.getHttpServer())
+            .post("/verifier/oidc-clients")
+            .set("Authorization", auth)
+            .send({
+                name: "Single subject claim",
+                redirectUris: [REDIRECT],
+                scopes: [{ scope: "pid", presentationConfigId: "pid" }],
+                subject: { credentialId: "pid", claim: "birthdate" },
+            })
+            .expect(201);
+        await request(app.getHttpServer())
+            .delete(`/verifier/oidc-clients/${single.body.id}`)
+            .set("Authorization", auth)
+            .expect(204);
 
         const created = await request(app.getHttpServer())
             .post("/verifier/oidc-clients")

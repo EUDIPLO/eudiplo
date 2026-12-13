@@ -84,6 +84,20 @@ describe('OidcClientShowComponent', () => {
     expect(text).toContain('New for every sign-in');
   });
 
+  it('lists the claims of a stable subject', async () => {
+    const text = async (subject: object) => {
+      TestBed.resetTestingModule();
+      const { fixture } = await render({
+        getById: vi.fn().mockResolvedValue({ ...client(), subject }),
+      });
+      return ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ');
+    };
+    expect(await text({ credentialId: 'pid', claims: ['given_name', 'birthdate'] })).toContain(
+      'a hash of given_name, birthdate from pid'
+    );
+    expect(await text({ credentialId: 'pid', claim: 'pan' })).toContain('a hash of pan from pid');
+  });
+
   it('names the client in the header with its profile, scopes and secrets', async () => {
     const { fixture } = await render({ getById: vi.fn().mockResolvedValue(client()) });
     const page = fixture.nativeElement as HTMLElement;

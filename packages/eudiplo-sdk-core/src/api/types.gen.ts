@@ -8576,9 +8576,13 @@ export type OidcSubjectClaimDto = {
      */
     credentialId: string;
     /**
-     * Dot-separated path to the claim
+     * Dot-separated path to the claim; absent when `claims` is set
      */
-    claim: string;
+    claim?: string;
+    /**
+     * Dot-separated paths to several claims, hashed together in this order; absent when `claim` is set
+     */
+    claims?: Array<string>;
 };
 
 export type OidcClientResponseDto = {
@@ -8592,7 +8596,7 @@ export type OidcClientResponseDto = {
     scopes: Array<OidcClientScopeDto>;
     secrets: Array<OidcClientSecretDto>;
     /**
-     * Claim whose hash becomes `sub`; null for a new `sub` per sign-in
+     * Claims whose hash becomes `sub`; null for a new `sub` per sign-in
      */
     subject?: OidcSubjectClaimDto | null;
     /**
@@ -8637,17 +8641,21 @@ export type CreateOidcClientDto = {
         presentationConfigId: string;
     }>;
     /**
-     * Claim that identifies a user across sign-ins. `sub` becomes a hash of it, the same for each sign-in of that user with this client; a sign-in whose presentation lacks it fails. Without it, `sub` is new for every sign-in.
+     * Claims that identify a user across sign-ins. `sub` becomes a hash of them, the same for each sign-in of that user with this client; a sign-in whose presentation lacks one of them fails. Without it, `sub` is new for every sign-in.
      */
     subject?: {
         /**
-         * ID of the credential query (DCQL) that holds the claim.
+         * ID of the credential query (DCQL) that holds the claims.
          */
         credentialId: string;
         /**
-         * Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number.
+         * Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number. Set this or `claims`.
          */
-        claim: string;
+        claim?: string;
+        /**
+         * Dot-separated paths to several claims that only together identify a user, e.g. `given_name`, `family_name`, `birthdate`, `place_of_birth.locality`. Each a string or number; hashed in this order. The presentation configs of all scopes must request them. Set this or `claim`.
+         */
+        claims?: Array<string>;
     } | null;
     /**
      * ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token's own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.
@@ -8666,7 +8674,7 @@ export type CreatedOidcClientResponseDto = {
     scopes: Array<OidcClientScopeDto>;
     secrets: Array<OidcClientSecretDto>;
     /**
-     * Claim whose hash becomes `sub`; null for a new `sub` per sign-in
+     * Claims whose hash becomes `sub`; null for a new `sub` per sign-in
      */
     subject?: OidcSubjectClaimDto | null;
     /**
@@ -8715,17 +8723,21 @@ export type UpdateOidcClientDto = {
         presentationConfigId: string;
     }>;
     /**
-     * Claim that identifies a user across sign-ins. `sub` becomes a hash of it, the same for each sign-in of that user with this client; a sign-in whose presentation lacks it fails. Without it, `sub` is new for every sign-in.
+     * Claims that identify a user across sign-ins. `sub` becomes a hash of them, the same for each sign-in of that user with this client; a sign-in whose presentation lacks one of them fails. Without it, `sub` is new for every sign-in.
      */
     subject?: {
         /**
-         * ID of the credential query (DCQL) that holds the claim.
+         * ID of the credential query (DCQL) that holds the claims.
          */
         credentialId: string;
         /**
-         * Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number.
+         * Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number. Set this or `claims`.
          */
-        claim: string;
+        claim?: string;
+        /**
+         * Dot-separated paths to several claims that only together identify a user, e.g. `given_name`, `family_name`, `birthdate`, `place_of_birth.locality`. Each a string or number; hashed in this order. The presentation configs of all scopes must request them. Set this or `claim`.
+         */
+        claims?: Array<string>;
     } | null;
     /**
      * ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token's own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.

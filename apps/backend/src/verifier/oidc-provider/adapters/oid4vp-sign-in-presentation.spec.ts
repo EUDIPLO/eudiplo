@@ -114,6 +114,44 @@ describe("Oid4vpSignInPresentation", () => {
         ).toBeUndefined();
     });
 
+    test("the subject's claims must be requested by its credential query", async () => {
+        const configs = [
+            {
+                id: "pid",
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid",
+                            claims: [
+                                { path: ["given_name"] },
+                                { path: ["family_name"] },
+                                { path: ["address"] },
+                            ],
+                        },
+                    ],
+                },
+            },
+        ];
+        const reason = (claims: string[]) =>
+            adapter({ configs }).subjectClaimsReason("t", "pid", {
+                credentialId: "pid",
+                claims,
+            });
+        expect(
+            await reason(["given_name", "family_name", "address.locality"]),
+        ).toBeUndefined();
+        expect(await reason(["given_name", "birthdate"])).toBe(
+            "Credential query 'pid' of presentation config 'pid' does not request the subject claim 'birthdate'",
+        );
+        // A missing config or query is unusableReason's to report.
+        expect(
+            await adapter({ configs }).subjectClaimsReason("t", "pid", {
+                credentialId: "other",
+                claim: "x",
+            }),
+        ).toBeUndefined();
+    });
+
     test("a database error is not reported as a missing config", async () => {
         await expect(
             adapter({ configs: new Error("database down") }).unusableReason(

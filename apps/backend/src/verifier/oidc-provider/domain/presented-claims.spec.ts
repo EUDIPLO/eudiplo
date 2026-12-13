@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
     claimAt,
     credentialClaims,
+    pairwiseSubject,
+    subjectClaimsProblem,
     subjectFromPresentation,
     topLevelClaims,
 } from "./presented-claims.js";
@@ -189,5 +191,124 @@ describe("presented claims", () => {
             address: { country: "DE" },
         });
         expect(topLevelClaims(credentials, "missing")).toEqual({});
+    });
+
+    test("several claims give one subject, which needs all of them and their order", () => {
+        const pid = [
+            {
+                id: "pid",
+                values: [
+                    {
+                        given_name: "ERIKA",
+                        family_name: "MUSTERMANN",
+                        birthdate: "1964-08-12",
+                        place_of_birth: { locality: "BERLIN" },
+                    },
+                ],
+            },
+        ];
+        const issuers = { pid: "x509:abc" };
+        const subject = (claims: string[]) =>
+            subjectFromPresentation(
+                KEY,
+                "t",
+                "c",
+                { credentialId: "pid", claims },
+                pid,
+                issuers,
+            );
+        const all = subject([
+            "given_name",
+            "family_name",
+            "birthdate",
+            "place_of_birth.locality",
+        ]);
+        expect(all).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(
+            subject([
+                "given_name",
+                "family_name",
+                "birthdate",
+                "place_of_birth.locality",
+            ]),
+        ).toBe(all);
+        expect(
+            subject([
+                "family_name",
+                "given_name",
+                "birthdate",
+                "place_of_birth.locality",
+            ]),
+        ).not.toBe(all);
+        expect(subject(["given_name", "nationality"])).toBeUndefined();
+        // One claim keeps the subject it had before `claims` existed, and
+        // a list never equals it.
+        expect(
+            subjectFromPresentation(
+                KEY,
+                "t",
+                "c",
+                { credentialId: "pid", claim: "family_name" },
+                pid,
+                issuers,
+            ),
+        ).toBe(pairwiseSubject(KEY, "t", "c", "x509:abc", "MUSTERMANN"));
+        expect(
+            pairwiseSubject(KEY, "t", "c", "x509:abc", ["MUSTERMANN"]),
+        ).not.toBe(pairwiseSubject(KEY, "t", "c", "x509:abc", "MUSTERMANN"));
+    });
+
+    test("a query requests a subject claim through its path or an object above it, in every claim set", () => {
+        const query = {
+            claims: [
+                { id: "a", path: ["given_name"] },
+                { id: "b", path: ["address"] },
+                { id: "c", path: ["birthdate"] },
+                { id: "d", path: ["nationalities", null] },
+            ],
+        };
+        expect(
+            subjectClaimsProblem(query, ["given_name", "address.locality"]),
+        ).toBeUndefined();
+        expect(subjectClaimsProblem(query, ["family_name"])).toContain(
+            "'family_name'",
+        );
+        expect(subjectClaimsProblem(query, ["address"])).toBeUndefined();
+        // A request for one element does not disclose its parent.
+        expect(
+            subjectClaimsProblem(
+                { claims: [{ path: ["address", "locality"] }] },
+                ["address"],
+            ),
+        ).toContain("'address'");
+        expect(
+            subjectClaimsProblem(
+                { ...query, claim_sets: [["a", "c"], ["a"]] },
+                ["given_name"],
+            ),
+        ).toBeUndefined();
+        expect(
+            subjectClaimsProblem(
+                { ...query, claim_sets: [["a", "c"], ["a"]] },
+                ["birthdate"],
+            ),
+        ).toContain("only in some of its claim_sets");
+        // An mdoc pointer is [namespace, element]; the verifier puts the
+        // elements of all namespaces side by side.
+        const mdoc = {
+            format: "mso_mdoc",
+            claims: [
+                { path: ["eu.europa.ec.eudi.pid.1", "family_name"] },
+                { path: ["eu.europa.ec.eudi.pid.1", "birth_date"] },
+            ],
+        };
+        expect(
+            subjectClaimsProblem(mdoc, ["family_name", "birth_date"]),
+        ).toBeUndefined();
+        expect(subjectClaimsProblem(mdoc, ["given_name"])).toContain(
+            "'given_name'",
+        );
+        // Without claims, the query requests only what is always disclosed.
+        expect(subjectClaimsProblem({}, ["anything"])).toBeUndefined();
     });
 });

@@ -17,7 +17,10 @@ import {
     hashOpaqueSecret,
     matchesOpaqueSecret,
 } from "../domain/opaque-secret.js";
-import { subjectFromPresentation } from "../domain/presented-claims.js";
+import {
+    subjectClaimPaths,
+    subjectFromPresentation,
+} from "../domain/presented-claims.js";
 import {
     type OidcProviderSettings,
     oidcIssuer,
@@ -239,7 +242,11 @@ export class FinishSignIn {
             if (!subject) {
                 return this.fail(
                     signIn,
-                    `The presentation has no '${client.subject.claim}' from a known issuer in credential '${client.subject.credentialId}' to identify the user`,
+                    `The presentation has no ${subjectClaimPaths(client.subject)
+                        .map((path) => `'${path}'`)
+                        .join(
+                            ", ",
+                        )} from a known issuer in credential '${client.subject.credentialId}' to identify the user`,
                 );
             }
         }

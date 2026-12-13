@@ -1,10 +1,15 @@
 import { describe, expect, test } from "vitest";
 import type { OidcClient } from "./domain/oidc-client.js";
+import type { SubjectClaim } from "./domain/presented-claims.js";
 import { InvalidOidcClient, OidcClientService } from "./oidc-client.service.js";
 
 function service(options: {
     subjectKey?: Uint8Array;
     unusable?: (configId: string, subjectId?: string) => string | undefined;
+    missingClaims?: (
+        configId: string,
+        subject: SubjectClaim,
+    ) => string | undefined;
 }) {
     const stored = new Map<string, OidcClient>();
     const saves: OidcClient[] = [];
@@ -27,6 +32,11 @@ function service(options: {
             configId: string,
             subjectId?: string,
         ) => options.unusable?.(configId, subjectId),
+        subjectClaimsReason: async (
+            _tenantId: string,
+            configId: string,
+            subject: SubjectClaim,
+        ) => options.missingClaims?.(configId, subject),
     };
     return {
         saves,
@@ -82,5 +92,82 @@ describe("OidcClientService", () => {
         await expect(
             clients.update("t", client.id, { scopes, subject: null }),
         ).resolves.toMatchObject({ subject: null });
+    });
+
+    test("stores several subject claims and refuses claims the query does not request", async () => {
+        const checked: SubjectClaim[] = [];
+        const { service: clients } = service({
+            subjectKey: new Uint8Array(32),
+            missingClaims: (_configId, claims) => {
+                checked.push(claims);
+                return claims.claims?.includes("place_of_birth")
+                    ? "does not request the subject claim 'place_of_birth'"
+                    : undefined;
+            },
+        });
+        const several = {
+            credentialId: "pid",
+            claims: ["given_name", "family_name", "birthdate"],
+        };
+        const { client } = await clients.create("t", {
+            ...input,
+            subject: several,
+        });
+        expect(client.subject).toEqual(several);
+        expect(checked).toEqual([several]);
+        await expect(
+            clients.update("t", client.id, {
+                subject: {
+                    credentialId: "pid",
+                    claims: ["family_name", "place_of_birth"],
+                },
+            }),
+        ).rejects.toThrow("place_of_birth");
+        // A single claim is stored without `claims`.
+        await expect(
+            clients.update("t", client.id, { subject }),
+        ).resolves.toMatchObject({ subject });
+        expect(checked).toHaveLength(2);
+    });
+
+    test("checks the claims only of a subject with several", async () => {
+        const { service: clients } = service({
+            subjectKey: new Uint8Array(32),
+            missingClaims: () => "does not request the subject claim",
+        });
+        // A single claim may rest on a claim the credential always
+        // discloses, as before.
+        await expect(
+            clients.create("t", { ...input, subject }),
+        ).resolves.toBeDefined();
+        await expect(
+            clients.create("t", {
+                ...input,
+                subject: { credentialId: "pid", claims: ["a", "b"] },
+            }),
+        ).rejects.toThrow("does not request");
+    });
+
+    test("a scopes-only update checks the stored claims against the new configs", async () => {
+        const checked: string[] = [];
+        const { service: clients } = service({
+            subjectKey: new Uint8Array(32),
+            missingClaims: (configId) => {
+                checked.push(configId);
+                return configId === "other"
+                    ? "does not request the subject claim 'b'"
+                    : undefined;
+            },
+        });
+        const { client } = await clients.create("t", {
+            ...input,
+            subject: { credentialId: "pid", claims: ["a", "b"] },
+        });
+        await expect(
+            clients.update("t", client.id, {
+                scopes: [{ scope: "x", presentationConfigId: "other" }],
+            }),
+        ).rejects.toThrow("'b'");
+        expect(checked).toEqual(["trusted", "other"]);
     });
 });

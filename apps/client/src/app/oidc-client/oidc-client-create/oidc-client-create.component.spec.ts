@@ -260,6 +260,44 @@ describe('OidcClientCreateComponent', () => {
     component.onSubmit();
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     expect(create.mock.calls[1][0].subject).toEqual({ credentialId: 'pid', claim: 'pan' });
+    await vi.waitFor(() => expect(component.saving).toBe(false));
+
+    // Several paths go out as `claims`, in the order entered.
+    component.form.controls.subject.setValue({
+      credentialId: 'pid',
+      claim: 'given_name, family_name, birthdate',
+    });
+    component.onSubmit();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+    expect(create.mock.calls[2][0].subject).toEqual({
+      credentialId: 'pid',
+      claims: ['given_name', 'family_name', 'birthdate'],
+    });
+  });
+
+  it('refuses a subject that names a claim twice', async () => {
+    const create = vi.fn();
+    const { component } = await render(null, { create });
+    fillValid(component);
+    component.form.controls.useSubject.setValue(true);
+    component.form.controls.subject.setValue({ credentialId: 'pid', claim: 'a, b, a' });
+    component.onSubmit();
+    expect(create).not.toHaveBeenCalled();
+    expect(component.form.controls.subject.controls.claim.getError('subjectClaims')).toContain(
+      'once'
+    );
+  });
+
+  it('shows stored claims as a list when editing', async () => {
+    const { component } = await render('client-1', {
+      getById: vi.fn().mockResolvedValue({
+        ...stored,
+        subject: { credentialId: 'pid', claims: ['given_name', 'birthdate'] },
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(component.form.controls.subject.controls.claim.value).toBe('given_name, birthdate')
+    );
   });
 
   it.each([
@@ -312,6 +350,37 @@ describe('OidcClientCreateComponent', () => {
     expect(component.fieldError('name')).toBe('Too long');
     expect(snackBar.open.mock.calls.at(-1)?.[0]).toContain('Failed to update OIDC client');
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('warns that changing the stored subject gives every user a new sub', async () => {
+    const { component } = await render('c7d1', { getById: vi.fn().mockResolvedValue(stored) });
+    await vi.waitFor(() => expect(component.form.controls.useSubject.value).toBe(true));
+    expect(component.subjectChanged).toBe(false);
+
+    component.form.controls.subject.controls.claim.setValue(' personal_administrative_number ');
+    expect(component.subjectChanged).toBe(false);
+    component.form.controls.subject.controls.claim.setValue('given_name, birthdate');
+    expect(component.subjectChanged).toBe(true);
+
+    component.form.controls.subject.controls.claim.setValue('personal_administrative_number');
+    component.form.controls.subject.controls.credentialId.setValue('other');
+    expect(component.subjectChanged).toBe(true);
+
+    expect(component.subjectRemoved).toBe(false);
+    component.form.controls.useSubject.setValue(false);
+    expect(component.subjectRemoved).toBe(true);
+    expect(component.subjectChanged).toBe(false);
+  });
+
+  it('refuses a Claims value of only commas', async () => {
+    const create = vi.fn();
+    const { component } = await render(null, { create });
+    fillValid(component);
+    component.form.controls.useSubject.setValue(true);
+    component.form.controls.subject.setValue({ credentialId: 'pid', claim: ' , ,' });
+    component.onSubmit();
+    expect(create).not.toHaveBeenCalled();
+    expect(component.fieldError(['subject', 'claim'], 'x')).toBe('Enter at least one claim path');
   });
 
   it('does not offer a subject query without a trusted authority', async () => {

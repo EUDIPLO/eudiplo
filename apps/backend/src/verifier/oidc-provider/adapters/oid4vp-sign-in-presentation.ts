@@ -4,6 +4,11 @@ import type { VerificationProvenance } from "../../../session/domain/session-out
 import { SessionStatus } from "../../../session/domain/session-state.js";
 import type { Oid4vpService } from "../../oid4vp/oid4vp.service.js";
 import type { PresentationConfigService } from "../../presentations/configuration/presentation-config.service.js";
+import {
+    type SubjectClaim,
+    subjectClaimPaths,
+    subjectClaimsProblem,
+} from "../domain/presented-claims.js";
 import type {
     SignInPresentation,
     SignInPresentationResult,
@@ -57,6 +62,25 @@ export class Oid4vpSignInPresentation implements SignInPresentation {
             }
         }
         return undefined;
+    }
+
+    async subjectClaimsReason(
+        tenantId: string,
+        presentationConfigId: string,
+        subject: SubjectClaim,
+    ): Promise<string | undefined> {
+        const config = (
+            await this.configs.getPresentationConfigs(tenantId)
+        ).find((entry) => entry.id === presentationConfigId);
+        const query = config?.dcql_query?.credentials?.find(
+            (credential) => credential.id === subject.credentialId,
+        );
+        // A missing config or query is unusableReason's to report.
+        if (!query) return undefined;
+        const problem = subjectClaimsProblem(query, subjectClaimPaths(subject));
+        return problem
+            ? `Credential query '${subject.credentialId}' of presentation config '${presentationConfigId}' ${problem}`
+            : undefined;
     }
 
     async start(
