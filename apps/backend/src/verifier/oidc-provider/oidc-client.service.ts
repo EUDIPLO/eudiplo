@@ -270,25 +270,37 @@ export class OidcClientService {
                 "subject needs MASTER_SECRET, from which the key of the pairwise subjects is derived",
             );
         }
-        for (const { presentationConfigId } of scopes) {
-            const unusable = await this.presentations.unusableReason(
-                tenantId,
-                presentationConfigId,
-                subject?.credentialId,
-            );
-            if (unusable) throw new InvalidOidcClient(unusable);
-            // Only for several claims: a single `claim` was accepted without
-            // this check before, and may rest on a claim the credential
-            // always discloses.
-            if (subject?.claims) {
-                const missing = await this.presentations.subjectClaimsReason(
-                    tenantId,
-                    presentationConfigId,
-                    subject,
-                );
-                if (missing) throw new InvalidOidcClient(missing);
-            }
-        }
+        // All scopes at once; the first reason in scope order is reported.
+        const reasons = await Promise.all(
+            scopes.map(({ presentationConfigId }) =>
+                this.scopeProblem(tenantId, presentationConfigId, subject),
+            ),
+        );
+        const refused = reasons.find((reason) => reason !== undefined);
+        if (refused) throw new InvalidOidcClient(refused);
+    }
+
+    /** Why a scope's presentation config cannot back this client's sign-ins. */
+    private async scopeProblem(
+        tenantId: string,
+        presentationConfigId: string,
+        subject: SubjectClaim | null | undefined,
+    ): Promise<string | undefined> {
+        const unusable = await this.presentations.unusableReason(
+            tenantId,
+            presentationConfigId,
+            subject?.credentialId,
+        );
+        if (unusable) return unusable;
+        // Only for several claims: a single `claim` was accepted without
+        // this check before, and may rest on a claim the credential always
+        // discloses.
+        if (!subject?.claims) return undefined;
+        return this.presentations.subjectClaimsReason(
+            tenantId,
+            presentationConfigId,
+            subject,
+        );
     }
 
     private async record(
