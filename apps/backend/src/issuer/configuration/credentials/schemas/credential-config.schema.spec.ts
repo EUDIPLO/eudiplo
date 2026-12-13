@@ -826,3 +826,43 @@ describe("CredentialConfigCreateSchema claim sources", () => {
         expect(result.error?.issues[0].path).toEqual(["claimSources"]);
     });
 });
+
+describe("CredentialConfigCreateSchema type metadata claims", () => {
+    const withClaims = (format: string, sd: string) => ({
+        ...credentialConfig,
+        config: { ...credentialConfig.config, format },
+        fields: [{ path: ["iban"], type: "string", disclosable: true }],
+        vct: { claims: [{ path: ["iban"], sd }] },
+    });
+
+    test("refuses claim metadata that contradicts the fields, below vct.claims", () => {
+        const result = CredentialConfigCreateSchema.safeParse(
+            withClaims("dc+sd-jwt", "never"),
+        );
+        expect(result.error?.issues).toEqual([
+            expect.objectContaining({
+                path: ["vct", "claims", 0, "sd"],
+                message:
+                    "sd is never, but the field with this path is disclosable.",
+            }),
+        ]);
+        expect(
+            CredentialConfigCreateSchema.safeParse(
+                withClaims("dc+sd-jwt", "always"),
+            ).success,
+        ).toBe(true);
+    });
+
+    test("does not check claim metadata of an mDOC configuration", () => {
+        expect(
+            CredentialConfigCreateSchema.safeParse({
+                ...withClaims("mso_mdoc", "never"),
+                config: {
+                    format: "mso_mdoc",
+                    docType: "org.example.test",
+                    display: [],
+                },
+            }).error?.issues.filter((issue) => issue.path[0] === "vct"),
+        ).toBeUndefined();
+    });
+});
