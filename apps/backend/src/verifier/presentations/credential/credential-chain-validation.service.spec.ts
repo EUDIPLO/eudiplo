@@ -24,12 +24,30 @@ import {
     PATH_REVOCATION_DEADLINE_MS,
 } from "./credential-chain-validation.service.js";
 
-/** Never called: tests without `policy.revocation` check no revocation. */
-const noCrlChecks: CertificatePathRevocation = {
-    checkRevocation: () => {
-        throw new Error("no revocation check expected");
-    },
-};
+/**
+ * Never called: tests without `policy.revocation` check no revocation. The
+ * verifier turns a failing check into a revocation error, which a policy with
+ * `failClosed: false` only warns about, so a throw here could not fail a test.
+ * Instead `afterEach` asserts that no check was made, and a stray check
+ * resolves as revoked, which every policy rejects.
+ */
+const noCrlChecks = {
+    checkRevocation: vi.fn<CertificatePathRevocation["checkRevocation"]>(
+        async () => ({
+            isValid: false,
+            revokedAt: new Date(0),
+            reason: "no revocation check expected",
+        }),
+    ),
+} satisfies CertificatePathRevocation;
+
+afterEach(() => {
+    try {
+        expect(noCrlChecks.checkRevocation).not.toHaveBeenCalled();
+    } finally {
+        noCrlChecks.checkRevocation.mockClear();
+    }
+});
 
 /**
  * Regression tests for the trust-list fail-open bug.
@@ -2089,7 +2107,7 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             }
         });
 
-        it("names a missing reason when a check gives none", async () => {
+        it("treats a status without revocation date or error as unavailable", async () => {
             const signer = await issuedBy(root, "PID Signer", {
                 crlUrl: CRL_URL,
             });
