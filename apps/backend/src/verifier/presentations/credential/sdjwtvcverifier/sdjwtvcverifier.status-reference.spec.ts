@@ -16,6 +16,7 @@ import {
     chainCa,
 } from "../../../../../test/trust/certificate-chain.fixture.js";
 import { CrlValidationService } from "../../../../crypto/key/cert/crl-validation.service.js";
+import { CrlCertificatePathRevocation } from "../../../../trust/adapters/crl-certificate-path-revocation.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
 import { StatusListVerifierService } from "../../../../trust/status-list-verifier.service.js";
 import {
@@ -861,7 +862,9 @@ describe("SdjwtvcverifierService x5c length limit", () => {
             logger as any,
             // The test certificates name no CRL distribution point, so
             // nothing is fetched.
-            new CrlValidationService({} as never),
+            new CrlCertificatePathRevocation(
+                new CrlValidationService({} as never),
+            ),
         );
         const statusLists = new StatusListVerifierService({} as any);
         const getStatusListJwt = vi.spyOn(statusLists, "getStatusListJwt");

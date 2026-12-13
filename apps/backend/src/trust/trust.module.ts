@@ -4,11 +4,13 @@ import { ConfigService } from "@nestjs/config";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { CryptoModule } from "../crypto/crypto.module.js";
+import { CrlValidationService } from "../crypto/key/cert/crl-validation.service.js";
 import { KeyChainService } from "../crypto/key/key-chain.service.js";
 import { TrustListModule } from "../issuer/trust-list/trustlist.module.js";
 import { outboundFetch } from "../webhook/outbound-fetch.js";
 import { OutboundUrlPolicyModule } from "../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
+import { CrlCertificatePathRevocation } from "./adapters/crl-certificate-path-revocation.js";
 import {
     ENTITY_PROVIDER_MAX_BYTES,
     ENTITY_PROVIDER_TIMEOUT_MS,
@@ -43,6 +45,7 @@ import {
     ACCEPTED_TRUST_LIST_SEQUENCE_NUMBERS,
     type AcceptedTrustListSequenceNumbers,
 } from "./ports/accepted-trust-list-sequence-numbers.js";
+import { CERTIFICATE_PATH_REVOCATION } from "./ports/certificate-path-revocation.js";
 import {
     FEDERATION_ENTITY_PROVIDER,
     type FederationEntityProvider,
@@ -191,6 +194,12 @@ export const federationEntityProvider: Provider = {
         StatusListVerifierService,
         WalletAttestationService,
         {
+            provide: CERTIFICATE_PATH_REVOCATION,
+            inject: [CrlValidationService],
+            useFactory: (crl: CrlValidationService) =>
+                new CrlCertificatePathRevocation(crl),
+        },
+        {
             provide: FEDERATION_RESOLVER_SETTINGS,
             inject: [ConfigService],
             useFactory: (config: ConfigService): FederationResolverSettings =>
@@ -240,6 +249,7 @@ export const federationEntityProvider: Provider = {
         WalletAttestationService,
         FederationTrustService,
         FEDERATION_ENTITY_PROVIDER,
+        CERTIFICATE_PATH_REVOCATION,
     ],
 })
 export class TrustModule {}
