@@ -14,8 +14,10 @@ import {
     TestContainers,
     Wait,
 } from "testcontainers";
+import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
+import { OidcSubjectKeyBackfill } from "../../src/verifier/oidc-provider/adapters/oidc-subject-key-backfill.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     callbacks,
@@ -429,6 +431,9 @@ describe("OpenID Provider", () => {
             subject: { credentialId: "pid", claim: "birthdate" },
             claimsFrom: "pid",
         });
+        // The key's creation time is shown, the key itself never.
+        expect(Date.parse(patched.body.subjectKeyCreatedAt)).not.toBeNaN();
+        expect(patched.body.subjectKey).toBeUndefined();
         // A change of another field keeps the options.
         const renamed = await request(app.getHttpServer())
             .patch(`/verifier/oidc-clients/${clientId}`)
@@ -453,6 +458,21 @@ describe("OpenID Provider", () => {
         const first = await signIn();
         const second = await signIn();
         expect(first.sub).toBe(second.sub);
+
+        // A client from before 11.3 has no key of its own: the startup step
+        // stores the one derived from MASTER_SECRET, encrypted, and sub is
+        // stable with it.
+        const db = app.get(DataSource);
+        await db.query(
+            `UPDATE "oidc_client" SET "subjectKey" = NULL, "subjectKeyCreatedAt" = NULL WHERE "id" = '${clientId}'`,
+        );
+        await app.get(OidcSubjectKeyBackfill).onApplicationBootstrap();
+        const [row] = await db.query(
+            `SELECT "subjectKey" FROM "oidc_client" WHERE "id" = '${clientId}'`,
+        );
+        expect(row.subjectKey).toBeTruthy();
+        const carriedOver = await signIn();
+        expect((await signIn()).sub).toBe(carriedOver.sub);
         expect(first.sub).not.toBe("1990-01-01");
         expect(first).toMatchObject({
             birthdate: "1990-01-01",
@@ -481,6 +501,23 @@ describe("OpenID Provider", () => {
         expect(combined.sub).not.toBe(first.sub);
         expect((await signIn()).sub).toBe(combined.sub);
 
+        // A new subject key gives the same user another sub, stable again.
+        const rotated = await request(app.getHttpServer())
+            .post(`/verifier/oidc-clients/${clientId}/subject-key`)
+            .set("Authorization", auth)
+            .expect(200);
+        expect(rotated.body.subject).toEqual({
+            credentialId: "pid",
+            claims: ["birthdate", "address.country"],
+        });
+        expect(rotated.body.subjectKey).toBeUndefined();
+        expect(
+            Date.parse(rotated.body.subjectKeyCreatedAt),
+        ).toBeGreaterThanOrEqual(Date.parse(patched.body.subjectKeyCreatedAt));
+        const afterRotation = await signIn();
+        expect(afterRotation.sub).not.toBe(combined.sub);
+        expect((await signIn()).sub).toBe(afterRotation.sub);
+
         await request(app.getHttpServer())
             .patch(`/verifier/oidc-clients/${clientId}`)
             .set("Authorization", auth)
@@ -489,7 +526,20 @@ describe("OpenID Provider", () => {
             .expect(({ body }) => {
                 expect(body.subject).toBeNull();
                 expect(body.claimsFrom).toBeNull();
+                // Kept, so adding the subject back restores every sub.
+                expect(body.subjectKeyCreatedAt).toBe(
+                    rotated.body.subjectKeyCreatedAt,
+                );
             });
+        // Without a subject there is no key to rotate.
+        await request(app.getHttpServer())
+            .post(`/verifier/oidc-clients/${clientId}/subject-key`)
+            .set("Authorization", auth)
+            .expect(409);
+        await request(app.getHttpServer())
+            .post("/verifier/oidc-clients/unknown/subject-key")
+            .set("Authorization", auth)
+            .expect(404);
     });
 
     test("a subject needs its credential query in the scope's config", async () => {

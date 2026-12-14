@@ -151,6 +151,33 @@ export class OidcClientController {
         );
     }
 
+    @Post(":id/subject-key")
+    @HttpCode(200)
+    @ApiOperation({
+        summary: "Rotate the key of the client's pairwise subjects",
+        description:
+            "Every user of the client gets a new `sub` at the next sign-in, so a relying party such as Keycloak sees them all as new users. The old key cannot be restored.",
+    })
+    @ApiResponse({ status: 200, type: OidcClientResponseDto })
+    @ApiResponse({ status: 404, description: "Client not found" })
+    @ApiResponse({ status: 409, description: "The client has no subject" })
+    async rotateSubjectKey(
+        @Param("id") id: string,
+        @Token() user: TokenPayload,
+        @AuditMeta() requestMeta: AuditLogRequestMeta,
+    ): Promise<OidcClientResponseDto> {
+        const tenantId = user.entity!.id;
+        return toClientDto(
+            await mapErrors(
+                this.service.rotateSubjectKey(tenantId, id, {
+                    token: user,
+                    requestMeta,
+                }),
+            ),
+            this.issuer(tenantId),
+        );
+    }
+
     @Post(":id/secrets")
     @ApiOperation({
         summary: "Add a client secret",

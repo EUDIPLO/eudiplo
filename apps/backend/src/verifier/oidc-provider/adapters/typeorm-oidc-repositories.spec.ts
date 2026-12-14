@@ -1,7 +1,9 @@
 import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { initializeTestEncryption } from "../../../../test/persistence/test-encryption.js";
 import { ClientEntity } from "../../../auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../../auth/tenant/entities/tenant.entity.js";
+import type { OidcClient } from "../domain/oidc-client.js";
 import { type OidcSignIn, OidcSignInStatus } from "../domain/oidc-sign-in.js";
 import { OidcClientEntity } from "../entities/oidc-client.entity.js";
 import { OidcSignInEntity } from "../entities/oidc-sign-in.entity.js";
@@ -188,5 +190,104 @@ describe("TypeORM OIDC repositories (SQLite)", () => {
         });
         await clients.recordSecretUse("a", "c", "s", now);
         expect(updates).toEqual([{ secretLastUsed: { s: now.toISOString() } }]);
+    });
+
+    describe("subject keys", () => {
+        const client = (
+            tenantId: string,
+            id: string,
+            overrides: Partial<OidcClient> = {},
+        ): OidcClient => ({
+            id,
+            tenantId,
+            name: id,
+            redirectUris: [],
+            profile: "basic",
+            scopes: [],
+            secrets: [],
+            subject: { credentialId: "pid", claim: "id" },
+            subjectKey: null,
+            ...overrides,
+        });
+        const key = (value: string) => ({ value, createdAt: now });
+
+        beforeEach(async () => {
+            await initializeTestEncryption();
+        });
+
+        test("lists only clients with a subject and no key, across tenants", async () => {
+            await clients.save(client("a", "missing"));
+            await clients.save(client("b", "missing-b"));
+            await clients.save(client("a", "keyed", { subjectKey: key("k") }));
+            await clients.save(client("a", "plain", { subject: null }));
+            expect(
+                (await clients.listWithSubjectAndNoKey())
+                    .map(({ tenantId, id }) => `${tenantId}/${id}`)
+                    .sort(),
+            ).toEqual(["a/missing", "b/missing-b"]);
+        });
+
+        test("stores a missing key once, encrypted, and refuses a second writer", async () => {
+            await clients.save(client("a", "c"));
+            expect(
+                await clients.setSubjectKeyIfMissing("a", "c", key("first")),
+            ).toBe(true);
+            expect(
+                await clients.setSubjectKeyIfMissing("a", "c", key("second")),
+            ).toBe(false);
+            expect(
+                await clients.setSubjectKeyIfMissing("b", "c", key("x")),
+            ).toBe(false);
+            const [row] = await dataSource.query(
+                `SELECT "subjectKey", "subjectKeyCreatedAt" FROM "oidc_client" WHERE "id" = 'c'`,
+            );
+            expect(row.subjectKey).not.toContain("first");
+            expect(Number(row.subjectKeyCreatedAt)).toBe(now.getTime());
+            expect((await clients.findForTenant("a", "c"))?.subjectKey).toEqual(
+                key("first"),
+            );
+            expect(await clients.listWithSubjectAndNoKey()).toEqual([]);
+        });
+
+        test("rotation writes only the key, scoped to the tenant", async () => {
+            await clients.save(client("a", "c", { subjectKey: key("old") }));
+            await clients.setSubjectKey("b", "c", key("other tenant"));
+            await clients.setSubjectKey("a", "c", key("new"));
+            const stored = await clients.findForTenant("a", "c");
+            expect(stored?.subjectKey).toEqual(key("new"));
+            expect(stored?.subject).toEqual({
+                credentialId: "pid",
+                claim: "id",
+            });
+        });
+
+        test("a save of a client read earlier keeps a key stored meanwhile", async () => {
+            const before = await clients.save(
+                client("a", "c", { subjectKey: key("old") }),
+            );
+            await clients.setSubjectKey("a", "c", key("rotated"));
+            await clients.save({ ...before, name: "renamed" });
+            // A client that had no key when it was read writes none over it.
+            await clients.save({
+                ...before,
+                name: "renamed",
+                subjectKey: null,
+            });
+            const stored = await clients.findForTenant("a", "c");
+            expect(stored?.name).toBe("renamed");
+            expect(stored?.subjectKey).toEqual(key("rotated"));
+        });
+
+        test("a key without creation time is dated with the client", async () => {
+            const saved = await clients.save(
+                client("a", "c", { subjectKey: key("k") }),
+            );
+            await dataSource.query(
+                `UPDATE "oidc_client" SET "subjectKeyCreatedAt" = NULL WHERE "id" = 'c'`,
+            );
+            expect((await clients.findForTenant("a", "c"))?.subjectKey).toEqual(
+                { value: "k", createdAt: saved.createdAt },
+            );
+        });
     });
 });

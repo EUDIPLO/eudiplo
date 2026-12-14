@@ -214,7 +214,7 @@ search endpoint rejects unknown parameters, the list endpoint ignores them:
 | --- | --- |
 | `from`, `to` | Recorded at or after / at or before this time, ISO 8601 with offset |
 | `actionType` | One of these actions, e.g. `oidc_client_deleted`; repeat the parameter for several |
-| `objectType` | All actions on one kind of object, e.g. `oidc_client` (not its secrets, which are `oidc_client_secret`) |
+| `objectType` | All actions on one kind of object, e.g. `oidc_client` (not its secrets, which are `oidc_client_secret`, nor its subject key, `oidc_client_subject_key`) |
 | `actorType`, `actorId` | `user`, `client` or `system`; the id of the user or client |
 | `q` | Text in the action (`credential_config_created` or `Credential Config Created`), in the actor's id or the client it used (`actorId`, `actorDisplay`), in a changed field's name, or in a value the entry records in `after`, such as a session ID. Ignores case; on SQLite only for ASCII letters |
 | `requestId` | The `X-Request-Id` header of the call that caused the entry, to match it with your proxy or client logs. Recorded only when the caller or a reverse proxy sets the header |

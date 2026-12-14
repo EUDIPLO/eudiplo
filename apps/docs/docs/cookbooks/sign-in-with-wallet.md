@@ -110,7 +110,7 @@ To skip the Keycloak login page, send users straight to the wallet with `kc_idp_
 
 ## Variant: sign in with the German PID
 
-The German PID (`urn:eudi:pid:de:1`) carries no identifier such as a personal number, so `subject` combines several claims instead. [Stable subject and top-level claims](../presentation/openid-connect.md#stable-subject-and-top-level-claims) explains what such a combination can and cannot tell apart. The variant adds a second identity provider `pid-wallet` next to `membership-wallet`.
+The German PID (`urn:eudi:pid:de:1`) carries no identifier such as a personal number, so `subject` combines several claims instead. [Stable subject and top-level claims](../presentation/openid-connect.md#stable-subject-and-top-level-claims) explains what such a combination can and cannot tell apart, and [Identity, identifier and the subject](../presentation/openid-connect.md#identity-identifier-and-the-subject) when to let Keycloak link accounts instead. The variant adds a second identity provider `pid-wallet` next to `membership-wallet`.
 
 1. Create a presentation configuration `pid` with a credential query `pid` for `urn:eudi:pid:de:1` and the trust list of the PID provider, as in [Present a PID instead](issue-after-pid.md#step-6-present-a-pid-instead), with these claims:
 

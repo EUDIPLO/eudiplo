@@ -23,6 +23,7 @@ startup from `ENCRYPTION_KEY_SOURCE`.
 | Chained authorization sessions     | `upstreamIdTokenClaims`, `upstreamAccessTokenClaims`                                    |
 | Webhook events (`webhook_event`)   | `payload` (the webhook body, presented credentials included), `inlineWebhook` (the webhook of a presentation request with its API key) |
 | Webhook endpoint delivery (`webhook_endpoint_delivery`) | `signingSecret`                                                    |
+| OpenID Provider clients (`oidc_client`) | `subjectKey` (the key of the client's [pairwise subjects](../presentation/openid-connect.md#stable-subject-and-top-level-claims)) |
 
 In JSON columns that mix settings and secrets, only the secret value is
 encrypted, so the rest of the setting stays readable in the database. Refresh
@@ -127,10 +128,12 @@ key changes, or with `env` the `MASTER_SECRET` changes:
   their existing credentials stop counting against the limit,
 - with the built-in OAuth2 server, all management tokens become invalid
   (they are signed with `MASTER_SECRET`),
-- with any key source, a change of `MASTER_SECRET` changes the `sub` that
-  OpenID Provider clients with a
+- OpenID Provider clients with a
   [`subject`](../presentation/openid-connect.md#stable-subject-and-top-level-claims)
-  receive, so relying parties see every user as new.
+  can no longer be read, because their subject keys are encrypted with it.
+
+A change of `MASTER_SECRET` alone, with a `vault`, `aws` or `azure` key source,
+leaves the subject keys and with them every `sub` as they are.
 
 Store the key, or `MASTER_SECRET`, in your secret manager with versioning, and
 include it in the [backup plan](production-checklist.md#backups): a database

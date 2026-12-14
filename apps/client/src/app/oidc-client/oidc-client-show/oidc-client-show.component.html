@@ -181,6 +181,26 @@
               }
             </dd>
           </div>
+          @if (client.subject && client.subjectKeyCreatedAt) {
+            <div>
+              <dt>Subject key</dt>
+              <dd>
+                <span>In use since {{ client.subjectKeyCreatedAt | date: 'medium' }}</span>
+                <button
+                  matButton="outlined"
+                  type="button"
+                  class="danger"
+                  (click)="rotateSubjectKey()"
+                  [appRequiresRole]="writeRoles"
+                  [disabled]="rotatingSubjectKey"
+                  disabledInteractive
+                  [matTooltip]="rotateSubjectKeyTooltip"
+                >
+                  Rotate subject key
+                </button>
+              </dd>
+            </div>
+          }
           <div>
             <dt>Top-level claims</dt>
             <dd>

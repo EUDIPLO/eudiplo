@@ -4,6 +4,7 @@ import {
     matchesOpaqueSecret,
 } from "./opaque-secret.js";
 import type { SubjectClaim } from "./presented-claims.js";
+import type { OidcSubjectKey } from "./subject-key.js";
 
 /**
  * How strictly a client's authorization requests are made:
@@ -48,6 +49,12 @@ export interface OidcClient {
      * pairwise hash of it. Without it, `sub` is new for every sign-in.
      */
     subject?: SubjectClaim | null;
+    /**
+     * Key of the client's pairwise subjects; set as soon as the client has
+     * a subject and kept when the subject is removed, so adding it back
+     * gives the users their old `sub`.
+     */
+    subjectKey?: OidcSubjectKey | null;
     /** Credential query whose claims are also put at the token's top level. */
     claimsFrom?: string | null;
     createdAt?: Date;
