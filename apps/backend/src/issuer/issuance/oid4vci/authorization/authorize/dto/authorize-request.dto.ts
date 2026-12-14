@@ -2,6 +2,20 @@ import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 import type { SessionAuthorization } from "../../../../../../session/domain/session-data.js";
 
+/**
+ * The authorization request parameters, shared by the GET /authorize endpoint and the RFC 9126
+ * PAR endpoint (which forwards every authorization-request parameter per its Section 2.4).
+ *
+ * The known OAuth 2.0 / OIDC Core / PKCE / RFC 9396 parameters are listed explicitly so they are
+ * typed on the session. Unknown parameters are stripped, not refused: OID4VCI 1.0 Section 5.1.3
+ * (and RFC 6749 before it) requires the server to ignore unrecognized request parameters, and
+ * the OIDF conformance suite checks exactly that by sending a random one.
+ *
+ * `.strict()` would reject those requests with 400 unrecognized_keys in the validation pipe —
+ * the default (strip) mode is the spec behavior. The parameters below with semantic meaning to
+ * the flows this server implements stay typed; the others are accepted and stored with the
+ * session for the flows that will (e.g. id_token `nonce` binding).
+ */
 const AuthorizeQueriesSchema = z
     .object({
         issuer_state: z.string().optional(),
@@ -13,24 +27,10 @@ const AuthorizeQueriesSchema = z
         code_challenge: z.string().optional(),
         code_challenge_method: z.string().optional(),
         dpop_jkt: z.string().optional(),
-        /**
-         * OIDC Core Section 3.1.2.1: the nonce the client (wallet) passes
-         * through the authorization request to bind the issued id_token to
-         * its session. Sent at PAR per RFC 9126 Section 2.4 and required to
-         * be accepted here by the OpenID4VCI HAIP profile.
-         */
         nonce: z.string().optional(),
         request_uri: z.string().optional(),
         auth_session: z.string().optional(),
         state: z.string().optional(),
-        /**
-         * The remaining standard OIDC Core Section 3.1.2.1 authentication
-         * request parameters. RFC 9126 Section 2.4 forwards every
-         * authorization-request parameter to the PAR endpoint, and wallets
-         * (the OIDF conformance suite among them) legitimately send these.
-         * They are accepted and stored with the session; the flows this
-         * server implements simply do not act on them yet.
-         */
         display: z.string().optional(),
         prompt: z.string().optional(),
         max_age: z.number().or(z.string()).optional(),
@@ -45,7 +45,7 @@ const AuthorizeQueriesSchema = z
             .union([z.string(), z.array(z.unknown())])
             .optional(),
     })
-    .strict();
+    .strip();
 
 export class AuthorizeQueries
     extends createZodDto(AuthorizeQueriesSchema)
