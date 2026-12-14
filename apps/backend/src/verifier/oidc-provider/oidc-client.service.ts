@@ -12,6 +12,7 @@ import {
 import type { TokenPayload } from "../../auth/token.decorator.js";
 import { ConflictError } from "../../shared/domain/conflict-error.js";
 import { NotFoundError } from "../../shared/domain/not-found-error.js";
+import { SubjectKeys } from "./application/subject-keys.js";
 import {
     generateClientSecret,
     hashClientSecret,
@@ -23,10 +24,7 @@ import {
     scopesProblem,
 } from "./domain/oidc-client.js";
 import type { SubjectClaim } from "./domain/presented-claims.js";
-import {
-    OIDC_PROVIDER_SETTINGS,
-    type OidcProviderSettings,
-} from "./oidc-provider-settings.js";
+import { newSubjectKey } from "./domain/subject-key.js";
 import {
     OIDC_CLIENT_REPOSITORY,
     type OidcClientRepository,
@@ -58,6 +56,9 @@ export class InvalidOidcClient extends Error {
 /** The client's secrets do not allow the change. */
 class OidcClientSecretConflict extends ConflictError {}
 
+/** The client has no subject whose key could be replaced. */
+class OidcClientSubjectKeyConflict extends ConflictError {}
+
 class OidcClientSecretNotFound extends NotFoundError {
     constructor(id: string) {
         super(`Client secret '${id}' not found`);
@@ -85,8 +86,7 @@ export class OidcClientService {
             "unusableReason" | "subjectClaimsReason"
         >,
         private readonly auditLog: AuditLogService,
-        @Inject(OIDC_PROVIDER_SETTINGS)
-        private readonly settings: Pick<OidcProviderSettings, "subjectKey">,
+        private readonly subjectKeys: SubjectKeys,
     ) {}
 
     list(tenantId: string): Promise<OidcClient[]> {
@@ -117,6 +117,7 @@ export class OidcClientService {
             scopes: input.scopes,
             secrets: [newSecret(clientSecret)],
             subject: subject ?? null,
+            subjectKey: subject ? newSubjectKey(new Date()) : null,
             claimsFrom: input.claimsFrom ?? null,
         });
         await this.record(tenantId, "oidc_client_created", actor, {
@@ -144,6 +145,11 @@ export class OidcClientService {
                 subject,
             );
         }
+        // A client that has a subject but no key yet (an older replica gave
+        // it one during a rolling upgrade) gets the key it used there.
+        const subjectKey =
+            (await this.subjectKeys.ensure(existing)) ??
+            (subject ? newSubjectKey(new Date()) : null);
         const saved = await this.clients.save({
             ...existing,
             name: input.name ?? existing.name,
@@ -151,6 +157,9 @@ export class OidcClientService {
             profile: input.profile ?? existing.profile,
             scopes: input.scopes ?? existing.scopes,
             subject,
+            // Kept when the subject changes or is removed: rotating it is a
+            // decision of its own (rotateSubjectKey).
+            subjectKey,
             claimsFrom:
                 input.claimsFrom === undefined
                     ? existing.claimsFrom
@@ -173,6 +182,36 @@ export class OidcClientService {
         await this.record(tenantId, "oidc_client_deleted", actor, {
             before: forLog(existing),
         });
+    }
+
+    /**
+     * Rotate the key of the client's pairwise subjects. Every user of the
+     * client gets a new `sub`, so a relying party sees them all as new users.
+     */
+    async rotateSubjectKey(
+        tenantId: string,
+        id: string,
+        actor?: OidcClientActor,
+    ): Promise<OidcClient> {
+        const existing = await this.get(tenantId, id);
+        if (!existing.subject) {
+            throw new OidcClientSubjectKeyConflict(
+                "The client has no subject, so its sub is new at every sign-in and no key is used",
+            );
+        }
+        // Only the key; other writes never replace it (see the repository's
+        // save), so a concurrent change neither undoes nor is undone by it.
+        await this.clients.setSubjectKey(
+            tenantId,
+            id,
+            newSubjectKey(new Date()),
+        );
+        const saved = await this.get(tenantId, id);
+        await this.record(tenantId, "oidc_client_subject_key_rotated", actor, {
+            before: forLog(existing),
+            after: forLog(saved),
+        });
+        return saved;
     }
 
     async addSecret(
@@ -265,11 +304,6 @@ export class OidcClientService {
     ): Promise<void> {
         const problem = scopesProblem(scopes);
         if (problem) throw new InvalidOidcClient(problem);
-        if (subject && !this.settings.subjectKey) {
-            throw new InvalidOidcClient(
-                "subject needs MASTER_SECRET, from which the key of the pairwise subjects is derived",
-            );
-        }
         // All scopes at once; the first reason in scope order is reported.
         const reasons = await Promise.all(
             scopes.map(({ presentationConfigId }) =>
@@ -344,6 +378,8 @@ function forLog(client: OidcClient): Record<string, unknown> {
         profile: client.profile,
         scopes: client.scopes,
         subject: client.subject ?? null,
+        // When it was created, never the key.
+        subjectKeyCreatedAt: client.subjectKey?.createdAt.toISOString() ?? null,
         claimsFrom: client.claimsFrom ?? null,
         secrets: client.secrets.map((secret) => ({
             id: secret.id,

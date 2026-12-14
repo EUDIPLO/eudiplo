@@ -12,6 +12,7 @@ import {
   oidcClientControllerDeleteSecret,
   oidcClientControllerGet,
   oidcClientControllerList,
+  oidcClientControllerRotateSubjectKey,
   oidcClientControllerUpdate,
   oidcClientControllerUpdateSecret,
 } from '@eudiplo/sdk-core';
@@ -39,6 +40,12 @@ export class OidcClientService {
 
   async update(id: string, body: UpdateOidcClientDto): Promise<OidcClientResponseDto> {
     const response = await oidcClientControllerUpdate({ path: { id }, body });
+    return response.data;
+  }
+
+  /** Rotates the key of the client's pairwise subjects: every user gets a new `sub`. */
+  async rotateSubjectKey(id: string): Promise<OidcClientResponseDto> {
+    const response = await oidcClientControllerRotateSubjectKey({ path: { id } });
     return response.data;
   }
 

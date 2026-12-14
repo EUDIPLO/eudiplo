@@ -20,6 +20,7 @@ import { AddSignedMetadataToIssuanceConfig1788500000000 } from "../../src/databa
 import { AddClientSecretRef1788900000000 } from "../../src/database/migrations/1788900000000-AddClientSecretRef.js";
 import { AddClaimSources1789100000000 } from "../../src/database/migrations/1789100000000-AddClaimSources.js";
 import { AddAuthenticSources1789200000000 } from "../../src/database/migrations/1789200000000-AddAuthenticSources.js";
+import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -805,6 +806,41 @@ describe("Migration tests: nullable-columns", () => {
                 ).toBeUndefined();
                 await addAuthenticSources.up(queryRunner);
                 await queryRunner.release();
+            },
+        },
+    );
+    describeNullableColumn(
+        "AddOidcSubjectKey1789300000000",
+        new AddOidcSubjectKey1789300000000(),
+        {
+            table: "oidc_client",
+            column: "subjectKey",
+            entities: async () => {
+                const [
+                    { OidcClientEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../../src/verifier/oidc-provider/entities/oidc-client.entity.js"
+                    ),
+                    import("../../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [OidcClientEntity, TenantEntity, ClientEntity];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "oidc_client" ("id", "tenantId", "name", "redirectUris", "profile", "scopes", "secrets", "subject") VALUES ('c', 't', 'c', '[]', 'basic', '[]', '[]', '{"credentialId":"pid","claim":"id"}')`,
+            ],
+            row: `"id" = 'c'`,
+            // The creation time comes with the same migration, empty too.
+            afterUp: async (dataSource) => {
+                await expect(
+                    dataSource.query(
+                        `SELECT "subjectKeyCreatedAt" FROM "oidc_client" WHERE "id" = 'c'`,
+                    ),
+                ).resolves.toEqual([{ subjectKeyCreatedAt: null }]);
             },
         },
     );

@@ -21,6 +21,7 @@ import {
     subjectClaimPaths,
     subjectFromPresentation,
 } from "../domain/presented-claims.js";
+import { subjectKeyBytes } from "../domain/subject-key.js";
 import {
     type OidcProviderSettings,
     oidcIssuer,
@@ -31,6 +32,7 @@ import type {
     SignInPresentation,
     SignInPresentationResult,
 } from "../ports/sign-in-presentation.js";
+import type { SubjectKeys } from "./subject-keys.js";
 
 /** What the browser is shown next. */
 export type SignInStep =
@@ -69,10 +71,8 @@ export class FinishSignIn {
         >,
         private readonly presentations: Pick<SignInPresentation, "result">,
         private readonly clients: Pick<OidcClientRepository, "findForTenant">,
-        private readonly settings: Pick<
-            OidcProviderSettings,
-            "publicUrl" | "subjectKey"
-        >,
+        private readonly settings: Pick<OidcProviderSettings, "publicUrl">,
+        private readonly subjectKeys: Pick<SubjectKeys, "ensure">,
         private readonly now: () => Date = () => new Date(),
     ) {}
 
@@ -224,15 +224,16 @@ export class FinishSignIn {
         }
         let subject: string | null = null;
         if (client.subject) {
-            if (!this.settings.subjectKey) {
+            const subjectKey = await this.subjectKeys.ensure(client);
+            if (!subjectKey) {
                 return this.fail(
                     signIn,
-                    "The application needs a stable subject, which this instance cannot derive",
+                    "The application is no longer registered",
                 );
             }
             subject =
                 subjectFromPresentation(
-                    this.settings.subjectKey,
+                    subjectKeyBytes(subjectKey),
                     signIn.tenantId,
                     client.id,
                     client.subject,

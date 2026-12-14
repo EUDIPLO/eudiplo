@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, hkdfSync } from "node:crypto";
 import { beforeEach, describe, expect, test } from "vitest";
 import { hashClientSecret, type OidcClient } from "../domain/oidc-client.js";
 import { OidcError, SignInNotUsable } from "../domain/oidc-error.js";
@@ -9,6 +9,7 @@ import {
     OidcSignInStatus,
 } from "../domain/oidc-sign-in.js";
 import { pairwiseSubject } from "../domain/presented-claims.js";
+import type { OidcSubjectKey } from "../domain/subject-key.js";
 import type { IdTokenSigner } from "../ports/id-token-signer.js";
 import type { OidcClientRepository } from "../ports/oidc-client.repository.js";
 import type {
@@ -25,6 +26,7 @@ import { FinishSignIn, type SignInStep } from "./finish-sign-in.js";
 import { PushAuthorizationRequest } from "./push-authorization-request.js";
 import { RedeemAuthorizationCode } from "./redeem-authorization-code.js";
 import { StartSignIn } from "./start-sign-in.js";
+import { SubjectKeys } from "./subject-keys.js";
 
 const PUBLIC_URL = "https://eudiplo.example";
 const ISSUER = `${PUBLIC_URL}/verifiers/tenant/oidc`;
@@ -32,11 +34,35 @@ const REDIRECT = "https://rp.example.com/cb";
 const VERIFIER = "a-code-verifier-that-is-long-enough-1234567890";
 const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
 const SUBJECT_KEY = new Uint8Array(32).fill(7);
+const MASTER_SECRET = "a-master-secret-of-at-least-32-characters";
 
 class InMemoryClients
-    implements Pick<OidcClientRepository, "findForTenant" | "recordSecretUse">
+    implements
+        Pick<
+            OidcClientRepository,
+            | "findForTenant"
+            | "recordSecretUse"
+            | "listWithSubjectAndNoKey"
+            | "setSubjectKeyIfMissing"
+        >
 {
     clients = new Map<string, OidcClient>();
+    async listWithSubjectAndNoKey() {
+        return [...this.clients.values()].filter(
+            (client) => client.subject && !client.subjectKey,
+        );
+    }
+    async setSubjectKeyIfMissing(
+        _tenantId: string,
+        id: string,
+        subjectKey: OidcSubjectKey,
+    ) {
+        const client = this.clients.get(id);
+        if (!client || client.subjectKey) return false;
+        // The stored record, not the object the test holds.
+        this.clients.set(id, { ...client, subjectKey });
+        return true;
+    }
     secretUses: string[] = [];
     async findForTenant(tenantId: string, id: string) {
         const client = this.clients.get(id);
@@ -197,6 +223,10 @@ describe("OpenID Provider sign-in", () => {
                     createdAt: now,
                 },
             ],
+            subjectKey: {
+                value: Buffer.from(SUBJECT_KEY).toString("base64url"),
+                createdAt: now,
+            },
         };
         clients.clients.set(client.id, client);
         authenticate = new AuthenticateOidcClient(clients, clock);
@@ -212,7 +242,8 @@ describe("OpenID Provider sign-in", () => {
             signIns,
             presentation,
             clients,
-            { publicUrl: PUBLIC_URL, subjectKey: SUBJECT_KEY },
+            { publicUrl: PUBLIC_URL },
+            new SubjectKeys(clients, MASTER_SECRET, { log: () => undefined }),
             clock,
         );
         redeem = new RedeemAuthorizationCode(
@@ -600,13 +631,43 @@ describe("OpenID Provider sign-in", () => {
             );
         });
 
-        test("without the instance key a subject claim fails the sign-in", async () => {
+        test("a client from before 11.3 keeps the sub derived from MASTER_SECRET", async () => {
             client.subject = { credentialId: "pid", claim: "given_name" };
+            client.subjectKey = null;
+            const { claims } = await tokenClaims();
+            // The key as 11.2 derived it in the module, byte for byte.
+            const legacyKey = new Uint8Array(
+                hkdfSync(
+                    "sha256",
+                    MASTER_SECRET,
+                    "",
+                    "eudiplo-oidc-pairwise-subject",
+                    32,
+                ),
+            );
+            expect(claims?.sub).toBe(
+                pairwiseSubject(
+                    legacyKey,
+                    "tenant",
+                    "client-1",
+                    "https://issuer",
+                    "Ada",
+                ),
+            );
+            expect(clients.clients.get("client-1")?.subjectKey?.value).toBe(
+                Buffer.from(legacyKey).toString("base64url"),
+            );
+        });
+
+        test("without a subject key a subject claim fails the sign-in", async () => {
+            client.subject = { credentialId: "pid", claim: "given_name" };
+            client.subjectKey = null;
             finish = new FinishSignIn(
                 signIns,
                 presentation,
                 clients,
                 { publicUrl: PUBLIC_URL },
+                { ensure: async () => null },
                 () => now,
             );
             const { step } = await tokenClaims();
@@ -615,6 +676,18 @@ describe("OpenID Provider sign-in", () => {
                     "error",
                 ),
             ).toBe("access_denied");
+        });
+
+        test("a new subject key gives the same user another sub", async () => {
+            client.subject = { credentialId: "pid", claim: "given_name" };
+            const before = await tokenClaims();
+            client.subjectKey = {
+                value: Buffer.alloc(32, 9).toString("base64url"),
+                createdAt: now,
+            };
+            const after = await tokenClaims();
+            expect(after.claims?.sub).toBeDefined();
+            expect(after.claims?.sub).not.toBe(before.claims?.sub);
         });
 
         test("a client deleted during the sign-in ends it with access_denied", async () => {

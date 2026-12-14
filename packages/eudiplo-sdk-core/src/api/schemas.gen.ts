@@ -1410,6 +1410,7 @@ export const AuditLogResponseDtoSchema = {
                 'oidc_client_created',
                 'oidc_client_updated',
                 'oidc_client_deleted',
+                'oidc_client_subject_key_rotated',
                 'oidc_client_secret_added',
                 'oidc_client_secret_updated',
                 'oidc_client_secret_deleted',
@@ -18282,6 +18283,14 @@ export const OidcClientResponseDtoSchema = {
                 }
             ]
         },
+        subjectKeyCreatedAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'Since when the key of the client\'s pairwise subjects is in use: when it was created or last rotated, or for a key carried over from MASTER_SECRET when the client was created; null while the client has never had a subject. The key itself is never returned.'
+        },
         claimsFrom: {
             type: [
                 'string',
@@ -18474,6 +18483,14 @@ export const CreatedOidcClientResponseDtoSchema = {
                     type: 'null'
                 }
             ]
+        },
+        subjectKeyCreatedAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'Since when the key of the client\'s pairwise subjects is in use: when it was created or last rotated, or for a key carried over from MASTER_SECRET when the client was created; null while the client has never had a subject. The key itself is never returned.'
         },
         claimsFrom: {
             type: [

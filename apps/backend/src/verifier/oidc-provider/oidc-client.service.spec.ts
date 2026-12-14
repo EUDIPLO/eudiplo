@@ -1,10 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { OidcClient } from "./domain/oidc-client.js";
 import type { SubjectClaim } from "./domain/presented-claims.js";
-import { InvalidOidcClient, OidcClientService } from "./oidc-client.service.js";
+import { OidcClientService } from "./oidc-client.service.js";
 
 function service(options: {
-    subjectKey?: Uint8Array;
     unusable?: (configId: string, subjectId?: string) => string | undefined;
     missingClaims?: (
         configId: string,
@@ -25,7 +24,27 @@ function service(options: {
         },
         deleteForTenant: async () => undefined,
         recordSecretUse: async () => undefined,
+        listWithSubjectAndNoKey: async () => [],
+        setSubjectKeyIfMissing: async () => false,
+        setSubjectKey: async (
+            _tenantId: string,
+            id: string,
+            subjectKey: OidcClient["subjectKey"],
+        ) => {
+            const client = stored.get(id);
+            if (client) stored.set(id, { ...client, subjectKey });
+        },
     };
+    const ensured: string[] = [];
+    const subjectKeys = {
+        ensure: async (client: OidcClient) => {
+            if (client.subjectKey) return client.subjectKey;
+            if (!client.subject) return null;
+            ensured.push(client.id);
+            return { value: "carried-over", createdAt: new Date(0) };
+        },
+    };
+    const records: { actionType: string; after?: unknown }[] = [];
     const presentations = {
         unusableReason: async (
             _tenantId: string,
@@ -40,12 +59,22 @@ function service(options: {
     };
     return {
         saves,
+        stored,
         service: new OidcClientService(
             clients,
             presentations,
-            { record: async () => undefined } as never,
-            { subjectKey: options.subjectKey },
+            {
+                record: async (entry: {
+                    actionType: string;
+                    after?: unknown;
+                }) => {
+                    records.push(entry);
+                },
+            } as never,
+            subjectKeys as never,
         ),
+        records,
+        ensured,
     };
 }
 
@@ -61,20 +90,82 @@ const subject = {
 };
 
 describe("OidcClientService", () => {
-    test("refuses a subject without MASTER_SECRET before saving", async () => {
-        const { service: clients, saves } = service({});
-        await expect(
-            clients.create("t", { ...input, subject }),
-        ).rejects.toThrow(InvalidOidcClient);
-        await expect(
-            clients.create("t", { ...input, subject }),
-        ).rejects.toThrow("MASTER_SECRET");
-        expect(saves).toHaveLength(0);
+    test("gives a client a subject key of its own with its subject", async () => {
+        const { service: clients } = service({});
+        const { client: plain } = await clients.create("t", input);
+        expect(plain.subjectKey).toBeNull();
+        const { client: first } = await clients.create("t", {
+            ...input,
+            subject,
+        });
+        const { client: second } = await clients.create("t", {
+            ...input,
+            subject,
+        });
+        expect(first.subjectKey?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(first.subjectKey?.value).not.toBe(second.subjectKey?.value);
+        // A subject added later brings a key along.
+        const updated = await clients.update("t", plain.id, { subject });
+        expect(updated.subjectKey?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    });
+
+    test("an update carries over the key of a client that has a subject but none yet", async () => {
+        const { service: clients, stored, ensured } = service({});
+        const { client } = await clients.create("t", { ...input, subject });
+        stored.set(client.id, { ...client, subjectKey: null });
+        const updated = await clients.update("t", client.id, { name: "New" });
+        expect(ensured).toEqual([client.id]);
+        expect(updated.subjectKey?.value).toBe("carried-over");
+    });
+
+    test("keeps the subject key when the subject changes or is removed", async () => {
+        const { service: clients } = service({});
+        const { client } = await clients.create("t", { ...input, subject });
+        const key = client.subjectKey;
+        const changed = await clients.update("t", client.id, {
+            subject: { credentialId: "pid", claims: ["a", "b"] },
+        });
+        expect(changed.subjectKey).toEqual(key);
+        const removed = await clients.update("t", client.id, {
+            subject: null,
+        });
+        expect(removed.subjectKey).toEqual(key);
+        const restored = await clients.update("t", client.id, { subject });
+        expect(restored.subjectKey).toEqual(key);
+    });
+
+    test("rotates the subject key and logs only when it was created", async () => {
+        const { service: clients, records } = service({});
+        const { client } = await clients.create("t", { ...input, subject });
+        const rotated = await clients.rotateSubjectKey("t", client.id, {
+            token: { sub: "admin" } as never,
+        });
+        expect(rotated.subjectKey?.value).not.toBe(client.subjectKey?.value);
+        expect(rotated.subject).toEqual(subject);
+        expect(records.map((record) => record.actionType)).toEqual([
+            "oidc_client_subject_key_rotated",
+        ]);
+        expect(JSON.stringify(records)).not.toContain(
+            rotated.subjectKey!.value,
+        );
+        expect(records[0].after).toMatchObject({
+            subjectKeyCreatedAt: rotated.subjectKey!.createdAt.toISOString(),
+        });
+    });
+
+    test("refuses to rotate the key of a client without subject", async () => {
+        const { service: clients } = service({});
+        const { client } = await clients.create("t", input);
+        await expect(clients.rotateSubjectKey("t", client.id)).rejects.toThrow(
+            "no subject",
+        );
+        await expect(clients.rotateSubjectKey("t", "missing")).rejects.toThrow(
+            "not found",
+        );
     });
 
     test("checks every scope against the subject, also when only the scopes change", async () => {
         const { service: clients } = service({
-            subjectKey: new Uint8Array(32),
             unusable: (configId, subjectId) =>
                 subjectId && configId === "open"
                     ? "no trusted_authorities"
@@ -97,7 +188,6 @@ describe("OidcClientService", () => {
     test("stores several subject claims and refuses claims the query does not request", async () => {
         const checked: SubjectClaim[] = [];
         const { service: clients } = service({
-            subjectKey: new Uint8Array(32),
             missingClaims: (_configId, claims) => {
                 checked.push(claims);
                 return claims.claims?.includes("place_of_birth")
@@ -132,7 +222,6 @@ describe("OidcClientService", () => {
 
     test("checks the claims only of a subject with several", async () => {
         const { service: clients } = service({
-            subjectKey: new Uint8Array(32),
             missingClaims: () => "does not request the subject claim",
         });
         // A single claim may rest on a claim the credential always
@@ -151,7 +240,6 @@ describe("OidcClientService", () => {
     test("a scopes-only update checks the stored claims against the new configs", async () => {
         const checked: string[] = [];
         const { service: clients } = service({
-            subjectKey: new Uint8Array(32),
             missingClaims: (configId) => {
                 checked.push(configId);
                 return configId === "other"

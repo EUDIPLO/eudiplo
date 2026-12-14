@@ -49,6 +49,15 @@ export function toLocalDateTime(iso: string | null | undefined): string {
   return local.toISOString().slice(0, 16);
 }
 
+/** The question before the subject key of a client is replaced. */
+export function subjectKeyRotationConfirmation(clientName: string): string {
+  return (
+    `Rotate the subject key of "${clientName}"? Every user gets a new sub at the next sign-in, ` +
+    'so the application (for example Keycloak) sees them all as new users and their existing ' +
+    'accounts are no longer found. The old key cannot be restored.'
+  );
+}
+
 @Component({
   selector: 'app-oidc-client-show',
   imports: [
@@ -81,6 +90,8 @@ export class OidcClientShowComponent implements OnInit {
   loadError = '';
   /** While the client is deleted, so a second click does not delete it again. */
   deleting = false;
+  /** While the subject key is rotated, so a second click does not rotate it again. */
+  rotatingSubjectKey = false;
   /** While a secret is added, so a second click does not add another. */
   addingSecret = false;
   /** IDs of the secrets with a request in flight. */
@@ -113,13 +124,13 @@ export class OidcClientShowComponent implements OnInit {
     this.load();
   }
 
-  load(): void {
+  load(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('id');
-    if (!id) return;
+    if (!id) return Promise.resolve();
     // After a failed load, the Retry button that has the focus goes with the error card.
     const retry = !!this.loadError;
     this.loadError = '';
-    this.service.getById(id).then(
+    return this.service.getById(id).then(
       (client) => {
         this.show(client);
         if (retry) focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement);
@@ -189,6 +200,41 @@ export class OidcClientShowComponent implements OnInit {
         console.error('Delete error:', error);
       })
       .finally(() => (this.deleting = false));
+  }
+
+  /** Tooltip of Rotate subject key: why it cannot be used, or what it does. */
+  get rotateSubjectKeyTooltip(): string {
+    if (this.rotatingSubjectKey) return 'Rotating the subject key…';
+    return 'Give every user of this client a new sub';
+  }
+
+  rotateSubjectKey(): void {
+    // `disabledInteractive` keeps the button clickable while it looks disabled.
+    const client = this.client;
+    if (!client?.subject || this.rotatingSubjectKey || this.readOnly) return;
+    if (!confirm(subjectKeyRotationConfirmation(client.name))) return;
+    this.rotatingSubjectKey = true;
+    this.service
+      .rotateSubjectKey(client.id)
+      .then((updated) => {
+        this.show(updated);
+        this.snackBar.open('Subject key rotated; every user gets a new sub', 'Close', {
+          duration: 5000,
+        });
+      })
+      .catch((error) => {
+        openErrorSnackBar(
+          this.snackBar,
+          getApiErrorMessage(error, 'Failed to rotate the subject key')
+        );
+        console.error('Rotate subject key error:', error);
+        // Someone may have removed the subject meanwhile (409): show the client as it is now,
+        // and keep the focus on the page if the row with the button goes away.
+        void this.load().then(() =>
+          focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement)
+        );
+      })
+      .finally(() => (this.rotatingSubjectKey = false));
   }
 
   addSecret(): void {
