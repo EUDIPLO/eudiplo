@@ -143,7 +143,7 @@ describe('OidcClientShowComponent', () => {
     const { component } = await render({ getById });
 
     expect(component.loadError).toBe('Failed to load OIDC client: Not found');
-    component.load();
+    void component.load();
     await vi.waitFor(() => expect(component.client?.id).toBe('c7d1'));
   });
 
@@ -453,13 +453,13 @@ describe('OidcClientShowComponent subject key', () => {
       rotateSubjectKey,
     });
 
-    component.rotateSubjectKey();
+    void component.rotateSubjectKey();
     expect(confirm).toHaveBeenCalledWith(subjectKeyRotationConfirmation('Portal'));
     expect(rotateSubjectKey).not.toHaveBeenCalled();
 
     confirm.mockReturnValueOnce(true);
-    component.rotateSubjectKey();
-    component.rotateSubjectKey();
+    void component.rotateSubjectKey();
+    void component.rotateSubjectKey();
     await vi.waitFor(() => expect(component.rotatingSubjectKey).toBe(false));
     expect(rotateSubjectKey).toHaveBeenCalledTimes(1);
     expect(component.client?.subjectKeyCreatedAt).toBe('2026-02-01T00:00:00.000Z');
@@ -479,14 +479,14 @@ describe('OidcClientShowComponent subject key', () => {
       { getById: vi.fn().mockResolvedValue(keyed()), rotateSubjectKey },
       ['presentation:read']
     );
-    readOnly.component.rotateSubjectKey();
+    void readOnly.component.rotateSubjectKey();
     expect(rotateSubjectKey).not.toHaveBeenCalled();
 
     TestBed.resetTestingModule();
     const { component, snackBar } = await render({ getById, rotateSubjectKey });
     // Someone else removed the subject meanwhile: the page shows the client as it is now.
     getById.mockResolvedValue({ ...keyed(), subject: null });
-    component.rotateSubjectKey();
+    void component.rotateSubjectKey();
     await vi.waitFor(() => expect(component.client?.subject).toBeNull());
     expect(component.rotatingSubjectKey).toBe(false);
     expect(snackBar.open).toHaveBeenCalledWith(

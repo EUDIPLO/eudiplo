@@ -33,18 +33,17 @@ export class SubjectKeys {
     /** Stores a key for every client that lacks one; how many got one. */
     async backfill(): Promise<number> {
         const clients = await this.clients.listWithSubjectAndNoKey();
-        let stored = 0;
-        for (const client of clients) {
-            if (
-                await this.clients.setSubjectKeyIfMissing(
+        // Each write touches its own row, so they can run at once.
+        const written = await Promise.all(
+            clients.map((client) =>
+                this.clients.setSubjectKeyIfMissing(
                     client.tenantId,
                     client.id,
                     this.keyFor(client),
-                )
-            ) {
-                stored++;
-            }
-        }
+                ),
+            ),
+        );
+        const stored = written.filter(Boolean).length;
         if (stored > 0) {
             this.logger.log(
                 `Stored a subject key for ${stored} OpenID Connect client(s); their sub values no longer depend on MASTER_SECRET`,

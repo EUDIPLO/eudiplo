@@ -121,7 +121,8 @@ export class OidcClientShowComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.load();
+    // load() reports its own errors on the page.
+    void this.load();
   }
 
   load(): Promise<void> {
@@ -208,33 +209,30 @@ export class OidcClientShowComponent implements OnInit {
     return 'Give every user of this client a new sub';
   }
 
-  rotateSubjectKey(): void {
+  async rotateSubjectKey(): Promise<void> {
     // `disabledInteractive` keeps the button clickable while it looks disabled.
     const client = this.client;
     if (!client?.subject || this.rotatingSubjectKey || this.readOnly) return;
     if (!confirm(subjectKeyRotationConfirmation(client.name))) return;
     this.rotatingSubjectKey = true;
-    this.service
-      .rotateSubjectKey(client.id)
-      .then((updated) => {
-        this.show(updated);
-        this.snackBar.open('Subject key rotated; every user gets a new sub', 'Close', {
-          duration: 5000,
-        });
-      })
-      .catch((error) => {
-        openErrorSnackBar(
-          this.snackBar,
-          getApiErrorMessage(error, 'Failed to rotate the subject key')
-        );
-        console.error('Rotate subject key error:', error);
-        // Someone may have removed the subject meanwhile (409): show the client as it is now,
-        // and keep the focus on the page if the row with the button goes away.
-        void this.load().then(() =>
-          focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement)
-        );
-      })
-      .finally(() => (this.rotatingSubjectKey = false));
+    try {
+      this.show(await this.service.rotateSubjectKey(client.id));
+      this.snackBar.open('Subject key rotated; every user gets a new sub', 'Close', {
+        duration: 5000,
+      });
+    } catch (error) {
+      openErrorSnackBar(
+        this.snackBar,
+        getApiErrorMessage(error, 'Failed to rotate the subject key')
+      );
+      console.error('Rotate subject key error:', error);
+      // Someone may have removed the subject meanwhile (409): show the client as it is now,
+      // and keep the focus on the page if the row with the button goes away.
+      await this.load();
+      focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement);
+    } finally {
+      this.rotatingSubjectKey = false;
+    }
   }
 
   addSecret(): void {
