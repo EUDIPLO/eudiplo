@@ -73,6 +73,7 @@ function createService(
         issuer: string,
         kid: string,
     ) => Promise<unknown>,
+    chainValidation: object = {},
 ) {
     const federationTrust = {
         resolveCredentialIssuerKey: vi.fn(resolveCredentialIssuerKey),
@@ -80,7 +81,7 @@ function createService(
     const service = new SdjwtvcverifierService(
         {} as any,
         { getCryptoFromJwk: () => ES256 } as any,
-        {} as any,
+        chainValidation as any,
         {} as any,
         federationTrust as any,
         {
@@ -102,7 +103,13 @@ function createService(
             ...OPTIONS,
             policy: { ...OPTIONS.policy, revocation: { enabled: false } },
         });
-    return { federationTrust, verify, verifyCredential, verifyStatusList };
+    return {
+        service,
+        federationTrust,
+        verify,
+        verifyCredential,
+        verifyStatusList,
+    };
 }
 
 describe("SdjwtvcverifierService — OpenID Federation", () => {
@@ -128,6 +135,45 @@ describe("SdjwtvcverifierService — OpenID Federation", () => {
             "credential-key",
             OPTIONS.federationTrustSource,
         );
+    });
+
+    // The issuer has no certificate path, so no CRL is checked, also when
+    // the credential carries an x5c header and revocation checks are on.
+    it("checks no certificate path, and so no CRL, with revocation enabled", async () => {
+        const key = await createKey("credential-key");
+        const chainValidation = { validateChain: vi.fn() };
+        const { service } = createService(
+            async () => ({
+                jwk: key.jwk,
+                resolution: resolutionWith([key.jwk]),
+            }),
+            chainValidation,
+        );
+        const { data, signature } = await sign(
+            key.privateKey,
+            {
+                alg: "ES256",
+                typ: "dc+sd-jwt",
+                kid: "credential-key",
+                x5c: ["MIIBdGVzdA=="],
+            },
+            {
+                iss: ISSUER,
+                vct: "urn:example",
+                iat: Math.floor(Date.now() / 1000),
+            },
+        );
+
+        await expect(
+            service.verify(`${data}.${signature}~`, {
+                ...OPTIONS,
+                policy: {
+                    ...OPTIONS.policy,
+                    revocation: { enabled: true, failClosed: true },
+                },
+            }),
+        ).resolves.toBeDefined();
+        expect(chainValidation.validateChain).not.toHaveBeenCalled();
     });
 
     // @sd-jwt/sd-jwt-vc 0.25 checks typ (SD-JWT VC draft 23, Section 2.2.1),

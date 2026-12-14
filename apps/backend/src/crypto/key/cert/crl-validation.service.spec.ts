@@ -90,8 +90,9 @@ describe("CrlValidationService", () => {
     }
 
     /**
-     * CRL by `issuer`, signed with `signingKey`, that revokes `serials`,
-     * with `extensions` and `entryExtensions` on each of its entries.
+     * CRL by `issuer`, signed with `signingKey`, that revokes `serials`
+     * for `reason`, with `extensions` and `entryExtensions` on each of its
+     * entries.
      */
     async function crl(
         signingKey: CryptoKey,
@@ -102,6 +103,7 @@ describe("CrlValidationService", () => {
             nextUpdate = new Date(Date.now() + 3_600_000),
             extensions = [],
             entryExtensions = [],
+            reason = x509.X509CrlReason.keyCompromise,
         }: {
             issuer?: string;
             serials?: string[];
@@ -109,6 +111,7 @@ describe("CrlValidationService", () => {
             nextUpdate?: Date;
             extensions?: x509.Extension[];
             entryExtensions?: x509.Extension[];
+            reason?: x509.X509CrlReason;
         } = {},
     ): Promise<ArrayBuffer> {
         return (
@@ -121,7 +124,7 @@ describe("CrlValidationService", () => {
                     entries: serials.map((serialNumber) => ({
                         serialNumber,
                         revocationDate: new Date(),
-                        reason: x509.X509CrlReason.keyCompromise,
+                        reason,
                         extensions: entryExtensions,
                     })),
                     signingAlgorithm: algorithm,
@@ -547,6 +550,48 @@ describe("CrlValidationService", () => {
             }
         });
 
+        it("accepts a certificate again once a newer CRL no longer holds it", async () => {
+            crls["/hold.crl"] = await crl(caKeys.privateKey, {
+                reason: x509.X509CrlReason.certificateHold,
+            });
+            const crlService = service(allowPrivate, { maxCrlAgeMs: 0 });
+            const leaf = await leafWithCrl(`http://localhost:${port}/hold.crl`);
+            const start = Date.now();
+            const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+            try {
+                const held = await crlService.checkCertificateRevocation(leaf, [
+                    caPem,
+                ]);
+                crls["/hold.crl"] = await crl(caKeys.privateKey, {
+                    serials: [],
+                    thisUpdate: new Date(start + 1_000),
+                });
+
+                // Within the result cache's 30 s, the hold still applies.
+                clock.mockReturnValue(start + 2_000);
+                const cached = await crlService.checkCertificateRevocation(
+                    leaf,
+                    [caPem],
+                );
+                clock.mockReturnValue(start + 31_000);
+                const lifted = await crlService.checkCertificateRevocation(
+                    leaf,
+                    [caPem],
+                );
+
+                expect(held).toMatchObject({
+                    isValid: false,
+                    reason: "certificateHold",
+                });
+                expect(cached.revokedAt).toBeInstanceOf(Date);
+                expect(cached.fromCache).toBe(true);
+                expect(lifted.isValid).toBe(true);
+                expect(lifted.revokedAt).toBeUndefined();
+            } finally {
+                clock.mockRestore();
+            }
+        });
+
         it("keeps at most maxResults validation results", async () => {
             await serveCrls("a");
             const crlService = service(allowPrivate, { maxResults: 2 });
@@ -587,6 +632,23 @@ describe("CrlValidationService", () => {
         });
         expect(result.revokedAt).toBeInstanceOf(Date);
         expect(requests).toEqual(["/ca.crl"]);
+    });
+
+    it("reports a certificate on hold as revoked, naming the reason", async () => {
+        crls["/ca.crl"] = await crl(caKeys.privateKey, {
+            reason: x509.X509CrlReason.certificateHold,
+        });
+        const cert = await leafWithCrl(`http://localhost:${port}/ca.crl`);
+
+        const result = await service().checkCertificateRevocation(cert, [
+            caPem,
+        ]);
+
+        expect(result).toMatchObject({
+            isValid: false,
+            reason: "certificateHold",
+        });
+        expect(result.revokedAt).toBeInstanceOf(Date);
     });
 
     it("does not fetch a distribution point on a private address", async () => {
