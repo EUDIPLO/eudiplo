@@ -550,6 +550,48 @@ describe("CrlValidationService", () => {
             }
         });
 
+        it("accepts a certificate again once a newer CRL no longer holds it", async () => {
+            crls["/hold.crl"] = await crl(caKeys.privateKey, {
+                reason: x509.X509CrlReason.certificateHold,
+            });
+            const crlService = service(allowPrivate, { maxCrlAgeMs: 0 });
+            const leaf = await leafWithCrl(`http://localhost:${port}/hold.crl`);
+            const start = Date.now();
+            const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+            try {
+                const held = await crlService.checkCertificateRevocation(leaf, [
+                    caPem,
+                ]);
+                crls["/hold.crl"] = await crl(caKeys.privateKey, {
+                    serials: [],
+                    thisUpdate: new Date(start + 1_000),
+                });
+
+                // Within the result cache's 30 s, the hold still applies.
+                clock.mockReturnValue(start + 2_000);
+                const cached = await crlService.checkCertificateRevocation(
+                    leaf,
+                    [caPem],
+                );
+                clock.mockReturnValue(start + 31_000);
+                const lifted = await crlService.checkCertificateRevocation(
+                    leaf,
+                    [caPem],
+                );
+
+                expect(held).toMatchObject({
+                    isValid: false,
+                    reason: "certificateHold",
+                });
+                expect(cached.revokedAt).toBeInstanceOf(Date);
+                expect(cached.fromCache).toBe(true);
+                expect(lifted.isValid).toBe(true);
+                expect(lifted.revokedAt).toBeUndefined();
+            } finally {
+                clock.mockRestore();
+            }
+        });
+
         it("keeps at most maxResults validation results", async () => {
             await serveCrls("a");
             const crlService = service(allowPrivate, { maxResults: 2 });

@@ -2332,8 +2332,12 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
      * a CRL fails as an unreachable host.
      */
     describe("with the CRL validation service", () => {
-        /** A current CRL of `issuer` that revokes `revoked`. */
-        async function crlOf(issuer: Cert, revoked: Cert[] = []) {
+        /** A current CRL of `issuer` that revokes `revoked`, for `reason`. */
+        async function crlOf(
+            issuer: Cert,
+            revoked: Cert[] = [],
+            reason = x509.X509CrlReason.keyCompromise,
+        ) {
             const crl = await x509.X509CrlGenerator.create({
                 issuer: issuer.cert.subject,
                 thisUpdate: new Date(Date.now() - 1_000),
@@ -2341,7 +2345,7 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
                 entries: revoked.map(({ cert }) => ({
                     serialNumber: cert.serialNumber,
                     revocationDate: new Date(Date.now() - 1_000),
-                    reason: x509.X509CrlReason.keyCompromise,
+                    reason,
                 })),
                 signingAlgorithm: algorithm,
                 signingKey: issuer.keys.privateKey,
@@ -2412,6 +2416,35 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
                 ),
             });
         });
+
+        it.each([
+            ["strict", strict],
+            ["best_effort", bestEffort],
+        ])(
+            "rejects a signing certificate on hold under %s, naming the reason",
+            async (_mode, policy) => {
+                const signer = await issuedBy(root, "PID Signer", {
+                    crlUrl: CRL_URL,
+                });
+                const { service } = serviceWithCrls(root, {
+                    [CRL_URL]: await crlOf(
+                        root,
+                        [signer],
+                        x509.X509CrlReason.certificateHold,
+                    ),
+                });
+
+                await expect(
+                    service.validateChain([b64(signer)], LOTE_SOURCE, policy),
+                ).resolves.toMatchObject({
+                    verified: false,
+                    error: "certificate_revoked",
+                    errorDetails: expect.stringMatching(
+                        /subject="CN=PID Signer".*, reason=certificateHold$/,
+                    ),
+                });
+            },
+        );
 
         it("does not fetch a CRL for a certificate without a CRL distribution point", async () => {
             const signer = await issuedBy(root, "PID Signer");
