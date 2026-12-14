@@ -114,9 +114,14 @@ check "another UID with GID 0 can write the image folders" "ok" "$(docker run --
 check "a flag runs with node" "$(docker run --rm --entrypoint node "$img" --version)" "$(docker run --rm "$img" --version)"
 
 # --- EUDIPLO_RUN_AS_ROOT has no effect and says so
-out=$(docker run --rm -e EUDIPLO_RUN_AS_ROOT=true "$img" id -u 2>&1)
-check "EUDIPLO_RUN_AS_ROOT=true keeps node" "1000" "$(echo "$out" | tail -1)"
-echo "$out" | grep 'EUDIPLO_RUN_AS_ROOT was removed in 11.0' >/dev/null || { echo "$out" >&2; echo "FAIL EUDIPLO_RUN_AS_ROOT: no warning" >&2; exit 1; }
+# The warning goes to stderr and the UID to stdout; read them apart, since
+# the order of the two streams in a merged capture is not fixed.
+err_file=$(mktemp)
+out=$(docker run --rm -e EUDIPLO_RUN_AS_ROOT=true "$img" id -u 2>"$err_file")
+err=$(cat "$err_file")
+rm -f "$err_file"
+check "EUDIPLO_RUN_AS_ROOT=true keeps node" "1000" "$out"
+echo "$err" | grep 'EUDIPLO_RUN_AS_ROOT was removed in 11.0' >/dev/null || { echo "$err" >&2; echo "FAIL EUDIPLO_RUN_AS_ROOT: no warning" >&2; exit 1; }
 echo "ok   EUDIPLO_RUN_AS_ROOT: warning logged"
 
 # --- No owner changes, not even as root
