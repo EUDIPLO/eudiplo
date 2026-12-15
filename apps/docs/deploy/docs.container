@@ -1,0 +1,38 @@
+# Podman Quadlet unit for docs.eudiplo.dev. On the server it lives at
+# ~/.config/containers/systemd/docs/docs.container (rootless). The deploy
+# workflow pushes ghcr.io/eudiplo/docs:production; podman-auto-update.timer
+# pulls a new digest of that tag and restarts the unit. Notify=healthy makes
+# the restart wait for the health check, so a container that does not get
+# healthy is rolled back to the previous image.
+[Unit]
+Description=docs.eudiplo.dev documentation
+
+[Container]
+ContainerName=docs
+Image=ghcr.io/eudiplo/docs:production
+AutoUpdate=registry
+# Traefik's network on the server; Traefik terminates TLS and gets the
+# certificate from Let's Encrypt (resolver "myresolver").
+Network=root_tr.network
+NetworkAlias=docs
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=ALL
+NoNewPrivileges=true
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/
+HealthInterval=30s
+HealthStartPeriod=5s
+Notify=healthy
+Label=traefik.enable=true
+Label="traefik.http.routers.docs.rule=Host(`docs.eudiplo.dev`)"
+Label=traefik.http.routers.docs.entrypoints=websecure
+Label=traefik.http.routers.docs.tls.certresolver=myresolver
+Label=traefik.http.services.docs.loadbalancer.server.port=8080
+PodmanArgs=--memory=128m --memory-reservation=32m
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target
