@@ -36,6 +36,7 @@ The response holds the `id` (your `client_id`), the `clientSecret` and the `issu
 
 - **Scopes**: each scope selects one presentation configuration. A client can assign a configuration once; several clients can use the same configuration. `openid` is reserved.
 - **Profile**: `secure` (the default) requires a pushed authorization request ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)); the authorization endpoint then reads only `client_id` and `request_uri`. `basic` also accepts the parameters at the authorization endpoint directly, for libraries that cannot push a request, such as Auth.js. Without the push, anyone who knows the client ID can start sign-ins for it, so use `secure` where your library allows it.
+- **Same device only**: `requireSameDevice: true` accepts only sign-ins where the wallet returns the holder to the browser that started them; see [Same device and cross device](#same-device-and-cross-device).
 - Change a client with `PATCH /api/verifier/oidc-clients/{id}`; `scopes` are replaced as a whole. `DELETE` removes it.
 
 ## 2. Configure your application
@@ -116,20 +117,23 @@ Where accounts matter, let the system that owns them decide who a returning user
 
 ## Same device and cross device
 
-The sign-in page shows a QR code for a wallet on another device and a button for a wallet on the same device. Only the browser that started the sign-in can finish it. `acr` says which flow happened:
+The sign-in page shows a QR code for a wallet on another device and a button for a wallet on the same device; a sign-in that requires the same device (below) shows only the button. Only the browser that started the sign-in can finish it. `acr` says which flow happened:
 
 | `acr` | Meaning |
 | --- | --- |
 | `urn:eudiplo:acr:oidc:same-device` | The wallet returned the holder to the browser that started the sign-in. |
 | `urn:eudiplo:acr:oidc:cross-device` | The wallet presented on another device, or returned the holder to a different browser. Only the starting browser proved itself. |
 
-A cross-device sign-in can be phished: an attacker starts a sign-in, shows its QR code to someone else, and that person's credential lands in the attacker's session. Where the sign-in grants anything that matters, check `acr` in the ID token, or send `acr_values=urn:eudiplo:acr:oidc:same-device` in the pushed request, and EUDIPLO refuses a cross-device presentation with `access_denied`. With the `basic` profile the browser carries the parameters and can drop `acr_values`, so check `acr` there.
+A cross-device sign-in can be phished: an attacker starts a sign-in, shows its QR code to someone else, and that person's credential lands in the attacker's session. Where the sign-in grants anything that matters, require same-device sign-ins in one of these ways, and EUDIPLO refuses a cross-device presentation with `access_denied`:
 
-A same-device sign-in waits for the wallet's redirect. A wallet that does not redirect back cannot finish it; scan the QR code instead.
+- Set `requireSameDevice: true` on the client (in the Web Client, **Same device only**). This holds for every request of the client, with either profile, and from the moment it is saved also for sign-ins already under way.
+- Send `acr_values=urn:eudiplo:acr:oidc:same-device` in the pushed request. With the `basic` profile the browser carries the parameters and can drop `acr_values`, so use the client setting there, or check `acr` in the ID token.
+
+A sign-in that requires the same device shows no QR code, only the button for a wallet on this device. It waits for the wallet's redirect: a wallet that does not redirect back cannot finish it. Without the requirement, scan the QR code instead.
 
 ## Errors
 
-If the presentation fails, the sign-in expires (15 minutes), a subject claim is missing, or the client was deleted meanwhile, the browser returns to your `redirect_uri` with `error=access_denied`, a short `error_description` for your logs, and your `state`.
+If the presentation fails, the sign-in expires (15 minutes), a sign-in that requires the same device finished on another device, a subject claim is missing, or the client was deleted meanwhile, the browser returns to your `redirect_uri` with `error=access_denied`, a short `error_description` for your logs, and your `state`.
 
 An invalid request (unknown scope, missing PKCE or a `code_challenge` that is not a 43-character S256 hash, `prompt=none`, a `state` over 1024 characters) is answered where it was sent: with the `secure` profile in the pushed request's response (HTTP 400 with `error` and `error_description`); with `basic` at your `redirect_uri` with the matching OAuth error, except an over-long `state`, which cannot be returned and shows an error page. A scope whose presentation configuration no longer has the subject's credential query, or no `trusted_authorities` entry with a value for it, is refused the same way with `invalid_scope`.
 

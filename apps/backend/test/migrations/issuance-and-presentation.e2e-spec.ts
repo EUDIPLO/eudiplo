@@ -14,6 +14,7 @@ import { AddWalletInstanceRevocation1786800000000 } from "../../src/database/mig
 import { AddLegalHold1787700000000 } from "../../src/database/migrations/1787700000000-AddLegalHold.js";
 import { FollowWalletUnitIdentifierLists1789000000000 } from "../../src/database/migrations/1789000000000-FollowWalletUnitIdentifierLists.js";
 import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
+import { AddOidcClientRequireSameDevice1789400000000 } from "../../src/database/migrations/1789400000000-AddOidcClientRequireSameDevice.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     createPostgresDatabase,
@@ -1224,9 +1225,20 @@ describe("Migration tests: issuance-and-presentation", () => {
                 await migration.up(queryRunner);
                 // The subject key columns come with a later migration.
                 await new AddOidcSubjectKey1789300000000().up(queryRunner);
+                // The later column, so the tables match the entities again.
+                const requireSameDevice =
+                    new AddOidcClientRequireSameDevice1789400000000();
+                await requireSameDevice.up(queryRunner);
+                await requireSameDevice.up(queryRunner);
 
                 expect(await drift()).toEqual(driftAfterSynchronize);
 
+                await requireSameDevice.down(queryRunner);
+                expect(
+                    (
+                        await queryRunner.getTable("oidc_client")
+                    )?.findColumnByName("requireSameDevice"),
+                ).toBeUndefined();
                 await migration.down(queryRunner);
                 expect(await queryRunner.hasTable("oidc_client")).toBe(false);
                 expect(await queryRunner.hasTable("oidc_sign_in")).toBe(false);

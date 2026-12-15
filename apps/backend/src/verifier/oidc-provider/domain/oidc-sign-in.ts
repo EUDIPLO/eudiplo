@@ -38,6 +38,18 @@ const S256_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 /** Upper bound for `state` and `nonce`, so a request cannot bloat storage. */
 const MAX_PARAMETER_LENGTH = 1024;
 
+/**
+ * Whether only a same-device presentation may finish the sign-in: its
+ * request asked for it, or the client requires it now. The client's current
+ * setting counts, so turning it on also covers sign-ins under way.
+ */
+export function requiresSameDevice(
+    signIn: Pick<OidcSignIn, "requireSameDevice">,
+    client: Pick<OidcClient, "requireSameDevice"> | null | undefined,
+): boolean {
+    return signIn.requireSameDevice || client?.requireSameDevice === true;
+}
+
 /** A sign-in of a relying party through the OpenID Provider. */
 export interface OidcSignIn {
     id: string;
@@ -50,7 +62,10 @@ export interface OidcSignIn {
     scope: string;
     presentationConfigId: string;
     codeChallenge: string;
-    /** `acr_values` named only the same-device value. */
+    /**
+     * Only a same-device presentation finishes the sign-in: the client
+     * requires it, or `acr_values` named only the same-device value.
+     */
     requireSameDevice: boolean;
     status: OidcSignInStatus;
     /** SHA-256 of the secret in the cookie of the browser that started it. */
@@ -196,9 +211,12 @@ export function validateAuthorizationRequest(
             scope,
             presentationConfigId,
             codeChallenge: params.code_challenge!,
+            // The client's setting holds whatever the request says; a request
+            // can only tighten it.
             requireSameDevice:
-                acrValues.includes(ACR_SAME_DEVICE) &&
-                !acrValues.includes(ACR_CROSS_DEVICE),
+                client.requireSameDevice === true ||
+                (acrValues.includes(ACR_SAME_DEVICE) &&
+                    !acrValues.includes(ACR_CROSS_DEVICE)),
         };
     } catch (error) {
         if (error instanceof OidcError) {

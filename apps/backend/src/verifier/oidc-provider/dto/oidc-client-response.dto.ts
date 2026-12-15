@@ -93,6 +93,12 @@ export class OidcClientResponseDto {
 
     @ApiProperty({
         description:
+            "Only same-device sign-ins are accepted, whatever the request's acr_values say",
+    })
+    requireSameDevice!: boolean;
+
+    @ApiProperty({
+        description:
             "Issuer of the tenant's OpenID Provider; discovery is at <issuer>/.well-known/openid-configuration",
     })
     issuer!: string;
@@ -143,6 +149,7 @@ export function toClientDto(
         subject: client.subject ?? null,
         subjectKeyCreatedAt: client.subjectKey?.createdAt.toISOString() ?? null,
         claimsFrom: client.claimsFrom ?? null,
+        requireSameDevice: client.requireSameDevice ?? false,
         issuer,
         createdAt: client.createdAt?.toISOString(),
         updatedAt: client.updatedAt?.toISOString(),

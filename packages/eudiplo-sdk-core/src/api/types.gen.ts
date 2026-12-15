@@ -8608,6 +8608,10 @@ export type OidcClientResponseDto = {
      */
     claimsFrom?: string | null;
     /**
+     * Only same-device sign-ins are accepted, whatever the request's acr_values say
+     */
+    requireSameDevice: boolean;
+    /**
      * Issuer of the tenant's OpenID Provider; discovery is at <issuer>/.well-known/openid-configuration
      */
     issuer: string;
@@ -8665,6 +8669,10 @@ export type CreateOidcClientDto = {
      * ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token's own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.
      */
     claimsFrom?: string | null;
+    /**
+     * Accept only same-device sign-ins: the wallet must return the holder to the browser that started the sign-in, otherwise the sign-in fails with `access_denied`. Unlike `acr_values` in the request, this also holds for the `basic` profile, where the browser carries the parameters. The sign-in page then shows no QR code.
+     */
+    requireSameDevice?: boolean;
 };
 
 export type CreatedOidcClientResponseDto = {
@@ -8689,6 +8697,10 @@ export type CreatedOidcClientResponseDto = {
      * Credential query whose claims are also at the ID token's top level
      */
     claimsFrom?: string | null;
+    /**
+     * Only same-device sign-ins are accepted, whatever the request's acr_values say
+     */
+    requireSameDevice: boolean;
     /**
      * Issuer of the tenant's OpenID Provider; discovery is at <issuer>/.well-known/openid-configuration
      */
@@ -8751,6 +8763,10 @@ export type UpdateOidcClientDto = {
      * ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token's own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.
      */
     claimsFrom?: string | null;
+    /**
+     * Accept only same-device sign-ins: the wallet must return the holder to the browser that started the sign-in, otherwise the sign-in fails with `access_denied`. Unlike `acr_values` in the request, this also holds for the `basic` profile, where the browser carries the parameters. The sign-in page then shows no QR code.
+     */
+    requireSameDevice?: boolean;
 };
 
 export type CreatedOidcClientSecretResponseDto = {

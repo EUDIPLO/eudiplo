@@ -27,6 +27,7 @@ const stored = {
   secrets: [],
   subject: { credentialId: 'pid', claim: 'personal_administrative_number' },
   claimsFrom: 'pid',
+  requireSameDevice: true,
   issuer: 'https://eudiplo.example/verifiers/root/oidc',
 };
 
@@ -136,6 +137,7 @@ describe('OidcClientCreateComponent', () => {
     expect(create).toHaveBeenCalledWith({
       name: 'Portal',
       profile: 'secure',
+      requireSameDevice: false,
       redirectUris: ['https://portal.example/cb'],
       scopes: [{ scope: 'pid', presentationConfigId: 'pid' }],
       subject: null,
@@ -175,6 +177,7 @@ describe('OidcClientCreateComponent', () => {
     });
 
     expect(component.form.controls.useSubject.value).toBe(true);
+    expect(component.form.controls.requireSameDevice.value).toBe(true);
     expect(component.subjectCredentialIds).toEqual(['pid']);
 
     component.form.controls.useSubject.setValue(false);
@@ -184,6 +187,7 @@ describe('OidcClientCreateComponent', () => {
     expect(update).toHaveBeenCalledWith('c7d1', {
       name: 'Portal',
       profile: 'basic',
+      requireSameDevice: true,
       redirectUris: ['https://portal.example/cb'],
       scopes: [{ scope: 'pid', presentationConfigId: 'pid' }],
       subject: null,
