@@ -93,6 +93,7 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
       validators: [Validators.required, notBlankValidator, Validators.maxLength(200)],
     }),
     profile: new FormControl<'secure' | 'basic'>('secure', { nonNullable: true }),
+    requireSameDevice: new FormControl(false, { nonNullable: true }),
     redirectUris: new FormArray<FormControl<string>>(
       [],
       [Validators.required, uniqueValuesValidator(null, 'This redirect URI is listed twice')]
@@ -320,6 +321,7 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
     this.form.patchValue({
       name: client.name,
       profile: client.profile,
+      requireSameDevice: client.requireSameDevice,
       useSubject: !!client.subject,
       subject: {
         credentialId: client.subject?.credentialId ?? '',
@@ -407,8 +409,16 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving || this.loading || this.loadError) return;
     if (this.form.invalid) {
-      const { name, profile, redirectUris, scopes, useSubject, subject, claimsFrom } =
-        this.form.controls;
+      const {
+        name,
+        profile,
+        requireSameDevice,
+        redirectUris,
+        scopes,
+        useSubject,
+        subject,
+        claimsFrom,
+      } = this.form.controls;
       showFieldsToFix(this.form, {
         snackBar: this.snackBar,
         injector: this.injector,
@@ -416,7 +426,7 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
         // The redirect URIs bind `[formControlName]="i"`, which `firstInvalidField` misses.
         field: () => firstFieldWithError(this.formElement?.nativeElement),
         sections: [
-          { name: 'Client', controls: [name, profile] },
+          { name: 'Client', controls: [name, profile, requireSameDevice] },
           { name: 'Redirect URIs', controls: [redirectUris] },
           { name: 'Scopes', controls: [scopes] },
           { name: 'ID Token', controls: [useSubject, subject, claimsFrom] },
@@ -478,6 +488,7 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
     return {
       name: value.name.trim(),
       profile: value.profile,
+      requireSameDevice: value.requireSameDevice,
       redirectUris: value.redirectUris.map((uri) => uri.trim()),
       scopes: value.scopes.map(({ scope, presentationConfigId }) => ({
         scope: scope.trim(),

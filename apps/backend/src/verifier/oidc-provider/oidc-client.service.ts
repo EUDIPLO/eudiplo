@@ -118,6 +118,7 @@ export class OidcClientService {
             secrets: [newSecret(clientSecret)],
             subject: subject ?? null,
             claimsFrom: input.claimsFrom ?? null,
+            requireSameDevice: input.requireSameDevice ?? false,
         });
         await this.record(tenantId, "oidc_client_created", actor, {
             after: forLog(client),
@@ -155,6 +156,8 @@ export class OidcClientService {
                 input.claimsFrom === undefined
                     ? existing.claimsFrom
                     : input.claimsFrom,
+            requireSameDevice:
+                input.requireSameDevice ?? existing.requireSameDevice ?? false,
         });
         await this.record(tenantId, "oidc_client_updated", actor, {
             before: forLog(existing),
@@ -345,6 +348,7 @@ function forLog(client: OidcClient): Record<string, unknown> {
         scopes: client.scopes,
         subject: client.subject ?? null,
         claimsFrom: client.claimsFrom ?? null,
+        requireSameDevice: client.requireSameDevice ?? false,
         secrets: client.secrets.map((secret) => ({
             id: secret.id,
             expiresAt: secret.expiresAt?.toISOString() ?? null,

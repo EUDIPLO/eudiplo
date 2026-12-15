@@ -26,6 +26,7 @@ const client = (secrets = [secret('s1')]) => ({
   secrets,
   subject: null,
   claimsFrom: null,
+  requireSameDevice: false,
   issuer: 'https://eudiplo.example/verifiers/root/oidc',
 });
 
@@ -109,6 +110,17 @@ describe('OidcClientShowComponent', () => {
     expect(page.querySelector('a.back-link')?.getAttribute('aria-label')).toBe(
       'Back to OIDC Clients'
     );
+  });
+
+  it('marks a client that accepts only same-device sign-ins', async () => {
+    const { fixture } = await render({
+      getById: vi.fn().mockResolvedValue({ ...client(), requireSameDevice: true }),
+    });
+    const page = fixture.nativeElement as HTMLElement;
+
+    expect(
+      [...page.querySelectorAll('.hero-meta .badge')].map((b) => b.textContent?.trim())
+    ).toContain('Same device only');
   });
 
   it('shows the back link while the client loads', async () => {

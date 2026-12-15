@@ -60,6 +60,10 @@ export class OidcClientEntity {
     @Column("varchar", { nullable: true })
     claimsFrom?: string | null;
 
+    /** Accept only same-device sign-ins, whatever the request says. */
+    @Column("boolean", { default: false })
+    requireSameDevice!: boolean;
+
     @CreateDateColumn()
     createdAt!: Date;
 

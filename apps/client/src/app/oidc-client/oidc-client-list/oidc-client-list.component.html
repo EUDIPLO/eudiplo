@@ -91,6 +91,9 @@
               <span class="badge" [class.status-active]="client.profile === 'secure'">{{
                 profileLabel(client)
               }}</span>
+              @if (client.requireSameDevice) {
+                <span class="badge status-active">Same device only</span>
+              }
             </td>
           </ng-container>
 

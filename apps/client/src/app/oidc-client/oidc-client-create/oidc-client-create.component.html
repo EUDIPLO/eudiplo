@@ -69,6 +69,18 @@
               </mat-hint>
               <mat-error>{{ fieldError('profile') }}</mat-error>
             </mat-form-field>
+
+            <mat-slide-toggle
+              formControlName="requireSameDevice"
+              aria-describedby="oidc-same-device-hint"
+            >
+              Same device only: the wallet must be on the device that started the sign-in
+            </mat-slide-toggle>
+            <p class="hint" id="oidc-same-device-hint">
+              Blocks a phished sign-in, where someone else scans a QR code an attacker started. The
+              sign-in page then shows no QR code, and a cross-device presentation fails. Unlike
+              <code>acr_values</code> in the request, this also holds for the Basic profile.
+            </p>
           </mat-card-content>
         </mat-card>
       </section>

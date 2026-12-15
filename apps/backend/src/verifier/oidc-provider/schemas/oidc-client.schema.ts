@@ -86,6 +86,12 @@ const claimsFrom = z
         "ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token's own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.",
     );
 
+const requireSameDevice = z
+    .boolean()
+    .describe(
+        "Accept only same-device sign-ins: the wallet must return the holder to the browser that started the sign-in, otherwise the sign-in fails with `access_denied`. Unlike `acr_values` in the request, this also holds for the `basic` profile, where the browser carries the parameters. The sign-in page then shows no QR code.",
+    );
+
 export const CreateOidcClientSchema = z
     .object({
         name,
@@ -94,6 +100,7 @@ export const CreateOidcClientSchema = z
         scopes: scopes.default([]),
         subject: subject.optional(),
         claimsFrom: claimsFrom.optional(),
+        requireSameDevice: requireSameDevice.default(false),
     })
     .strict()
     .describe("Payload for creating an OpenID Connect client.");
@@ -106,6 +113,7 @@ export const UpdateOidcClientSchema = z
         scopes: scopes.optional(),
         subject: subject.optional(),
         claimsFrom: claimsFrom.optional(),
+        requireSameDevice: requireSameDevice.optional(),
     })
     .strict()
     .describe(

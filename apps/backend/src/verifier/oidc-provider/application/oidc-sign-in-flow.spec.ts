@@ -374,6 +374,79 @@ describe("OpenID Provider sign-in", () => {
         );
     });
 
+    test("a basic client that requires same-device refuses a cross-device presentation without acr_values", async () => {
+        client.profile = "basic";
+        client.requireSameDevice = true;
+        const { signInId, browserSecret } = await start.execute("tenant", {
+            client_id: client.id,
+            ...request,
+        });
+        const view = await finish.view("tenant", signInId, browserSecret);
+        expect(view.sameDeviceOnly).toBe(true);
+        presentation.completed(true);
+        const step = await finish.fromBrowser(
+            "tenant",
+            signInId,
+            browserSecret,
+        );
+        const url = new URL((step as { url: string }).url);
+        expect(url.searchParams.get("error")).toBe("access_denied");
+        expect(url.searchParams.get("state")).toBe("state-1");
+    });
+
+    test("a client that requires same-device still lets a same-device sign-in through", async () => {
+        client.requireSameDevice = true;
+        const { signInId, browserSecret } = await pushedSignIn();
+        presentation.completed(false);
+        const code = codeOf(
+            await finish.fromWallet(
+                "tenant",
+                signInId,
+                browserSecret,
+                "response-code",
+            ),
+        );
+        const tokens = await redeem.execute(client, {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: REDIRECT,
+            code_verifier: VERIFIER,
+        });
+        expect(claimsOf(tokens.id_token).acr).toBe(ACR_SAME_DEVICE);
+    });
+
+    test("turning the requirement off does not loosen a sign-in that started under it", async () => {
+        client.requireSameDevice = true;
+        const { signInId, browserSecret } = await pushedSignIn();
+        client.requireSameDevice = false;
+        presentation.completed(true);
+        const step = await finish.fromBrowser(
+            "tenant",
+            signInId,
+            browserSecret,
+        );
+        const url = new URL((step as { url: string }).url);
+        expect(url.searchParams.get("error")).toBe("access_denied");
+    });
+
+    test("requiring same-device also refuses a sign-in that started before", async () => {
+        const { signInId, browserSecret } = await pushedSignIn();
+        client.requireSameDevice = true;
+        // Its page drops the QR code from now on.
+        expect(
+            (await finish.view("tenant", signInId, browserSecret))
+                .sameDeviceOnly,
+        ).toBe(true);
+        presentation.completed(true);
+        const step = await finish.fromBrowser(
+            "tenant",
+            signInId,
+            browserSecret,
+        );
+        const url = new URL((step as { url: string }).url);
+        expect(url.searchParams.get("error")).toBe("access_denied");
+    });
+
     test("a failed presentation returns access_denied with the reason", async () => {
         const { signInId, browserSecret } = await pushedSignIn();
         presentation.result_ = {

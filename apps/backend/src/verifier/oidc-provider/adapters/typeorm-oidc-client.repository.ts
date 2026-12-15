@@ -43,6 +43,7 @@ export class TypeOrmOidcClientRepository implements OidcClientRepository {
                 secrets: client.secrets.map(toStored),
                 subject: client.subject ?? null,
                 claimsFrom: client.claimsFrom ?? null,
+                requireSameDevice: client.requireSameDevice ?? false,
             }),
         );
         // Read back, so the result carries the last use of each secret,
@@ -108,6 +109,7 @@ function toDomain(entity: OidcClientEntity): OidcClient {
         })),
         subject: entity.subject ?? null,
         claimsFrom: entity.claimsFrom ?? null,
+        requireSameDevice: entity.requireSameDevice ?? false,
         createdAt: entity.createdAt,
         updatedAt: entity.updatedAt,
     };

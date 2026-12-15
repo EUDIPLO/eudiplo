@@ -50,6 +50,11 @@ export interface OidcClient {
     subject?: SubjectClaim | null;
     /** Credential query whose claims are also put at the token's top level. */
     claimsFrom?: string | null;
+    /**
+     * Accept only same-device sign-ins, whatever the request's `acr_values`
+     * say: the wallet must return the holder to the starting browser.
+     */
+    requireSameDevice?: boolean;
     createdAt?: Date;
     updatedAt?: Date;
 }

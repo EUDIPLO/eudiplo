@@ -96,9 +96,11 @@ test('registers, rotates the secret of, edits and deletes a client', async ({ pa
   await page.getByRole('button', { name: 'Edit OIDC client' }).click();
   await expect(page.getByRole('heading', { name: 'Edit OIDC Client' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Name' }).fill('Partner Portal');
+  await page.getByRole('switch', { name: /Same device only/ }).click();
   await page.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(page).toHaveURL(/\/oidc-clients\/[^/]+$/);
   await expect(page.getByRole('heading', { name: 'OIDC Client: Partner Portal' })).toBeVisible();
+  await expect(page.locator('.hero-meta').getByText('Same device only')).toBeVisible();
 
   // Delete asks first, then returns to the list.
   page.once('dialog', (confirm) => void confirm.accept());

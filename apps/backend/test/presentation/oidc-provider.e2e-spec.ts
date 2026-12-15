@@ -63,7 +63,10 @@ describe("OpenID Provider", () => {
     }
 
     /** PAR, authorize and the sign-in page, as the browser sees them. */
-    async function startSignIn(extra: Record<string, string> = {}) {
+    async function startSignIn(
+        extra: Record<string, string> = {},
+        { qrCode = true }: { qrCode?: boolean } = {},
+    ) {
         const { verifier, challenge } = pkce();
         const par = await request(app.getHttpServer())
             .post(`${base()}/par`)
@@ -106,7 +109,8 @@ describe("OpenID Provider", () => {
             link.startsWith("openid4vp://"),
         )!;
         expect(sameDevice).toBeDefined();
-        expect(page.text).toContain("<svg");
+        if (qrCode) expect(page.text).toContain("<svg");
+        else expect(page.text).not.toContain("<svg");
         return { verifier, cookie, pagePath, sameDevice };
     }
 
@@ -383,9 +387,10 @@ describe("OpenID Provider", () => {
     });
 
     test("acr_values with only same-device refuses a cross-device presentation", async () => {
-        const { cookie, pagePath, sameDevice } = await startSignIn({
-            acr_values: ACR_SAME_DEVICE,
-        });
+        const { cookie, pagePath, sameDevice } = await startSignIn(
+            { acr_values: ACR_SAME_DEVICE },
+            { qrCode: false },
+        );
         await present(
             sameDevice.replace(
                 encodeURIComponent("/oid4vp/request"),
@@ -399,6 +404,41 @@ describe("OpenID Provider", () => {
         const url = new URL(complete.headers.location);
         expect(url.searchParams.get("error")).toBe("access_denied");
         expect(url.searchParams.get("state")).toBe("state-1");
+    });
+
+    test("a client that requires same-device shows no QR code and refuses a cross-device presentation", async () => {
+        const auth = `Bearer ${authToken}`;
+        const patched = await request(app.getHttpServer())
+            .patch(`/verifier/oidc-clients/${clientId}`)
+            .set("Authorization", auth)
+            .send({ requireSameDevice: true })
+            .expect(200);
+        expect(patched.body.requireSameDevice).toBe(true);
+        try {
+            // The request asks for nothing; the client's setting holds.
+            const { cookie, pagePath, sameDevice } = await startSignIn(
+                {},
+                { qrCode: false },
+            );
+            await present(
+                sameDevice.replace(
+                    encodeURIComponent("/oid4vp/request"),
+                    encodeURIComponent("/oid4vp/request/no-redirect"),
+                ),
+            );
+            const complete = await request(app.getHttpServer())
+                .get(`${pagePath}/complete`)
+                .set("Cookie", cookie)
+                .expect(303);
+            const url = new URL(complete.headers.location);
+            expect(url.searchParams.get("error")).toBe("access_denied");
+        } finally {
+            await request(app.getHttpServer())
+                .patch(`/verifier/oidc-clients/${clientId}`)
+                .set("Authorization", auth)
+                .send({ requireSameDevice: false })
+                .expect(200);
+        }
     });
 
     test("the token endpoint checks PKCE", async () => {

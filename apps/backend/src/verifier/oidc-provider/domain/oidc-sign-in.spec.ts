@@ -150,6 +150,20 @@ describe("validateAuthorizationRequest", () => {
             }).requireSameDevice,
         ).toBe(false);
     });
+
+    test("a client that requires same-device does so whatever acr_values say", () => {
+        const strict = { ...client, requireSameDevice: true };
+        for (const acr_values of [
+            undefined,
+            ACR_CROSS_DEVICE,
+            `${ACR_SAME_DEVICE} ${ACR_CROSS_DEVICE}`,
+        ]) {
+            expect(
+                validateAuthorizationRequest(strict, { ...valid, acr_values })
+                    .requireSameDevice,
+            ).toBe(true);
+        }
+    });
 });
 
 test("matchesOpaqueSecret compares with the stored hash", () => {

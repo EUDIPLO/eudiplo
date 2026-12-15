@@ -72,6 +72,20 @@ describe("OidcClientService", () => {
         expect(saves).toHaveLength(0);
     });
 
+    test("an update without requireSameDevice keeps the stored value", async () => {
+        const { service: clients } = service({});
+        const { client } = await clients.create("t", {
+            ...input,
+            requireSameDevice: true,
+        });
+        await expect(
+            clients.update("t", client.id, { name: "Renamed" }),
+        ).resolves.toMatchObject({ requireSameDevice: true });
+        await expect(
+            clients.update("t", client.id, { requireSameDevice: false }),
+        ).resolves.toMatchObject({ requireSameDevice: false });
+    });
+
     test("checks every scope against the subject, also when only the scopes change", async () => {
         const { service: clients } = service({
             subjectKey: new Uint8Array(32),

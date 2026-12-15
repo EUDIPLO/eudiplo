@@ -10,6 +10,7 @@ import {
     isExpired,
     type OidcSignIn,
     OidcSignInStatus,
+    requiresSameDevice,
     sameSecret,
 } from "../domain/oidc-sign-in.js";
 import {
@@ -45,6 +46,8 @@ export type SignInStep =
 export interface SignInView {
     sameDeviceRequest: string;
     crossDeviceRequest: string;
+    /** Only a wallet on this device can finish it, so show no QR code. */
+    sameDeviceOnly: boolean;
     /** `ready`: the page should continue to the completion endpoint. */
     state: "waiting" | "ready";
 }
@@ -93,9 +96,14 @@ export class FinishSignIn {
         const ready =
             isExpired(signIn, this.now()) ||
             canFinishFromBrowser(signIn, await this.result(signIn));
+        const client = await this.clients.findForTenant(
+            tenantId,
+            signIn.clientId,
+        );
         return {
             sameDeviceRequest: signIn.sameDeviceRequest,
             crossDeviceRequest: signIn.crossDeviceRequest,
+            sameDeviceOnly: requiresSameDevice(signIn, client),
             state: ready ? "ready" : "waiting",
         };
     }
@@ -209,18 +217,18 @@ export class FinishSignIn {
         acr: string,
         result: SignInPresentationResult,
     ): Promise<SignInStep> {
-        if (signIn.requireSameDevice && acr !== ACR_SAME_DEVICE) {
-            return this.fail(
-                signIn,
-                "The sign-in required a wallet on the same device",
-            );
-        }
         const client = await this.clients.findForTenant(
             signIn.tenantId,
             signIn.clientId,
         );
         if (!client) {
             return this.fail(signIn, "The application is no longer registered");
+        }
+        if (requiresSameDevice(signIn, client) && acr !== ACR_SAME_DEVICE) {
+            return this.fail(
+                signIn,
+                "The sign-in required a wallet on the same device",
+            );
         }
         let subject: string | null = null;
         if (client.subject) {
