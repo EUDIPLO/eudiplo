@@ -91,7 +91,9 @@ Identity brokers such as Keycloak recognize a returning user by `sub` and map cl
 
   In the Web Client, enter the paths in **Claims**, separated by commas: one path is saved as `claim`, several as `claims`.
 
-  `sub` is an HMAC of tenant, client, issuer and the value or values, keyed with a secret derived from `MASTER_SECRET`: without it, nobody can compute a user's `sub` at another client or guess the value, and two issuers that hand out the same value never share a `sub`. The issuer is the thumbprint of the trust list certificate the credential matched (for a listed CA, all issuers under it count as one issuer), or under OpenID Federation the issuer's entity ID; a presentation whose issuer is not known fails with `access_denied`. When an issuer's certificate in the trust list is replaced, its users' `sub` values change, and a broker such as Keycloak sees them as new users. `subject` therefore needs `MASTER_SECRET`, and changing `MASTER_SECRET` changes every such `sub`, so relying parties would see all users as new.
+  `sub` is an HMAC of tenant, client, issuer and the value or values, keyed with the client's own subject key: 32 random bytes that EUDIPLO creates when the client first gets a `subject`, stores [encrypted](../operate/encryption-keys.md) and never returns (the client shows only `subjectKeyCreatedAt`). Without the key nobody can compute a user's `sub` at another client or tell the values from it, and two issuers that hand out the same value never share a `sub`. Whoever holds the key and knows a person's claims can compute their `sub`, so it is a pseudonym and, under the GDPR, still personal data. The issuer is the thumbprint of the trust list certificate the credential matched (for a listed CA, all issuers under it count as one issuer), or under OpenID Federation the issuer's entity ID; a presentation whose issuer is not known fails with `access_denied`. When an issuer's certificate in the trust list is replaced, its users' `sub` values change, and a broker such as Keycloak sees them as new users.
+
+  The key stays when `subject` changes or is removed, so adding it back gives the users their old `sub`. It changes only when you [rotate it](#rotate-the-subject-key). Clients that had a `subject` before 11.3 used one key derived from `MASTER_SECRET` for all clients; from 11.3 on, each keeps that key as its own, dated with the client's creation, so no `sub` changes, and from then on `MASTER_SECRET` no longer affects them. This needs `MASTER_SECRET` to be set when 11.3 first starts; without it such a client gets a new random key, and its users a new `sub`.
 - `claimsFrom`: `"pid"` also copies the claims of the first presented credential of that query to the top level, so `given_name` sits next to `iss`. Nested claims such as `address` keep their structure; a query that was not presented adds nothing. The token's own claims (`iss`, `sub`, `aud`, `exp`, `iat`, `nonce`, `acr` and so on) and technical claims such as `vct` and `cnf` are never replaced.
 
 ```json
@@ -104,6 +106,14 @@ Identity brokers such as Keycloak recognize a returning user by `sub` and map cl
 ```
 
 Set them when you create the client or with `PATCH /api/verifier/oidc-clients/{id}`; `null` removes them.
+
+### Identity, identifier and the subject
+
+A credential describes a person's identity: names, birthdate, place of birth. An identifier is something a system assigns to recognize that person, and it means something only inside that system: a personal number, a customer number, an account ID. `sub` is such an identifier, local to one OpenID Provider and one client (OpenID Connect Core 1.0, Section 8).
+
+A `subject` with a single identifying `claim` turns an identifier the issuer already assigned into a pairwise `sub`. A `subject` with several `claims` does something different: it derives a matching key from identity attributes. That key is not an identifier. It changes when the attributes change (a new name after marriage), two people with the same values share it, and it depends on the claims you chose and on the issuer. Several Member States, Germany among them, leave a personal number out of their PID on purpose; EUDIPLO does not add one back.
+
+Where accounts matter, let the system that owns them decide who a returning user is. An identity broker such as Keycloak can keep `sub` new for every sign-in (no `subject`) and link accounts in its first-login flow, with a confirmation by the user or an administrator, from the verified claims in the ID token. A `subject` with several `claims` suits a login where a wrong or lost match is cheap to fix: a demo, a club, a service with account recovery.
 
 ## Same device and cross device
 
@@ -123,7 +133,7 @@ A sign-in that requires the same device shows no QR code, only the button for a 
 
 ## Errors
 
-If the presentation fails, the sign-in expires (15 minutes), a sign-in that requires the same device finished on another device, a subject claim is missing, the instance has no `MASTER_SECRET` for a client with `subject`, or the client was deleted meanwhile, the browser returns to your `redirect_uri` with `error=access_denied`, a short `error_description` for your logs, and your `state`.
+If the presentation fails, the sign-in expires (15 minutes), a sign-in that requires the same device finished on another device, a subject claim is missing, or the client was deleted meanwhile, the browser returns to your `redirect_uri` with `error=access_denied`, a short `error_description` for your logs, and your `state`.
 
 An invalid request (unknown scope, missing PKCE or a `code_challenge` that is not a 43-character S256 hash, `prompt=none`, a `state` over 1024 characters) is answered where it was sent: with the `secure` profile in the pushed request's response (HTTP 400 with `error` and `error_description`); with `basic` at your `redirect_uri` with the matching OAuth error, except an over-long `state`, which cannot be returned and shows an error page. A scope whose presentation configuration no longer has the subject's credential query, or no `trusted_authorities` entry with a value for it, is refused the same way with `invalid_scope`.
 
@@ -138,3 +148,11 @@ A client holds up to two secrets and accepts either. In the Web Client, use **Ad
 3. `DELETE /api/verifier/oidc-clients/{id}/secrets/{secretId}` removes the old one. `lastUsedAt` on each secret, accurate to five minutes, shows when it was last used. To stop accepting a secret at a set time instead, `PATCH` it with `expiresAt`.
 
 The last secret of a client cannot be deleted; add the new one first.
+
+## Rotate the subject key
+
+`POST /api/verifier/oidc-clients/{id}/subject-key` gives the client a new random subject key and returns the client with the new `subjectKeyCreatedAt`; in the Web Client, use **Rotate subject key** on the client's page. From the next sign-in every user of this client gets a new `sub`, so a broker such as Keycloak sees them all as new users and no longer finds their accounts, unless it links them by other means. Other clients are not affected. The old key cannot be restored, and a client without `subject` answers `409`.
+
+Rotate the key when it may have been disclosed, for example through a database backup together with the encryption key. There is no transition period in which both keys count: a `sub` derived from attributes can only change all at once. Plan the rotation with the relying party, for example by having its users link their new account at the next sign-in. Changing `MASTER_SECRET` no longer resets `sub`; rotating the key is the way to do it now.
+
+While replicas of 11.2 and 11.3 run side by side during an upgrade, an 11.2 replica derives every client's `sub` from `MASTER_SECRET`, so a client created or rotated on 11.3 gets another `sub` there until the rollout is complete. After a downgrade to 11.2, such clients give their users a new `sub` again; clients whose key was carried over from `MASTER_SECRET` keep theirs.

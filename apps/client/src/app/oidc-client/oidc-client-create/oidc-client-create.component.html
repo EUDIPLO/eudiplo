@@ -275,8 +275,8 @@
                 <code>sub</code> becomes a hash of the claims. Choose claims that do not change for
                 the person: one identifier, or several that only together identify a person, such as
                 name, birthdate and place of birth in a PID without an identifier. The credential
-                query must request them and needs a trusted authority in every scope's config, and
-                the instance needs <code>MASTER_SECRET</code>.
+                query must request them and needs a trusted authority in every scope's config. The
+                hash is keyed with a secret of this client, which you can rotate on its page.
               </p>
               <div formGroupName="subject" class="array-row subject-row">
                 <mat-form-field class="subject-query">

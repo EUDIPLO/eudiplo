@@ -3,8 +3,8 @@ import { hasRootCredentials } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant, tenantRequest, type TestTenant } from './support/tenants';
 
-// Registers an OpenID Connect client, shows its secret once, rotates the secret, edits and
-// deletes the client.
+// Registers an OpenID Connect client, shows its secret once, rotates the secret, edits the
+// client, gives it a stable subject and replaces its subject key, and deletes the client.
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -101,6 +101,23 @@ test('registers, rotates the secret of, edits and deletes a client', async ({ pa
   await expect(page).toHaveURL(/\/oidc-clients\/[^/]+$/);
   await expect(page.getByRole('heading', { name: 'OIDC Client: Partner Portal' })).toBeVisible();
   await expect(page.locator('.hero-meta').getByText('Same device only')).toBeVisible();
+  await expect(page.getByText('Subject key', { exact: true })).toHaveCount(0);
+
+  // A stable subject brings a key of the client's own, which can be rotated after a warning.
+  await page.getByRole('button', { name: 'Edit OIDC client' }).click();
+  await page.getByRole('switch', { name: /Stable subject/ }).click();
+  await page.getByRole('combobox', { name: 'Credential query' }).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('option', { name: 'pid', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Claims' }).fill('given_name');
+  await page.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(page.getByText('Subject key', { exact: true })).toBeVisible();
+  page.once('dialog', (confirm) => {
+    expect(confirm.message()).toContain('Every user gets a new sub');
+    void confirm.accept();
+  });
+  await page.getByRole('button', { name: 'Rotate subject key' }).click();
+  await expect(page.getByText('Subject key rotated; every user gets a new sub')).toBeVisible();
 
   // Delete asks first, then returns to the list.
   page.once('dialog', (confirm) => void confirm.accept());

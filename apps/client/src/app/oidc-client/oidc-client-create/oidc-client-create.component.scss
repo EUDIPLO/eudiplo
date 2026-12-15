@@ -44,6 +44,8 @@
     flex-direction: column;
     align-items: stretch;
 
+    // In a column the basis is a height: 240px would make the field that tall
+    .grow,
     .scope-name,
     .subject-query {
       flex-basis: auto;

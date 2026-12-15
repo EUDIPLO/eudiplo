@@ -170,24 +170,50 @@
             <dt>Subject (<code>sub</code>)</dt>
             <dd>
               @if (client.subject) {
-                Stable per user: a hash of
-                @for (path of client.subject.claims ?? [client.subject.claim]; track $index) {
-                  <code>{{ path }}</code>{{ $last ? '' : ',' }}
-                }
-                from
-                <code>{{ client.subject.credentialId }}</code>
+                <!-- One flex item, so the gap of the dd does not separate the commas -->
+                <span>
+                  Stable per user: a hash of
+                  @for (path of client.subject.claims ?? [client.subject.claim]; track $index) {
+                    <code>{{ path }}</code>{{ $last ? '' : ',' }}
+                  }
+                  from
+                  <code>{{ client.subject.credentialId }}</code>
+                </span>
               } @else {
                 New for every sign-in
               }
             </dd>
           </div>
+          @if (client.subject && client.subjectKeyCreatedAt) {
+            <div>
+              <dt>Subject key</dt>
+              <dd>
+                <span>In use since {{ client.subjectKeyCreatedAt | date: 'medium' }}</span>
+                <button
+                  matButton="outlined"
+                  type="button"
+                  class="danger"
+                  (click)="rotateSubjectKey()"
+                  [appRequiresRole]="writeRoles"
+                  [disabled]="rotatingSubjectKey"
+                  disabledInteractive
+                  [matTooltip]="rotateSubjectKeyTooltip"
+                >
+                  Rotate subject key
+                </button>
+              </dd>
+            </div>
+          }
           <div>
             <dt>Top-level claims</dt>
             <dd>
+              <!-- One flex item each, as for the subject -->
               @if (client.claimsFrom) {
-                Claims of <code>{{ client.claimsFrom }}</code> also at the top level
+                <span
+                  >Claims of <code>{{ client.claimsFrom }}</code> also at the top level</span
+                >
               } @else {
-                Claims only under <code>credentials</code>
+                <span>Claims only under <code>credentials</code></span>
               }
             </dd>
           </div>

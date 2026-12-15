@@ -5,10 +5,10 @@ import { MigrationInterface, QueryRunner, TableColumn } from "typeorm";
  * wallet returned the holder to the starting browser, whatever the request
  * says. Existing clients keep accepting both flows.
  */
-export class AddOidcClientRequireSameDevice1789300000000
+export class AddOidcClientRequireSameDevice1789400000000
     implements MigrationInterface
 {
-    name = "AddOidcClientRequireSameDevice1789300000000";
+    name = "AddOidcClientRequireSameDevice1789400000000";
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         const table = await queryRunner.getTable("oidc_client");

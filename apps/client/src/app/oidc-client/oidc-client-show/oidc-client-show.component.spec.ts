@@ -7,7 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OidcClientSecretDialogComponent } from '../oidc-client-secret-dialog/oidc-client-secret-dialog.component';
 import { JwtService } from '../../services/jwt.service';
 import { OidcClientService } from '../oidc-client.service';
-import { OidcClientShowComponent, toLocalDateTime } from './oidc-client-show.component';
+import {
+  OidcClientShowComponent,
+  subjectKeyRotationConfirmation,
+  toLocalDateTime,
+} from './oidc-client-show.component';
 import { effectiveRoles } from '../../services/role-grants';
 
 const secret = (id: string, expiresAt: string | null = null) => ({
@@ -151,7 +155,7 @@ describe('OidcClientShowComponent', () => {
     const { component } = await render({ getById });
 
     expect(component.loadError).toBe('Failed to load OIDC client: Not found');
-    component.load();
+    void component.load();
     await vi.waitFor(() => expect(component.client?.id).toBe('c7d1'));
   });
 
@@ -424,6 +428,89 @@ describe('OidcClientShowComponent secret states', () => {
         new Date('2000-01-01T00:00').toISOString()
       )
     );
+  });
+});
+
+describe('OidcClientShowComponent subject key', () => {
+  const keyed = () => ({
+    ...client(),
+    subject: { credentialId: 'pid', claims: ['given_name', 'birthdate'] },
+    subjectKeyCreatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+  });
+
+  it('shows the key only with a subject, never the key itself', async () => {
+    const { fixture } = await render({ getById: vi.fn().mockResolvedValue(client()) });
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Subject key');
+
+    TestBed.resetTestingModule();
+    const keyedPage = await render({ getById: vi.fn().mockResolvedValue(keyed()) });
+    const text = (keyedPage.fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Subject key');
+    expect(text).toContain('Rotate subject key');
+    expect(text).toContain('In use since');
+  });
+
+  it('replaces the key only after a warning that every user gets a new sub', async () => {
+    const rotateSubjectKey = vi
+      .fn()
+      .mockResolvedValue({ ...keyed(), subjectKeyCreatedAt: '2026-02-01T00:00:00.000Z' });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    const { component, snackBar } = await render({
+      getById: vi.fn().mockResolvedValue(keyed()),
+      rotateSubjectKey,
+    });
+
+    void component.rotateSubjectKey();
+    expect(confirm).toHaveBeenCalledWith(subjectKeyRotationConfirmation('Portal'));
+    expect(rotateSubjectKey).not.toHaveBeenCalled();
+
+    confirm.mockReturnValueOnce(true);
+    void component.rotateSubjectKey();
+    void component.rotateSubjectKey();
+    await vi.waitFor(() => expect(component.rotatingSubjectKey).toBe(false));
+    expect(rotateSubjectKey).toHaveBeenCalledTimes(1);
+    expect(component.client?.subjectKeyCreatedAt).toBe('2026-02-01T00:00:00.000Z');
+    expect(snackBar.open).toHaveBeenCalledWith(
+      expect.stringContaining('new sub'),
+      'Close',
+      expect.anything()
+    );
+  });
+
+  it('does not replace the key without presentation:manage, and says why it failed', async () => {
+    const rotateSubjectKey = vi.fn().mockRejectedValue(new Error('boom'));
+    const getById = vi.fn().mockResolvedValue(keyed());
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const readOnly = await render(
+      { getById: vi.fn().mockResolvedValue(keyed()), rotateSubjectKey },
+      ['presentation:read']
+    );
+    void readOnly.component.rotateSubjectKey();
+    expect(rotateSubjectKey).not.toHaveBeenCalled();
+
+    TestBed.resetTestingModule();
+    const { component, snackBar } = await render({ getById, rotateSubjectKey });
+    // Someone else removed the subject meanwhile: the page shows the client as it is now.
+    getById.mockResolvedValue({ ...keyed(), subject: null });
+    void component.rotateSubjectKey();
+    await vi.waitFor(() => expect(component.client?.subject).toBeNull());
+    expect(component.rotatingSubjectKey).toBe(false);
+    expect(snackBar.open).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to rotate the subject key'),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it('names the client in the warning', () => {
+    expect(subjectKeyRotationConfirmation('Keycloak')).toContain('"Keycloak"');
+    expect(subjectKeyRotationConfirmation('Keycloak')).toContain('cannot be restored');
   });
 });
 

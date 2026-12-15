@@ -5,7 +5,8 @@ import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
 import { OidcClientEntity } from "../verifier/oidc-provider/entities/oidc-client.entity.js";
 import { OidcSignInEntity } from "../verifier/oidc-provider/entities/oidc-sign-in.entity.js";
 import { AddOidcProvider1786400000000 } from "./migrations/1786400000000-AddOidcProvider.js";
-import { AddOidcClientRequireSameDevice1789300000000 } from "./migrations/1789300000000-AddOidcClientRequireSameDevice.js";
+import { AddOidcSubjectKey1789300000000 } from "./migrations/1789300000000-AddOidcSubjectKey.js";
+import { AddOidcClientRequireSameDevice1789400000000 } from "./migrations/1789400000000-AddOidcClientRequireSameDevice.js";
 
 describe("AddOidcProvider1786400000000", () => {
     let dataSource: DataSource | undefined;
@@ -72,8 +73,36 @@ describe("AddOidcProvider1786400000000", () => {
         const migration = new AddOidcProvider1786400000000();
         await migration.down(queryRunner);
         await migration.up(queryRunner);
-        await new AddOidcClientRequireSameDevice1789300000000().up(queryRunner);
+        await new AddOidcSubjectKey1789300000000().up(queryRunner);
+        await new AddOidcClientRequireSameDevice1789400000000().up(queryRunner);
         expect(await drift()).toEqual(driftAfterSynchronize);
+        await queryRunner.release();
+    });
+
+    test("adds the subject key columns idempotently and removes them again", async () => {
+        dataSource = new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities: [TenantEntity, ClientEntity],
+        });
+        await dataSource.initialize();
+        await dataSource.synchronize();
+        const queryRunner = dataSource.createQueryRunner();
+        await new AddOidcProvider1786400000000().up(queryRunner);
+        const migration = new AddOidcSubjectKey1789300000000();
+
+        await migration.up(queryRunner);
+        await migration.up(queryRunner);
+        const table = await queryRunner.getTable("oidc_client");
+        expect(table?.findColumnByName("subjectKey")?.isNullable).toBe(true);
+        expect(table?.findColumnByName("subjectKeyCreatedAt")?.isNullable).toBe(
+            true,
+        );
+
+        await migration.down(queryRunner);
+        const after = await queryRunner.getTable("oidc_client");
+        expect(after?.findColumnByName("subjectKey")).toBeUndefined();
+        expect(after?.findColumnByName("subjectKeyCreatedAt")).toBeUndefined();
         await queryRunner.release();
     });
 
@@ -85,12 +114,13 @@ describe("AddOidcProvider1786400000000", () => {
         await dataSource.initialize();
         const queryRunner = dataSource.createQueryRunner();
         await new AddOidcProvider1786400000000().up(queryRunner);
+        await new AddOidcSubjectKey1789300000000().up(queryRunner);
         expect(await queryRunner.hasTable("oidc_client")).toBe(false);
         await queryRunner.release();
     });
 });
 
-describe("AddOidcClientRequireSameDevice1789300000000", () => {
+describe("AddOidcClientRequireSameDevice1789400000000", () => {
     let dataSource: DataSource | undefined;
 
     afterEach(async () => {
@@ -114,7 +144,7 @@ describe("AddOidcClientRequireSameDevice1789300000000", () => {
         await queryRunner.query(
             `INSERT INTO "oidc_client" ("id", "tenantId", "name", "redirectUris", "profile", "scopes", "secrets") VALUES ('c', 't', 'Portal', '[]', 'secure', '[]', '[]')`,
         );
-        const migration = new AddOidcClientRequireSameDevice1789300000000();
+        const migration = new AddOidcClientRequireSameDevice1789400000000();
 
         await migration.up(queryRunner);
         await migration.up(queryRunner);
@@ -140,7 +170,7 @@ describe("AddOidcClientRequireSameDevice1789300000000", () => {
         });
         await dataSource.initialize();
         const queryRunner = dataSource.createQueryRunner();
-        await new AddOidcClientRequireSameDevice1789300000000().up(queryRunner);
+        await new AddOidcClientRequireSameDevice1789400000000().up(queryRunner);
         expect(await queryRunner.hasTable("oidc_client")).toBe(false);
         await queryRunner.release();
     });

@@ -76,6 +76,15 @@ export class OidcClientResponseDto {
 
     @ApiPropertyOptional({
         type: String,
+        format: "date-time",
+        nullable: true,
+        description:
+            "Since when the key of the client's pairwise subjects is in use: when it was created or last rotated, or for a key carried over from MASTER_SECRET when the client was created; null while the client has never had a subject. The key itself is never returned.",
+    })
+    subjectKeyCreatedAt?: string | null;
+
+    @ApiPropertyOptional({
+        type: String,
         nullable: true,
         description:
             "Credential query whose claims are also at the ID token's top level",
@@ -138,6 +147,7 @@ export function toClientDto(
         scopes: client.scopes,
         secrets: client.secrets.map(toSecretDto),
         subject: client.subject ?? null,
+        subjectKeyCreatedAt: client.subjectKey?.createdAt.toISOString() ?? null,
         claimsFrom: client.claimsFrom ?? null,
         requireSameDevice: client.requireSameDevice ?? false,
         issuer,

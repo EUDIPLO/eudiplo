@@ -110,7 +110,7 @@ To skip the Keycloak login page, send users straight to the wallet with `kc_idp_
 
 ## Variant: sign in with the German PID
 
-The German PID (`urn:eudi:pid:de:1`) carries no identifier such as a personal number, so `subject` combines several claims instead. [Stable subject and top-level claims](../presentation/openid-connect.md#stable-subject-and-top-level-claims) explains what such a combination can and cannot tell apart. The variant adds a second identity provider `pid-wallet` next to `membership-wallet`.
+The German PID (`urn:eudi:pid:de:1`) carries no identifier such as a personal number, so `subject` combines several claims instead. [Stable subject and top-level claims](../presentation/openid-connect.md#stable-subject-and-top-level-claims) explains what such a combination can and cannot tell apart, and [Identity, identifier and the subject](../presentation/openid-connect.md#identity-identifier-and-the-subject) when to let Keycloak link accounts instead. The variant adds a second identity provider `pid-wallet` next to `membership-wallet`.
 
 1. Create a presentation configuration `pid` with a credential query `pid` for `urn:eudi:pid:de:1` and the trust list of the PID provider, as in [Present a PID instead](issue-after-pid.md#step-6-present-a-pid-instead), with these claims:
 
@@ -148,7 +148,9 @@ The German PID (`urn:eudi:pid:de:1`) carries no identifier such as a personal nu
 
    The username comes from `sub`, so no personal data ends up in it. The PID has no email address: make **email** optional in **Realm settings → User profile**.
 
-   **Checkpoint:** choose **pid-wallet** on the login page and sign in twice. **Users** lists one user `pid-wallet.<hash>` with your first and last name.
+   The names come from a verified PID, so users should not overwrite them. In **Realm settings → User profile**, edit **firstName** and **lastName**: under **Permission**, clear **User** under **Who can edit** so that only **Admin** stays ticked, keep **User** under **Who can view**, and turn **Required field** off, or users without a name in their account would be asked for a field they cannot fill in. The mappers still write both names at every sign-in, because the sync mode is **Force**. The setting applies to every user of the realm, also to those who sign in with a password. Members who entered their last name in **Review profile** in [step 3](#step-3-map-the-claims-to-the-keycloak-account) can no longer do so, so make **lastName** optional for them instead.
+
+   **Checkpoint:** choose **pid-wallet** on the login page and sign in twice. **Users** lists one user `pid-wallet.<hash>` with your first and last name. In the account console, the two names cannot be edited.
 
 ## Variant: sign in to your own app without Keycloak
 

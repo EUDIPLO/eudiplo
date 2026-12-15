@@ -1,5 +1,4 @@
-import { hkdfSync } from "node:crypto";
-import { Module } from "@nestjs/common";
+import { Logger, Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
@@ -14,6 +13,7 @@ import { PresentationsModule } from "../presentations/presentations.module.js";
 import { KeyChainIdTokenSigner } from "./adapters/key-chain-id-token-signer.js";
 import { Oid4vpSignInPresentation } from "./adapters/oid4vp-sign-in-presentation.js";
 import { OidcSignInCleanupJob } from "./adapters/oidc-sign-in-cleanup.job.js";
+import { OidcSubjectKeyBackfill } from "./adapters/oidc-subject-key-backfill.js";
 import { TypeOrmOidcClientRepository } from "./adapters/typeorm-oidc-client.repository.js";
 import { TypeOrmOidcSignInRepository } from "./adapters/typeorm-oidc-sign-in.repository.js";
 import { AuthenticateOidcClient } from "./application/authenticate-client.js";
@@ -22,6 +22,7 @@ import { FinishSignIn } from "./application/finish-sign-in.js";
 import { PushAuthorizationRequest } from "./application/push-authorization-request.js";
 import { RedeemAuthorizationCode } from "./application/redeem-authorization-code.js";
 import { StartSignIn } from "./application/start-sign-in.js";
+import { SubjectKeys } from "./application/subject-keys.js";
 import { OidcClientEntity } from "./entities/oidc-client.entity.js";
 import { OidcSignInEntity } from "./entities/oidc-sign-in.entity.js";
 import { OidcClientController } from "./oidc-client.controller.js";
@@ -105,13 +106,22 @@ const useCaseProviders = [
             SIGN_IN_PRESENTATION,
             OIDC_CLIENT_REPOSITORY,
             OIDC_PROVIDER_SETTINGS,
+            SubjectKeys,
         ],
         useFactory: (
             signIns: OidcSignInRepository,
             presentations: SignInPresentation,
             clients: OidcClientRepository,
             settings: OidcProviderSettings,
-        ) => new FinishSignIn(signIns, presentations, clients, settings),
+            subjectKeys: SubjectKeys,
+        ) =>
+            new FinishSignIn(
+                signIns,
+                presentations,
+                clients,
+                settings,
+                subjectKeys,
+            ),
     },
     {
         provide: RedeemAuthorizationCode,
@@ -153,26 +163,25 @@ const useCaseProviders = [
         {
             provide: OIDC_PROVIDER_SETTINGS,
             inject: [ConfigService],
-            useFactory: (config: ConfigService): OidcProviderSettings => {
-                const masterSecret = config.get<string>("MASTER_SECRET");
-                return {
-                    publicUrl: config
-                        .getOrThrow<string>("PUBLIC_URL")
-                        .replace(/\/+$/, ""),
-                    // Changing MASTER_SECRET changes every pairwise subject.
-                    subjectKey: masterSecret
-                        ? new Uint8Array(
-                              hkdfSync(
-                                  "sha256",
-                                  masterSecret,
-                                  "",
-                                  "eudiplo-oidc-pairwise-subject",
-                                  32,
-                              ),
-                          )
-                        : undefined,
-                };
-            },
+            useFactory: (config: ConfigService): OidcProviderSettings => ({
+                publicUrl: config
+                    .getOrThrow<string>("PUBLIC_URL")
+                    .replace(/\/+$/, ""),
+                masterSecret: config.get<string>("MASTER_SECRET") || undefined,
+            }),
+        },
+        {
+            provide: SubjectKeys,
+            inject: [OIDC_CLIENT_REPOSITORY, OIDC_PROVIDER_SETTINGS],
+            useFactory: (
+                clients: OidcClientRepository,
+                settings: OidcProviderSettings,
+            ) =>
+                new SubjectKeys(
+                    clients,
+                    settings.masterSecret,
+                    new Logger(SubjectKeys.name),
+                ),
         },
         {
             provide: OIDC_CLIENT_REPOSITORY,
@@ -216,6 +225,7 @@ const useCaseProviders = [
         ...useCaseProviders,
         OidcClientService,
         OidcSignInCleanupJob,
+        OidcSubjectKeyBackfill,
     ],
 })
 export class OidcProviderModule {}

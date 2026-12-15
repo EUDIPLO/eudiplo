@@ -1,5 +1,6 @@
-import type { Repository } from "typeorm";
+import { IsNull, Not, type Repository } from "typeorm";
 import type { OidcClient, OidcClientSecret } from "../domain/oidc-client.js";
+import type { OidcSubjectKey } from "../domain/subject-key.js";
 import type {
     OidcClientEntity,
     StoredOidcClientSecret,
@@ -42,16 +43,59 @@ export class TypeOrmOidcClientRepository implements OidcClientRepository {
                 scopes: client.scopes,
                 secrets: client.secrets.map(toStored),
                 subject: client.subject ?? null,
+                // The subject key is left out: a save from a client read
+                // earlier must not undo a rotation or a key stored meanwhile.
                 claimsFrom: client.claimsFrom ?? null,
                 requireSameDevice: client.requireSameDevice ?? false,
             }),
         );
+        // A key the client did not have yet (new client, subject added) is
+        // stored only where none is.
+        if (client.subjectKey) {
+            await this.setSubjectKeyIfMissing(
+                client.tenantId,
+                client.id,
+                client.subjectKey,
+            );
+        }
         // Read back, so the result carries the last use of each secret,
         // which save leaves to its own column.
         return (
             (await this.findForTenant(client.tenantId, client.id)) ??
             toDomain(saved)
         );
+    }
+
+    async listWithSubjectAndNoKey(): Promise<OidcClient[]> {
+        const entities = await this.clients.find({
+            where: { subject: Not(IsNull()), subjectKey: IsNull() },
+        });
+        return entities.map(toDomain);
+    }
+
+    async setSubjectKey(
+        tenantId: string,
+        id: string,
+        key: OidcSubjectKey,
+    ): Promise<void> {
+        await this.clients.update(
+            { tenantId, id },
+            { subjectKey: key.value, subjectKeyCreatedAt: key.createdAt },
+        );
+    }
+
+    async setSubjectKeyIfMissing(
+        tenantId: string,
+        id: string,
+        key: OidcSubjectKey,
+    ): Promise<boolean> {
+        // Only where no key is set: a second instance starting at the same
+        // time, or a rotation in between, keeps the key it wrote.
+        const result = await this.clients.update(
+            { tenantId, id, subjectKey: IsNull() },
+            { subjectKey: key.value, subjectKeyCreatedAt: key.createdAt },
+        );
+        return (result.affected ?? 0) > 0;
     }
 
     async deleteForTenant(tenantId: string, id: string): Promise<void> {
@@ -108,6 +152,12 @@ function toDomain(entity: OidcClientEntity): OidcClient {
             lastUsedAt: toDate(entity.secretLastUsed?.[secret.id]),
         })),
         subject: entity.subject ?? null,
+        subjectKey: entity.subjectKey
+            ? {
+                  value: entity.subjectKey,
+                  createdAt: entity.subjectKeyCreatedAt ?? entity.createdAt,
+              }
+            : null,
         claimsFrom: entity.claimsFrom ?? null,
         requireSameDevice: entity.requireSameDevice ?? false,
         createdAt: entity.createdAt,

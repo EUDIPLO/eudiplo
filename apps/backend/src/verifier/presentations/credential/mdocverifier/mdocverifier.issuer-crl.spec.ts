@@ -14,6 +14,7 @@ import * as x509 from "@peculiar/x509";
 import { exportJWK } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CrlValidationService } from "../../../../crypto/key/cert/crl-validation.service.js";
+import { CrlCertificatePathRevocation } from "../../../../trust/adapters/crl-certificate-path-revocation.js";
 import { ServiceTypeIdentifiers } from "../../../../trust/types.js";
 import { X509ValidationService } from "../../../../trust/x509-validation.service.js";
 import { mdocContext } from "../../mdoc-context.js";
@@ -146,7 +147,9 @@ describe("MdocverifierService CRL of the issuer path", () => {
             } as never,
             new X509ValidationService(),
             logger as never,
-            new CrlValidationService({ getFollowingRedirects } as never),
+            new CrlCertificatePathRevocation(
+                new CrlValidationService({ getFollowingRedirects } as never),
+            ),
         );
         const service = new MdocverifierService(
             chainValidation,

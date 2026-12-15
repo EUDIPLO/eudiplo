@@ -7,6 +7,8 @@ import {
     UpdateDateColumn,
 } from "typeorm";
 import { TenantEntity } from "../../../auth/tenant/entities/tenant.entity.js";
+import { epochMilliseconds } from "../../../database/epoch-milliseconds.transformer.js";
+import { EncryptedStringTransformer } from "../../../platform/data-encryption/encrypted-column.transformer.js";
 import type { SubjectClaim } from "../domain/presented-claims.js";
 
 /** A client secret as stored: only its hash, dates as ISO strings. */
@@ -55,6 +57,14 @@ export class OidcClientEntity {
     /** Claim whose pairwise hash becomes `sub`; null for a new one per sign-in. */
     @Column("json", { nullable: true })
     subject?: SubjectClaim | null;
+
+    /** Key of the pairwise subjects, base64url, encrypted at rest. */
+    @Column("text", { nullable: true, transformer: EncryptedStringTransformer })
+    subjectKey?: string | null;
+
+    /** When the subject key was created, epoch milliseconds. */
+    @Column({ type: "bigint", nullable: true, transformer: epochMilliseconds })
+    subjectKeyCreatedAt?: Date | null;
 
     /** Credential query whose claims are copied to the token's top level. */
     @Column("varchar", { nullable: true })

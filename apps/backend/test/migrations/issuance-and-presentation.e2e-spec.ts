@@ -13,7 +13,8 @@ import { AllowDeferredTransactionWithoutHolderKey1786700000000 } from "../../src
 import { AddWalletInstanceRevocation1786800000000 } from "../../src/database/migrations/1786800000000-AddWalletInstanceRevocation.js";
 import { AddLegalHold1787700000000 } from "../../src/database/migrations/1787700000000-AddLegalHold.js";
 import { FollowWalletUnitIdentifierLists1789000000000 } from "../../src/database/migrations/1789000000000-FollowWalletUnitIdentifierLists.js";
-import { AddOidcClientRequireSameDevice1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcClientRequireSameDevice.js";
+import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
+import { AddOidcClientRequireSameDevice1789400000000 } from "../../src/database/migrations/1789400000000-AddOidcClientRequireSameDevice.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     createPostgresDatabase,
@@ -1222,9 +1223,11 @@ describe("Migration tests: issuance-and-presentation", () => {
 
                 await migration.up(queryRunner);
                 await migration.up(queryRunner);
+                // The subject key columns come with a later migration.
+                await new AddOidcSubjectKey1789300000000().up(queryRunner);
                 // The later column, so the tables match the entities again.
                 const requireSameDevice =
-                    new AddOidcClientRequireSameDevice1789300000000();
+                    new AddOidcClientRequireSameDevice1789400000000();
                 await requireSameDevice.up(queryRunner);
                 await requireSameDevice.up(queryRunner);
 

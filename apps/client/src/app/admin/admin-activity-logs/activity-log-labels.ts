@@ -47,6 +47,7 @@ export const ACTION_TYPES = everyActionType([
   'oidc_client_created',
   'oidc_client_updated',
   'oidc_client_deleted',
+  'oidc_client_subject_key_rotated',
   'oidc_client_secret_added',
   'oidc_client_secret_updated',
   'oidc_client_secret_deleted',

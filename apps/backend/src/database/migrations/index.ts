@@ -108,4 +108,5 @@ export { AddClientSecretRef1788900000000 } from "./1788900000000-AddClientSecret
 export { FollowWalletUnitIdentifierLists1789000000000 } from "./1789000000000-FollowWalletUnitIdentifierLists.js";
 export { AddClaimSources1789100000000 } from "./1789100000000-AddClaimSources.js";
 export { AddAuthenticSources1789200000000 } from "./1789200000000-AddAuthenticSources.js";
-export { AddOidcClientRequireSameDevice1789300000000 } from "./1789300000000-AddOidcClientRequireSameDevice.js";
+export { AddOidcSubjectKey1789300000000 } from "./1789300000000-AddOidcSubjectKey.js";
+export { AddOidcClientRequireSameDevice1789400000000 } from "./1789400000000-AddOidcClientRequireSameDevice.js";
