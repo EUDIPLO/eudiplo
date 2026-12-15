@@ -20,9 +20,9 @@ const config: Config = {
 
   url: 'https://docs.eudiplo.dev',
   baseUrl: '/',
-  // Emit `page.html` instead of `page/index.html`: Cloudflare Pages serves
-  // `/page` from `page.html` directly, while `page/index.html` makes every
-  // sitemap and canonical URL redirect to `/page/` first.
+  // Emit `page.html` instead of `page/index.html`: nginx (apps/docs/nginx.conf)
+  // serves `/page` from `page.html` directly, while `page/index.html` would
+  // make every sitemap and canonical URL redirect to `/page/` first.
   trailingSlash: false,
 
   organizationName: 'EUDIPLO',

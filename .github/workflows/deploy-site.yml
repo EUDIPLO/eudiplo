@@ -1,22 +1,23 @@
 name: Deploy Website & Documentation
 
-# Builds the documentation of the calling commit and deploys it to Cloudflare
-# Pages, then asks EUDIPLO/website to deploy eudiplo.dev to the same
-# environment with the schemas and CLI installer of the calling commit.
+# Builds the documentation of the calling commit into a container image (nginx
+# serving apps/docs/build, see apps/docs/Dockerfile) and pushes it to
+# ghcr.io/eudiplo/docs, tagged with the environment (`production`, also
+# `latest`, or `preview`) and `<environment>-<run id>`. The server runs the
+# `production` image and picks up new ones with podman auto-update
+# (apps/docs/deploy/docs.container). Then asks EUDIPLO/website to deploy
+# eudiplo.dev to the same environment with the schemas and CLI installer of the
+# calling commit.
 # CI / Docker calls it with `preview` for every push to main, Versioned Release
 # with `production`.
 on:
   workflow_call:
     inputs:
       environment:
-        description: 'Cloudflare Pages branch: preview or production'
+        description: 'Image tag to publish: preview or production'
         required: true
         type: string
     secrets:
-      CLOUDFLARE_API_TOKEN:
-        required: true
-      CLOUDFLARE_ACCOUNT_ID:
-        required: true
       ALGOLIA_APP_ID:
         required: true
       ALGOLIA_SEARCH_API_KEY:
@@ -36,23 +37,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
     env:
-      CLOUDFLARE_PAGES_BRANCH: ${{ inputs.environment }}
+      ENVIRONMENT: ${{ inputs.environment }}
     steps:
       - name: Check deployment settings
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ALGOLIA_APP_ID: ${{ secrets.ALGOLIA_APP_ID }}
           ALGOLIA_SEARCH_API_KEY: ${{ secrets.ALGOLIA_SEARCH_API_KEY }}
           ALGOLIA_INDEX_NAME: ${{ secrets.ALGOLIA_INDEX_NAME }}
           DOCSEARCH_AGENT_ID: ${{ secrets.DOCSEARCH_AGENT_ID }}
         run: |
-          case "$CLOUDFLARE_PAGES_BRANCH" in
+          case "$ENVIRONMENT" in
             preview|production) ;;
-            *) echo "Unknown environment '$CLOUDFLARE_PAGES_BRANCH' (expected preview or production)"; exit 1 ;;
+            *) echo "Unknown environment '$ENVIRONMENT' (expected preview or production)"; exit 1 ;;
           esac
-          for var in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID ALGOLIA_APP_ID ALGOLIA_SEARCH_API_KEY ALGOLIA_INDEX_NAME DOCSEARCH_AGENT_ID; do
+          for var in ALGOLIA_APP_ID ALGOLIA_SEARCH_API_KEY ALGOLIA_INDEX_NAME DOCSEARCH_AGENT_ID; do
             test -n "${!var}" || { echo "$var is not configured"; exit 1; }
           done
 
@@ -84,11 +84,33 @@ jobs:
           DOCSEARCH_AGENT_ID: ${{ secrets.DOCSEARCH_AGENT_ID }}
         run: pnpm --filter @eudiplo/docs run build
 
-      - name: Deploy documentation
+      - name: Build image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t docs:build apps/docs
+          docker run -d --name docs -p 8080:8080 docs:build
+          for _ in $(seq 20); do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 0.5; done
+          curl -fsS -o /dev/null http://127.0.0.1:8080/
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/does-not-exist)" = 404
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:8080/security.txt)" = https://eudiplo.dev/.well-known/security.txt
+          docker rm -f docs
+
+      - name: Push image
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm --filter @eudiplo/docs run pages:deploy
+          IMAGE: ghcr.io/eudiplo/docs
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=("$ENVIRONMENT" "$ENVIRONMENT-$GITHUB_RUN_ID")
+          if [ "$ENVIRONMENT" = production ]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            docker tag docs:build "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          docker logout ghcr.io
+          printf '### Documentation image\n\n' >> "$GITHUB_STEP_SUMMARY"
+          for tag in "${tags[@]}"; do echo "- \`$IMAGE:$tag\`" >> "$GITHUB_STEP_SUMMARY"; done
 
   # eudiplo.dev is built in EUDIPLO/website, which checks out this commit for
   # the schemas. A job of its own: the dispatch token never shares a runner
