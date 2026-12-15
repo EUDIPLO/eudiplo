@@ -9,6 +9,7 @@ import {
     Post,
     Query,
     Res,
+    UseFilters,
 } from "@nestjs/common";
 import {
     ApiConsumes,
@@ -20,9 +21,11 @@ import {
 } from "@nestjs/swagger";
 import type { Response } from "express";
 import { Public } from "../../../../../auth/public.decorator.js";
+import { OAuthRequestValidationFilter } from "../../../../../oauth-request-validation.filter.js";
 import {
     ChainedAsAuthorizeQueryDto,
     ChainedAsErrorResponseDto,
+    ChainedAsParRequestDto,
     ChainedAsParResponseDto,
     ChainedAsTokenRequestDto,
     ChainedAsTokenResponseDto,
@@ -44,6 +47,7 @@ import { ChainedAsService } from "./chained-as.service.js";
  * 5. Wallet → Token (receives EUDIPLO-issued access token with issuer_state)
  */
 @ApiTags("Chained AS")
+@UseFilters(OAuthRequestValidationFilter)
 @Controller("issuers/:tenantId/chained-as")
 export class ChainedAsController {
     constructor(private readonly chainedAsService: ChainedAsService) {}
@@ -89,7 +93,7 @@ export class ChainedAsController {
     })
     async par(
         @Param("tenantId") tenantId: string,
-        @Body() body: any,
+        @Body() body: ChainedAsParRequestDto,
         @Headers("dpop") dpopJwt?: string,
         @Headers("oauth-client-attestation") clientAttestationJwt?: string,
         @Headers("oauth-client-attestation-pop")

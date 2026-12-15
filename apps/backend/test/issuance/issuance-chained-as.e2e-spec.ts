@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { createDpopHeadersForRequest } from "@openid4vc/oauth2";
@@ -42,6 +42,7 @@ import {
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
+import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { PresentationConfigCreateDto } from "../../src/verifier/presentations/dto/presentation-config-create.dto.js";
 import {
     callbacks,
@@ -209,7 +210,8 @@ describe("Issuance - Chained AS Flow", () => {
         }).compile();
 
         app = moduleFixture.createNestApplication();
-        app.useGlobalPipes(new ValidationPipe());
+        // The validation pipe bootstrap.ts installs, so DTOs are checked.
+        app.useGlobalPipes(createAppValidationPipe());
 
         const configService = app.get(ConfigService);
         configService.set("CONFIG_IMPORT_MODE", "disabled");
@@ -1103,6 +1105,208 @@ describe("Issuance - Chained AS Flow", () => {
 
         expect(parResponse.body.error).toBe("invalid_request");
         expect(parResponse.body.error_description).toContain("S256");
+    });
+
+    test("PAR, authorize and token endpoints ignore unknown parameters and validate the known ones", async () => {
+        setupUpstreamOidcMocks();
+        // The OID4VP server needs its presentation configuration; another
+        // test may have imported it already.
+        const presentation = await request(app.getHttpServer())
+            .get("/verifier/config/pid-no-hook")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`);
+        if (presentation.status === 404) {
+            await request(app.getHttpServer())
+                .post("/verifier/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send(
+                    readConfig<PresentationConfigCreateDto>(
+                        join(
+                            resolve(__dirname + "/../fixtures"),
+                            "haip/presentation/pid-no-hook.json",
+                        ),
+                    ),
+                )
+                .expect(201);
+        }
+        const currentConfig = await request(app.getHttpServer())
+            .get("/issuer/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        await request(app.getHttpServer())
+            .post("/issuer/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                ...currentConfig.body,
+                authorizationServers: [
+                    {
+                        id: "chained-auth",
+                        type: "chained",
+                        upstream: {
+                            issuer: UPSTREAM_ISSUER,
+                            clientId: UPSTREAM_CLIENT_ID,
+                            clientSecret: UPSTREAM_CLIENT_SECRET,
+                            scopes: ["openid"],
+                        },
+                        token: { lifetimeSeconds: 3600 },
+                        requireDPoP: false,
+                    },
+                    {
+                        id: "vp-as",
+                        type: "oid4vp",
+                        presentationConfigId: "pid-no-hook",
+                        token: { lifetimeSeconds: 3600 },
+                        requireDPoP: false,
+                    },
+                ],
+            })
+            .expect(201);
+
+        const valid = {
+            response_type: "code",
+            client_id: "test-wallet",
+            redirect_uri: "http://wallet.example.com/callback",
+            code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            code_challenge_method: "S256",
+            state: "wallet-state",
+        };
+        for (const path of [
+            "/issuers/haip/chained-as",
+            "/issuers/haip/authorization-servers/vp-as",
+        ]) {
+            const par = (body: Record<string, string>) =>
+                request(app.getHttpServer())
+                    .post(`${path}/par`)
+                    .trustLocalhost()
+                    .type("form")
+                    .send(body);
+
+            // OID4VCI 1.0 Section 5.1.3: unrecognized parameters are ignored.
+            const accepted = await par({
+                ...valid,
+                random_parameter: "ignored",
+            }).expect(201);
+            const sessionId = accepted.body.request_uri.replace(
+                "urn:ietf:params:oauth:request_uri:",
+                "",
+            );
+            const stored = await app
+                .get<ChainedAsSessionRepository>(CHAINED_AS_SESSION_REPOSITORY)
+                .findForTenant(
+                    "haip",
+                    sessionId,
+                    ChainedAsSessionStatus.PENDING_AUTHORIZE,
+                );
+            expect(stored).toMatchObject({
+                clientId: "test-wallet",
+                redirectUri: "http://wallet.example.com/callback",
+                walletState: "wallet-state",
+            });
+
+            // The body is validated: required parameters must be present.
+            for (const missing of [
+                "response_type",
+                "client_id",
+                "redirect_uri",
+            ] as const) {
+                const { [missing]: _omitted, ...rest } = valid;
+                const refused = await par(rest).expect(400);
+                // RFC 9126 Section 2.3: an OAuth error response.
+                expect(refused.body.error).toBe("invalid_request");
+                expect(refused.body.error_description).toContain(missing);
+                expect(refused.body.errors).toEqual(
+                    expect.arrayContaining([
+                        expect.objectContaining({ path: [missing] }),
+                    ]),
+                );
+            }
+            // Known parameters must be strings.
+            const notString = await request(app.getHttpServer())
+                .post(`${path}/par`)
+                .trustLocalhost()
+                .send({ ...valid, state: 1 })
+                .expect(400);
+            expect(notString.body.error).toBe("invalid_request");
+            expect(notString.body.errors).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ path: ["state"] }),
+                ]),
+            );
+            // authorization_details is left to the service, which answers
+            // with the RFC 9396 error.
+            const malformed = await par({
+                ...valid,
+                authorization_details: "not json",
+            }).expect(400);
+            expect(malformed.body).toMatchObject({
+                error: "invalid_authorization_details",
+            });
+
+            // The authorize endpoint ignores unknown query parameters too.
+            const authorize = await request(app.getHttpServer())
+                .get(`${path}/authorize`)
+                .query({
+                    client_id: "test-wallet",
+                    request_uri: accepted.body.request_uri,
+                    random_parameter: "ignored",
+                })
+                .trustLocalhost()
+                .redirects(0);
+            if (path.endsWith("/chained-as")) {
+                expect(authorize.status).toBe(302);
+                expect(authorize.headers.location).toContain(UPSTREAM_ISSUER);
+            } else {
+                // The OID4VP server answers with the wallet invocation page.
+                expect(authorize.status).toBe(200);
+                expect(authorize.text).toContain("openid4vp://");
+            }
+
+            // So does the token endpoint: an unknown code is refused as
+            // such, not for the extra parameter.
+            const token = await request(app.getHttpServer())
+                .post(`${path}/token`)
+                .trustLocalhost()
+                .type("form")
+                .send({
+                    grant_type: "authorization_code",
+                    code: "unknown-code",
+                    redirect_uri: valid.redirect_uri,
+                    code_verifier:
+                        "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                    random_parameter: "ignored",
+                });
+            expect(token.status).toBe(401);
+            expect(token.body.message).toBe("Invalid authorization code");
+
+            // Their known parameters are validated as well.
+            const authorizeMissing = await request(app.getHttpServer())
+                .get(`${path}/authorize`)
+                .query({ request_uri: accepted.body.request_uri })
+                .trustLocalhost()
+                .redirects(0)
+                .expect(400);
+            expect(authorizeMissing.body.error).toBe("invalid_request");
+            expect(authorizeMissing.body.errors).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ path: ["client_id"] }),
+                ]),
+            );
+            const tokenMissing = await request(app.getHttpServer())
+                .post(`${path}/token`)
+                .trustLocalhost()
+                .type("form")
+                .send({ code: "unknown-code" })
+                .expect(400);
+            expect(tokenMissing.body.error).toBe("invalid_request");
+            expect(tokenMissing.body.errors).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ path: ["grant_type"] }),
+                ]),
+            );
+        }
     });
 
     test("authorize endpoint redirects to upstream OIDC provider", async () => {
