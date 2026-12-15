@@ -28,14 +28,13 @@ export interface SessionAuthorization {
     state?: string;
     display?: string;
     prompt?: string;
-    max_age?: number | string;
+    max_age?: number;
     ui_locales?: string;
     claims_locales?: string;
     id_token_hint?: string;
     login_hint?: string;
     acr_values?: string;
     response_mode?: string;
-    client_secret?: string;
     authorization_details?: string | any[];
 }
 export interface SessionOfferRequest {

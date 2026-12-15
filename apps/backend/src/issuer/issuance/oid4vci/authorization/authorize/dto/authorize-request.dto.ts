@@ -2,19 +2,25 @@ import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 import type { SessionAuthorization } from "../../../../../../session/domain/session-data.js";
 
+/** Upper bound for the OIDC Core request parameters the server stores but does not act on. */
+const OIDC_PARAMETER_MAX_LENGTH = 2048;
+/** `id_token_hint` carries a whole ID token, so it gets more room. */
+const ID_TOKEN_HINT_MAX_LENGTH = 8192;
+
+const oidcParameter = (maxLength = OIDC_PARAMETER_MAX_LENGTH) =>
+    z.string().max(maxLength).optional();
+
 /**
  * The authorization request parameters, shared by the GET /authorize endpoint and the RFC 9126
  * PAR endpoint (which forwards every authorization-request parameter per its Section 2.4).
  *
- * The known OAuth 2.0 / OIDC Core / PKCE / RFC 9396 parameters are listed explicitly so they are
- * typed on the session. Unknown parameters are stripped, not refused: OID4VCI 1.0 Section 5.1.3
- * (and RFC 6749 before it) requires the server to ignore unrecognized request parameters, and
- * the OIDF conformance suite checks exactly that by sending a random one.
+ * Unknown parameters are stripped, not refused: OID4VCI 1.0 Section 5.1.3 and RFC 6749
+ * Section 3.1 require the server to ignore unrecognized request parameters, and the OIDF
+ * conformance suite checks this by sending a random one.
  *
- * `.strict()` would reject those requests with 400 unrecognized_keys in the validation pipe —
- * the default (strip) mode is the spec behavior. The parameters below with semantic meaning to
- * the flows this server implements stay typed; the others are accepted and stored with the
- * session for the flows that will (e.g. id_token `nonce` binding).
+ * The OIDC Core Section 3.1.2.1 parameters (`nonce`, `prompt`, `max_age` and so on) are kept
+ * with the session but nothing acts on them yet. Client credentials such as `client_secret` are
+ * not listed, so they are dropped and never stored.
  */
 const AuthorizeQueriesSchema = z
     .object({
@@ -27,25 +33,37 @@ const AuthorizeQueriesSchema = z
         code_challenge: z.string().optional(),
         code_challenge_method: z.string().optional(),
         dpop_jkt: z.string().optional(),
-        nonce: z.string().optional(),
+        nonce: oidcParameter(),
         request_uri: z.string().optional(),
         auth_session: z.string().optional(),
         state: z.string().optional(),
-        display: z.string().optional(),
-        prompt: z.string().optional(),
-        max_age: z.number().or(z.string()).optional(),
-        ui_locales: z.string().optional(),
-        claims_locales: z.string().optional(),
-        id_token_hint: z.string().optional(),
-        login_hint: z.string().optional(),
-        acr_values: z.string().optional(),
-        response_mode: z.string().optional(),
-        client_secret: z.string().optional(),
+        display: oidcParameter(),
+        prompt: oidcParameter(),
+        max_age: z.coerce.number().int().nonnegative().optional(),
+        ui_locales: oidcParameter(),
+        claims_locales: oidcParameter(),
+        id_token_hint: oidcParameter(ID_TOKEN_HINT_MAX_LENGTH),
+        login_hint: oidcParameter(),
+        acr_values: oidcParameter(),
+        response_mode: oidcParameter(),
         authorization_details: z
             .union([z.string(), z.array(z.unknown())])
             .optional(),
     })
     .strip();
+
+/*
+ * The schema decides what is stored, so it must list exactly the fields of SessionAuthorization:
+ * a field missing from the schema would otherwise be stripped without any error.
+ */
+type SchemaKeys = keyof z.output<typeof AuthorizeQueriesSchema>;
+type SessionKeys = keyof SessionAuthorization;
+const schemaMatchesSessionAuthorization: [
+    Exclude<SchemaKeys, SessionKeys> | Exclude<SessionKeys, SchemaKeys>,
+] extends [never]
+    ? true
+    : false = true;
+void schemaMatchesSessionAuthorization;
 
 export class AuthorizeQueries
     extends createZodDto(AuthorizeQueriesSchema)
@@ -66,14 +84,13 @@ export class AuthorizeQueries
     state?: string;
     display?: string;
     prompt?: string;
-    max_age?: number | string;
+    max_age?: number;
     ui_locales?: string;
     claims_locales?: string;
     id_token_hint?: string;
     login_hint?: string;
     acr_values?: string;
     response_mode?: string;
-    client_secret?: string;
     /**
      * RFC 9396 authorization details. When passed via
      * application/x-www-form-urlencoded (PAR) the value is a JSON string; when
