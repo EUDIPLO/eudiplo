@@ -1,4 +1,9 @@
-import { BadRequestException, type PipeTransform } from "@nestjs/common";
+import {
+    type ArgumentMetadata,
+    BadRequestException,
+    type PipeTransform,
+    StandardSchemaValidationPipe,
+} from "@nestjs/common";
 import {
     createZodValidationPipe,
     type ZodValidationException,
@@ -233,13 +238,42 @@ export function createConfigBodyPipe<Shape extends z.ZodRawShape>(
     };
 }
 
-export function createAppValidationPipe() {
+/**
+ * The validation pipe of the application. It validates a parameter typed with
+ * a `createZodDto` class (nestjs-zod) and a parameter that carries a zod
+ * schema (`@Body({ schema })`, NestJS's Standard Schema support); each pipe
+ * leaves the other kind alone, so modules can move from one to the other.
+ * Both answer a failure with the same 400 body. Give a parameter one of the
+ * two, not both: the schema would run again on the DTO's parsed value.
+ */
+export function createAppValidationPipe(): PipeTransform {
     const ZodValidationPipeClass = createZodValidationPipe({
         createValidationException: (error) =>
             createValidationException(zodErrorToValidationIssues(error)),
     });
-
-    return new ZodValidationPipeClass();
+    const zodDtos = new ZodValidationPipeClass();
+    const standardSchemas = new StandardSchemaValidationPipe({
+        exceptionFactory: (issues) =>
+            createValidationException(
+                toValidationIssues(
+                    issues.map((issue) => ({
+                        path: (issue.path ?? []).map((segment) =>
+                            typeof segment === "object" ? segment.key : segment,
+                        ),
+                        message: issue.message,
+                        code: (issue as { code?: string }).code ?? "custom",
+                    })),
+                ),
+            ),
+    });
+    return {
+        async transform(value: unknown, metadata: ArgumentMetadata) {
+            return standardSchemas.transform(
+                await zodDtos.transform(value, metadata),
+                metadata,
+            );
+        },
+    };
 }
 
 /**

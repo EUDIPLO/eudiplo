@@ -11,8 +11,10 @@ import type {
     CorsOptionsDelegate,
 } from "@nestjs/common/interfaces/external/cors-options.interface.js";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import type { OpenAPIObject } from "@nestjs/swagger";
+import { type OpenAPIObject, SwaggerModule } from "@nestjs/swagger";
+import { cleanupOpenApiDoc } from "nestjs-zod";
 import type { AuthSettings } from "./auth/auth-settings.js";
+import { StandardSchemaOpenApi } from "./shared/common/zod/standard-schema-openapi.js";
 
 /**
  * Two routes with the same method, path, host and version stop the backend at
@@ -309,4 +311,21 @@ export function configureCors(
         return;
     }
     app.enableCors(createCorsOptionsDelegate(allowedOrigins));
+}
+
+/**
+ * The OpenAPI document of the application. Schemas of `createZodDto` classes
+ * come from nestjs-zod, those of parameters validated with a zod schema
+ * (`@Body({ schema })`) from {@link StandardSchemaOpenApi}, so both take the
+ * same OpenAPI 3.1 form while modules move from one to the other.
+ */
+export function createOpenApiDocument(
+    app: INestApplication,
+    config: Omit<OpenAPIObject, "paths">,
+): OpenAPIObject {
+    const standardSchemas = new StandardSchemaOpenApi();
+    const document = SwaggerModule.createDocument(app, config, {
+        standardSchemaConverter: standardSchemas.converter,
+    });
+    return standardSchemas.apply(cleanupOpenApiDoc(document));
 }

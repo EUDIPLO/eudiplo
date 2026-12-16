@@ -10,7 +10,7 @@ import {
     Patch,
     Post,
 } from "@nestjs/common";
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
 import { AuditMeta } from "../../../audit-log/audit-log-context.util.js";
 import { Role } from "../../../auth/roles/role.enum.js";
@@ -90,9 +90,9 @@ export class AttributeProviderController {
         status: 400,
         description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
     })
-    @ApiBody({ type: CreateAttributeProviderDto })
     async create(
-        @Body() dto: CreateAttributeProviderDto,
+        @Body({ schema: CreateAttributeProviderDto })
+        dto: CreateAttributeProviderDto,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {
@@ -118,10 +118,10 @@ export class AttributeProviderController {
         status: 400,
         description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
     })
-    @ApiBody({ type: UpdateAttributeProviderDto })
     async update(
         @Param("id") id: string,
-        @Body() dto: UpdateAttributeProviderDto,
+        @Body({ schema: UpdateAttributeProviderDto })
+        dto: UpdateAttributeProviderDto,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {

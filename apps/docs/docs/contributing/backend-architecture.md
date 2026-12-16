@@ -127,6 +127,14 @@ Placement rules: put protocol and business behavior in its feature directory; pu
 4. Put the logic in the owning service or use case, not in the controller. When the caller can act on an error, give it a stable code with the `errorCode` option where the controller or adapter maps the use case's error to an HTTP exception, for example `throw new ConflictException(message, { errorCode: "KEY_CHAIN_IN_USE" })` for a `KeyChainInUseError`; use cases and domain code keep throwing their own errors, without `@nestjs/common` exceptions; `AllExceptionsFilter` sends it as `errorCode` (and, until 12.0, as `code`), also when the exception's body is an object that has only an upper-case `code` (`A-Z`, digits, `_`). Do not give an exception both the option and a different `code` in its body: the body keeps its `code`.
 5. Add unit tests and an E2E test (`apps/backend/test/<area>/*.e2e-spec.ts`), then regenerate the SDK with the backend running (`pnpm gen:sdk`) and commit the result.
 
+### Request validation with `@Body({ schema })`
+
+A request body is validated either through a `createZodDto` class (nestjs-zod) or through a zod schema on the parameter decorator, `@Body({ schema })`, which NestJS validates with its Standard Schema support. `createAppValidationPipe()` runs both, and both answer a failure with the same `400` body. The attribute provider endpoints use the second form as a pilot for leaving nestjs-zod; other modules keep `createZodDto` until that is decided. To move a module without changing its OpenAPI document or SDK types:
+
+1. Replace each DTO class with `documentAs(schema, "<old class name>")` (`shared/common/zod/standard-schema-openapi.ts`) and a type of the same name, `z.infer<typeof schema>`. The component keeps its name and position.
+2. Pass it as `@Body({ schema: XDto })` and drop `@ApiBody({ type: XDto })`. A parameter without `schema` and without a DTO class is not validated.
+3. Before the change, copy the module's components and request bodies from the generated document into `apps/backend/test/openapi/standard-schema-migrated.json`; `openapi.e2e-spec.ts` checks the migrated module still produces them, and a later deliberate change to the schema updates that file too. Compare the whole `/api/docs-json` of a `nest build` (what `pnpm gen:sdk` reads) before and after as well. Unlike `createZodDto`, the Standard Schema pipe drops own `__proto__` keys before it validates, so a strict schema accepts a body that has one.
+
 ### A wallet-facing or public endpoint
 
 Protocol endpoints (OID4VCI, OID4VP, ISO 18013-7, `.well-known`, public status and trust lists) must not carry the `/api` prefix. Add the route to `GLOBAL_PREFIX_EXCLUSIONS` in `main.helpers.ts` (covered by `main.helpers.spec.ts`). Map application errors to the protocol's error format in the controller (for example `OAuthError` for OAuth endpoints).
