@@ -142,7 +142,10 @@ describe("AuthorizationServersService refresh tokens", () => {
                 grant_type: "refresh_token",
                 refresh_token: "refresh",
             } as ChainedAsTokenRequestDto),
-        ).rejects.toBeInstanceOf(BadRequestException);
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { error: "unsupported_grant_type" },
+        });
         expect(sessionRepository.findByRefreshToken).not.toHaveBeenCalled();
     });
 

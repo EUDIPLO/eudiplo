@@ -1,4 +1,4 @@
-import { BadRequestException, UnauthorizedException } from "@nestjs/common";
+import { tokenErrorResponse } from "../../exceptions/token-error.exception.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { assertS256CodeChallenge, checkPkce } from "../domain/pkce.js";
 
@@ -14,17 +14,16 @@ export function assertPkceCodeChallenge(
         assertS256CodeChallenge(codeChallenge, codeChallengeMethod);
     } catch (error) {
         if (error instanceof OAuthError) {
-            throw new BadRequestException({
-                error: error.code,
-                error_description: error.description,
-                message: error.description,
-            });
+            throw tokenErrorResponse(error);
         }
         throw error;
     }
 }
 
-/** PKCE check for the chained authorization servers, mapped to their HTTP errors. */
+/**
+ * PKCE check at the token endpoint of the chained authorization servers
+ * (RFC 7636 Section 4.6), answered with RFC 6749 Section 5.2 token errors.
+ */
 export function verifyPkceCodeChallenge(
     codeChallenge?: string,
     codeChallengeMethod?: string,
@@ -33,13 +32,19 @@ export function verifyPkceCodeChallenge(
     // The authorization request is rejected without an S256 challenge, so a
     // session without one must never be redeemable.
     if (!codeChallenge || codeChallengeMethod !== "S256") {
-        throw new BadRequestException("PKCE with S256 is required");
+        throw tokenErrorResponse(
+            new OAuthError("invalid_grant", "PKCE with S256 is required"),
+        );
     }
     const result = checkPkce(codeChallenge, codeChallengeMethod, codeVerifier);
     if (result === "mismatch") {
-        throw new UnauthorizedException("Invalid code_verifier");
+        throw tokenErrorResponse(
+            new OAuthError("invalid_grant", "Invalid code_verifier"),
+        );
     }
     if (result === "missing_verifier") {
-        throw new BadRequestException("code_verifier is required");
+        throw tokenErrorResponse(
+            new OAuthError("invalid_request", "code_verifier is required"),
+        );
     }
 }

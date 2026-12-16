@@ -543,35 +543,37 @@ describe("Issuance - Chained AS Flow", () => {
             .trustLocalhost()
             .set("Authorization", `Bearer ${authToken}`)
             .expect(200);
-        await request(app.getHttpServer())
-            .post("/issuer/config")
-            .trustLocalhost()
-            .set("Authorization", `Bearer ${authToken}`)
-            .send({
-                ...currentConfig.body,
-                authorizationServers: [
-                    {
-                        id: "chained-auth",
-                        type: "chained",
-                        upstream: {
-                            issuer: UPSTREAM_ISSUER,
-                            clientId: UPSTREAM_CLIENT_ID,
-                            clientSecret: UPSTREAM_CLIENT_SECRET,
-                            scopes: ["openid"],
+        const saveServers = (requireDPoP: boolean) =>
+            request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    ...currentConfig.body,
+                    authorizationServers: [
+                        {
+                            id: "chained-auth",
+                            type: "chained",
+                            upstream: {
+                                issuer: UPSTREAM_ISSUER,
+                                clientId: UPSTREAM_CLIENT_ID,
+                                clientSecret: UPSTREAM_CLIENT_SECRET,
+                                scopes: ["openid"],
+                            },
+                            token: { lifetimeSeconds: 3600 },
+                            requireDPoP,
                         },
-                        token: { lifetimeSeconds: 3600 },
-                        requireDPoP: false,
-                    },
-                    {
-                        id: "vp-as",
-                        type: "oid4vp",
-                        presentationConfigId: "pid-no-hook",
-                        token: { lifetimeSeconds: 3600 },
-                        requireDPoP: false,
-                    },
-                ],
-            })
-            .expect(201);
+                        {
+                            id: "vp-as",
+                            type: "oid4vp",
+                            presentationConfigId: "pid-no-hook",
+                            token: { lifetimeSeconds: 3600 },
+                            requireDPoP,
+                        },
+                    ],
+                })
+                .expect(201);
+        await saveServers(false);
         const walletNonce = randomUUID();
         await app.get(CreateSession).execute({
             id: randomUUID(),
@@ -684,12 +686,57 @@ describe("Issuance - Chained AS Flow", () => {
             })
                 .set("DPoP", proof)
                 .expect(400);
-            await par({ issuer_state: "no-such-offer" })
+            const noOffer = await par({ issuer_state: "no-such-offer" })
                 .set("DPoP", proof)
                 .expect(400);
+            // RFC 9126 Section 2.3: an OAuth error response.
+            expect(noOffer.body).toMatchObject({
+                error: "invalid_request",
+                error_description: "Invalid issuer_state",
+            });
             await par({ issuer_state: walletNonce })
                 .set("DPoP", proof)
                 .expect(201);
+        }
+
+        // With requireDPoP, a request without a proof is refused.
+        await saveServers(true);
+        try {
+            for (const path of [
+                "/issuers/haip/chained-as",
+                "/issuers/haip/authorization-servers/vp-as",
+            ]) {
+                const par = (dpop?: string) => {
+                    const req = request(app.getHttpServer())
+                        .post(`${path}/par`)
+                        .trustLocalhost();
+                    if (dpop) req.set("DPoP", dpop);
+                    return req.send({
+                        response_type: "code",
+                        client_id: "test-wallet",
+                        redirect_uri: "http://wallet.example.com/callback",
+                        code_challenge:
+                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                        code_challenge_method: "S256",
+                    });
+                };
+                const withoutProof = await par().expect(400);
+                expect(withoutProof.body).toEqual(
+                    expect.objectContaining({
+                        error: "invalid_dpop_proof",
+                        error_description: "Missing required DPoP proof",
+                    }),
+                );
+                expect(withoutProof.body.message).toBeUndefined();
+                await par(
+                    await dpopProof(
+                        await holderKey(),
+                        `${publicUrl}${path}/par`,
+                    ),
+                ).expect(201);
+            }
+        } finally {
+            await saveServers(false);
         }
 
         // A disabled configuration is refused like an unknown one.
@@ -1244,6 +1291,16 @@ describe("Issuance - Chained AS Flow", () => {
             expect(malformed.body).toMatchObject({
                 error: "invalid_authorization_details",
             });
+            // RFC 9126 Section 2.3 and RFC 6749 Section 4.1.2.1: another
+            // response_type is unsupported.
+            const otherResponseType = await par({
+                ...valid,
+                response_type: "token",
+            }).expect(400);
+            expect(otherResponseType.body).toMatchObject({
+                error: "unsupported_response_type",
+                error_description: expect.any(String),
+            });
 
             // The authorize endpoint ignores unknown query parameters too.
             const authorize = await request(app.getHttpServer())
@@ -1278,8 +1335,39 @@ describe("Issuance - Chained AS Flow", () => {
                         "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
                     random_parameter: "ignored",
                 });
-            expect(token.status).toBe(401);
-            expect(token.body.message).toBe("Invalid authorization code");
+            // RFC 6749 Section 5.2: an unknown code is an invalid grant.
+            expect(token.status).toBe(400);
+            expect(token.body).toMatchObject({
+                error: "invalid_grant",
+                error_description: "Invalid authorization code",
+            });
+
+            // The other token errors of RFC 6749 Section 5.2.
+            const tokenRequest = (body: Record<string, string>) =>
+                request(app.getHttpServer())
+                    .post(`${path}/token`)
+                    .trustLocalhost()
+                    .type("form")
+                    .send(body)
+                    .expect(400);
+            for (const [body, error] of [
+                [
+                    { grant_type: "password", code: "unknown-code" },
+                    "unsupported_grant_type",
+                ],
+                [{ grant_type: "authorization_code" }, "invalid_request"],
+                [{ grant_type: "refresh_token" }, "invalid_request"],
+                [
+                    { grant_type: "refresh_token", refresh_token: "unknown" },
+                    "invalid_grant",
+                ],
+            ] as const) {
+                const refused = await tokenRequest(body);
+                expect(refused.body).toMatchObject({
+                    error,
+                    error_description: expect.any(String),
+                });
+            }
 
             // Their known parameters are validated as well.
             const authorizeMissing = await request(app.getHttpServer())
@@ -1603,7 +1691,11 @@ describe("Issuance - Chained AS Flow", () => {
                 });
 
         const rejected = await par(sessionId).expect(400);
-        expect(rejected.body.message).toBe("Invalid issuer_state");
+        // RFC 9126 Section 2.3: an OAuth error response.
+        expect(rejected.body).toMatchObject({
+            error: "invalid_request",
+            error_description: "Invalid issuer_state",
+        });
 
         const parResponse = await par(walletNonce).expect(201);
         const authorizeResponse = await request(app.getHttpServer())
@@ -1698,9 +1790,13 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_verifier: "wrong-code-verifier",
             })
-            .expect(401);
+            .expect(400);
 
-        expect(tokenResponse.body.error).toBeDefined();
+        // RFC 7636 Section 4.6: a failed verification is an invalid grant.
+        expect(tokenResponse.body).toMatchObject({
+            error: "invalid_grant",
+            error_description: "Invalid code_verifier",
+        });
     });
 
     test("callback handles upstream errors gracefully", async () => {
