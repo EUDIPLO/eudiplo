@@ -17865,13 +17865,6 @@ export const ChainedAsParRequestDtoSchema = {
             description: 'Issuer state from credential offer'
         },
         authorization_details: {
-            items: {
-                type: 'object',
-                propertyNames: {
-                    type: 'string'
-                },
-                additionalProperties: {}
-            },
             oneOf: [
                 {
                     type: 'string',
@@ -17885,16 +17878,14 @@ export const ChainedAsParRequestDtoSchema = {
                     }
                 }
             ],
-            description: 'Authorization details',
-            type: 'array'
+            description: 'Authorization details'
         }
     },
     required: [
         'response_type',
         'client_id',
         'redirect_uri'
-    ],
-    additionalProperties: false
+    ]
 } as const;
 
 export const OrgIsoMdocRequestSchema = {
@@ -18338,6 +18329,10 @@ export const OidcClientResponseDtoSchema = {
             ],
             description: 'Credential query whose claims are also at the ID token\'s top level'
         },
+        requireSameDevice: {
+            type: 'boolean',
+            description: 'Only same-device sign-ins are accepted, whatever the request\'s acr_values say'
+        },
         issuer: {
             type: 'string',
             description: 'Issuer of the tenant\'s OpenID Provider; discovery is at <issuer>/.well-known/openid-configuration'
@@ -18358,6 +18353,7 @@ export const OidcClientResponseDtoSchema = {
         'profile',
         'scopes',
         'secrets',
+        'requireSameDevice',
         'issuer'
     ]
 } as const;
@@ -18468,6 +18464,11 @@ export const CreateOidcClientDtoSchema = {
                 }
             ],
             description: 'ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token\'s own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.'
+        },
+        requireSameDevice: {
+            type: 'boolean',
+            default: false,
+            description: 'Accept only same-device sign-ins: the wallet must return the holder to the browser that started the sign-in, otherwise the sign-in fails with `access_denied`. Unlike `acr_values` in the request, this also holds for the `basic` profile, where the browser carries the parameters. The sign-in page then shows no QR code.'
         }
     },
     required: [
@@ -18539,6 +18540,10 @@ export const CreatedOidcClientResponseDtoSchema = {
             ],
             description: 'Credential query whose claims are also at the ID token\'s top level'
         },
+        requireSameDevice: {
+            type: 'boolean',
+            description: 'Only same-device sign-ins are accepted, whatever the request\'s acr_values say'
+        },
         issuer: {
             type: 'string',
             description: 'Issuer of the tenant\'s OpenID Provider; discovery is at <issuer>/.well-known/openid-configuration'
@@ -18563,6 +18568,7 @@ export const CreatedOidcClientResponseDtoSchema = {
         'profile',
         'scopes',
         'secrets',
+        'requireSameDevice',
         'issuer',
         'clientSecret'
     ]
@@ -18672,6 +18678,10 @@ export const UpdateOidcClientDtoSchema = {
                 }
             ],
             description: 'ID of a credential query (DCQL) whose claims are also put at the top level of the ID token, next to `credentials`, so a relying party can map `given_name` directly. The token\'s own claims (`iss`, `sub`, `aud` and so on) are never replaced. A query that was not presented adds nothing.'
+        },
+        requireSameDevice: {
+            type: 'boolean',
+            description: 'Accept only same-device sign-ins: the wallet must return the holder to the browser that started the sign-in, otherwise the sign-in fails with `access_denied`. Unlike `acr_values` in the request, this also holds for the `basic` profile, where the browser carries the parameters. The sign-in page then shows no QR code.'
         }
     },
     description: 'Payload for changing an OpenID Connect client. Scopes are replaced as a whole.',

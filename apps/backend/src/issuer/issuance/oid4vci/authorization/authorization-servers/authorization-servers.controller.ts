@@ -9,6 +9,7 @@ import {
     Post,
     Query,
     Res,
+    UseFilters,
 } from "@nestjs/common";
 import {
     ApiBody,
@@ -21,6 +22,7 @@ import {
 } from "@nestjs/swagger";
 import type { Response } from "express";
 import { Public } from "../../../../../auth/public.decorator.js";
+import { OAuthRequestValidationFilter } from "../../../../../oauth-request-validation.filter.js";
 import {
     ChainedAsAuthorizeQueryDto,
     ChainedAsErrorResponseDto,
@@ -33,6 +35,7 @@ import {
 import { AuthorizationServersService } from "./authorization-servers.service.js";
 
 @ApiTags("Authorization Servers")
+@UseFilters(OAuthRequestValidationFilter)
 @Controller("issuers/:tenantId/authorization-servers/:authorizationServerId")
 export class AuthorizationServersController {
     constructor(
@@ -66,7 +69,7 @@ export class AuthorizationServersController {
     async par(
         @Param("tenantId") tenantId: string,
         @Param("authorizationServerId") authorizationServerId: string,
-        @Body() body: any,
+        @Body() body: ChainedAsParRequestDto,
         @Headers("dpop") dpopJwt?: string,
         @Headers("oauth-client-attestation") clientAttestationJwt?: string,
         @Headers("oauth-client-attestation-pop")

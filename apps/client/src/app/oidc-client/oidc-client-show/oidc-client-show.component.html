@@ -16,6 +16,9 @@
           <span class="badge" [class.status-active]="client.profile === 'secure'">{{
             profileLabels[client.profile]
           }}</span>
+          @if (client.requireSameDevice) {
+            <span class="badge status-active">Same device only</span>
+          }
           <span class="badge"
             >{{ client.scopes.length }} {{ client.scopes.length === 1 ? 'scope' : 'scopes' }}</span
           >

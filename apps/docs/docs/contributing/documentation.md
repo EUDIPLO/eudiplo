@@ -89,17 +89,19 @@ The build is configured with `onBrokenLinks: 'throw'` and `onBrokenAnchors: 'thr
 
 ## Deployment and versions
 
-Both workflows deploy the documentation with `.github/workflows/deploy-site.yml` and then ask [EUDIPLO/website](https://github.com/EUDIPLO/website) to deploy eudiplo.dev to the same environment, built with the schemas of the same commit (production takes the CLI installer from the latest release). The dispatch uses a short-lived token of the org-owned GitHub App `eudiplo-website-deploy` (installed on EUDIPLO/website only, *Contents: write*), whose private key is the secret `WEBSITE_APP_PRIVATE_KEY` of the GitHub environment `website-deploy`; only `main` may deploy to that environment.
+Both workflows build the documentation with `.github/workflows/deploy-site.yml` into a container image (`apps/docs/Dockerfile`: nginx serving the build, configured in `apps/docs/nginx.conf`), push it to `ghcr.io/eudiplo/docs`, and then ask [EUDIPLO/website](https://github.com/EUDIPLO/website) to deploy eudiplo.dev to the same environment, built with the schemas of the same commit (production takes the CLI installer from the latest release). The dispatch uses a short-lived token of the org-owned GitHub App `eudiplo-website-deploy` (installed on EUDIPLO/website only, *Contents: write*), whose private key is the secret `WEBSITE_APP_PRIVATE_KEY` of the GitHub environment `website-deploy`; only `main` may deploy to that environment.
 
 | Trigger | Built from | Deployed to |
 | --- | --- | --- |
-| Push to `main` (CI job *Deploy Preview Website & Documentation*) | `main` | Cloudflare Pages project `eudiplo-docs`, branch `preview` |
-| Release (*Versioned Release* workflow) | The release commit | Cloudflare Pages project `eudiplo-docs`, branch `production`, served at [docs.eudiplo.dev](https://docs.eudiplo.dev/) |
+| Push to `main` (CI job *Deploy Preview Website & Documentation*) | `main` | Image tag `preview` (not served) |
+| Release (*Versioned Release* workflow) | The release commit | Image tag `production`, served at [docs.eudiplo.dev](https://docs.eudiplo.dev/) |
 | *Versioned Release* with `deploy_site_only` | `main`, only when no release is pending | Same as a release |
 
-So docs.eudiplo.dev describes the latest release, and the preview describes `main`. A `docs:` commit triggers no release, so documentation-only changes reach production by running *Versioned Release* with `deploy_site_only`. It refuses to deploy while a release is pending, because `main` could then document unreleased behavior; release first in that case.
+Every image also gets the tag `<environment>-<run id>`, and production also `latest`. The server runs `production` with the Podman Quadlet unit `apps/docs/deploy/docs.container` (rootless, behind Traefik), and `podman-auto-update.timer` pulls a new `production` image within five minutes; a container that does not get healthy is rolled back. To go back to an older build, pin a `production-<run id>` tag in the unit. No deployment secret is needed: the workflow's own token pushes the image.
 
-The website publishes [eudiplo.dev/.well-known/security.txt](https://eudiplo.dev/.well-known/security.txt) (RFC 9116) from `security.txt` in EUDIPLO/website. Its build adds the `Expires` field, 360 days after the build date, and fails when a `Contact` value is missing from `SECURITY.md` in this repository. Production checks against `SECURITY.md` of the latest release, so a new contact can go into `security.txt` only once a release has shipped it. The website repository redeploys production once a month, so `Expires` does not lapse. `docs.eudiplo.dev/.well-known/security.txt` redirects to that file.
+So docs.eudiplo.dev describes the latest release, and the preview image describes `main`. A `docs:` commit triggers no release, so documentation-only changes reach production by running *Versioned Release* with `deploy_site_only`. It refuses to deploy while a release is pending, because `main` could then document unreleased behavior; release first in that case.
+
+The website publishes [eudiplo.dev/.well-known/security.txt](https://eudiplo.dev/.well-known/security.txt) (RFC 9116) from `security.txt` in EUDIPLO/website. Its build adds the `Expires` field, 360 days after the build date, and fails when a `Contact` value is missing from `SECURITY.md` in this repository. Production checks against `SECURITY.md` of the latest release, so a new contact can go into `security.txt` only once a release has shipped it. The website repository redeploys production once a month, so `Expires` does not lapse. `docs.eudiplo.dev/.well-known/security.txt` redirects to that file (`apps/docs/nginx.conf`).
 
 The site has no per-version copies (`versioned_docs/` does not exist). Documentation of an older release is the `apps/docs/docs` folder at its git tag, which is how the [upgrade overview](../upgrade/index.md) links to old upgrade guides.
 

@@ -86,5 +86,3 @@ build
 .claude/worktrees/
 .claude/settings.local.json
 
-# Local Wrangler / Miniflare state (wrangler pages dev)
-.wrangler/

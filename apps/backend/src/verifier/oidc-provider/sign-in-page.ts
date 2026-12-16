@@ -64,25 +64,28 @@ ${body}
 }
 
 /**
- * The sign-in page: a QR code for a wallet on another device, a link for a
- * wallet on this one, and a script that asks the status endpoint whether to
- * continue. Every value is escaped; the script only reads data attributes.
+ * The sign-in page: a QR code for a wallet on another device (unless only a
+ * same-device sign-in is accepted), a link for a wallet on this one, and a
+ * script that asks the status endpoint whether to continue. Every value is
+ * escaped; the script only reads data attributes.
  */
 export async function renderSignInPage(input: {
     sameDeviceRequest: string;
     crossDeviceRequest: string;
+    sameDeviceOnly: boolean;
     statusUrl: string;
     completeUrl: string;
 }): Promise<RenderedPage> {
-    const qr = await QRCode.toString(input.crossDeviceRequest, {
-        type: "svg",
-        errorCorrectionLevel: "M",
-        margin: 1,
-    });
     const nonce = randomBytes(16).toString("base64");
+    const choice = input.sameDeviceOnly
+        ? `<p class="muted">Open the wallet on this device. A wallet on another device cannot be used for this sign-in.</p>`
+        : `<p class="muted">Scan the code with the wallet on your phone, or open the wallet on this device.</p>
+<div class="qr" role="img" aria-label="QR code with the presentation request">${await QRCode.toString(
+              input.crossDeviceRequest,
+              { type: "svg", errorCorrectionLevel: "M", margin: 1 },
+          )}</div>`;
     const body = `<h1>Sign in with your wallet</h1>
-<p class="muted">Scan the code with the wallet on your phone, or open the wallet on this device.</p>
-<div class="qr" role="img" aria-label="QR code with the presentation request">${qr}</div>
+${choice}
 <p><a class="button" href="${escapeHtml(input.sameDeviceRequest)}">Open wallet on this device</a></p>
 <p class="muted" id="status" aria-live="polite">Waiting for your wallet…</p>
 <div id="sign-in" data-status="${escapeHtml(input.statusUrl)}" data-complete="${escapeHtml(input.completeUrl)}" hidden></div>

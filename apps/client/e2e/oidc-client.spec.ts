@@ -96,9 +96,11 @@ test('registers, rotates the secret of, edits and deletes a client', async ({ pa
   await page.getByRole('button', { name: 'Edit OIDC client' }).click();
   await expect(page.getByRole('heading', { name: 'Edit OIDC Client' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Name' }).fill('Partner Portal');
+  await page.getByRole('switch', { name: /Same device only/ }).click();
   await page.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(page).toHaveURL(/\/oidc-clients\/[^/]+$/);
   await expect(page.getByRole('heading', { name: 'OIDC Client: Partner Portal' })).toBeVisible();
+  await expect(page.locator('.hero-meta').getByText('Same device only')).toBeVisible();
   await expect(page.getByText('Subject key', { exact: true })).toHaveCount(0);
 
   // A stable subject brings a key of the client's own, which can be rotated after a warning.

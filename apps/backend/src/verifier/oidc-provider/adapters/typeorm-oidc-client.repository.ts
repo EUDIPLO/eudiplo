@@ -46,6 +46,7 @@ export class TypeOrmOidcClientRepository implements OidcClientRepository {
                 // The subject key is left out: a save from a client read
                 // earlier must not undo a rotation or a key stored meanwhile.
                 claimsFrom: client.claimsFrom ?? null,
+                requireSameDevice: client.requireSameDevice ?? false,
             }),
         );
         // A key the client did not have yet (new client, subject added) is
@@ -158,6 +159,7 @@ function toDomain(entity: OidcClientEntity): OidcClient {
               }
             : null,
         claimsFrom: entity.claimsFrom ?? null,
+        requireSameDevice: entity.requireSameDevice ?? false,
         createdAt: entity.createdAt,
         updatedAt: entity.updatedAt,
     };

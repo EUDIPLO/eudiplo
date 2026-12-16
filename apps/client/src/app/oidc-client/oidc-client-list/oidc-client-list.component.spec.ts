@@ -29,6 +29,7 @@ const broker = {
   id: 'a9f2',
   name: 'Auth broker',
   profile: 'basic',
+  requireSameDevice: true,
   scopes: [{ scope: 'mdl', presentationConfigId: 'mdl' }],
 } as unknown as OidcClientResponseDto;
 
@@ -98,6 +99,11 @@ describe('OidcClientListComponent', () => {
       expect(rows.map((row) => row.querySelector('.badge')?.textContent?.trim())).toEqual([
         'Basic',
         'Secure (PAR required)',
+      ]);
+      // Only the client that requires it is marked same-device only.
+      expect(rows.map((row) => row.textContent?.includes('Same device only'))).toEqual([
+        true,
+        false,
       ]);
       expect(rows[0].querySelector('.role-badge')?.textContent?.trim()).toBe('mdl');
       expect(page.querySelector('.table-title output')?.textContent?.trim()).toBe('2 clients');

@@ -1,0 +1,4 @@
+# Only the built documentation and the nginx config go into the image.
+*
+!build/
+!nginx.conf

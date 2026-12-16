@@ -208,6 +208,7 @@ export class OidcProviderController {
                 await renderSignInPage({
                     sameDeviceRequest: view.sameDeviceRequest,
                     crossDeviceRequest: view.crossDeviceRequest,
+                    sameDeviceOnly: view.sameDeviceOnly,
                     statusUrl: `${base}/status`,
                     completeUrl: `${base}/complete`,
                 }),
