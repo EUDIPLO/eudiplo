@@ -114,7 +114,7 @@ Less important, still in scope:
 
 Out of scope:
 
-- `apps/docs`, `scripts/load-test`, `.devcontainer`, `.github` and `tmp/`.
+- `apps/docs`, `.devcontainer`, `.github` and `tmp/`.
 - The keys, certificates and secrets in `assets/config/demo`,
   `assets/config/playground`, `apps/backend/test` and `apps/client/e2e`. They
   are public test fixtures.
