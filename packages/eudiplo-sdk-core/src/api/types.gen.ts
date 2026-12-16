@@ -5731,9 +5731,23 @@ export type AuthorizeQueries = {
     code_challenge?: string;
     code_challenge_method?: string;
     dpop_jkt?: string;
+    nonce?: string;
+    /**
+     * Request object (RFC 9126 Section 3); refused at PAR.
+     */
+    request?: string;
     request_uri?: string;
     auth_session?: string;
     state?: string;
+    display?: string;
+    prompt?: string;
+    max_age?: number;
+    ui_locales?: string;
+    claims_locales?: string;
+    id_token_hint?: string;
+    login_hint?: string;
+    acr_values?: string;
+    response_mode?: string;
     /**
      * RFC 9396 authorization details. When passed via
      * application/x-www-form-urlencoded (PAR) the value is a JSON string; when

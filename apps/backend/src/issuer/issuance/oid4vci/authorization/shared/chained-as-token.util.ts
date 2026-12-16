@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { BadRequestException, UnauthorizedException } from "@nestjs/common";
 import type { CallbackContext } from "@openid4vc/oauth2";
+import { tokenErrorResponse } from "../../exceptions/token-error.exception.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import {
     type ChainedAsSession,
     ChainedAsSessionStatus,
 } from "../domain/chained-as-session.js";
-import { OAuthError } from "../domain/oauth-error.js";
+import { OAuthError, type OAuthErrorCode } from "../domain/oauth-error.js";
 import {
     type AuthorizationServerTokenSettings,
     enforcedRefreshTokenExpiry,
@@ -21,6 +21,14 @@ import { DEFAULT_DPOP_SIGNING_ALG_VALUES_SUPPORTED } from "./authorization-serve
 import { verifyDpopProof } from "./dpop.util.js";
 import { ChainedAsTokenRequestDto } from "./dto/chained-as.dto.js";
 import { verifyPkceCodeChallenge } from "./pkce.util.js";
+
+/**
+ * Token error response of RFC 6749 Section 5.2: HTTP 400 with `error` and
+ * `error_description`.
+ */
+function tokenError(code: OAuthErrorCode, description: string): never {
+    throw tokenErrorResponse(new OAuthError(code, description));
+}
 
 export function buildAuthorizationErrorRedirect(
     redirectUri: string,
@@ -107,17 +115,15 @@ export async function resolveSessionForTokenRequest(
 ): Promise<ChainedAsSession> {
     if (request.grant_type === "refresh_token") {
         if (!refreshTokens.enabled) {
-            const description =
-                "Refresh tokens are disabled for this authorization server";
-            throw new BadRequestException({
-                error: "unsupported_grant_type",
-                error_description: description,
-                message: description,
-            });
+            tokenError(
+                "unsupported_grant_type",
+                "Refresh tokens are disabled for this authorization server",
+            );
         }
 
         if (!request.refresh_token) {
-            throw new BadRequestException(
+            tokenError(
+                "invalid_request",
                 "refresh_token is required for refresh_token grant",
             );
         }
@@ -128,7 +134,7 @@ export async function resolveSessionForTokenRequest(
         );
 
         if (!session) {
-            throw new UnauthorizedException("Invalid or expired refresh_token");
+            tokenError("invalid_grant", "Invalid or expired refresh_token");
         }
 
         // Refresh tokens stored without an expiry still expire.
@@ -139,14 +145,15 @@ export async function resolveSessionForTokenRequest(
                 refreshTokens,
             ) < new Date()
         ) {
-            throw new UnauthorizedException("refresh_token has expired");
+            tokenError("invalid_grant", "refresh_token has expired");
         }
 
         return session;
     }
 
     if (!request.code) {
-        throw new BadRequestException(
+        tokenError(
+            "invalid_request",
             "code is required for authorization_code grant",
         );
     }
@@ -157,7 +164,7 @@ export async function resolveSessionForTokenRequest(
     );
 
     if (!session) {
-        throw new UnauthorizedException("Invalid authorization code");
+        tokenError("invalid_grant", "Invalid authorization code");
     }
 
     return session;
@@ -175,11 +182,16 @@ export async function assertTokenRequestSessionValid(
     ) {
         session.status = ChainedAsSessionStatus.EXPIRED;
         await sessionRepository.save(session);
-        throw new UnauthorizedException("Authorization code expired");
+        tokenError("invalid_grant", "Authorization code expired");
     }
 
-    if (request.redirect_uri && request.redirect_uri !== session.redirectUri) {
-        throw new BadRequestException("redirect_uri mismatch");
+    // RFC 6749 Section 4.1.3; a refresh request (Section 6) has no redirect_uri.
+    if (
+        request.grant_type === "authorization_code" &&
+        request.redirect_uri &&
+        request.redirect_uri !== session.redirectUri
+    ) {
+        tokenError("invalid_grant", "redirect_uri mismatch");
     }
 
     if (request.grant_type === "authorization_code") {
@@ -232,11 +244,7 @@ export async function verifyChainedAsDpopProof(
         );
     } catch (error) {
         if (error instanceof OAuthError) {
-            throw new BadRequestException({
-                error: error.code,
-                error_description: error.description,
-                message: error.description,
-            });
+            throw tokenErrorResponse(error);
         }
         throw error;
     }

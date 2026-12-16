@@ -1,9 +1,10 @@
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../src/app.module.js";
+import { createAppValidationPipe } from "../src/shared/common/zod/zod-schema.util.js";
 
 describe("Authentication (e2e)", () => {
     let app: INestApplication;
@@ -16,7 +17,7 @@ describe("Authentication (e2e)", () => {
         }).compile();
 
         app = moduleFixture.createNestApplication();
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
 
         await app.init();
         const configService = app.get(ConfigService);

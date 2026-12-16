@@ -559,6 +559,25 @@ describe("assertValidPushedAuthorizationRequest", () => {
         ).not.toThrow();
     });
 
+    it("refuses a request object instead of ignoring it", () => {
+        expect(() =>
+            assertValidPushedAuthorizationRequest({
+                request: "eyJ.eyJ.sig",
+                response_type: "code",
+                client_id: "c",
+                redirect_uri: "https://c/cb",
+                code_challenge: "x",
+                code_challenge_method: "S256",
+            }),
+        ).toThrow(
+            expect.objectContaining({
+                code: "invalid_request",
+                description:
+                    "The request parameter (request object) is not supported",
+            }),
+        );
+    });
+
     it("reports the first violated rule", () => {
         expect(() =>
             assertValidPushedAuthorizationRequest({ request_uri: "urn:x" }),
