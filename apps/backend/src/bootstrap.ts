@@ -1,9 +1,9 @@
 import { writeFileSync } from "node:fs";
+import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
-import { NextFunction, Request, Response } from "express";
 import { Logger } from "nestjs-pino";
 import { cleanupOpenApiDoc } from "nestjs-zod";
 import { AllExceptionsFilter } from "./all-exceptions.filter.js";
@@ -12,8 +12,12 @@ import { AUTH_SETTINGS, type AuthSettings } from "./auth/auth-settings.js";
 import {
     configureBodyParsers,
     configureCors,
+    configureDocsHeaders,
+    docsConnectUrls,
     filterOpenApiPaths,
     GLOBAL_PREFIX_EXCLUSIONS,
+    ROUTE_CONFLICT_POLICY,
+    securityHeadersOptions,
 } from "./main.helpers.js";
 import { loadTlsOptions } from "./platform/config/tls-options.js";
 import { ValidationErrorFilter } from "./shared/common/filters/validation-error.filter.js";
@@ -22,10 +26,15 @@ import { splitCommaSeparatedList } from "./shared/domain/comma-separated-list.js
 import { oidcDiscoveryUrl } from "./shared/domain/oidc-discovery-url.js";
 import { registerTolerantX509Extensions } from "./shared/utils/x509-tolerant-extensions.js";
 
+export interface BootstrapOptions {
+    /** Called once the application exists, e.g. to close it on a signal. */
+    onApplicationCreated?: (app: INestApplication) => void;
+}
+
 /**
  * Bootstrap function to initialize the NestJS application.
  */
-async function bootstrap() {
+export async function bootstrap(options: BootstrapOptions = {}) {
     // Tolerate malformed X.509 extensions (e.g. the nested-Extension
     // issuerAltName in the EU AV reference certificates) before any
     // certificate is parsed.
@@ -40,8 +49,12 @@ async function bootstrap() {
         bufferLogs: true,
         snapshot: true,
         httpsOptions: tlsOptions,
+        routeConflictPolicy: ROUTE_CONFLICT_POLICY,
     });
+    options.onApplicationCreated?.(app);
 
+    // First, so that every response carries them, errors and 404s included.
+    app.useSecurityHeaders(securityHeadersOptions(isTlsEnabled));
     configureBodyParsers(app);
 
     // Global route prefix: all management endpoints under /api/,
@@ -166,21 +179,7 @@ async function bootstrap() {
             },
         };
 
-        // Cache-control headers for Swagger UI assets
-        for (const swaggerPath of ["/api/docs", "/docs"]) {
-            app.use(
-                swaggerPath,
-                (_req: Request, res: Response, next: NextFunction) => {
-                    res.setHeader(
-                        "Cache-Control",
-                        "no-cache, no-store, must-revalidate",
-                    );
-                    res.setHeader("Pragma", "no-cache");
-                    res.setHeader("Expires", "0");
-                    next();
-                },
-            );
-        }
+        configureDocsHeaders(app, docsConnectUrls(publicUrl, authSettings));
 
         SwaggerModule.setup("/api/docs", app, managementDocFactory, {
             ...sharedSwaggerOptions,
@@ -243,4 +242,3 @@ async function bootstrap() {
         });
     }
 }
-await bootstrap();

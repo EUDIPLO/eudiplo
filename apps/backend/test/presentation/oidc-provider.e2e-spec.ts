@@ -101,9 +101,11 @@ describe("OpenID Provider", () => {
             .get(pagePath)
             .set("Cookie", cookie)
             .expect(200);
-        expect(page.headers["content-security-policy"]).toContain(
-            "frame-ancestors 'none'",
+        // The page's own policy replaces the one of every other response.
+        expect(page.headers["content-security-policy"]).toMatch(
+            /^default-src 'none';.*frame-ancestors 'none'/,
         );
+        expect(page.headers["x-frame-options"]).toBe("DENY");
         const links = [...page.text.matchAll(/href="([^"]+)"/g)].map((match) =>
             match[1].replaceAll("&amp;", "&"),
         );

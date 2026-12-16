@@ -14,9 +14,26 @@ scrape_configs:
     scrape_interval: 30s
     scrape_timeout: 10s
 
-# Alerting configuration (optional)
-# alerting:
-#   alertmanagers:
-#     - static_configs:
-#         - targets:
-#           # - alertmanager:9093
+  # cAdvisor, when the stack runs with the profile `containers`. Found by DNS,
+  # so without the profile there is no target and no scrape error.
+  - job_name: 'cadvisor'
+    dns_sd_configs:
+      - names: ['cadvisor']
+        type: A
+        port: 8080
+        refresh_interval: 30s
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    # Prometheus is reachable on the `monitoring` network: keep only what the
+    # rules and the dashboard use (name, id, Compose project and service),
+    # not the image of every container on the host.
+    metric_relabel_configs:
+      - action: labeldrop
+        regex: image
+
+# Firing alerts go to the Alertmanager of the stack, which routes them
+# (alertmanager/alertmanager.yml).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']

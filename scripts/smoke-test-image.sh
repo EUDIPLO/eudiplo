@@ -30,6 +30,8 @@ case "$KIND" in
       -e AUTH_CLIENT_ID=ci-docker-client
       -e AUTH_CLIENT_SECRET=ci-docker-secret
       -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      # The shutdown check reads the "Application closed" line.
+      -e LOG_LEVEL=info
     )
     ;;
   client) ;;
@@ -64,6 +66,18 @@ for _ in $(seq 1 "$ATTEMPTS"); do
   case "$STATUS" in
     healthy)
       echo "${IMAGE} is healthy ✅"
+      if [[ "$KIND" == backend ]]; then
+        # The backend runs as PID 1, where a signal without a handler is
+        # ignored: it has to close on SIGTERM within Docker's default 10 s.
+        docker stop -t 10 "$NAME" >/dev/null
+        EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' "$NAME")
+        if [[ "$EXIT_CODE" != 0 ]] || ! docker logs "$NAME" 2>&1 | grep -q "Application closed"; then
+          echo "${IMAGE} did not shut down cleanly on SIGTERM (exit code ${EXIT_CODE}) ❌"
+          report
+          exit 1
+        fi
+        echo "${IMAGE} shut down cleanly on SIGTERM ✅"
+      fi
       exit 0
       ;;
     unhealthy)

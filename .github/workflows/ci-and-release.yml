@@ -56,6 +56,42 @@ jobs:
       - name: Check CLI installer script
         run: bash -n apps/cli/install.sh
 
+  monitor-config:
+    name: Check Monitoring Stack
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: monitor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Optional: raises Docker Hub's pull limit for the images below, which
+      # forks and Dependabot run without.
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Same image versions as monitor/docker-compose.yml.
+      - name: Check Prometheus config and alert rules
+        run: docker run --rm -v "$PWD/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.16.0 check config /p/prometheus.yml
+      - name: Run alert rule tests
+        run: docker run --rm -v "$PWD/prometheus:/p:ro" -w /p/tests --entrypoint promtool prom/prometheus:v3.16.0 test rules eudiplo.test.yml
+      - name: Check Grafana dashboards are valid JSON
+        run: |
+          for f in grafana/dashboards/*.json; do
+            jq empty "$f" || { echo "invalid JSON in $f" >&2; exit 1; }
+          done
+      - name: Check Alertmanager config
+        run: docker run --rm -v "$PWD/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.35.1 check-config /a/alertmanager.yml
+      - name: Check Compose file
+        run: |
+          GRAFANA_ADMIN_PASSWORD=ci docker compose config --quiet
+          GRAFANA_ADMIN_PASSWORD=ci docker compose --profile containers config --quiet
+
   lint:
     permissions:
       contents: read

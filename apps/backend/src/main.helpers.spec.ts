@@ -1,13 +1,25 @@
-import { Controller, Get, INestApplication, Post } from "@nestjs/common";
+import {
+    BadRequestException,
+    Controller,
+    Get,
+    INestApplication,
+    Post,
+} from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { App } from "supertest/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AllExceptionsFilter } from "./all-exceptions.filter.js";
 import {
     configureBodyParsers,
     configureCors,
+    configureDocsHeaders,
+    docsConnectUrls,
     GLOBAL_PREFIX_EXCLUSIONS,
     isManagementApiPath,
+    ROUTE_CONFLICT_POLICY,
+    securityHeadersOptions,
+    withConnectSources,
 } from "./main.helpers.js";
 
 @Controller("tenants")
@@ -189,4 +201,235 @@ describe("configureBodyParsers", () => {
             ["json", { limit: "10mb" }],
         ]);
     });
+});
+
+describe("ROUTE_CONFLICT_POLICY", () => {
+    @Controller("dup")
+    class FirstDuplicate {
+        @Get()
+        list() {
+            return [];
+        }
+    }
+
+    @Controller("dup")
+    class SecondDuplicate {
+        @Get()
+        list() {
+            return [];
+        }
+    }
+
+    @Controller("session")
+    class LiteralBeforeParameter {
+        @Get("stats")
+        stats() {
+            return {};
+        }
+
+        @Get(":id")
+        byId() {
+            return {};
+        }
+    }
+
+    async function start(...controllers: (new () => unknown)[]) {
+        const moduleRef = await Test.createTestingModule({
+            controllers,
+        }).compile();
+        const app = moduleRef.createNestApplication({
+            logger: false,
+            routeConflictPolicy: ROUTE_CONFLICT_POLICY,
+        });
+        try {
+            await app.init();
+        } finally {
+            await app.close();
+        }
+    }
+
+    it("stops the start when two routes have the same method and path", async () => {
+        await expect(start(FirstDuplicate, SecondDuplicate)).rejects.toThrow(
+            /Duplicate route: GET \/dup/,
+        );
+    });
+
+    it("allows a literal route declared before a parameter route", async () => {
+        await expect(start(LiteralBeforeParameter)).resolves.toBeUndefined();
+    });
+});
+
+describe("securityHeadersOptions", () => {
+    @Controller()
+    class PageController {
+        @Get("logo")
+        logo() {
+            return "logo";
+        }
+
+        @Get("api/docs")
+        docs() {
+            return "docs";
+        }
+
+        @Get("refused")
+        refused() {
+            throw new BadRequestException("refused");
+        }
+    }
+
+    async function headersOf(
+        tlsEnabled: boolean,
+        path: string,
+        docsConnectUrls: string[] = [],
+    ) {
+        const moduleRef = await Test.createTestingModule({
+            controllers: [PageController],
+        }).compile();
+        const app = moduleRef.createNestApplication({ logger: false });
+        app.useSecurityHeaders(securityHeadersOptions(tlsEnabled));
+        app.useGlobalFilters(new AllExceptionsFilter());
+        configureDocsHeaders(app, docsConnectUrls);
+        await app.init();
+        try {
+            return (await request(app.getHttpServer()).get(path)).headers;
+        } finally {
+            await app.close();
+        }
+    }
+
+    it("sends helmet's defaults without the headers that break EUDIPLO", async () => {
+        const headers = await headersOf(false, "/logo");
+
+        expect(headers["content-security-policy"]).toContain(
+            "default-src 'self'",
+        );
+        expect(headers["content-security-policy"]).toContain(
+            "frame-ancestors 'self'",
+        );
+        // Swagger UI over plain HTTP keeps its own requests on HTTP.
+        expect(headers["content-security-policy"]).not.toContain(
+            "upgrade-insecure-requests",
+        );
+        // The web client shows logos from /storage on another origin.
+        expect(headers["cross-origin-resource-policy"]).toBe("cross-origin");
+        // A relying party keeps window.opener for a popup sign-in.
+        expect(headers["cross-origin-opener-policy"]).toBeUndefined();
+        expect(headers["strict-transport-security"]).toBeUndefined();
+        expect(headers["x-frame-options"]).toBe("SAMEORIGIN");
+        expect(headers["x-content-type-options"]).toBe("nosniff");
+        expect(headers["referrer-policy"]).toBe("no-referrer");
+        expect(headers["x-powered-by"]).toBeUndefined();
+    });
+
+    it.each([
+        ["a 404", "/missing"],
+        ["an error answered by the exception filter", "/refused"],
+    ])("sends the headers on %s as well", async (_, path) => {
+        const headers = await headersOf(false, path);
+
+        expect(headers["content-security-policy"]).toContain("default-src");
+        expect(headers["x-content-type-options"]).toBe("nosniff");
+    });
+
+    it("sends HSTS without subdomains only when the backend terminates TLS", async () => {
+        const headers = await headersOf(true, "/logo");
+
+        expect(headers["strict-transport-security"]).toBe("max-age=31536000");
+    });
+
+    it("lets the Swagger UI connect to the token endpoint and the OIDC provider", async () => {
+        const urls = [
+            "https://public.example.com",
+            "https://idp.example.com/realms/eudiplo",
+            "http://keycloak:8080/realms/eudiplo",
+        ];
+
+        const docs = await headersOf(false, "/api/docs", urls);
+        const other = await headersOf(false, "/logo", urls);
+
+        expect(docs["content-security-policy"]).toContain(
+            "connect-src 'self' https://public.example.com https://idp.example.com http://keycloak:8080",
+        );
+        expect(docs["cache-control"]).toBe(
+            "no-cache, no-store, must-revalidate",
+        );
+        expect(other["content-security-policy"]).not.toContain("connect-src");
+    });
+
+    it("leaves out a value that is not a URL, with a warning", async () => {
+        const warn = vi.fn();
+        const moduleRef = await Test.createTestingModule({
+            controllers: [PageController],
+        }).compile();
+        const app = moduleRef.createNestApplication({ logger: false });
+        app.useSecurityHeaders(securityHeadersOptions(false));
+        configureDocsHeaders(
+            app,
+            ["eudiplo.example.com", "https://idp.example.com/realms/x"],
+            { warn },
+        );
+        await app.init();
+        try {
+            const res = await request(app.getHttpServer()).get("/api/docs");
+            expect(res.headers["content-security-policy"]).toContain(
+                "connect-src 'self' https://idp.example.com",
+            );
+        } finally {
+            await app.close();
+        }
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("eudiplo.example.com"),
+        );
+    });
+});
+
+describe("withConnectSources", () => {
+    it("adds a connect-src directive", () => {
+        expect(
+            withConnectSources("default-src 'self'", ["https://a.example"]),
+        ).toBe("default-src 'self';connect-src 'self' https://a.example");
+    });
+
+    it("merges into an existing connect-src instead of adding a second one", () => {
+        expect(
+            withConnectSources(
+                "default-src 'self';connect-src 'self' https://a.example",
+                ["https://a.example", "https://b.example"],
+            ),
+        ).toBe(
+            "default-src 'self';connect-src 'self' https://a.example https://b.example",
+        );
+    });
+
+    it("keeps the policy without origins", () => {
+        expect(withConnectSources("default-src 'self'", [])).toBe(
+            "default-src 'self'",
+        );
+    });
+});
+
+describe("docsConnectUrls", () => {
+    it("allows only the token endpoint under PUBLIC_URL with built-in auth", () => {
+        expect(
+            docsConnectUrls("https://eudiplo.example.com", { mode: "builtin" }),
+        ).toEqual(["https://eudiplo.example.com"]);
+    });
+
+    it.each(["keycloak", "generic"] as const)(
+        "adds the public and internal issuer with %s",
+        (mode) => {
+            expect(
+                docsConnectUrls("https://eudiplo.example.com", {
+                    mode,
+                    issuer: "https://idp.example.com/realms/eudiplo",
+                    internalIssuer: "http://keycloak:8080/realms/eudiplo",
+                } as never),
+            ).toEqual([
+                "https://eudiplo.example.com",
+                "https://idp.example.com/realms/eudiplo",
+                "http://keycloak:8080/realms/eudiplo",
+            ]);
+        },
+    );
 });

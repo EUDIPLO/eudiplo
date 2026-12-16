@@ -76,8 +76,9 @@ docker compose logs grafana
 After startup, you should see:
 
 1. **EUDIPLO Overview** - HTTP traffic, sessions, session outcomes (success
-   rate per config, failures by code, phase durations) and the runtime of each
-   backend process. The metrics are described on the
+   rate per config, failures by code, phase durations), the runtime of each
+   backend process and, with cAdvisor (profile `containers`), the memory,
+   CPU and restarts of each container. The metrics are described on the
    [Monitoring](https://docs.eudiplo.dev/operate/monitoring#metrics) page.
 
 ## Configuration Sections

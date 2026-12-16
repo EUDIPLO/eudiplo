@@ -60,6 +60,8 @@ again after major upgrades. Each item links to the guide that explains it.
       ([TLS and reverse proxy](tls.md)).
 - [ ] The backend port is reachable only through the reverse proxy
       (`EUDIPLO_BIND_ADDRESS=127.0.0.1` in Compose).
+- [ ] The reverse proxy sends `Strict-Transport-Security`; the backend sends it
+      only with built-in TLS ([Security headers](tls.md#security-headers)).
 - [ ] RustFS (ports 9000 and 9001) and Vault (8200) are not reachable from other
       hosts. The current Compose file binds them to `EUDIPLO_BIND_ADDRESS` like
       the backend. Older Compose files, including the `eudiplo.compose.yaml` of
@@ -185,6 +187,12 @@ Back up all of these together; a restore needs every part. The event register is
       [CLI](cli.md#upgrade-the-application)).
 - [ ] Metrics, traces and logs reach your monitoring, and someone receives the
       alerts ([Monitoring](monitoring.md)).
+- [ ] The backend container has a memory limit of at least 512 MiB, which also
+      sizes its heap ([Monitoring](monitoring.md#heap-size-and-heap-snapshots),
+      [Compose and CLI](docker-compose.md#memory-limit)).
+- [ ] The orchestrator gives the backend at least 10 seconds between SIGTERM
+      and SIGKILL, Docker's default
+      ([Stopping the backend](index.md#stopping-the-backend)).
 - [ ] `eudiplo doctor --strict` passes, also as a scheduled check with
       `EUDIPLO_CLIENT_ID` and `EUDIPLO_CLIENT_SECRET` set ([CLI](cli.md#check-an-instance-with-doctor)).
       With the root client the KMS check is skipped; a tenant client with
