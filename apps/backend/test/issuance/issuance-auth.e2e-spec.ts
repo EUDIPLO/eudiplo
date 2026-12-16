@@ -297,39 +297,6 @@ describe("Issuance - Authorization Code Flow", () => {
             expect(issuerState).not.toBe(offerResponse.body.session);
         });
 
-        test("ignores unrecognized parameters at PAR and the authorization endpoint", async () => {
-            // RFC 6749 Section 3.1, RFC 9126 Section 2.1; the OIDF conformance
-            // suite sends such a parameter in its happy flow.
-            const offerResponse = await createOffer("authorization_code");
-            const parResponse = await request(app.getHttpServer())
-                .post("/issuers/root/authorize/par")
-                .type("form")
-                .send({
-                    response_type: "code",
-                    client_id: "wallet",
-                    redirect_uri: redirectUri,
-                    code_challenge: codeChallenge,
-                    code_challenge_method: "S256",
-                    issuer_state: issuerStateOf(offerResponse.body.uri),
-                    "9Ze3x7hgWZUwD9uy": "unknown",
-                })
-                .expect(201);
-            const authorizeResponse = await request(app.getHttpServer())
-                .get("/issuers/root/authorize")
-                .query({
-                    client_id: "wallet",
-                    request_uri: parResponse.body.request_uri,
-                    ui_locales: "de",
-                })
-                .redirects(0)
-                .expect(302);
-            expect(
-                new URL(authorizeResponse.headers.location).searchParams.get(
-                    "code",
-                ),
-            ).toEqual(expect.any(String));
-        });
-
         test("refuses a request object at PAR instead of ignoring it", async () => {
             const offerResponse = await createOffer("authorization_code");
             const response = await request(app.getHttpServer())
@@ -445,6 +412,94 @@ describe("Issuance - Authorization Code Flow", () => {
                 error: "invalid_authorization_details",
                 error_description:
                     "Unknown credential configuration: does-not-exist",
+            });
+        });
+
+        test("ignores unknown authorization request parameters and keeps the OIDC ones", async () => {
+            const offerResponse = await createOffer("authorization_code");
+            const parResponse = await request(app.getHttpServer())
+                .post("/issuers/root/authorize/par")
+                .type("form")
+                .send({
+                    response_type: "code",
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_challenge: codeChallenge,
+                    code_challenge_method: "S256",
+                    issuer_state: issuerStateOf(offerResponse.body.uri),
+                    nonce: "n-1",
+                    prompt: "login",
+                    max_age: "60",
+                    acr_values: "loa-high",
+                    client_secret: "never-stored",
+                    foo_random: "x",
+                })
+                .expect(201);
+            expect(parResponse.body.request_uri).toEqual(expect.any(String));
+
+            // The authorization endpoint ignores unknown query parameters too.
+            await request(app.getHttpServer())
+                .get("/issuers/root/authorize")
+                .query({
+                    client_id: "wallet",
+                    request_uri: parResponse.body.request_uri,
+                    foo_random: "x",
+                })
+                .redirects(0)
+                .expect(302);
+
+            const session = (
+                await request(app.getHttpServer())
+                    .get(`/session/${offerResponse.body.session}`)
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200)
+            ).body;
+            expect(session.auth_queries).toMatchObject({
+                nonce: "n-1",
+                prompt: "login",
+                max_age: 60,
+                acr_values: "loa-high",
+            });
+            expect(session.auth_queries).not.toHaveProperty("foo_random");
+            expect(session.auth_queries).not.toHaveProperty("client_secret");
+        });
+
+        test("bounds the OIDC parameters it stores", async () => {
+            const issuerState = issuerStateOf(
+                (await createOffer("authorization_code")).body.uri,
+            );
+            const par = (extra: Record<string, string>) =>
+                request(app.getHttpServer())
+                    .post("/issuers/root/authorize/par")
+                    .type("form")
+                    .send({
+                        response_type: "code",
+                        client_id: "wallet",
+                        redirect_uri: redirectUri,
+                        code_challenge: codeChallenge,
+                        code_challenge_method: "S256",
+                        issuer_state: issuerState,
+                        ...extra,
+                    });
+            const refused = async (
+                field: string,
+                extra: Record<string, string>,
+            ) => {
+                const response = await par(extra).expect(400);
+                expect(JSON.stringify(response.body)).toContain(field);
+            };
+
+            await par({ max_age: "0" }).expect(201);
+            await par({ login_hint: "x".repeat(2048) }).expect(201);
+            await par({ id_token_hint: "x".repeat(8192) }).expect(201);
+
+            await refused("max_age", { max_age: "-1" });
+            await refused("max_age", { max_age: "1.5" });
+            await refused("max_age", { max_age: "soon" });
+            await refused("login_hint", { login_hint: "x".repeat(2049) });
+            await refused("id_token_hint", {
+                id_token_hint: "x".repeat(8193),
             });
         });
 
