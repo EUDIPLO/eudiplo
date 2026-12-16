@@ -185,6 +185,9 @@ Back up all of these together; a restore needs every part. The event register is
       [CLI](cli.md#upgrade-the-application)).
 - [ ] Metrics, traces and logs reach your monitoring, and someone receives the
       alerts ([Monitoring](monitoring.md)).
+- [ ] The orchestrator gives the backend at least 10 seconds between SIGTERM
+      and SIGKILL, Docker's default
+      ([Stopping the backend](index.md#stopping-the-backend)).
 - [ ] `eudiplo doctor --strict` passes, also as a scheduled check with
       `EUDIPLO_CLIENT_ID` and `EUDIPLO_CLIENT_SECRET` set ([CLI](cli.md#check-an-instance-with-doctor)).
       With the root client the KMS check is skipped; a tenant client with
