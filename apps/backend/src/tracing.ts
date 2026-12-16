@@ -77,14 +77,6 @@ const otelSDK = new NodeSDK({
     ],
 });
 
+// Shut down by the backend's shutdown handler once the application has closed,
+// so the spans and logs of the shutdown itself are exported too.
 export { otelSDK };
-
-process.on("SIGTERM", () => {
-    otelSDK
-        .shutdown()
-        .then(
-            () => console.log("OTel SDK shut down successfully"),
-            (err) => console.log("Error shutting down OTel SDK", err),
-        )
-        .finally(() => process.exit(0));
-});

@@ -610,7 +610,7 @@ describe("KmsProviderRegistry", () => {
             replaceConfig(twoProviders);
             const { failing, fine } = await failingThenFine(registry);
 
-            await registry.onModuleDestroy();
+            await registry.onApplicationShutdown();
 
             for (const dispose of [failing, fine, global]) {
                 expect(dispose).toHaveBeenCalledTimes(1);
@@ -655,7 +655,7 @@ describe("KmsProviderRegistry", () => {
             replaceConfig({ providers: [{ id: "db", type: "db" }] });
             const current = await withDispose(registry, "tenant");
 
-            await registry.onModuleDestroy();
+            await registry.onApplicationShutdown();
 
             for (const dispose of [global, retired, current]) {
                 expect(dispose).toHaveBeenCalledTimes(1);
