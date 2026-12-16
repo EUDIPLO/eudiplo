@@ -6,7 +6,11 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../src/app.module.js";
-import { GLOBAL_PREFIX_EXCLUSIONS } from "../src/main.helpers.js";
+import {
+    configureDocsHeaders,
+    GLOBAL_PREFIX_EXCLUSIONS,
+    securityHeadersOptions,
+} from "../src/main.helpers.js";
 
 function getOperation(
     document: ReturnType<typeof cleanupOpenApiDoc>,
@@ -38,6 +42,8 @@ describe("OpenAPI contract", () => {
         }).compile();
 
         app = moduleFixture.createNestApplication();
+        // In the order of bootstrap.ts, so the Swagger UI runs under its CSP.
+        app.useSecurityHeaders(securityHeadersOptions(false));
         app.setGlobalPrefix("api", { exclude: GLOBAL_PREFIX_EXCLUSIONS });
 
         const swaggerDocument = SwaggerModule.createDocument(
@@ -75,6 +81,7 @@ describe("OpenAPI contract", () => {
                 ),
             );
 
+        configureDocsHeaders(app, ["https://idp.example.com/realms/x"]);
         SwaggerModule.setup("/api/docs", app, managementDocFactory);
         SwaggerModule.setup("/docs", app, protocolDocFactory);
 
@@ -91,8 +98,29 @@ describe("OpenAPI contract", () => {
         ["protocol Swagger UI", "/docs"],
         ["protocol Swagger init script", "/docs/swagger-ui-init.js"],
     ])("serves %s", async (_label, path) => {
-        await request(app.getHttpServer()).get(path).expect(200);
+        const res = await request(app.getHttpServer()).get(path).expect(200);
+        // The Swagger UI may reach the OIDC provider, and is not cached.
+        expect(res.headers["content-security-policy"]).toContain(
+            "connect-src 'self' https://idp.example.com",
+        );
+        expect(res.headers["cache-control"]).toBe(
+            "no-cache, no-store, must-revalidate",
+        );
     });
+
+    test.each(["/api/docs/", "/docs/"])(
+        "%s loads every script from a file, as script-src 'self' requires",
+        async (path) => {
+            const res = await request(app.getHttpServer())
+                .get(path)
+                .expect(200);
+            const scripts = [...res.text.matchAll(/<script\b[^>]*>/gi)].map(
+                ([tag]) => tag,
+            );
+            expect(scripts.length).toBeGreaterThan(0);
+            expect(scripts.filter((tag) => !/\bsrc=/i.test(tag))).toEqual([]);
+        },
+    );
 
     test("keeps the public ClientEntity schema name for SDK compatibility", () => {
         const schemas = document.components?.schemas ?? {};

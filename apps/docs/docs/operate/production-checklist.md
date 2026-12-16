@@ -60,6 +60,8 @@ again after major upgrades. Each item links to the guide that explains it.
       ([TLS and reverse proxy](tls.md)).
 - [ ] The backend port is reachable only through the reverse proxy
       (`EUDIPLO_BIND_ADDRESS=127.0.0.1` in Compose).
+- [ ] The reverse proxy sends `Strict-Transport-Security`; the backend sends it
+      only with built-in TLS ([Security headers](tls.md#security-headers)).
 - [ ] RustFS (ports 9000 and 9001) and Vault (8200) are not reachable from other
       hosts. The current Compose file binds them to `EUDIPLO_BIND_ADDRESS` like
       the backend. Older Compose files, including the `eudiplo.compose.yaml` of

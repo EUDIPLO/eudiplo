@@ -11,9 +11,6 @@
     "auth/user/adapters/keycloak-users.service.ts": [
         "http-exception"
     ],
-    "bootstrap.ts": [
-        "express"
-    ],
     "core/interceptors/trace-id.interceptor.ts": [
         "express"
     ],
