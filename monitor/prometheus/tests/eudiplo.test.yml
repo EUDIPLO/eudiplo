@@ -98,3 +98,59 @@ tests:
             exp_annotations:
               summary: "No EUDIPLO backend sends telemetry"
               description: "The collector has received no runtime metrics from any backend for at least 4 minutes"
+
+  # cAdvisor: container a at 95 % of its limit, b at 80 %, c without a limit
+  # (reported as 0), and a cgroup without a container name at 95 %; d restarts
+  # three times in place, e is recreated three times (four containers, a new
+  # series each time, as in a deploy).
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="cadvisor",name="a",id="/docker/a"}'
+        values: '950x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",name="a",id="/docker/a"}'
+        values: '1000x30'
+      - series: 'container_memory_working_set_bytes{job="cadvisor",name="b",id="/docker/b"}'
+        values: '800x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",name="b",id="/docker/b"}'
+        values: '1000x30'
+      - series: 'container_memory_working_set_bytes{job="cadvisor",name="c",id="/docker/c"}'
+        values: '5000x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",name="c",id="/docker/c"}'
+        values: '0x30'
+      - series: 'container_memory_working_set_bytes{job="cadvisor",name="",id="/"}'
+        values: '950x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",name="",id="/"}'
+        values: '1000x30'
+      - series: 'container_start_time_seconds{job="cadvisor",name="d",id="/docker/d"}'
+        values: '100x5 400x5 700x5 1000x5'
+      - series: 'container_start_time_seconds{job="cadvisor",name="e",id="/docker/e1"}'
+        values: '100x5'
+      - series: 'container_start_time_seconds{job="cadvisor",name="e",id="/docker/e2"}'
+        values: '_x6 400x5'
+      - series: 'container_start_time_seconds{job="cadvisor",name="e",id="/docker/e3"}'
+        values: '_x12 700x5'
+      - series: 'container_start_time_seconds{job="cadvisor",name="e",id="/docker/e4"}'
+        values: '_x18 1000x5'
+    alert_rule_test:
+      # Not yet 10 minutes above 90 %.
+      - eval_time: 9m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, service: containers, job: cadvisor, name: a, id: /docker/a}
+            exp_annotations:
+              summary: "Container is close to its memory limit"
+              description: "Container a uses 95% of its memory limit"
+      # Two restarts: not more than twice.
+      - eval_time: 13m
+        alertname: ContainerRestarting
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: ContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, service: containers, job: cadvisor, name: d, id: /docker/d}
+            exp_annotations:
+              summary: "Container restarts repeatedly"
+              description: "Container d restarted 3 times in the last hour"

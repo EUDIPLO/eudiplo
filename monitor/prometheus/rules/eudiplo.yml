@@ -164,3 +164,37 @@ groups:
       # database-derived gauge, so deduplicate with max before summing.
       - record: tenant:active_sessions
         expr: sum by (tenant_id) (max by (tenant_id, session_type, status) (sessions{status="active"}))
+
+  # Containers on the Docker host, from cAdvisor (profile `containers`). Without
+  # cAdvisor these series do not exist and the alerts never fire.
+  - name: container.rules
+    rules:
+      # Memory of a container close to its mem_limit: the kernel kills it at
+      # the limit, without the backend's "heap out of memory" message.
+      # Containers without a limit report 0 and are skipped; name!="" skips
+      # cgroups that are not containers.
+      - alert: ContainerMemoryNearLimit
+        expr: >-
+          container_memory_working_set_bytes{name!=""}
+          / (container_spec_memory_limit_bytes{name!=""} > 0)
+          > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          service: containers
+        annotations:
+          summary: "Container is close to its memory limit"
+          description: "Container {{ $labels.name }} uses {{ $value | humanizePercentage }} of its memory limit"
+
+      # A container that restarts repeatedly, for example after being killed
+      # for memory: each restart in place gets a new start time. Recreating a
+      # container (a deploy) gives a new series and does not count. Why kills
+      # are not counted directly: Monitoring docs, "Container metrics".
+      - alert: ContainerRestarting
+        expr: changes(container_start_time_seconds{name!=""}[1h]) > 2
+        labels:
+          severity: warning
+          service: containers
+        annotations:
+          summary: "Container restarts repeatedly"
+          description: "Container {{ $labels.name }} restarted {{ $value }} times in the last hour"

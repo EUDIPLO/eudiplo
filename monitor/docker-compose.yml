@@ -81,9 +81,42 @@ services:
       - '--web.enable-remote-write-receiver'
     networks:
       - monitoring
+      - cadvisor
     depends_on:
       - otel-collector
       - alertmanager
+
+  # ── cAdvisor (container metrics, opt-in) ──────────────────────────
+  # Memory, memory limit, CPU and start time of every container on this
+  # Docker host, for the container alerts and the Containers dashboard row.
+  # Started only with the profile: docker compose --profile containers up -d
+  # It reads the Docker and containerd APIs through their sockets, which give
+  # full control of the Docker host (read-only does not restrict an API), so
+  # it is opt-in. cAdvisor needs both to name Docker containers.
+  # Its API has no authentication and lists every container on the host with
+  # all its labels, so it is on a network of its own that only Prometheus
+  # joins, not on `monitoring`, which a backend may join. Prometheus keeps
+  # only container names and Compose project and service (prometheus.yml).
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    restart: always
+    container_name: cadvisor
+    profiles: ['containers']
+    mem_limit: ${CADVISOR_MEM_LIMIT:-256m}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /sys:/sys:ro
+    command:
+      - '--docker_only=true'
+      # Only the Compose project and service of each container become
+      # labels, not every label and environment variable.
+      - '--store_container_labels=false'
+      - '--whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service'
+      - '--enable_metrics=cpu,memory'
+      - '--housekeeping_interval=15s'
+    networks:
+      - cadvisor
 
   # ── Alertmanager (alert routing) ──────────────────────────────────
   # Receives the alerts of Prometheus and Grafana and sends them to the
@@ -137,6 +170,9 @@ services:
 networks:
   monitoring:
     driver: bridge
+  # Between Prometheus and cAdvisor only; internal: no outside traffic.
+  cadvisor:
+    internal: true
 
 volumes:
   prometheus_data:
