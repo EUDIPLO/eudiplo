@@ -11,6 +11,7 @@ import { Logger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { KeyChainService } from "../../src/crypto/key/key-chain.service.js";
+import { securityHeadersOptions } from "../../src/main.helpers.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { getDefaultSecret, readConfig } from "../utils.js";
 import {
@@ -414,6 +415,8 @@ describe("OIDF", () => {
         app = moduleFixture.createNestApplication<NestExpressApplication>({
             httpsOptions,
         });
+        // As bootstrap.ts with built-in TLS.
+        app.useSecurityHeaders(securityHeadersOptions(true));
 
         // Use Pino logger for all NestJS logging (same as main.ts)
         app.useLogger(app.get(Logger));

@@ -1,10 +1,17 @@
-import { type INestApplication, RequestMethod } from "@nestjs/common";
+import {
+    type INestApplication,
+    Logger,
+    RequestMethod,
+    type SecurityHeadersOptions,
+} from "@nestjs/common";
 import type {
     CorsOptions,
     CorsOptionsDelegate,
 } from "@nestjs/common/interfaces/external/cors-options.interface.js";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { OpenAPIObject } from "@nestjs/swagger";
+import type { NextFunction, Request, Response } from "express";
+import type { AuthSettings } from "./auth/auth-settings.js";
 
 /** Media types of encrypted (JWE) credential and deferred credential requests. */
 const ENCRYPTED_REQUEST_MEDIA_TYPES = [
@@ -152,6 +159,122 @@ function createCorsOptionsDelegate(
     return (req, callback) => {
         callback(null, isManagementApiPath(req.path) ? restricted : open);
     };
+}
+
+/**
+ * Security response headers (`app.useSecurityHeaders()`), helmet 8's defaults
+ * except where they would break how EUDIPLO is used:
+ *
+ * - no `upgrade-insecure-requests`: it rewrites the Swagger UI's own requests
+ *   to HTTPS when the backend is served over plain HTTP, as behind a proxy;
+ * - `Cross-Origin-Resource-Policy: cross-origin`: the web client and wallets
+ *   load logos from `/storage` on another origin with `<img>`;
+ * - no `Cross-Origin-Opener-Policy`: a relying party may open the OIDC
+ *   sign-in in a popup and needs `window.opener` back after the callback;
+ * - `Strict-Transport-Security` only when the backend terminates TLS itself,
+ *   without `includeSubDomains`; behind a proxy, the proxy sets it.
+ *
+ * Pages that need a stricter policy, such as the OIDC sign-in page, set
+ * their own headers.
+ */
+export function securityHeadersOptions(
+    tlsEnabled: boolean,
+): SecurityHeadersOptions {
+    return {
+        contentSecurityPolicy: {
+            directives: { upgradeInsecureRequests: null },
+        },
+        crossOriginOpenerPolicy: false,
+        crossOriginResourcePolicy: { policy: "cross-origin" },
+        strictTransportSecurity: tlsEnabled
+            ? { maxAge: 31_536_000, includeSubDomains: false }
+            : false,
+    };
+}
+
+/** Paths of the Swagger UI: the management API and the protocol API. */
+const DOCS_PATHS = ["/api/docs", "/docs"];
+
+/**
+ * Add origins to the `connect-src` directive of a Content-Security-Policy,
+ * creating it with `'self'` when the policy has none.
+ */
+export function withConnectSources(
+    policy: string,
+    origins: readonly string[],
+): string {
+    if (origins.length === 0) return policy;
+    const directives = policy.split(";").map((directive) => directive.trim());
+    const index = directives.findIndex((directive) =>
+        directive.startsWith("connect-src "),
+    );
+    if (index === -1) {
+        return [...directives, `connect-src 'self' ${origins.join(" ")}`].join(
+            ";",
+        );
+    }
+    const sources = directives[index].split(/\s+/).slice(1);
+    const added = origins.filter((origin) => !sources.includes(origin));
+    directives[index] = ["connect-src", ...sources, ...added].join(" ");
+    return directives.join(";");
+}
+
+/**
+ * The URLs the Swagger UI connects to besides its own origin: the token
+ * endpoint under `PUBLIC_URL`, and with an external OIDC provider its public
+ * and internal issuer (discovery document and token endpoint).
+ */
+export function docsConnectUrls(
+    publicUrl: string,
+    authSettings: AuthSettings,
+): string[] {
+    if (authSettings.mode === "builtin") return [publicUrl];
+    return [publicUrl, authSettings.issuer, authSettings.internalIssuer];
+}
+
+/**
+ * Headers of the Swagger UI: no caching, and a Content-Security-Policy whose
+ * `connect-src` allows the origins of `connectUrls` as well. The Swagger UI
+ * posts to the token endpoint under `PUBLIC_URL`, which may be another origin
+ * than the one the docs are opened on, and with an external OIDC provider it
+ * fetches the provider's discovery document and token endpoint from the
+ * browser. Call after `app.useSecurityHeaders()`. The URLs are parsed once;
+ * one that is not a URL is left out with a warning, so the Swagger UI cannot
+ * reach it but the backend starts as before.
+ */
+export function configureDocsHeaders(
+    app: Pick<INestApplication, "use">,
+    connectUrls: readonly string[],
+    logger: Pick<Logger, "warn"> = new Logger("SwaggerUI"),
+): void {
+    const origins = new Set<string>();
+    for (const url of connectUrls.filter(Boolean)) {
+        try {
+            origins.add(new URL(url).origin);
+        } catch {
+            logger.warn(
+                `"${url}" is not a URL; the Swagger UI cannot connect to it`,
+            );
+        }
+    }
+    for (const path of DOCS_PATHS) {
+        app.use(path, (_req: Request, res: Response, next: NextFunction) => {
+            res.setHeader(
+                "Cache-Control",
+                "no-cache, no-store, must-revalidate",
+            );
+            res.setHeader("Pragma", "no-cache");
+            res.setHeader("Expires", "0");
+            const policy = res.getHeader("Content-Security-Policy");
+            if (typeof policy === "string") {
+                res.setHeader(
+                    "Content-Security-Policy",
+                    withConnectSources(policy, [...origins]),
+                );
+            }
+            next();
+        });
+    }
 }
 
 /**

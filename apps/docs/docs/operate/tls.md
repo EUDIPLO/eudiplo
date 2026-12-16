@@ -79,6 +79,27 @@ When the web client runs on another origin than the backend, add that origin to
 `CORS_ORIGINS` if you restrict browser access to the management API (see the
 [production checklist](production-checklist.md#network-and-tls)).
 
+## Security headers
+
+The backend sets security headers on every response, errors included:
+`Content-Security-Policy`, `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`,
+`Cross-Origin-Resource-Policy: cross-origin` (the web client loads logos from
+`/storage` on another origin) and others; it does not send `X-Powered-By`.
+Pages such as the OIDC sign-in page send a stricter policy of their own.
+The Swagger UI (`/api/docs`, `/docs`) may also connect to the origin of
+`PUBLIC_URL` and of the OIDC provider (`OIDC`, `OIDC_INTERNAL_ISSUER_URL`). A
+provider whose token endpoint is on another origin than its issuer is not
+covered: the Swagger UI's **Authorize** cannot reach it, use a token you
+obtained another way.
+
+`Strict-Transport-Security` is only sent with [built-in TLS](#built-in-tls).
+Behind a proxy, set it on the proxy, for nginx with
+`add_header Strict-Transport-Security "max-age=31536000" always;` in the
+`server` block, for Caddy with `header Strict-Transport-Security "max-age=31536000"`.
+Do not add the other headers on the proxy as well: nginx `add_header` sends a
+second copy instead of replacing the backend's.
+
 ## Built-in TLS
 
 Set the certificate and key files; the backend then serves HTTPS on the same port:

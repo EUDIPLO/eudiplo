@@ -15,6 +15,7 @@ import {
     OfferRequestDto,
     OfferResponse,
 } from "../../src/issuer/issuance/oid4vci/dto/offer-request.dto.js";
+import { securityHeadersOptions } from "../../src/main.helpers.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
 import { getDefaultSecret, readConfig } from "../utils.js";
@@ -450,6 +451,8 @@ describe("OIDF - oid4vci-1_0-issuer-haip-test-plan", () => {
         app = moduleFixture.createNestApplication<NestExpressApplication>({
             httpsOptions,
         });
+        // As bootstrap.ts with built-in TLS.
+        app.useSecurityHeaders(securityHeadersOptions(true));
 
         // Use Pino logger for all NestJS logging (same as main.ts)
         app.useLogger(app.get(Logger));

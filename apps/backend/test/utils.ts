@@ -53,7 +53,10 @@ import { IssuanceDto } from "../src/issuer/configuration/issuance/dto/issuance.d
 import { CreateWebhookEndpointDto } from "../src/issuer/configuration/webhook-endpoint/dto/create-webhook-endpoint.dto.js";
 import { StatusListService } from "../src/issuer/status-list/status-list.service.js";
 import { TrustListCreateDto } from "../src/issuer/trust-list/dto/trust-list-create.dto.js";
-import { configureBodyParsers } from "../src/main.helpers.js";
+import {
+    configureBodyParsers,
+    securityHeadersOptions,
+} from "../src/main.helpers.js";
 import { createAppValidationPipe } from "../src/shared/common/zod/zod-schema.util.js";
 import { PresentationRequest } from "../src/verifier/oid4vp/dto/presentation-request.dto.js";
 import { PresentationConfigCreateDto } from "../src/verifier/presentations/dto/presentation-config-create.dto.js";
@@ -701,6 +704,8 @@ export async function setupIssuanceTestApp({
     }).compile();
 
     const app = moduleFixture.createNestApplication<NestExpressApplication>();
+    // As in bootstrap.ts, so that the suites run with the security headers.
+    app.useSecurityHeaders(securityHeadersOptions(false));
     configureBodyParsers(app);
     app.useGlobalPipes(createAppValidationPipe());
     if (exceptionFilter) app.useGlobalFilters(new AllExceptionsFilter());
@@ -919,6 +924,7 @@ export async function setupPresentationTestApp(): Promise<PresentationTestContex
     }).compile();
 
     const app = moduleFixture.createNestApplication();
+    app.useSecurityHeaders(securityHeadersOptions(false));
     app.useGlobalPipes(createAppValidationPipe());
 
     const configService = app.get(ConfigService);
