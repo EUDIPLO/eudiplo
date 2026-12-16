@@ -3,16 +3,24 @@ const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
 /**
  * How long the application may take to close. Docker sends SIGKILL 10 s after
- * SIGTERM by default; this leaves time to flush telemetry before that.
+ * SIGTERM by default; the three budgets together stay below that.
  */
-const APPLICATION_CLOSE_TIMEOUT_MS = 8_000;
+const APPLICATION_CLOSE_TIMEOUT_MS = 7_000;
 
 /** How long the last telemetry export may take after the application closed. */
 const TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
+/** How long handing the last log records to the log transport may take. */
+const LOG_STOP_TIMEOUT_MS = 500;
+
 export interface GracefulShutdownOptions {
     /** Exports what OpenTelemetry still holds, once the application closed. */
     flushTelemetry?: () => Promise<void>;
+    /**
+     * Stops the log transport right before exiting, so that exiting does not
+     * wait for it. Called after the last log line of the shutdown.
+     */
+    stopLogging?: () => Promise<void>;
     log: (message: string) => void;
     /** A telemetry flush that failed, e.g. without a reachable collector. */
     warn: (message: string, cause?: unknown) => void;
@@ -22,13 +30,14 @@ export interface GracefulShutdownOptions {
     signals?: Pick<NodeJS.EventEmitter, "on">;
     closeTimeoutMs?: number;
     telemetryTimeoutMs?: number;
+    logStopTimeoutMs?: number;
 }
 
 /**
  * Stop the backend on SIGTERM or SIGINT: close the application, so in-flight
  * requests finish and the shutdown hooks of its providers run, then flush
  * telemetry and exit. Each step is bounded, so a hanging one cannot keep the
- * process alive; a second signal exits at once.
+ * process alive; a second signal stops the log transport and exits with 1.
  *
  * The backend runs as PID 1 in its container, where a signal without a
  * handler is ignored, so the handlers are registered before the application
@@ -44,10 +53,30 @@ export function registerGracefulShutdown(options: GracefulShutdownOptions): {
     let shuttingDown = false;
     let close: (() => Promise<void>) | undefined;
 
+    /**
+     * Stop the log transport and exit. Nothing is logged after the transport
+     * stopped; a failure only costs log records, so it never keeps the
+     * process from exiting.
+     */
+    const exit = async (code: number): Promise<void> => {
+        if (options.stopLogging) {
+            try {
+                await withTimeout(
+                    options.stopLogging(),
+                    options.logStopTimeoutMs ?? LOG_STOP_TIMEOUT_MS,
+                    "Stopping the log transport",
+                );
+            } catch {
+                // Records not yet written are lost.
+            }
+        }
+        options.exit(code);
+    };
+
     const shutdown = async (signal: string): Promise<void> => {
         if (shuttingDown) {
             options.log(`Received ${signal} again, exiting immediately`);
-            options.exit(1);
+            await exit(1);
             return;
         }
         shuttingDown = true;
@@ -81,7 +110,7 @@ export function registerGracefulShutdown(options: GracefulShutdownOptions): {
             }
         }
 
-        options.exit(code);
+        await exit(code);
     };
 
     for (const signal of SHUTDOWN_SIGNALS) {

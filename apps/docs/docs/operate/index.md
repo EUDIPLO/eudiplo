@@ -104,13 +104,15 @@ backend:
 2. runs the shutdown of its services and closes the database,
 3. exports the telemetry it still holds ([Monitoring](monitoring.md)).
 
-Closing may take up to 8 seconds and the telemetry export up to 1.5 seconds,
-so the backend needs at least 10 seconds between SIGTERM and SIGKILL. That is
+Closing may take up to 7 seconds, the telemetry export up to 1.5 seconds and
+handing the last log records to the log targets up to 0.5 seconds, so the
+backend needs at least 10 seconds between SIGTERM and SIGKILL. That is
 Docker's default; Kubernetes gives 30. A telemetry export that fails, for
-example without a reachable collector, is logged as a warning.
+example without a reachable collector, is logged as a warning, and the last
+batch of logs for the collector may be lost.
 
-The backend exits with 0, or with 1 when closing failed or took longer than 8
-seconds. A second signal while it shuts down exits at once with 1.
+The backend exits with 0, or with 1 when closing failed or took longer than 7
+seconds. A second signal while it shuts down exits with 1 within half a second.
 
 ## Guides
 

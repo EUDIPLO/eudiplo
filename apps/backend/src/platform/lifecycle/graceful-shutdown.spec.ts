@@ -143,7 +143,101 @@ describe("registerGracefulShutdown", () => {
         expect(steps).toEqual(["close", "exit 0"]);
     });
 
-    it("exits 1 at once on a second signal while shutting down", async () => {
+    it("stops the log transport last, right before exiting", async () => {
+        const steps: string[] = [];
+        const { signals } = setup({
+            close: async () => {
+                steps.push("close");
+            },
+            flushTelemetry: async () => {
+                steps.push("flush");
+            },
+            log: (message) => steps.push(message),
+            stopLogging: async () => {
+                steps.push("stop logging");
+            },
+            exit: (code) => steps.push(`exit ${code}`),
+        });
+
+        signals.emit("SIGTERM");
+
+        await vi.waitFor(() => expect(steps.at(-1)).toBe("exit 0"));
+        expect(steps).toEqual([
+            "Received SIGTERM, shutting down",
+            "close",
+            "Application closed",
+            "flush",
+            "stop logging",
+            "exit 0",
+        ]);
+    });
+
+    it("exits even when the log transport does not stop", async () => {
+        const { signals, exitCode } = setup({
+            stopLogging: () => new Promise(() => undefined),
+            logStopTimeoutMs: 20,
+        });
+
+        signals.emit("SIGTERM");
+
+        expect(await exitCode).toBe(0);
+    });
+
+    it("stops the log transport before exiting 1 when closing failed", async () => {
+        const steps: string[] = [];
+        const { signals } = setup({
+            close: async () => {
+                throw new Error("database gone");
+            },
+            flushTelemetry: async () => {
+                steps.push("flush");
+            },
+            stopLogging: async () => {
+                steps.push("stop logging");
+            },
+            exit: (code) => steps.push(`exit ${code}`),
+        });
+
+        signals.emit("SIGTERM");
+
+        await vi.waitFor(() => expect(steps.at(-1)).toBe("exit 1"));
+        expect(steps).toEqual(["flush", "stop logging", "exit 1"]);
+    });
+
+    it("exits when stopping the log transport throws", async () => {
+        const { signals, exitCode } = setup({
+            stopLogging: () => {
+                throw new Error("no transport");
+            },
+        });
+
+        signals.emit("SIGTERM");
+
+        expect(await exitCode).toBe(0);
+    });
+
+    it("stops the log transport on a second signal too", async () => {
+        const steps: string[] = [];
+        const { signals } = setup({
+            close: () => new Promise<void>(() => undefined),
+            closeTimeoutMs: 20,
+            stopLogging: async () => {
+                steps.push("stop logging");
+            },
+            exit: (code) => steps.push(`exit ${code}`),
+        });
+
+        signals.emit("SIGTERM");
+        signals.emit("SIGTERM");
+
+        await vi.waitFor(() =>
+            expect(steps.slice(0, 2)).toEqual(["stop logging", "exit 1"]),
+        );
+        // Let the first shutdown run out within this test.
+        await vi.waitFor(() => expect(steps).toHaveLength(4));
+    });
+
+    it("exits 1 on a second signal while shutting down, without closing again", async () => {
         const { signals, options, closeApplication, exitCode } = setup({
             close: vi.fn(() => new Promise<void>(() => undefined)),
             closeTimeoutMs: 20,
@@ -153,7 +247,9 @@ describe("registerGracefulShutdown", () => {
         signals.emit("SIGINT");
 
         expect(closeApplication).toHaveBeenCalledOnce();
-        expect(options.exit).toHaveBeenCalledExactlyOnceWith(1);
+        await vi.waitFor(() =>
+            expect(options.exit).toHaveBeenCalledExactlyOnceWith(1),
+        );
         // Let the first shutdown run out within this test.
         await exitCode;
         await vi.waitFor(() => expect(options.exit).toHaveBeenCalledTimes(2));

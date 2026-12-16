@@ -15,9 +15,13 @@ const { Logger } = await import("@nestjs/common");
 const { registerGracefulShutdown } = await import(
     "./platform/lifecycle/graceful-shutdown.js"
 );
+const { stopLogTransport } = await import(
+    "./platform/observability/log-transport.js"
+);
 const shutdownLogger = new Logger("Shutdown");
 const shutdown = registerGracefulShutdown({
     flushTelemetry,
+    stopLogging: stopLogTransport,
     log: (message) => shutdownLogger.log(message),
     warn: (message, cause) =>
         shutdownLogger.warn(
