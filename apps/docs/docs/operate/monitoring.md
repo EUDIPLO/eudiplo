@@ -20,6 +20,7 @@ flowchart LR
     Loki --> Grafana
     Prometheus -- alerts --> Alertmanager
     Grafana -- alerts --> Alertmanager
+    cAdvisor["cAdvisor (optional)"] -. "profile containers" .-> Prometheus
 ```
 
 ## Configure the backend
@@ -60,6 +61,7 @@ docker compose up -d
 | `loki`           | `grafana/loki`                          | 3100                                     |
 | `alertmanager`   | `prom/alertmanager`                     | 9093                                     |
 | `grafana`        | `grafana/grafana`                       | 3001 (user `GRAFANA_ADMIN_USER`, default `admin`, password `GRAFANA_ADMIN_PASSWORD`) |
+| `cadvisor`       | `ghcr.io/google/cadvisor`               | none; only with the profile `containers` ([Container metrics](#container-metrics)) |
 
 All ports are published on `127.0.0.1` only, so they are reachable from the
 machine the stack runs on. `.env.example` lists the variables that change this
@@ -73,7 +75,55 @@ memory of the host and of a backend on it. Prometheus keeps 200 hours of data
 or 10 GB, whichever is reached first, Loki keeps logs for 31 days and Tempo
 keeps traces for 14 days. The variables in `.env.example` change these values.
 
-The services share the Compose network `monitoring`, which Docker names
+### Container metrics
+
+The backend reports its own process, but not the container around it: how
+close the container is to its memory limit, and whether the kernel killed and
+restarted it. With the profile `containers`, the stack also runs
+[cAdvisor](https://github.com/google/cadvisor), which reads memory, memory
+limit, CPU and start time of every container on the Docker host:
+
+```bash
+docker compose --profile containers up -d
+```
+
+Compose creates, updates and pulls a service of a profile only when the
+profile is active, also on `docker compose up -d` after an upgrade. To keep it
+active, set `COMPOSE_PROFILES=containers` in `monitor/.env` instead of passing
+`--profile`.
+
+**Checkpoint:** `http://localhost:9090/targets` shows the `cadvisor` target as
+up.
+
+The **Containers** row of the **EUDIPLO Overview** dashboard and the alerts
+`ContainerMemoryNearLimit` and `ContainerRestarting` use these metrics; without
+the profile they stay empty and never fire.
+
+- cAdvisor reads the Docker and containerd APIs through
+  `/var/run/docker.sock` and `/run/containerd/containerd.sock`, which give
+  control of the whole Docker host: mounting a socket read-only does not
+  restrict its API. Start the profile only where you accept that, on the host
+  that runs EUDIPLO.
+- cAdvisor's own API has no authentication and lists all containers with
+  their labels, so it runs on a separate internal network (`cadvisor`) that
+  only Prometheus joins, not on `monitoring`. Prometheus keeps the name and
+  the Compose project and service of each container on the host, and anything
+  that reaches Prometheus can read them.
+- It reports the containers of the Docker host the stack runs on. Run the
+  stack, or a second cAdvisor, on that host. It needs Docker Engine with
+  containerd at `/run/containerd/containerd.sock` (Docker Desktop, and Docker
+  Engine on Linux by default); it was not tested with Podman.
+- In Kubernetes, do not run it: the kubelet exports container metrics of the
+  same names (`container_memory_working_set_bytes`,
+  `container_spec_memory_limit_bytes`) on its own endpoint. They carry the
+  labels `container`, `pod` and `namespace` instead of the Docker `name` that
+  the bundled alerts and the **Containers** row select by, so these do not
+  apply as shipped: scrape the kubelet and adapt the label filter.
+- A container killed for memory shows as a restart. cAdvisor cannot count the
+  kill itself; `docker inspect -f '{{.State.OOMKilled}}' <container>` shows
+  whether the last stop was one.
+
+The services except cAdvisor share the Compose network `monitoring`, which Docker names
 `monitor_monitoring` when started from the `monitor` folder. Inside a container,
 `localhost` is the container itself, so a containerized backend must share a
 network with the collector.
@@ -298,6 +348,8 @@ credentials, nonces, codes or tokens.
 | `BackendRestarting` | A backend with the same `host_name` started more than twice in the last hour, for example after out-of-memory kills. In a container, `host_name` is the container or pod hostname: restarts of the same container count, a deploy that creates new containers does not. Restarts also reset the trends of `HeapGrowing` and `ProcessMemoryGrowing` | warning |
 | `BackendDown`      | No backend has sent runtime metrics to the collector for about 4 minutes. With several replicas, only when all are gone | critical |
 | `EventLoopBlocked` | 99th percentile event loop delay above 0.5 s, for 5 minutes        | warning  |
+| `ContainerMemoryNearLimit` | A container uses more than 90 % of its memory limit, for 10 minutes; the kernel kills it at the limit. Containers without a limit are skipped. Needs cAdvisor ([Container metrics](#container-metrics)) | warning |
+| `ContainerRestarting` | A container restarted more than twice in the last hour, for example after being killed for memory. Recreating a container (a deploy) does not count. Needs cAdvisor | warning |
 
 The file also defines the recording rule `tenant:active_sessions`.
 

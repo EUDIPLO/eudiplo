@@ -50,6 +50,13 @@ This will start:
 - **Alertmanager** on http://localhost:9093 — routes the alerts of Prometheus and Grafana
 - **Grafana** on http://localhost:3001 — dashboards and exploration
 
+With `docker compose --profile containers up -d`, or `COMPOSE_PROFILES=containers`
+in `.env`, the stack also runs
+**cAdvisor** for the memory, memory limit, CPU and restarts of every container
+on the Docker host. It reads the Docker and containerd APIs through their
+sockets, which give control of the host, so it is opt-in; see
+[Container metrics](https://docs.eudiplo.dev/operate/monitoring#container-metrics).
+
 ## Backend Configuration
 
 The backend exports telemetry via OTLP. Set these environment variables:
