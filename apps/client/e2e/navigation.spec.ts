@@ -171,3 +171,30 @@ test('an address without a page says so inside the shell and leads back to the d
   await page.getByRole('link', { name: 'Go to the dashboard' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 });
+
+test('a long page description wraps before the header actions move below the heading', async ({
+  page,
+}) => {
+  // Too narrow for the description on one line beside the actions, wide enough for both once
+  // the description wraps
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await page.goto('/session-management');
+  const header = page.locator('.page-header');
+  const heading = header.getByRole('heading', { name: 'Sessions', level: 1 });
+  // Both create actions, or the row would be wide enough without wrapping anything
+  await expect(header.getByRole('link', { name: 'Issuance Offer' })).toBeVisible();
+  await expect(header.getByRole('link', { name: 'Verification Request' })).toBeVisible();
+  // Measured until it holds, as the font may still be loading
+  await expect(async () => {
+    const description = header.locator('p');
+    const lineHeight = await description.evaluate((p) =>
+      parseFloat(getComputedStyle(p).lineHeight)
+    );
+    // The description takes more than one line ...
+    expect((await description.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5);
+    // ... and the actions stay on the heading's row, not in a row of their own below it
+    const headingBox = (await heading.boundingBox())!;
+    const actionsBox = (await header.locator('.header-actions').boundingBox())!;
+    expect(actionsBox.y).toBeLessThan(headingBox.y + headingBox.height);
+  }).toPass();
+});

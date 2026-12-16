@@ -86,10 +86,12 @@
 
 // The account button shows the client's initial instead of a generic icon
 .account-button {
-  // The 32px avatar takes the place of the 24px icon, centred in the same 40px button
+  // The 32px avatar takes the place of the 24px icon, centred in a 40px button at any theme
+  // density, so the hover and focus ring stay visible around it
   @include mat.icon-button-overrides(
     (
       icon-size: 32px,
+      state-layer-size: 40px,
     )
   );
 }
@@ -168,14 +170,18 @@
 }
 
 // Side navigation in the style of the Material 3 navigation drawer: entries inset from the
-// edges, pill-shaped, with the active one marked by the secondary container colour.
+// edges, rounded, with the active one marked by the secondary container colour.
 .app-sidenav {
   width: 280px;
 
   @include mat.list-overrides(
     (
-      list-item-container-shape: var(--mat-sys-corner-full),
-      list-item-one-line-container-height: 48px,
+      list-item-container-shape: var(--mat-sys-corner-medium),
+      active-indicator-shape: var(--mat-sys-corner-medium),
+      list-item-one-line-container-height: 40px,
+      // Fixed, so the entries stay in line with the group headings at any theme density
+      list-item-leading-icon-start-space: 16px,
+      list-item-leading-icon-end-space: 16px,
       list-item-label-text-color: var(--mat-sys-on-surface-variant),
       list-item-leading-icon-color: var(--mat-sys-on-surface-variant),
       list-item-label-text-font: var(--mat-sys-label-large-font),

@@ -2,6 +2,7 @@
 @use '@angular/material' as mat;
 @use 'styles/a11y';
 @use 'styles/theme-colors';
+@use 'styles/theme';
 
 :root {
   --eudiplo-info: #343dff; // brand primary, tone 40
@@ -30,10 +31,11 @@ html {
         tertiary: theme-colors.$tertiary-palette,
         theme-type: light,
       ),
-      typography: Roboto,
-      density: 0,
+      typography: theme.$typography,
+      density: theme.$density,
     )
   );
+  @include theme.shape-and-type;
 
   &.dark-theme {
     color-scheme: dark;
@@ -51,10 +53,11 @@ html {
           tertiary: theme-colors.$tertiary-palette,
           theme-type: dark,
         ),
-        typography: Roboto,
-        density: 0,
+        typography: theme.$typography,
+        density: theme.$density,
       )
     );
+    @include theme.shape-and-type;
   }
 }
 
@@ -62,7 +65,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  font-family: Roboto, 'Helvetica Neue', sans-serif;
+  font-family: theme.$font-family;
   background-color: var(--mat-sys-background);
   color: var(--mat-sys-on-background);
   transition:
