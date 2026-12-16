@@ -114,11 +114,11 @@ describe("OpenAPI contract", () => {
             const res = await request(app.getHttpServer())
                 .get(path)
                 .expect(200);
-            const scripts = [...res.text.matchAll(/<script\b[^>]*>/g)].map(
+            const scripts = [...res.text.matchAll(/<script\b[^>]*>/gi)].map(
                 ([tag]) => tag,
             );
             expect(scripts.length).toBeGreaterThan(0);
-            expect(scripts.filter((tag) => !/\bsrc=/.test(tag))).toEqual([]);
+            expect(scripts.filter((tag) => !/\bsrc=/i.test(tag))).toEqual([]);
         },
     );
 

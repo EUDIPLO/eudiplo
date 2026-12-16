@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
     type INestApplication,
     Logger,
@@ -10,7 +11,6 @@ import type {
 } from "@nestjs/common/interfaces/external/cors-options.interface.js";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { OpenAPIObject } from "@nestjs/swagger";
-import type { NextFunction, Request, Response } from "express";
 import type { AuthSettings } from "./auth/auth-settings.js";
 
 /** Media types of encrypted (JWE) credential and deferred credential requests. */
@@ -258,22 +258,25 @@ export function configureDocsHeaders(
         }
     }
     for (const path of DOCS_PATHS) {
-        app.use(path, (_req: Request, res: Response, next: NextFunction) => {
-            res.setHeader(
-                "Cache-Control",
-                "no-cache, no-store, must-revalidate",
-            );
-            res.setHeader("Pragma", "no-cache");
-            res.setHeader("Expires", "0");
-            const policy = res.getHeader("Content-Security-Policy");
-            if (typeof policy === "string") {
+        app.use(
+            path,
+            (_req: IncomingMessage, res: ServerResponse, next: () => void) => {
                 res.setHeader(
-                    "Content-Security-Policy",
-                    withConnectSources(policy, [...origins]),
+                    "Cache-Control",
+                    "no-cache, no-store, must-revalidate",
                 );
-            }
-            next();
-        });
+                res.setHeader("Pragma", "no-cache");
+                res.setHeader("Expires", "0");
+                const policy = res.getHeader("Content-Security-Policy");
+                if (typeof policy === "string") {
+                    res.setHeader(
+                        "Content-Security-Policy",
+                        withConnectSources(policy, [...origins]),
+                    );
+                }
+                next();
+            },
+        );
     }
 }
 
