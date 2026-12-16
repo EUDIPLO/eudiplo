@@ -1,19 +1,20 @@
+import { readFileSync } from "node:fs";
 import { INestApplication } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { Test, type TestingModule } from "@nestjs/testing";
-import { cleanupOpenApiDoc } from "nestjs-zod";
 import request from "supertest";
 import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../src/app.module.js";
 import {
     configureDocsHeaders,
+    createOpenApiDocument,
     GLOBAL_PREFIX_EXCLUSIONS,
     securityHeadersOptions,
 } from "../src/main.helpers.js";
 
 function getOperation(
-    document: ReturnType<typeof cleanupOpenApiDoc>,
+    document: ReturnType<typeof createOpenApiDocument>,
     path: string,
     method: keyof NonNullable<(typeof document.paths)[string]>,
 ) {
@@ -34,7 +35,7 @@ function getOperation(
 
 describe("OpenAPI contract", () => {
     let app: INestApplication<App>;
-    let document: ReturnType<typeof cleanupOpenApiDoc>;
+    let document: ReturnType<typeof createOpenApiDocument>;
 
     beforeAll(async () => {
         const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -46,7 +47,7 @@ describe("OpenAPI contract", () => {
         app.useSecurityHeaders(securityHeadersOptions(false));
         app.setGlobalPrefix("api", { exclude: GLOBAL_PREFIX_EXCLUSIONS });
 
-        const swaggerDocument = SwaggerModule.createDocument(
+        document = createOpenApiDocument(
             app,
             new DocumentBuilder()
                 .setTitle("EUDIPLO")
@@ -55,30 +56,24 @@ describe("OpenAPI contract", () => {
                 .build(),
         );
 
-        document = cleanupOpenApiDoc(swaggerDocument);
-
         const managementDocFactory = () =>
-            cleanupOpenApiDoc(
-                SwaggerModule.createDocument(
-                    app,
-                    new DocumentBuilder()
-                        .setTitle("EUDIPLO Management API")
-                        .setOpenAPIVersion("3.1.0")
-                        .setVersion("test")
-                        .build(),
-                ),
+            createOpenApiDocument(
+                app,
+                new DocumentBuilder()
+                    .setTitle("EUDIPLO Management API")
+                    .setOpenAPIVersion("3.1.0")
+                    .setVersion("test")
+                    .build(),
             );
 
         const protocolDocFactory = () =>
-            cleanupOpenApiDoc(
-                SwaggerModule.createDocument(
-                    app,
-                    new DocumentBuilder()
-                        .setTitle("EUDIPLO Protocol API")
-                        .setOpenAPIVersion("3.1.0")
-                        .setVersion("test")
-                        .build(),
-                ),
+            createOpenApiDocument(
+                app,
+                new DocumentBuilder()
+                    .setTitle("EUDIPLO Protocol API")
+                    .setOpenAPIVersion("3.1.0")
+                    .setVersion("test")
+                    .build(),
             );
 
         configureDocsHeaders(app, ["https://idp.example.com/realms/x"]);
@@ -119,6 +114,44 @@ describe("OpenAPI contract", () => {
             );
             expect(scripts.length).toBeGreaterThan(0);
             expect(scripts.filter((tag) => !/\bsrc=/i.test(tag))).toEqual([]);
+        },
+    );
+
+    // Taken from the document before these endpoints moved from createZodDto
+    // to `@Body({ schema })`: each migration adds its components and request
+    // bodies, so a moved endpoint keeps its OpenAPI and SDK types.
+    const migrated = JSON.parse(
+        readFileSync(
+            `${import.meta.dirname}/openapi/standard-schema-migrated.json`,
+            "utf8",
+        ),
+    ) as {
+        components: Record<string, unknown>;
+        requestBodies: Record<string, unknown>;
+    };
+
+    test.each(Object.keys(migrated.components))(
+        "keeps component %s as it was under createZodDto",
+        (name) => {
+            expect(document.components?.schemas?.[name]).toEqual(
+                migrated.components[name],
+            );
+        },
+    );
+
+    test.each(Object.keys(migrated.requestBodies))(
+        "keeps the request body of %s as it was under createZodDto",
+        (operation) => {
+            const [method, path] = operation.split(" ");
+            expect(
+                getOperation(
+                    document,
+                    path,
+                    method.toLowerCase() as keyof NonNullable<
+                        (typeof document.paths)[string]
+                    >,
+                ).requestBody,
+            ).toEqual(migrated.requestBodies[operation]);
         },
     );
 

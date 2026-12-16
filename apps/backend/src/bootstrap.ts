@@ -5,7 +5,6 @@ import { NestFactory } from "@nestjs/core";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { Logger } from "nestjs-pino";
-import { cleanupOpenApiDoc } from "nestjs-zod";
 import { AllExceptionsFilter } from "./all-exceptions.filter.js";
 import { AppModule } from "./app.module.js";
 import { AUTH_SETTINGS, type AuthSettings } from "./auth/auth-settings.js";
@@ -13,6 +12,7 @@ import {
     configureBodyParsers,
     configureCors,
     configureDocsHeaders,
+    createOpenApiDocument,
     docsConnectUrls,
     filterOpenApiPaths,
     GLOBAL_PREFIX_EXCLUSIONS,
@@ -133,9 +133,7 @@ export async function bootstrap(options: BootstrapOptions = {}) {
 
     // ── Document factories ───────────────────────────────────────────
     const fullDocFactory = () =>
-        cleanupOpenApiDoc(
-            SwaggerModule.createDocument(app, managementDocConfig),
-        );
+        createOpenApiDocument(app, managementDocConfig);
 
     const managementDocFactory = () =>
         filterOpenApiPaths(fullDocFactory(), (path) =>
@@ -144,9 +142,7 @@ export async function bootstrap(options: BootstrapOptions = {}) {
 
     const protocolDocFactory = () =>
         filterOpenApiPaths(
-            cleanupOpenApiDoc(
-                SwaggerModule.createDocument(app, protocolDocConfig),
-            ),
+            createOpenApiDocument(app, protocolDocConfig),
             (path) => !path.startsWith("/api/"),
         );
 
