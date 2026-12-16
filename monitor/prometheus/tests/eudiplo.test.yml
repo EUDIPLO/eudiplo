@@ -1,0 +1,100 @@
+# Unit tests of the alert rules. Run from the monitor folder:
+#   docker run --rm -v "$PWD/prometheus:/p" -w /p/tests --entrypoint promtool prom/prometheus:v3.16.0 test rules eudiplo.test.yml
+
+rule_files: [../rules/eudiplo.yml]
+evaluation_interval: 1m
+
+tests:
+  # Host a restarts with PID 1 (as in a container): its CPU counter resets at
+  # 11m, 22m and 33m. Host b runs steadily at 80 % of its heap limit. Host c
+  # runs a backend without the heap limit gauge and stops sending at 10m.
+  - interval: 1m
+    input_series:
+      - series: 'process_cpu_time_seconds_total{job="otel-collector",instance="c:8889",service_name="eudiplo-backend",host_name="a",process_pid="1",process_cpu_state="user",otel_scope_name="host-metrics"}'
+        values: '1+1x10 0+1x10 0+1x10 0+1x10'
+      - series: 'v8js_memory_heap_used_bytes{job="otel-collector",instance="c:8889",service_name="eudiplo-backend",host_name="a",process_pid="1",v8js_heap_space_name="old_space",otel_scope_name="@opentelemetry/instrumentation-runtime-node"}'
+        values: '900x50'
+      - series: 'v8js_memory_heap_used_bytes{job="otel-collector",instance="c:8889",service_name="eudiplo-backend",host_name="a",process_pid="1",v8js_heap_space_name="new_space",otel_scope_name="@opentelemetry/instrumentation-runtime-node"}'
+        values: '50x50'
+      - series: 'eudiplo_heap_size_limit_bytes{job="otel-collector",instance="c:8889",service_name="eudiplo-backend",host_name="a",process_pid="1",otel_scope_name="nestjs-otel"}'
+        values: '1000x50'
+      - series: 'process_cpu_time_seconds_total{service_name="eudiplo-backend",host_name="b",process_pid="1",process_cpu_state="user"}'
+        values: '1+1x50'
+      - series: 'v8js_memory_heap_used_bytes{service_name="eudiplo-backend",host_name="b",process_pid="1",v8js_heap_space_name="old_space"}'
+        values: '800x50'
+      - series: 'eudiplo_heap_size_limit_bytes{service_name="eudiplo-backend",host_name="b",process_pid="1"}'
+        values: '1000x50'
+      - series: 'v8js_memory_heap_used_bytes{service_name="eudiplo-backend",host_name="c",process_pid="7",v8js_heap_space_name="old_space"}'
+        values: '990x10'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BackendRestarting
+        exp_alerts: []
+      # Two restarts: not more than twice.
+      - eval_time: 32m
+        alertname: BackendRestarting
+        exp_alerts: []
+      # Three restarts on host a; host b is not affected.
+      - eval_time: 43m
+        alertname: BackendRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, service_name: eudiplo-backend, host_name: a}
+            exp_annotations:
+              summary: "Backend restarts repeatedly"
+              description: "eudiplo-backend on a restarted 3 times in the last hour"
+      # Host a at 95 % fires; host b at 80 % and host c without the limit
+      # gauge (a backend before the gauge was added) do not.
+      - eval_time: 15m
+        alertname: HeapNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, service_name: eudiplo-backend, host_name: a, process_pid: "1"}
+            exp_annotations:
+              summary: "Backend heap is close to its limit"
+              description: "Process 1 on a uses 95% of its heap limit"
+      # Host c stopped sending, the others still send.
+      - eval_time: 30m
+        alertname: BackendDown
+        exp_alerts: []
+
+  # A backend restarting with a new PID each time (PIDs 10 to 13), then
+  # sending nothing after 23m.
+  - interval: 1m
+    input_series:
+      - series: 'process_cpu_time_seconds_total{service_name="eudiplo-backend",host_name="h",process_pid="10",process_cpu_state="user"}'
+        values: '1+1x5'
+      - series: 'v8js_memory_heap_used_bytes{service_name="eudiplo-backend",host_name="h",process_pid="10"}'
+        values: '10x5'
+      - series: 'process_cpu_time_seconds_total{service_name="eudiplo-backend",host_name="h",process_pid="11",process_cpu_state="user"}'
+        values: '_x6 1+1x5'
+      - series: 'v8js_memory_heap_used_bytes{service_name="eudiplo-backend",host_name="h",process_pid="11"}'
+        values: '_x6 10x5'
+      - series: 'process_cpu_time_seconds_total{service_name="eudiplo-backend",host_name="h",process_pid="12",process_cpu_state="user"}'
+        values: '_x12 1+1x5'
+      - series: 'v8js_memory_heap_used_bytes{service_name="eudiplo-backend",host_name="h",process_pid="12"}'
+        values: '_x12 10x5'
+      - series: 'process_cpu_time_seconds_total{service_name="eudiplo-backend",host_name="h",process_pid="13",process_cpu_state="user"}'
+        values: '_x18 1+1x5'
+      - series: 'v8js_memory_heap_used_bytes{service_name="eudiplo-backend",host_name="h",process_pid="13"}'
+        values: '_x18 10x5'
+    alert_rule_test:
+      # Two restarts (PIDs 10, 11, 12).
+      - eval_time: 17m
+        alertname: BackendRestarting
+        exp_alerts: []
+      - eval_time: 23m
+        alertname: BackendRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, service_name: eudiplo-backend, host_name: h}
+            exp_annotations:
+              summary: "Backend restarts repeatedly"
+              description: "eudiplo-backend on h restarted 3 times in the last hour"
+      - eval_time: 26m
+        alertname: BackendDown
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: BackendDown
+        exp_alerts:
+          - exp_labels: {severity: critical, service: eudiplo}
+            exp_annotations:
+              summary: "No EUDIPLO backend sends telemetry"
+              description: "The collector has received no runtime metrics from any backend for at least 4 minutes"

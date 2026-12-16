@@ -1,0 +1,18 @@
+apiVersion: 1
+
+# Grafana forwards its alerts (session-alerts.yml) to the Alertmanager of the
+# stack, so both Grafana and Prometheus alerts are routed in one place:
+# alertmanager/alertmanager.yml.
+contactPoints:
+  - orgId: 1
+    name: alertmanager
+    receivers:
+      - uid: alertmanager
+        type: prometheus-alertmanager
+        settings:
+          url: http://alertmanager:9093
+
+policies:
+  - orgId: 1
+    receiver: alertmanager
+    group_by: ['grafana_folder', 'alertname']

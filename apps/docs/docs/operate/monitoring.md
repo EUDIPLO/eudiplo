@@ -18,6 +18,8 @@ flowchart LR
     Prometheus --> Grafana
     Tempo --> Grafana
     Loki --> Grafana
+    Prometheus -- alerts --> Alertmanager
+    Grafana -- alerts --> Alertmanager
 ```
 
 ## Configure the backend
@@ -56,6 +58,7 @@ docker compose up -d
 | `prometheus`     | `prom/prometheus`                       | 9090                                     |
 | `tempo`          | `grafana/tempo`                         | 3200                                     |
 | `loki`           | `grafana/loki`                          | 3100                                     |
+| `alertmanager`   | `prom/alertmanager`                     | 9093                                     |
 | `grafana`        | `grafana/grafana`                       | 3001 (user `GRAFANA_ADMIN_USER`, default `admin`, password `GRAFANA_ADMIN_PASSWORD`) |
 
 All ports are published on `127.0.0.1` only, so they are reachable from the
@@ -64,6 +67,11 @@ and the image versions are pinned in `docker-compose.yml`. Grafana applies the
 admin password only when it creates its database, on the first start with an
 empty `grafana_data` volume; change it later with
 `docker compose exec grafana grafana cli admin reset-admin-password '<new>'`.
+
+Every container has a memory limit, so a service of the stack cannot take the
+memory of the host and of a backend on it. Prometheus keeps 200 hours of data
+or 10 GB, whichever is reached first, Loki keeps logs for 31 days and Tempo
+keeps traces for 14 days. The variables in `.env.example` change these values.
 
 The services share the Compose network `monitoring`, which Docker names
 `monitor_monitoring` when started from the `monitor` folder. Inside a container,
@@ -126,8 +134,9 @@ described in [Development setup](../contributing/development-setup.md).
 
 Grafana is provisioned from `monitor/grafana/provisioning/`: the datasources
 Prometheus (`prometheus`), Tempo (`tempo`) and Loki (`loki`) with trace-to-log
-and log-to-trace links, the alert rule below, and the **EUDIPLO Overview**
-dashboard from `monitor/grafana/dashboards/`.
+and log-to-trace links, Alertmanager (`alertmanager`), the alert rule below and
+a contact point that forwards Grafana's alerts to Alertmanager, and the
+**EUDIPLO Overview** dashboard from `monitor/grafana/dashboards/`.
 
 **Checkpoint:** `http://localhost:9090/targets` shows the `otel-collector`
 target as up, and after a few requests Grafana's **Explore > Loki** returns logs
@@ -169,7 +178,12 @@ The defaults keep every port on the loopback interface. Reach them as follows:
   has no authentication: anyone who reaches it can write metrics, traces and
   logs. Open it to backends on other hosts with `OTLP_BIND_ADDRESS` only on a
   private network, or put a proxy with authentication in front of it.
-- **Prometheus, Tempo, Loki and the collector's Prometheus exporter (8889):**
+- **Alertmanager notifications:** set `ALERTMANAGER_EXTERNAL_URL` to the URL
+  under which you reach Alertmanager, for example through the SSH tunnel or a
+  reverse proxy; the links in notifications point there (default
+  `http://localhost:9093`).
+- **Prometheus, Alertmanager, Tempo, Loki and the collector's Prometheus
+  exporter (8889):**
   they have no authentication and Grafana reaches them over the Compose
   network. Leave `MONITOR_BIND_ADDRESS` at
   `127.0.0.1`.
@@ -199,13 +213,17 @@ Engine 28.0 or later on a server.
 
 The backend also exports host metrics, metrics of its own process and of the
 Node.js runtime, and the automatic Node.js instrumentation traces. Each backend
-process reports its own series, labelled with `host_name` and `process_pid`:
+process reports its own series, labelled with `host_name` and `process_pid`.
+The bundled collector turns only the resource attributes `service.name`,
+`service.version`, `host.name` and `process.pid` into labels of every series;
+all resource attributes are on the `target_info` series:
 
 | Metric                                  | Type      | Meaning                                                              |
 | --------------------------------------- | --------- | -------------------------------------------------------------------- |
 | `process_cpu_time_seconds_total`        | counter   | CPU time of the process, per `process_cpu_state`; its rate is the number of cores in use |
 | `process_memory_usage`                  | gauge     | Resident memory of the process in bytes                              |
 | `v8js_memory_heap_used_bytes`           | gauge     | JavaScript heap in use, per `v8js_heap_space_name`                   |
+| `eudiplo_heap_size_limit_bytes`         | gauge     | Most the JavaScript heap may grow to (`--max-old-space-size`, or the default V8 derives from the available memory) |
 | `v8js_gc_duration_seconds`              | histogram | Garbage collection pauses, per `v8js_gc_type`                        |
 | `nodejs_eventloop_utilization_ratio`    | gauge     | Share of time the event loop was busy                                |
 | `nodejs_eventloop_delay_p99_seconds`    | gauge     | 99th percentile event loop delay                                     |
@@ -215,6 +233,8 @@ The **Runtime** row of the **EUDIPLO Overview** dashboard shows CPU, resident
 memory, heap, event loop and garbage collection per process. To spot a memory
 leak, watch the heap's 30-minute minimum: the heap rises and falls with every
 garbage collection, but its minimum keeps rising only when objects are retained.
+A process whose heap reaches `eudiplo_heap_size_limit_bytes` crashes with
+"JavaScript heap out of memory".
 
 `config_id` is the presentation config of a verification session, the credential
 configuration of an offer, or `multiple` for an offer of several. `failure_code`
@@ -274,23 +294,43 @@ credentials, nonces, codes or tokens.
 | `HighProcessCpu`   | A backend process uses more than 0.9 CPU cores, for 10 minutes. JavaScript runs on one thread, so the process is CPU-bound | warning |
 | `HeapGrowing`      | The 30-minute minimum of a process's heap grows by more than 10 MiB per hour over 6 hours, for 1 hour (possible memory leak) | warning |
 | `ProcessMemoryGrowing` | Resident memory of a process grows by more than 20 MiB per hour over 6 hours, for 1 hour (possible leak, also outside the JavaScript heap) | warning |
+| `HeapNearLimit`    | A process's heap uses more than 85 % of `eudiplo_heap_size_limit_bytes`, for 10 minutes (about to run out of memory). Needs a backend that exports this metric; with an earlier release it never fires | warning |
+| `BackendRestarting` | A backend with the same `host_name` started more than twice in the last hour, for example after out-of-memory kills. In a container, `host_name` is the container or pod hostname: restarts of the same container count, a deploy that creates new containers does not. Restarts also reset the trends of `HeapGrowing` and `ProcessMemoryGrowing` | warning |
+| `BackendDown`      | No backend has sent runtime metrics to the collector for about 4 minutes. With several replicas, only when all are gone | critical |
 | `EventLoopBlocked` | 99th percentile event loop delay above 0.5 s, for 5 minutes        | warning  |
 
-The file also defines the recording rule `tenant:active_sessions`. Prometheus
-has no Alertmanager configured (the `alerting` block in
-`monitor/prometheus/prometheus.yml` is commented out), so these alerts are only
-visible in Prometheus until you add one.
+The file also defines the recording rule `tenant:active_sessions`.
 
 Grafana evaluates **High Session Error Rate**
 (`monitor/grafana/provisioning/alerting/session-alerts.yml`) every 5 minutes: it
 fires when more than 10 % of the sessions a tenant completed or failed in the
 last hour failed, for 2 minutes. Without finished sessions, for example after a
 restart, it reports OK.
-Add a contact point in Grafana (**Alerting > Contact points**) to receive it.
+
+Prometheus and Grafana both send their alerts to the stack's Alertmanager,
+which shows them at `http://localhost:9093` and under **Alerting** in Grafana.
+While a critical alert fires, Alertmanager holds back the warnings of the same
+service. The bundled `monitor/alertmanager/alertmanager.yml` has a receiver
+without integration, so **alerts reach nobody until you add one**: email,
+Slack, a webhook or any other
+[Alertmanager receiver](https://prometheus.io/docs/alerting/latest/configuration/#receiver).
+Keep your configuration outside the repository and point `ALERTMANAGER_CONFIG`
+in `monitor/.env` at it, so that checking out a new release does not overwrite
+it. Keep secrets such as an SMTP password or a Slack webhook URL in files that
+the receiver reads (`auth_password_file`, `api_url_file`), and mount them:
+
+```yaml title="monitor/docker-compose.override.yml"
+services:
+    alertmanager:
+        volumes:
+            - /etc/eudiplo-monitor/smtp_password:/etc/alertmanager/smtp_password:ro
+```
 
 ## Before production
 
 - Serve Grafana through a reverse proxy with TLS and keep the other services on
   the loopback interface ([Run the stack on a server](#run-the-stack-on-a-server)).
-- The stack stores data in local volumes; Prometheus keeps 200 hours. Use
-  object storage and retention settings that fit your needs for Tempo and Loki.
+- Add a receiver to Alertmanager, see [Alerts](#alerts).
+- The stack stores data in local volumes. Set the retention and memory limits
+  in `monitor/.env` to fit your volume, and consider object storage for Tempo
+  and Loki.

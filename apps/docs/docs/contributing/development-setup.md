@@ -137,7 +137,7 @@ The repository ships a VS Code dev container (`.devcontainer/`) with Node.js, pn
 ├── schemas/            # generated JSON schemas; schemas/v*/ holds the published, immutable snapshots
 ├── assets/config/demo/ # demo tenant configuration (startup import, `eudiplo demo` template)
 ├── deployment/         # Docker Compose and Kubernetes examples
-├── monitor/            # Prometheus, Grafana, Loki and Tempo stack
+├── monitor/            # OTel Collector, Prometheus, Alertmanager, Grafana, Loki and Tempo stack
 └── scripts/            # schema generation, release and CI helpers
 ```
 

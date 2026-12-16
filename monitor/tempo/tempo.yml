@@ -26,6 +26,9 @@ overrides:
   defaults:
     metrics_generator:
       processors: [service-graphs, span-metrics, local-blocks]
+    # How long traces are kept: TEMPO_RETENTION in .env (default 14 days).
+    compaction:
+      block_retention: ${TEMPO_RETENTION:-336h}
 
 storage:
   trace:
