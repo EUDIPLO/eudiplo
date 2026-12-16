@@ -38,6 +38,13 @@ export class AttributeProviderInUseDto {
         enum: ["ATTRIBUTE_PROVIDER_IN_USE"],
         description: "Credential configs still name the attribute provider.",
     })
+    errorCode!: "ATTRIBUTE_PROVIDER_IN_USE";
+
+    @ApiProperty({
+        enum: ["ATTRIBUTE_PROVIDER_IN_USE"],
+        deprecated: true,
+        description: "Same as `errorCode`; sent until 12.0.",
+    })
     code!: "ATTRIBUTE_PROVIDER_IN_USE";
 
     @ApiProperty({

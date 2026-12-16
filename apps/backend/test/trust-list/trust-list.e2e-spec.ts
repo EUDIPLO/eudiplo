@@ -1291,7 +1291,10 @@ describe("Trust List e2e Tests", () => {
                 .set("Authorization", `Bearer ${ctx.authToken}`)
                 .expect(409);
 
-            expect(response.body.code).toBe("TRUST_LIST_IN_USE");
+            expect(response.body).toMatchObject({
+                errorCode: "TRUST_LIST_IN_USE",
+                code: "TRUST_LIST_IN_USE",
+            });
             expect(response.body.message).toBe(
                 `Trust list "${listId}" is still referenced by 2 presentation configs ("by-id" and "by-url"), 1 credential config ("${credentialConfigId}") and the issuance configuration (wallet provider trust lists). Remove these references before deleting the trust list.`,
             );

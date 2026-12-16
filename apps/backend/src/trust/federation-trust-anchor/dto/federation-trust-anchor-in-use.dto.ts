@@ -46,6 +46,13 @@ export class FederationTrustAnchorInUseDto {
         enum: ["FEDERATION_TRUST_ANCHOR_IN_USE"],
         description: "Configurations still name the trust anchor's entity ID.",
     })
+    errorCode!: "FEDERATION_TRUST_ANCHOR_IN_USE";
+
+    @ApiProperty({
+        enum: ["FEDERATION_TRUST_ANCHOR_IN_USE"],
+        deprecated: true,
+        description: "Same as `errorCode`; sent until 12.0.",
+    })
     code!: "FEDERATION_TRUST_ANCHOR_IN_USE";
 
     @ApiProperty({

@@ -61,6 +61,24 @@ This includes the session event stream `GET /api/session/{id}/events`, which doe
 
 `GET /api/auth/me` needs no role and returns the subject, tenant and roles the backend grants for the token: with the built-in server the client's current roles, with an external provider those of the token's claims, each with the roles it includes ([roles](roles.md#how-roles-include-each-other)). Use it to check which tenant and roles a token resolves to.
 
+## Error responses
+
+The management API (`/api`) answers errors with a JSON body that has the HTTP `statusCode`, the `timestamp`, the request `path` and a `message` for people. Errors that clients can act on also carry `errorCode`, a stable identifier in upper case such as `KEY_CHAIN_IN_USE` or `CONFIG_APPLY_FAILED`; branch on it instead of on the message, which may change. Some errors add members of their own, such as `references` or `issues`, described with the endpoint. A request body that fails validation answers `400` with an `errors` entry per refused field instead of an `errorCode`.
+
+```json
+{
+    "statusCode": 409,
+    "timestamp": "2026-12-16T12:00:00.000Z",
+    "path": "/api/key-chain/pid-signing",
+    "message": "Key chain \"pid-signing\" is still used by ...",
+    "errorCode": "KEY_CHAIN_IN_USE",
+    "code": "KEY_CHAIN_IN_USE",
+    "references": [{ "kind": "IssuanceConfig" }]
+}
+```
+
+`code` is the older name of `errorCode` and has the same value. It is deprecated and will be removed in 12.0; read `errorCode`. Wallet-facing endpoints answer the error format of their protocol instead, for example OAuth's `error` and `error_description`; see [What the wallet or browser receives](session-outcome.md#what-the-wallet-or-browser-receives).
+
 ## `@eudiplo/sdk-core`
 
 `@eudiplo/sdk-core` is the TypeScript client for the management API. It works in Node.js 20+ and in browsers.

@@ -46,6 +46,13 @@ export class KeyChainInUseDto {
         enum: ["KEY_CHAIN_IN_USE"],
         description: "Configurations still name the key chain.",
     })
+    errorCode!: "KEY_CHAIN_IN_USE";
+
+    @ApiProperty({
+        enum: ["KEY_CHAIN_IN_USE"],
+        deprecated: true,
+        description: "Same as `errorCode`; sent until 12.0.",
+    })
     code!: "KEY_CHAIN_IN_USE";
 
     @ApiProperty({

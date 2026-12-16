@@ -81,6 +81,7 @@ operation report, since nothing was applied. Fix the files and plan again:
 
 ```json
 {
+  "errorCode": "CONFIG_FOLDER_INVALID",
   "code": "CONFIG_FOLDER_INVALID",
   "message": "trust-lists/eaa.json: TRUST_LIST_CONTACT_URI_MISSING in TrustList/eaa at /spec/entities/0/info/contactUri: Add contactUri: ...; TRUST_LIST_WEBSITE_MISSING in TrustList/eaa at /spec/entities/0/info/website: Add website ...",
   "file": "trust-lists/eaa.json",

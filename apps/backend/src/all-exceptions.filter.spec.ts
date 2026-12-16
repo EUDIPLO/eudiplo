@@ -1,6 +1,7 @@
 import {
     type ArgumentsHost,
     BadRequestException,
+    ConflictException,
     HttpStatus,
     Logger,
 } from "@nestjs/common";
@@ -109,5 +110,87 @@ describe("AllExceptionsFilter", () => {
         } finally {
             log.mockRestore();
         }
+    });
+
+    describe("errorCode", () => {
+        it("sends the errorCode option of an exception, and code as well", () => {
+            const { body } = respond(
+                new ConflictException("Key chain is in use", {
+                    errorCode: "KEY_CHAIN_IN_USE",
+                }),
+            );
+            expect(body).toMatchObject({
+                statusCode: 409,
+                message: "Key chain is in use",
+                errorCode: "KEY_CHAIN_IN_USE",
+                code: "KEY_CHAIN_IN_USE",
+            });
+        });
+
+        it("sends the code of an older body as errorCode too", () => {
+            const { body } = respond(
+                new ConflictException({
+                    code: "TRUST_LIST_IN_USE",
+                    message: "Trust list is in use",
+                    references: [],
+                }),
+            );
+            expect(body).toMatchObject({
+                errorCode: "TRUST_LIST_IN_USE",
+                code: "TRUST_LIST_IN_USE",
+                references: [],
+            });
+        });
+
+        it("keeps an existing code of the body next to an errorCode option", () => {
+            const { body } = respond(
+                new ConflictException(
+                    { message: "x", code: "OLD_NAME" },
+                    { errorCode: "NEW_NAME" },
+                ),
+            );
+            expect(body).toMatchObject({
+                errorCode: "NEW_NAME",
+                code: "OLD_NAME",
+            });
+        });
+
+        it("adds code to a body that has only errorCode", () => {
+            const { body } = respond(
+                new ConflictException({ message: "x", errorCode: "ONLY_NEW" }),
+            );
+            expect(body).toMatchObject({
+                errorCode: "ONLY_NEW",
+                code: "ONLY_NEW",
+            });
+        });
+
+        it.each([
+            ["no code", new BadRequestException("bad input"), undefined],
+            [
+                "an OAuth error",
+                new TokenErrorException("invalid_grant", "expired"),
+                undefined,
+            ],
+            [
+                "a code that is not an error code",
+                new BadRequestException({ message: "x", code: "abc123" }),
+                "abc123",
+            ],
+            [
+                "an error that is not an HTTP exception",
+                new Error("boom"),
+                undefined,
+            ],
+            [
+                "an errorCode in the body that is not an error code",
+                new BadRequestException({ message: "x", errorCode: "abc" }),
+                undefined,
+            ],
+        ])("adds no errorCode for %s", (_name, exception, code) => {
+            const { body } = respond(exception);
+            expect(body).not.toHaveProperty("errorCode");
+            expect(body.code).toBe(code);
+        });
     });
 });

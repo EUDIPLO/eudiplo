@@ -33,6 +33,30 @@ export function httpStatusOf(exception: unknown): number {
     return HttpStatus.INTERNAL_SERVER_ERROR;
 }
 
+/** A machine-readable error code: upper case, digits and underscores. */
+const ERROR_CODE = /^[A-Z][A-Z0-9_]*$/;
+
+/**
+ * The machine-readable code of an error, for clients to branch on instead of
+ * parsing messages: the `errorCode` option of an HTTP exception
+ * (`new ConflictException(message, { errorCode })`), else the `errorCode` or
+ * the older `code` member of its body.
+ */
+function errorCodeOf(
+    exception: unknown,
+    body: Record<string, unknown> | undefined,
+): string | undefined {
+    const candidates = [
+        exception instanceof HttpException ? exception.errorCode : undefined,
+        body?.errorCode,
+        body?.code,
+    ];
+    return candidates.find(
+        (value): value is string =>
+            typeof value === "string" && ERROR_CODE.test(value),
+    );
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
     private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -61,12 +85,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
             exception instanceof Error ? exception.stack : undefined,
         );
 
+        // `code` is the older name of `errorCode`, sent as well until 12.0.
+        const errorCode = errorCodeOf(exception, responseBody);
+        // A body's own errorCode is only sent when it is a valid error code.
+        const { errorCode: _ignored, ...body } = responseBody ?? {};
         response.status(status).json({
             statusCode: status,
             timestamp: new Date().toISOString(),
             path: requestPath,
-            ...(responseBody ?? {}),
+            ...body,
             message,
+            ...(errorCode
+                ? { errorCode, code: responseBody?.code ?? errorCode }
+                : {}),
         });
     }
 

@@ -101,6 +101,16 @@ function validationIssueSummary(error: unknown, limit: number): string | undefin
   return hidden > 0 ? `${shown}; ${hidden} more` : shown;
 }
 
+/**
+ * The `errorCode` of an SDK error, a stable code to branch on, else its
+ * `code`, which backends before 11.x send alone (removed in 12.0).
+ */
+export function errorCodeOf(error: unknown): string | undefined {
+  const body = error as { errorCode?: unknown; code?: unknown } | null | undefined;
+  const code = body?.errorCode ?? body?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 /** True when the SDK error is the backend's error body with this HTTP status. */
 export function hasHttpStatus(error: unknown, status: number): boolean {
   return (error as { statusCode?: unknown } | null | undefined)?.statusCode === status;

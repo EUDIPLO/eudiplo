@@ -43,6 +43,13 @@ export class TrustListInUseDto {
         enum: ["TRUST_LIST_IN_USE"],
         description: "Configurations still reference the trust list.",
     })
+    errorCode!: "TRUST_LIST_IN_USE";
+
+    @ApiProperty({
+        enum: ["TRUST_LIST_IN_USE"],
+        deprecated: true,
+        description: "Same as `errorCode`; sent until 12.0.",
+    })
     code!: "TRUST_LIST_IN_USE";
 
     @ApiProperty({

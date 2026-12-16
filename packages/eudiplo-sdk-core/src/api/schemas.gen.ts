@@ -5054,12 +5054,20 @@ export const KeyChainInUseDtoSchema = {
             description: 'Path of the request.',
             example: '/api/key-chain/pid-signing'
         },
-        code: {
+        errorCode: {
             enum: [
                 'KEY_CHAIN_IN_USE'
             ],
             type: 'string',
             description: 'Configurations still name the key chain.'
+        },
+        code: {
+            enum: [
+                'KEY_CHAIN_IN_USE'
+            ],
+            type: 'string',
+            deprecated: true,
+            description: 'Same as `errorCode`; sent until 12.0.'
         },
         message: {
             type: 'string',
@@ -5077,6 +5085,7 @@ export const KeyChainInUseDtoSchema = {
         'statusCode',
         'timestamp',
         'path',
+        'errorCode',
         'code',
         'message',
         'references'
@@ -5523,12 +5532,20 @@ export const AttributeProviderInUseDtoSchema = {
             description: 'Path of the request.',
             example: '/api/issuer/attribute-providers/crm'
         },
-        code: {
+        errorCode: {
             enum: [
                 'ATTRIBUTE_PROVIDER_IN_USE'
             ],
             type: 'string',
             description: 'Credential configs still name the attribute provider.'
+        },
+        code: {
+            enum: [
+                'ATTRIBUTE_PROVIDER_IN_USE'
+            ],
+            type: 'string',
+            deprecated: true,
+            description: 'Same as `errorCode`; sent until 12.0.'
         },
         message: {
             type: 'string',
@@ -5546,6 +5563,7 @@ export const AttributeProviderInUseDtoSchema = {
         'statusCode',
         'timestamp',
         'path',
+        'errorCode',
         'code',
         'message',
         'references'
@@ -11525,12 +11543,20 @@ export const TrustListInUseDtoSchema = {
             description: 'Path of the request.',
             example: '/api/trust-list/pid-issuers'
         },
-        code: {
+        errorCode: {
             enum: [
                 'TRUST_LIST_IN_USE'
             ],
             type: 'string',
             description: 'Configurations still reference the trust list.'
+        },
+        code: {
+            enum: [
+                'TRUST_LIST_IN_USE'
+            ],
+            type: 'string',
+            deprecated: true,
+            description: 'Same as `errorCode`; sent until 12.0.'
         },
         message: {
             type: 'string',
@@ -11548,6 +11574,7 @@ export const TrustListInUseDtoSchema = {
         'statusCode',
         'timestamp',
         'path',
+        'errorCode',
         'code',
         'message',
         'references'
@@ -11837,12 +11864,20 @@ export const FederationTrustAnchorInUseDtoSchema = {
             description: 'Path of the request.',
             example: '/api/federation-trust-anchor/eu-federation'
         },
-        code: {
+        errorCode: {
             enum: [
                 'FEDERATION_TRUST_ANCHOR_IN_USE'
             ],
             type: 'string',
             description: 'Configurations still name the trust anchor\'s entity ID.'
+        },
+        code: {
+            enum: [
+                'FEDERATION_TRUST_ANCHOR_IN_USE'
+            ],
+            type: 'string',
+            deprecated: true,
+            description: 'Same as `errorCode`; sent until 12.0.'
         },
         message: {
             type: 'string',
@@ -11860,6 +11895,7 @@ export const FederationTrustAnchorInUseDtoSchema = {
         'statusCode',
         'timestamp',
         'path',
+        'errorCode',
         'code',
         'message',
         'references'

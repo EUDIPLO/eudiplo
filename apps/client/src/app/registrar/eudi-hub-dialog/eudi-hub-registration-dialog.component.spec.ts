@@ -390,7 +390,7 @@ describe('EudiHubRegistrationDialogComponent', () => {
     });
     eudiHub.requestIssuerRegistrationCertificate.mockRejectedValue({
       statusCode: 502,
-      code: EUDI_HUB_NO_CERTIFICATE_REQUESTED,
+      errorCode: EUDI_HUB_NO_CERTIFICATE_REQUESTED,
       message:
         'Could not read the credential issuances at the EUDI Hub: the EUDI Hub answered with HTTP 503.',
     });
@@ -407,7 +407,7 @@ describe('EudiHubRegistrationDialogComponent', () => {
     expect(dialogRef.close).not.toHaveBeenCalled();
   });
 
-  it('says nothing was stored when a verifier request fails before a certificate was requested', async () => {
+  it('says nothing was stored when a verifier request fails before a certificate was requested, also from a backend that sends only code', async () => {
     const { dialog, eudiHub } = createDialog();
     eudiHub.requestPresentationRegistrationCertificate.mockRejectedValue({
       statusCode: 502,
