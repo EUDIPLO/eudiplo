@@ -12435,6 +12435,10 @@ export const AuthorizeQueriesSchema = {
             type: 'string',
             maxLength: 2048
         },
+        request: {
+            type: 'string',
+            description: 'Request object (RFC 9126 Section 3); refused at PAR.'
+        },
         request_uri: {
             type: 'string'
         },

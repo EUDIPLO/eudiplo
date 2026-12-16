@@ -1,10 +1,11 @@
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { App } from "supertest/types";
 import { beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../src/app.module.js";
+import { createAppValidationPipe } from "../src/shared/common/zod/zod-schema.util.js";
 
 describe("Home", () => {
     let app: INestApplication<App>;
@@ -15,7 +16,7 @@ describe("Home", () => {
         }).compile();
 
         app = moduleFixture.createNestApplication();
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
 
         await app.init();
     });

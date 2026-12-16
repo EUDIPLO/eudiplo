@@ -9,6 +9,7 @@ export const AUTHORIZATION_CODE_LIFETIME_SECONDS = 60;
 
 /** Parameters of a pushed authorization request that the rules below check. */
 export interface PushedAuthorizationParameters {
+    request?: string;
     request_uri?: string;
     response_type?: string;
     client_id?: string;
@@ -21,6 +22,15 @@ export interface PushedAuthorizationParameters {
 export function assertValidPushedAuthorizationRequest(
     body: PushedAuthorizationParameters,
 ): void {
+    // RFC 9126 Section 3: a request object would carry the authorization
+    // parameters; EUDIPLO does not support it, so it must not fall back to
+    // the unsigned outer parameters.
+    if (body.request !== undefined) {
+        throw new OAuthError(
+            "invalid_request",
+            "The request parameter (request object) is not supported",
+        );
+    }
     if (body.request_uri) {
         throw new OAuthError(
             "invalid_request",

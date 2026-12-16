@@ -5732,6 +5732,10 @@ export type AuthorizeQueries = {
     code_challenge_method?: string;
     dpop_jkt?: string;
     nonce?: string;
+    /**
+     * Request object (RFC 9126 Section 3); refused at PAR.
+     */
+    request?: string;
     request_uri?: string;
     auth_session?: string;
     state?: string;

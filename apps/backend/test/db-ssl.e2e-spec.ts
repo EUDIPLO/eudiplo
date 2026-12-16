@@ -2,7 +2,7 @@ import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import {
@@ -13,6 +13,7 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../src/app.module.js";
+import { createAppValidationPipe } from "../src/shared/common/zod/zod-schema.util.js";
 import { describeWithContainers } from "./container-runtime.js";
 
 describe("Database SSL invalid CA path", () => {
@@ -120,7 +121,7 @@ describeWithContainers("Database SSL with CA path (positive)", () => {
         }).compile();
 
         app = moduleFixture.createNestApplication();
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
         await app.init();
     }, 120_000);
 

@@ -21,6 +21,9 @@ const oidcParameter = (maxLength = OIDC_PARAMETER_MAX_LENGTH) =>
  * The OIDC Core Section 3.1.2.1 parameters (`nonce`, `prompt`, `max_age` and so on) are kept
  * with the session but nothing acts on them yet. Client credentials such as `client_secret` are
  * not listed, so they are dropped and never stored.
+ *
+ * `request` is listed so that PAR can refuse a request object instead of ignoring it and falling
+ * back to the unsigned outer parameters (RFC 9126 Section 3).
  */
 const AuthorizeQueriesSchema = z
     .object({
@@ -34,6 +37,10 @@ const AuthorizeQueriesSchema = z
         code_challenge_method: z.string().optional(),
         dpop_jkt: z.string().optional(),
         nonce: oidcParameter(),
+        request: z
+            .string()
+            .optional()
+            .describe("Request object (RFC 9126 Section 3); refused at PAR."),
         request_uri: z.string().optional(),
         auth_session: z.string().optional(),
         state: z.string().optional(),

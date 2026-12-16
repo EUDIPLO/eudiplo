@@ -297,6 +297,24 @@ describe("Issuance - Authorization Code Flow", () => {
             expect(issuerState).not.toBe(offerResponse.body.session);
         });
 
+        test("refuses a request object at PAR instead of ignoring it", async () => {
+            const offerResponse = await createOffer("authorization_code");
+            const response = await request(app.getHttpServer())
+                .post("/issuers/root/authorize/par")
+                .type("form")
+                .send({
+                    response_type: "code",
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_challenge: codeChallenge,
+                    code_challenge_method: "S256",
+                    issuer_state: issuerStateOf(offerResponse.body.uri),
+                    request: "eyJhbGciOiJFUzI1NiJ9.e30.sig",
+                })
+                .expect(400);
+            expect(response.body.error).toBe("invalid_request");
+        });
+
         test("returns authorization_details only when the authorization request carried them", async () => {
             const redeem = async (extra: Record<string, string>) => {
                 const offerResponse = await createOffer("authorization_code");

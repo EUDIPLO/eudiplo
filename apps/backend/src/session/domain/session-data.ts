@@ -23,6 +23,8 @@ export interface SessionAuthorization {
     dpop_jkt?: string;
     /** OIDC nonce passed through the authorization request (PAR or query). */
     nonce?: string;
+    /** Request object; PAR refuses it, so it is never stored. */
+    request?: string;
     request_uri?: string;
     auth_session?: string;
     state?: string;
