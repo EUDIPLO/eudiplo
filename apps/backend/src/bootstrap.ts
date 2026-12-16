@@ -14,6 +14,7 @@ import {
     configureCors,
     filterOpenApiPaths,
     GLOBAL_PREFIX_EXCLUSIONS,
+    ROUTE_CONFLICT_POLICY,
 } from "./main.helpers.js";
 import { loadTlsOptions } from "./platform/config/tls-options.js";
 import { ValidationErrorFilter } from "./shared/common/filters/validation-error.filter.js";
@@ -40,6 +41,7 @@ async function bootstrap() {
         bufferLogs: true,
         snapshot: true,
         httpsOptions: tlsOptions,
+        routeConflictPolicy: ROUTE_CONFLICT_POLICY,
     });
 
     configureBodyParsers(app);

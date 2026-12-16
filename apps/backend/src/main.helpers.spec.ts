@@ -8,6 +8,7 @@ import {
     configureCors,
     GLOBAL_PREFIX_EXCLUSIONS,
     isManagementApiPath,
+    ROUTE_CONFLICT_POLICY,
 } from "./main.helpers.js";
 
 @Controller("tenants")
@@ -188,5 +189,61 @@ describe("configureBodyParsers", () => {
             ],
             ["json", { limit: "10mb" }],
         ]);
+    });
+});
+
+describe("ROUTE_CONFLICT_POLICY", () => {
+    @Controller("dup")
+    class FirstDuplicate {
+        @Get()
+        list() {
+            return [];
+        }
+    }
+
+    @Controller("dup")
+    class SecondDuplicate {
+        @Get()
+        list() {
+            return [];
+        }
+    }
+
+    @Controller("session")
+    class LiteralBeforeParameter {
+        @Get("stats")
+        stats() {
+            return {};
+        }
+
+        @Get(":id")
+        byId() {
+            return {};
+        }
+    }
+
+    async function start(...controllers: (new () => unknown)[]) {
+        const moduleRef = await Test.createTestingModule({
+            controllers,
+        }).compile();
+        const app = moduleRef.createNestApplication({
+            logger: false,
+            routeConflictPolicy: ROUTE_CONFLICT_POLICY,
+        });
+        try {
+            await app.init();
+        } finally {
+            await app.close();
+        }
+    }
+
+    it("stops the start when two routes have the same method and path", async () => {
+        await expect(start(FirstDuplicate, SecondDuplicate)).rejects.toThrow(
+            /Duplicate route: GET \/dup/,
+        );
+    });
+
+    it("allows a literal route declared before a parameter route", async () => {
+        await expect(start(LiteralBeforeParameter)).resolves.toBeUndefined();
     });
 });
