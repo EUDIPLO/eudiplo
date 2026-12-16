@@ -1,3 +1,5 @@
+import { readCertificates } from '../../../utils/certificate-validator';
+
 export interface ClaimQuery {
   path: (string | number)[];
   id?: string;
@@ -289,8 +291,11 @@ export function trustError(authorities: TrustedAuthority[] | undefined): string 
       for (const ref of authority.values) {
         if (ref.trustListId !== undefined) {
           if (!ref.trustListId.trim()) return 'Select a managed trust list.';
-        } else if (!ref.url || (!isUrl(ref.url) && !/^<TENANT_URL>(?:\/.*)?$/.test(ref.url)))
+        } else if (!ref.url || (!isUrl(ref.url) && !/^<TENANT_URL>(?:\/.*)?$/.test(ref.url))) {
           return 'Enter the external trust-list URL.';
+        } else if (ref.verifierX509Der && readCertificates(ref.verifierX509Der)?.length !== 1) {
+          return 'Enter one X.509 certificate as the verification certificate.';
+        }
       }
     }
   }

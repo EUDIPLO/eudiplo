@@ -112,29 +112,14 @@
             </span>
           </p>
         }
-        <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
-          <mat-label>Certificate Chain (PEM)</mat-label>
-          <textarea
-            matInput
-            rows="8"
-            class="pem"
-            [formControl]="certificate"
-            placeholder="-----BEGIN CERTIFICATE-----"
-          ></textarea>
-          <mat-hint>
-            The certificate your CA issued for this key first, followed by any issuing certificates.
-            Or load certificate files.
-          </mat-hint>
-          <input
-            #certificateFiles
-            type="file"
-            accept=".pem,.crt,.cer,.der,application/x-pem-file,application/pkix-cert"
-            multiple
-            hidden
-            aria-label="Upload issued certificate files"
-            (change)="onCertificateFilesSelected($event)"
-          />
-        </mat-form-field>
+        <app-certificate-input
+          label="Certificate Chain"
+          mode="chain"
+          format="pem"
+          hint="The certificate your CA issued for this key first, followed by any issuing certificates."
+          [rows]="8"
+          [formControl]="certificate"
+        />
         @if (saveError()) {
           <p class="error" role="alert">
             <mat-icon>error</mat-icon>
@@ -143,25 +128,16 @@
         }
         <div class="actions">
           <button
-            matButton
-            type="button"
-            [disabled]="!!managedBy()"
-            disabledInteractive
-            (click)="managedBy() || certificateFiles.click()"
-            appConfigManaged
-            managedKind="KeyChain"
-            [managedResourceId]="keyChain.id"
-          >
-            <mat-icon>upload_file</mat-icon>
-            Load Certificate Files
-          </button>
-          <button
             matButton="filled"
             type="button"
-            [disabled]="saving() || !certificate.value.trim()"
+            [disabled]="saving() || !certificate.value.trim() || certificate.invalid"
             disabledInteractive
             [matTooltip]="
-              certificate.value.trim() ? '' : 'Paste or load the certificate chain first'
+              !certificate.value.trim()
+                ? 'Paste or load the certificate chain first'
+                : certificate.invalid
+                  ? 'Enter X.509 certificates as PEM or Base64 DER first'
+                  : ''
             "
             (click)="saveCertificate()"
             appConfigManaged

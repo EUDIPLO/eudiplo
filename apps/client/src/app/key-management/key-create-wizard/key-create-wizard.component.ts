@@ -31,7 +31,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { merge } from 'rxjs';
-import { readCertificateFiles } from '../certificate-files';
+import { CertificateInputComponent } from '../../utils/certificate-input/certificate-input.component';
+import { certificatePem, readCertificates } from '../../utils/certificate-validator';
 import { KeyChainService } from '../key-chain.service';
 import { KeyChainCreateDto, KeyChainImportDto, KmsProviderInfoDto } from '@eudiplo/sdk-core';
 import { asSentence, getApiErrorMessage } from '../../utils/error-message';
@@ -84,6 +85,7 @@ function requiredText(control: AbstractControl): ValidationErrors | null {
     ReturnToFormComponent,
     RouterModule,
     DocsLinkComponent,
+    CertificateInputComponent,
   ],
   templateUrl: './key-create-wizard.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -838,15 +840,11 @@ export class KeyCreateWizardComponent implements OnInit, OnDestroy, PageWithUnsa
   }
 
   private parseCertificateChain(value: string): string[] {
-    const certificates = value
-      .trim()
-      .split(/(?=-----BEGIN CERTIFICATE-----)/g)
-      .map((certificate) => certificate.trim())
-      .filter(Boolean);
-    if (certificates.length === 0) {
-      throw new Error('At least one certificate is required.');
+    const certificates = readCertificates(value);
+    if (!certificates) {
+      throw new Error('Enter X.509 certificates as PEM or Base64 DER, or load certificate files.');
     }
-    return certificates;
+    return certificates.map(certificatePem);
   }
 
   async onPrivateKeyFileSelected(event: Event): Promise<void> {
@@ -855,15 +853,6 @@ export class KeyCreateWizardComponent implements OnInit, OnDestroy, PageWithUnsa
     const control = this.configForm.get('externalPrivateKey')!;
     control.setValue(await file.text());
     // A selected file fills the field without marking it dirty.
-    control.markAsDirty();
-  }
-
-  async onCertificateFilesSelected(event: Event): Promise<void> {
-    const files = (event.target as HTMLInputElement).files;
-    if (!files?.length) return;
-    const control = this.configForm.get('externalCertificate')!;
-    control.setValue(await readCertificateFiles(files));
-    // The selected files fill the field without marking it dirty.
     control.markAsDirty();
   }
 }

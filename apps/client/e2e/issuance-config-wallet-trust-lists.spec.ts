@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './support/test';
 import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
@@ -292,4 +294,35 @@ test('removing a trust list entry moves focus within its own list', async ({ pag
   await expect(shared.getByRole('combobox', { name: 'Managed trust list 1' })).toBeFocused();
   await shared.getByRole('button', { name: 'Remove trust list 1' }).click();
   await expect(shared.getByRole('button', { name: 'Add managed trust list' })).toBeFocused();
+});
+
+test('stores the signer certificate of a DER file as Base64 DER', async ({ page }) => {
+  // Another certificate than the stored one, as binary DER, so the saved value comes from the file.
+  const caPem = readFileSync(join(__dirname, 'fixtures', 'key-chain', 'ca-cert.pem'), 'utf8');
+  const caDer = caPem.replaceAll(/-----[^-]+-----|\s/g, '');
+  await storeConfig({
+    ...twoServerConfig,
+    walletProviderTrustLists: [{ url: externalUrl, verifierX509Der: certificateDer }],
+  });
+
+  await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+  await page.goto('/issuance-config/edit');
+  await page.getByRole('tab', { name: 'Trust' }).click();
+  const shared = await sharedTrustLists(page);
+  const field = shared.getByRole('textbox', { name: 'Trust list signer certificate' });
+  await expect(field).toHaveValue(certificateDer);
+
+  await shared.locator('app-certificate-input input[type="file"]').setInputFiles({
+    name: 'wallet-provider-signer.der',
+    mimeType: 'application/pkix-cert',
+    buffer: Buffer.from(caDer, 'base64'),
+  });
+  // The field shows the file as PEM and saves it as Base64 DER.
+  await expect(field).toHaveValue(/^-----BEGIN CERTIFICATE-----\n/);
+
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page).toHaveURL(/\/issuance-config$/);
+  expect((await savedConfig()).walletProviderTrustLists).toEqual([
+    { url: externalUrl, verifierX509Der: caDer },
+  ]);
 });

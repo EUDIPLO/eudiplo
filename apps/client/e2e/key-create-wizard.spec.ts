@@ -34,7 +34,7 @@ async function configure(page: Page, choices: string[], description: string): Pr
 
 async function fillKeyAndCertificate(page: Page, key: string, certificate: string): Promise<void> {
   await page.getByRole('textbox', { name: 'External private key' }).fill(key);
-  await page.getByRole('textbox', { name: 'External certificate chain' }).fill(certificate);
+  await page.getByRole('textbox', { name: /Certificate Chain/ }).fill(certificate);
 }
 
 async function keyChain(request: APIRequestContext, id: string): Promise<KeyChainResponseDto> {
@@ -318,7 +318,7 @@ test.describe('key creation wizard certificate requests', () => {
     const csrField = page.getByRole('textbox', { name: 'CSR (PEM)' });
     await expect(csrField).toHaveValue(/-----BEGIN CERTIFICATE REQUEST-----/);
 
-    const certificateField = page.getByRole('textbox', { name: 'Certificate Chain (PEM)' });
+    const certificateField = page.getByRole('textbox', { name: 'Certificate Chain' });
     // A certificate for another key is refused, and the reason is shown.
     await certificateField.fill(leafCertificate);
     await page.getByRole('button', { name: 'Store Certificate' }).click();

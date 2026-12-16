@@ -1,7 +1,14 @@
 import { FormControl } from '@angular/forms';
 import { describe, expect, it } from 'vitest';
 
-import { certificateBase64, certificateValidator } from './certificate-validator';
+import {
+  certificateBase64,
+  certificateChainValidator,
+  certificatePem,
+  certificateValidator,
+  normalizeCertificates,
+  readCertificates,
+} from './certificate-validator';
 import {
   OTHER_TEST_ROOT_CERTIFICATE_PEM,
   pemToBase64Der,
@@ -111,5 +118,102 @@ describe('certificateBase64', () => {
 
   it('leaves a value that is not a certificate to the backend', () => {
     expect(certificateBase64('not a certificate')).toBe('not a certificate');
+  });
+});
+
+describe('readCertificates', () => {
+  it('reads every certificate of a PEM chain in its order', () => {
+    expect(readCertificates(TEST_ROOT_CERTIFICATE_PEM + OTHER_TEST_ROOT_CERTIFICATE_PEM)).toEqual([
+      root,
+      other,
+    ]);
+  });
+
+  it('splits certificates whose DER is written one after the other', () => {
+    expect(readCertificates(base64([...bytes(other), ...bytes(root)]))).toEqual([other, root]);
+  });
+
+  it('is undefined for a value that is not certificates', () => {
+    expect(readCertificates('')).toBeUndefined();
+    expect(readCertificates(btoa('root certificate'))).toBeUndefined();
+  });
+});
+
+describe('certificatePem', () => {
+  it('wraps base64 DER in a PEM block of 64-character lines', () => {
+    expect(certificatePem(root)).toBe(TEST_ROOT_CERTIFICATE_PEM.trim());
+    expect(certificatePem(other)).toBe(OTHER_TEST_ROOT_CERTIFICATE_PEM.trim());
+  });
+});
+
+describe('certificateChainValidator', () => {
+  function chainErrors(value: unknown) {
+    return certificateChainValidator(new FormControl(value));
+  }
+
+  it('accepts one certificate or several, as PEM or base64 DER', () => {
+    expect(chainErrors(root)).toBeNull();
+    expect(chainErrors(TEST_ROOT_CERTIFICATE_PEM + OTHER_TEST_ROOT_CERTIFICATE_PEM)).toBeNull();
+    expect(chainErrors(base64([...bytes(other), ...bytes(root)]))).toBeNull();
+  });
+
+  it('leaves an empty value to Validators.required', () => {
+    expect(chainErrors('')).toBeNull();
+    expect(chainErrors(null)).toBeNull();
+  });
+
+  it('rejects a value that is not certificates', () => {
+    expect(chainErrors('   ')).toEqual({ certificate: true });
+    expect(chainErrors(btoa('root certificate'))).toEqual({ certificate: true });
+    expect(chainErrors(TEST_ROOT_CERTIFICATE_PEM.replaceAll('CERTIFICATE', 'PRIVATE KEY'))).toEqual(
+      { certificate: true }
+    );
+  });
+});
+
+describe('normalizeCertificates', () => {
+  const pem = TEST_ROOT_CERTIFICATE_PEM.trim();
+  const wrapped = ` ${root.replace(/.{64}/g, '$&\n')}\n`;
+
+  it('gives one certificate as base64 DER whatever form it was entered in', () => {
+    for (const value of [root, wrapped, TEST_ROOT_CERTIFICATE_PEM]) {
+      expect(normalizeCertificates(value, 'single', 'base64Der')).toBe(root);
+    }
+  });
+
+  it('gives one certificate as PEM whatever form it was entered in', () => {
+    for (const value of [root, wrapped, TEST_ROOT_CERTIFICATE_PEM]) {
+      expect(normalizeCertificates(value, 'single', 'pem')).toBe(pem);
+    }
+  });
+
+  it('gives a chain as PEM blocks, also from base64 DER', () => {
+    const chain = `${pem}\n${OTHER_TEST_ROOT_CERTIFICATE_PEM.trim()}`;
+
+    expect(normalizeCertificates(base64([...bytes(root), ...bytes(other)]), 'chain', 'pem')).toBe(
+      chain
+    );
+    expect(
+      normalizeCertificates(
+        `${TEST_ROOT_CERTIFICATE_PEM}\n\n${OTHER_TEST_ROOT_CERTIFICATE_PEM}`,
+        'chain',
+        'base64Der'
+      )
+    ).toBe(chain);
+  });
+
+  it('is undefined for several certificates in a single field', () => {
+    expect(
+      normalizeCertificates(
+        TEST_ROOT_CERTIFICATE_PEM + OTHER_TEST_ROOT_CERTIFICATE_PEM,
+        'single',
+        'pem'
+      )
+    ).toBeUndefined();
+  });
+
+  it('is undefined for a value that is not certificates', () => {
+    expect(normalizeCertificates('not a certificate', 'chain', 'pem')).toBeUndefined();
+    expect(normalizeCertificates('', 'single', 'base64Der')).toBeUndefined();
   });
 });

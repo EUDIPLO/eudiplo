@@ -59,7 +59,7 @@ curl -s "$EUDIPLO/api/session/<presentation session ID>" -H "Authorization: Bear
 
 ## Variant: use a trust list published by someone else
 
-To accept the issuers of an external List of Trusted Entities (LoTE), edit `membership-check` and replace the managed trust list under **Issuer trust** with **Add external trust list**. Enter the **External trust-list URL** and, under **Trust-list verification material**, the **Verification certificate (base64 DER)** of the list's signer. In the query this becomes:
+To accept the issuers of an external List of Trusted Entities (LoTE), edit `membership-check` and replace the managed trust list under **Issuer trust** with **Add external trust list**. Enter the **External trust-list URL** and, under **Trust-list verification material**, the **Verification certificate** of the list's signer, as PEM or Base64 DER or with **Load Certificate File**; the query stores it as Base64 DER. In the query this becomes:
 
 ```json
 { "type": "etsi_tl", "values": [{ "url": "https://trust.example.org/lists/members", "verifierX509Der": "MIIB..." }] }

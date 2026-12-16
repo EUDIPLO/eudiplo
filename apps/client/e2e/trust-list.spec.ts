@@ -378,7 +378,7 @@ test.describe('edit page', () => {
     expect(updates).toBe(0);
   });
 
-  test('Enter moves focus into an empty certificate editor, where a paste goes', async ({
+  test('Enter moves focus into an empty certificate field, where a paste goes', async ({
     page,
   }) => {
     await signInWithTrustList(page);
@@ -396,13 +396,13 @@ test.describe('edit page', () => {
     // Enter submits the form as a click on Save does.
     await entityName.press('Enter');
 
-    // Monaco's input, named after its certificate, takes the focus.
-    const issuerCertificate = second.getByRole('textbox', { name: /Issuer certificate \(PEM\)/ });
+    // The certificate field, named after its certificate, takes the focus.
+    const issuerCertificate = second.getByRole('textbox', { name: /Issuer Certificate/ });
     await expect(issuerCertificate).toBeFocused();
     await expect(issuerCertificate).toHaveAttribute('aria-required', 'true');
-    await expect(second.getByText('Paste the issuer certificate.')).toBeVisible();
+    await expect(second.getByText('Enter or load the issuer certificate.')).toBeVisible();
     await page.keyboard.type('-----BEGIN CERTIFICATE-----');
-    await expect(second.locator('app-editor').first()).toContainText('-----BEGIN CERTIFICATE-----');
+    await expect(issuerCertificate).toHaveValue('-----BEGIN CERTIFICATE-----');
   });
 });
 

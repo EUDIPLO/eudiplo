@@ -11,8 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { JwtService } from '../../services/jwt.service';
-import { EditorComponent } from '../../utils/editor/editor.component';
-import { EditorStub } from '../../utils/editor/editor.testing';
+import {
+  OTHER_TEST_ROOT_CERTIFICATE_PEM,
+  TEST_ROOT_CERTIFICATE_PEM,
+} from '../../utils/certificate-validator.testing';
 import { TrustListEditComponent } from './trust-list-edit.component';
 
 describe('TrustListEditComponent', () => {
@@ -351,8 +353,8 @@ describe('TrustListEditComponent loading the trust list', () => {
       },
       {
         type: 'external',
-        issuerCertPem: 'issuer pem',
-        revocationCertPem: 'revocation pem',
+        issuerCertPem: TEST_ROOT_CERTIFICATE_PEM,
+        revocationCertPem: OTHER_TEST_ROOT_CERTIFICATE_PEM,
         info: {
           name: 'Example Wallet Provider',
           contactUri: 'mailto:info@example.com',
@@ -422,12 +424,7 @@ describe('TrustListEditComponent loading the trust list', () => {
           useValue: { canUseConfigPortability: () => false, hasRole: () => true },
         },
       ],
-    })
-      .overrideComponent(TrustListEditComponent, {
-        remove: { imports: [EditorComponent] },
-        add: { imports: [EditorStub] },
-      })
-      .compileComponents();
+    }).compileComponents();
     // The component's MatSnackBarModule provides its own snackbar service.
     const snackBar = vi.spyOn(MatSnackBar.prototype, 'open');
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
@@ -1532,10 +1529,7 @@ describe('TrustListEditComponent loading the trust list', () => {
     const descriptions = [...page.querySelectorAll('mat-panel-description')].map((description) =>
       description.textContent?.trim()
     );
-    expect(descriptions).toEqual([
-      'Check the selected key chains',
-      'Using external PEM certificates',
-    ]);
+    expect(descriptions).toEqual(['Check the selected key chains', 'Using external certificates']);
   });
 
   it('reloads the key chains once the user returns from creating one in another tab', async () => {
@@ -1611,9 +1605,7 @@ describe('TrustListEditComponent loading the trust list', () => {
       ...page.querySelectorAll<HTMLElement>('mat-expansion-panel-header'),
     ];
     const errors = (page: HTMLElement) =>
-      [...page.querySelectorAll('mat-error, .editor-error')].map((error) =>
-        error.textContent?.trim()
-      );
+      [...page.querySelectorAll('mat-error')].map((error) => error.textContent?.trim());
 
     it('opens the collapsed entity that keeps the trust list from saving and focuses the field', async () => {
       const { harness, component, page, snackBar } = await renderForm();
@@ -1683,8 +1675,7 @@ describe('TrustListEditComponent loading the trust list', () => {
         'Close',
         expect.anything()
       );
-      // An editor has no form field, so the page says it under the editor once touched.
-      expect(errors(page)).toEqual(['Paste the issuer certificate.']);
+      expect(errors(page)).toEqual(['Enter or load the issuer certificate.']);
       expect(saveRequests).toBe(0);
     });
 
@@ -1756,10 +1747,10 @@ describe('TrustListEditComponent loading the trust list', () => {
       component.addExternalEntity();
       harness.detectChanges();
       expect(descriptions()[3]).toBe('Check the highlighted fields');
-      expect(errors(page)).toContain('Paste the issuer certificate.');
+      expect(errors(page)).toContain('Enter or load the issuer certificate.');
     });
 
-    it('says a certificate is missing only once its editor was touched', async () => {
+    it('says a certificate is missing only once its field was touched', async () => {
       const { harness, component, page } = await renderForm();
       component.addExternalEntity();
       harness.detectChanges();
@@ -1767,7 +1758,7 @@ describe('TrustListEditComponent loading the trust list', () => {
 
       component.entitiesArray.at(2).get('issuerCertPem')?.markAsTouched();
       harness.detectChanges();
-      expect(errors(page)).toEqual(['Paste the issuer certificate.']);
+      expect(errors(page)).toEqual(['Enter or load the issuer certificate.']);
     });
 
     it('focuses a field its opening panel still hides once the panel has expanded', async () => {
@@ -1830,7 +1821,7 @@ describe('TrustListEditComponent loading the trust list', () => {
       expect(document.activeElement).toBe(save);
     });
 
-    it("shows the backend's issue under a certificate editor", async () => {
+    it("shows the backend's issue under a certificate field", async () => {
       const { harness, page, snackBar } = await renderForm();
       answers.trustList = {
         status: 400,

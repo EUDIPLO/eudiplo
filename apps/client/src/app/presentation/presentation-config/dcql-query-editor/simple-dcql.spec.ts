@@ -9,6 +9,11 @@ import {
   credentialsWithoutTrust,
   issuerTrust,
 } from './simple-dcql';
+import {
+  OTHER_TEST_ROOT_CERTIFICATE_PEM,
+  pemToBase64Der,
+  TEST_ROOT_CERTIFICATE_PEM,
+} from '../../../utils/certificate-validator.testing';
 
 const credential = {
   id: 'pid',
@@ -187,6 +192,27 @@ describe('federation authority errors', () => {
       'Choose a registered federation trust anchor, or fix the value in DCQL JSON.'
     );
     expect(trustError([{ type: 'openid_federation', values: ['https://ta.example'] }])).toBeNull();
+  });
+});
+
+describe('trust list reference errors', () => {
+  const url = 'https://trust.example/list';
+  const certificate = pemToBase64Der(TEST_ROOT_CERTIFICATE_PEM);
+
+  it('accepts an external list with one verification certificate, or none', () => {
+    expect(
+      trustError([{ type: 'etsi_tl', values: [{ url, verifierX509Der: certificate }] }])
+    ).toBeNull();
+    expect(trustError([{ type: 'etsi_tl', values: [{ url }] }])).toBeNull();
+  });
+
+  it.each([
+    ['not a certificate', 'cert'],
+    ['a chain', certificate + pemToBase64Der(OTHER_TEST_ROOT_CERTIFICATE_PEM)],
+  ])('refuses a verification certificate that is %s', (_, verifierX509Der) => {
+    expect(trustError([{ type: 'etsi_tl', values: [{ url, verifierX509Der }] }])).toBe(
+      'Enter one X.509 certificate as the verification certificate.'
+    );
   });
 });
 

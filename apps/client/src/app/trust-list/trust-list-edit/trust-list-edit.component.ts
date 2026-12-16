@@ -54,7 +54,8 @@ import {
 } from '@eudiplo/config-format/trust-list-profile.js';
 import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
-import { EditorComponent } from '../../utils/editor/editor.component';
+import { CertificateInputComponent } from '../../utils/certificate-input/certificate-input.component';
+import { certificatePem } from '../../utils/certificate-validator';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import { getApiErrorMessage } from '../../utils/error-message';
@@ -190,7 +191,7 @@ const CREATED_KEY_CHAIN_NAMES: Record<TrustListKeyChainUsage, string> = {
     MatDividerModule,
     ReactiveFormsModule,
     RouterModule,
-    EditorComponent,
+    CertificateInputComponent,
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
@@ -261,22 +262,6 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
   }
   /** The key chain selects whose create link the user followed; their key chains reload on return. */
   private creatingKeyChainFor?: HTMLElement;
-
-  private readonly editorOptionsPem = {
-    automaticLayout: true,
-    language: 'pem',
-    minimap: { enabled: false },
-    ariaRequired: true,
-  };
-  /** Each certificate editor names its certificate, which its visible label does not do for it. */
-  readonly issuerCertEditorOptions = {
-    ...this.editorOptionsPem,
-    ariaLabel: 'Issuer certificate (PEM)',
-  };
-  readonly revocationCertEditorOptions = {
-    ...this.editorOptionsPem,
-    ariaLabel: 'Revocation certificate (PEM)',
-  };
 
   // Where focus goes when the entity holding it is removed, in the order of the entities.
   @ViewChildren('entityHeader', { read: ElementRef })
@@ -1169,11 +1154,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     if (!certs || certs.length === 0) return '';
 
     const base64Cert = certs[0].val;
-    if (!base64Cert) return '';
-
-    // Format as PEM
-    const lines = base64Cert.match(/.{1,64}/g) || [];
-    return `-----BEGIN CERTIFICATE-----\n${lines.join('\n')}\n-----END CERTIFICATE-----`;
+    return base64Cert ? certificatePem(base64Cert) : '';
   }
 
   /**
@@ -1484,16 +1465,6 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
   /** Message under a field: the backend's issue, else the local validator's message. */
   fieldError(path: string, localMessage = ''): string {
     return fieldErrorMessage(this.form.get(path), localMessage);
-  }
-
-  /**
-   * Message under a certificate editor, which has no form field to decide when it shows one: the
-   * backend's issue, else `requiredMessage` once the empty editor shows its error.
-   */
-  certificateError(path: string, requiredMessage: string): string {
-    const control = this.form.get(path);
-    const required = this.showsError(control) && control?.hasError('required');
-    return fieldErrorMessage(control, required ? requiredMessage : '');
   }
 }
 

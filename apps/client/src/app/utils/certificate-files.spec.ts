@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readCertificateFile, readCertificateFiles } from './certificate-files';
+import { normalizeCertificates } from './certificate-validator';
+import { pemToBase64Der, TEST_ROOT_CERTIFICATE_PEM } from './certificate-validator.testing';
 
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
 
@@ -19,6 +21,19 @@ describe('certificate files', () => {
     expect(lines.slice(1, -1).every((line) => line.length <= 64)).toBe(true);
     const decoded = Uint8Array.from(atob(lines.slice(1, -1).join('')), (c) => c.charCodeAt(0));
     expect(decoded).toEqual(der);
+  });
+
+  it('reads a certificate file in DER as the same certificate as its PEM', async () => {
+    const der = Uint8Array.from(atob(pemToBase64Der(TEST_ROOT_CERTIFICATE_PEM)), (c) =>
+      c.charCodeAt(0)
+    );
+
+    const pem = await readCertificateFile(new File([der], 'root.cer'));
+
+    expect(pem).toBe(TEST_ROOT_CERTIFICATE_PEM.trim());
+    expect(normalizeCertificates(pem, 'single', 'base64Der')).toBe(
+      pemToBase64Der(TEST_ROOT_CERTIFICATE_PEM)
+    );
   });
 
   it('joins several files in their order', async () => {

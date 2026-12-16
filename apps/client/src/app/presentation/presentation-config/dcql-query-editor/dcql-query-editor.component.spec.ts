@@ -9,6 +9,10 @@ import { client } from '@eudiplo/sdk-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { schemaFormValidator } from '../../../utils/schema-form-validator';
 import { DCQLSchema } from '../../../utils/schemas';
+import {
+  pemToBase64Der,
+  TEST_ROOT_CERTIFICATE_PEM,
+} from '../../../utils/certificate-validator.testing';
 import { DcqlQueryEditorComponent } from './dcql-query-editor.component';
 import { FederationTrustAnchorService } from '../../../federation-trust-anchor/federation-trust-anchor.service';
 import { FederationTrustAnchorSelectComponent } from '../../../federation-trust-anchor/federation-trust-anchor-select/federation-trust-anchor-select.component';
@@ -120,7 +124,7 @@ describe('DCQL editor shared form state', () => {
                 {
                   url: 'https://trust.example',
                   verifierKey: { kty: 'EC', x: 'x' },
-                  verifierX509Der: 'cert',
+                  verifierX509Der: pemToBase64Der(TEST_ROOT_CERTIFICATE_PEM),
                 },
               ],
             },

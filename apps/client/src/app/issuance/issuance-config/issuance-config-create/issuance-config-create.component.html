@@ -1549,22 +1549,11 @@
         <p class="trust-list-error">Select a trust list.</p>
       }
     } @else {
-      <mat-form-field>
-        <mat-label>Trust list signer certificate</mat-label>
-        <textarea
-          matInput
-          [formControl]="trustListControl(trustList, 'verifierCertificate')"
-          rows="4"
-          placeholder="-----BEGIN CERTIFICATE-----&#10;MIIB...&#10;-----END CERTIFICATE-----"
-        ></textarea>
-        <mat-icon matSuffix>verified</mat-icon>
-        <mat-hint>X.509 certificate as PEM or Base64 DER</mat-hint>
-        @if (trustList.get('verifierCertificate')?.hasError('multipleCertificates')) {
-          <mat-error>Enter only the certificate that signs the list, not a chain.</mat-error>
-        } @else if (trustList.get('verifierCertificate')?.hasError('certificate')) {
-          <mat-error>Enter one X.509 certificate as PEM or Base64 DER.</mat-error>
-        }
-      </mat-form-field>
+      <app-certificate-input
+        label="Trust list signer certificate"
+        hint="The certificate that signs the list, not a chain."
+        [formControl]="trustListControl(trustList, 'verifierCertificate')"
+      />
 
       @if (pinnedPublicKey(trustList); as pinned) {
         <p class="section-hint">

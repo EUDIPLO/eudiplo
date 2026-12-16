@@ -1,0 +1,19 @@
+.certificate-input {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.certificate-field {
+  width: 100%;
+}
+
+.certificate-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.file-button {
+  align-self: flex-start;
+}
