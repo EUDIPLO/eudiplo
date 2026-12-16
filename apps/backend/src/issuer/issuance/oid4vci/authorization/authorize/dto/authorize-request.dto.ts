@@ -48,7 +48,10 @@ const AuthorizeQueriesSchema = z
         response_mode: oidcParameter(),
         authorization_details: z
             .union([z.string(), z.array(z.unknown())])
-            .optional(),
+            .optional()
+            .describe(
+                "RFC 9396 authorization details. When passed via\napplication/x-www-form-urlencoded (PAR) the value is a JSON string; when\npassed inside a signed request object it can already be an array.",
+            ),
     })
     .strip();
 
@@ -67,34 +70,4 @@ void schemaMatchesSessionAuthorization;
 
 export class AuthorizeQueries
     extends createZodDto(AuthorizeQueriesSchema)
-    implements SessionAuthorization
-{
-    issuer_state?: string;
-    response_type?: string;
-    client_id?: string;
-    redirect_uri?: string;
-    resource?: string;
-    scope?: string;
-    code_challenge?: string;
-    code_challenge_method?: string;
-    dpop_jkt?: string;
-    nonce?: string;
-    request_uri?: string;
-    auth_session?: string;
-    state?: string;
-    display?: string;
-    prompt?: string;
-    max_age?: number;
-    ui_locales?: string;
-    claims_locales?: string;
-    id_token_hint?: string;
-    login_hint?: string;
-    acr_values?: string;
-    response_mode?: string;
-    /**
-     * RFC 9396 authorization details. When passed via
-     * application/x-www-form-urlencoded (PAR) the value is a JSON string; when
-     * passed inside a signed request object it can already be an array.
-     */
-    authorization_details?: string | any[];
-}
+    implements SessionAuthorization {}

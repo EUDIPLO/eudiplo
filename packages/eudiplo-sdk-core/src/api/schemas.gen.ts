@@ -12453,7 +12453,7 @@ export const AuthorizeQueriesSchema = {
             maxLength: 2048
         },
         max_age: {
-            type: 'number',
+            type: 'integer',
             minimum: 0,
             maximum: 9007199254740991
         },
@@ -12482,6 +12482,7 @@ export const AuthorizeQueriesSchema = {
             maxLength: 2048
         },
         authorization_details: {
+            description: 'RFC 9396 authorization details. When passed via\napplication/x-www-form-urlencoded (PAR) the value is a JSON string; when\npassed inside a signed request object it can already be an array.',
             anyOf: [
                 {
                     type: 'string'
@@ -12490,8 +12491,7 @@ export const AuthorizeQueriesSchema = {
                     type: 'array',
                     items: {}
                 }
-            ],
-            description: 'RFC 9396 authorization details. When passed via\napplication/x-www-form-urlencoded (PAR) the value is a JSON string; when\npassed inside a signed request object it can already be an array.'
+            ]
         }
     }
 } as const;
