@@ -1,8 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import {
-    deprecatedCodeProperty,
-    errorCodeProperty,
-} from "../../../../shared/common/error-code-property.js";
+import { CodedErrorBody } from "../../../../shared/common/coded-error-body.dto.js";
 
 /** A configuration of the tenant that names the attribute provider. */
 export class AttributeProviderReferenceDto {
@@ -22,33 +19,12 @@ export class AttributeProviderReferenceDto {
 }
 
 /** Body of the 409 response when an attribute provider that is still named is deleted. */
-export class AttributeProviderInUseDto {
-    @ApiProperty({ description: "HTTP status code.", example: 409 })
-    statusCode!: number;
-
-    @ApiProperty({
-        description: "Time of the response.",
-        example: "2026-11-19T12:00:00.000Z",
-    })
-    timestamp!: string;
-
-    @ApiProperty({
-        description: "Path of the request.",
-        example: "/api/issuer/attribute-providers/crm",
-    })
-    path!: string;
-
-    @ApiProperty(
-        errorCodeProperty(
-            "ATTRIBUTE_PROVIDER_IN_USE",
-            "Credential configs still name the attribute provider.",
-        ),
-    )
-    errorCode!: "ATTRIBUTE_PROVIDER_IN_USE";
-
-    @ApiProperty(deprecatedCodeProperty("ATTRIBUTE_PROVIDER_IN_USE"))
-    code!: "ATTRIBUTE_PROVIDER_IN_USE";
-
+export class AttributeProviderInUseDto extends CodedErrorBody({
+    code: "ATTRIBUTE_PROVIDER_IN_USE",
+    description: "Credential configs still name the attribute provider.",
+    path: "/api/issuer/attribute-providers/crm",
+    timestamp: "2026-11-19T12:00:00.000Z",
+}) {
     @ApiProperty({
         description: "Names the credential configs that use the provider.",
         example:
