@@ -193,4 +193,124 @@ describe("StandardSchemaOpenApi", () => {
                 ?.Shared,
         ).toEqual(same);
     });
+
+    it("keeps a query parameter's description on the parameter only, as createZodDto did", () => {
+        const openApi = new StandardSchemaOpenApi();
+        const converted = openApi.converter(
+            z.object({ q: z.string().meta({ description: "Text to find" }) }),
+            { schemaType: "input" },
+        );
+        // @nestjs/swagger splits the object into parameters and copies the
+        // description to each, leaving it in the schema as well.
+        const property = (
+            converted?.schema as { properties: Record<string, object> }
+        ).properties.q;
+        const document = emptyDocument();
+        document.paths = {
+            "/x": {
+                get: {
+                    responses: {},
+                    parameters: [
+                        {
+                            name: "q",
+                            in: "query",
+                            description: "Text to find",
+                            schema: { ...property },
+                        },
+                    ],
+                },
+            },
+        };
+
+        const parameter = openApi.apply(document).paths["/x"].get
+            ?.parameters?.[0] as { description: string; schema: object };
+
+        expect(parameter.description).toBe("Text to find");
+        expect(parameter.schema).toEqual({ type: "string" });
+    });
+
+    function documentWithParameter(parameter: object) {
+        const document = emptyDocument();
+        document.paths = {
+            "/x": { get: { responses: {}, parameters: [parameter as never] } },
+        };
+        return document;
+    }
+
+    it("leaves the description of a parameter it did not generate", () => {
+        // createZodDto and @ApiQuery parameters carry no mark.
+        const document = new StandardSchemaOpenApi().apply(
+            documentWithParameter({
+                name: "q",
+                in: "query",
+                description: "Text to find",
+                schema: { type: "string", description: "Text to find" },
+            }),
+        );
+
+        expect(document.paths["/x"].get?.parameters?.[0]).toMatchObject({
+            schema: { type: "string", description: "Text to find" },
+        });
+    });
+
+    it("keeps a schema description that differs from the parameter's", () => {
+        const openApi = new StandardSchemaOpenApi();
+        const converted = openApi.converter(
+            z.object({ q: z.string().meta({ description: "A" }) }),
+            { schemaType: "input" },
+        );
+        const property = (
+            converted?.schema as { properties: Record<string, object> }
+        ).properties.q;
+
+        const document = openApi.apply(
+            documentWithParameter({
+                name: "q",
+                in: "query",
+                description: "B",
+                schema: { ...property },
+            }),
+        );
+
+        expect(document.paths["/x"].get?.parameters?.[0]).toEqual({
+            name: "q",
+            in: "query",
+            description: "B",
+            schema: { type: "string", description: "A" },
+        });
+    });
+
+    it("removes its marks from request bodies as well", () => {
+        const openApi = new StandardSchemaOpenApi();
+        const converted = openApi.converter(z.object({ a: z.string() }), {
+            schemaType: "input",
+        });
+        const document = emptyDocument();
+        document.paths = {
+            "/x": {
+                post: {
+                    responses: {},
+                    requestBody: {
+                        content: {
+                            "application/json": {
+                                schema: converted?.schema as object,
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        expect(JSON.stringify(openApi.apply(document))).not.toContain(
+            "x-eudiplo-standard-schema-parameter",
+        );
+    });
+
+    it("leaves an unnamed schema without properties unmarked", () => {
+        expect(
+            new StandardSchemaOpenApi().converter(z.array(z.string()), {
+                schemaType: "input",
+            })?.schema,
+        ).toEqual({ type: "array", items: { type: "string" } });
+    });
 });

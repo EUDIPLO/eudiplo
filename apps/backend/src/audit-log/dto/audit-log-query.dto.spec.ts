@@ -6,7 +6,7 @@ import {
 
 describe("AuditLogListQueryDto", () => {
     const parse = (query: Record<string, unknown>) =>
-        AuditLogListQueryDto.schema.safeParse(query);
+        AuditLogListQueryDto.safeParse(query);
 
     it.each([
         [undefined, 100],
@@ -70,7 +70,7 @@ describe("AuditLogListQueryDto", () => {
 
 describe("AuditLogSearchQueryDto", () => {
     const parse = (query: Record<string, unknown>) =>
-        AuditLogSearchQueryDto.schema.safeParse(query);
+        AuditLogSearchQueryDto.safeParse(query);
 
     it("defaults to the first page of 25", () => {
         expect(parse({}).data).toEqual({ page: 1, pageSize: 25 });

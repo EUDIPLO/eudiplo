@@ -24,6 +24,41 @@ export function documentAs<T extends z.ZodType>(schema: T, name: string): T {
 
 type JsonSchema = Record<string, unknown>;
 
+/**
+ * Marks the property schemas of an unnamed object, which @nestjs/swagger
+ * splits into query or path parameters; removed by `apply()`.
+ */
+const PARAMETER_MARK = "x-eudiplo-standard-schema-parameter";
+
+/** Marks each property of an object schema as a possible parameter. */
+function markProperties(schema: JsonSchema): JsonSchema {
+    const properties = schema.properties as
+        | Record<string, JsonSchema>
+        | undefined;
+    if (!properties) return schema;
+    return {
+        ...schema,
+        properties: Object.fromEntries(
+            Object.entries(properties).map(([name, property]) => [
+                name,
+                { ...property, [PARAMETER_MARK]: true },
+            ]),
+        ),
+    };
+}
+
+/** Removes every parameter mark from a value of the document. */
+function removeMarks(value: unknown): void {
+    if (Array.isArray(value)) {
+        for (const item of value) removeMarks(item);
+        return;
+    }
+    if (!value || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    delete record[PARAMETER_MARK];
+    for (const child of Object.values(record)) removeMarks(child);
+}
+
 /** Keywords whose value maps names to schemas. */
 const SCHEMA_MAPS = new Set([
     "properties",
@@ -149,7 +184,9 @@ export class StandardSchemaOpenApi {
         }
         if (!name) {
             return {
-                schema: toComponentRefs(json, suffix, rootRef),
+                schema: markProperties(
+                    toComponentRefs(json, suffix, rootRef) as JsonSchema,
+                ),
                 components: placeholders,
             };
         }
@@ -175,6 +212,33 @@ export class StandardSchemaOpenApi {
     }
 
     /**
+     * @nestjs/swagger copies the description of a parameter's schema to the
+     * parameter and leaves it in the schema too; createZodDto parameters have
+     * it on the parameter only.
+     */
+    private moveParameterDescriptions(document: OpenAPIObject): void {
+        for (const pathItem of Object.values(document.paths ?? {})) {
+            for (const operation of Object.values(pathItem ?? {})) {
+                const parameters = (operation as { parameters?: unknown })
+                    ?.parameters;
+                if (!Array.isArray(parameters)) continue;
+                for (const parameter of parameters as {
+                    description?: string;
+                    schema?: JsonSchema;
+                }[]) {
+                    const schema = parameter.schema;
+                    if (
+                        schema?.[PARAMETER_MARK] &&
+                        schema.description === parameter.description
+                    ) {
+                        delete schema.description;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Writes the generated schemas into the document's components, in place of
      * their placeholders. A component another generator (a createZodDto class
      * or a nestjs-zod `.meta({ id })`) filled under the same name differently
@@ -197,6 +261,8 @@ export class StandardSchemaOpenApi {
             components[name] = schema;
         }
         document.components = { ...document.components, schemas: components };
+        this.moveParameterDescriptions(document);
+        removeMarks(document);
         return document;
     }
 }

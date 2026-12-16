@@ -240,5 +240,237 @@
                 }
             }
         }
+    },
+    "parameters": {
+        "GET /api/admin/audit-logs": [
+            {
+                "name": "limit",
+                "required": false,
+                "in": "query",
+                "description": "Maximum number of entries to return (1\u2013500, default 100)",
+                "schema": {
+                    "default": 100,
+                    "type": "number"
+                }
+            },
+            {
+                "name": "from",
+                "required": false,
+                "in": "query",
+                "description": "Only entries recorded at or after this time (ISO 8601 with offset)",
+                "schema": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+            },
+            {
+                "name": "to",
+                "required": false,
+                "in": "query",
+                "description": "Only entries recorded at or before this time (ISO 8601 with offset)",
+                "schema": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+            },
+            {
+                "name": "actionType",
+                "required": false,
+                "in": "query",
+                "description": "Filter by action. Repeat the parameter to match any of several actions.",
+                "schema": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "enum": "<AUDIT_ACTION_TYPES>"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": "<AUDIT_ACTION_TYPES>"
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                "name": "objectType",
+                "required": false,
+                "in": "query",
+                "description": "Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.",
+                "schema": {
+                    "type": "string",
+                    "enum": "<AUDIT_OBJECT_TYPES>"
+                }
+            },
+            {
+                "name": "actorType",
+                "required": false,
+                "in": "query",
+                "description": "Filter by the kind of actor",
+                "schema": {
+                    "type": "string",
+                    "enum": "<AUDIT_ACTOR_TYPES>"
+                }
+            },
+            {
+                "name": "actorId",
+                "required": false,
+                "in": "query",
+                "description": "Id of the user or client that acted (exact match)",
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                }
+            },
+            {
+                "name": "requestId",
+                "required": false,
+                "in": "query",
+                "description": "The `X-Request-Id` header of the call that caused the entry (exact match). Recorded only when the caller or a reverse proxy sets the header.",
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                }
+            },
+            {
+                "name": "q",
+                "required": false,
+                "in": "query",
+                "description": "Text to find, ignoring case, in the action (as written, `credential_config_created`, or as the web client shows it, `Credential Config Created`), in the id of the actor or the client it used (`actorId`, `actorDisplay`), or in the name of a changed field. SQLite ignores case only for ASCII letters",
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                }
+            }
+        ],
+        "GET /api/admin/audit-logs/search": [
+            {
+                "name": "page",
+                "required": false,
+                "in": "query",
+                "description": "Page number (1-based)",
+                "schema": {
+                    "default": 1,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                }
+            },
+            {
+                "name": "pageSize",
+                "required": false,
+                "in": "query",
+                "description": "Number of entries per page",
+                "schema": {
+                    "default": 25,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                }
+            },
+            {
+                "name": "from",
+                "required": false,
+                "in": "query",
+                "description": "Only entries recorded at or after this time (ISO 8601 with offset)",
+                "schema": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+            },
+            {
+                "name": "to",
+                "required": false,
+                "in": "query",
+                "description": "Only entries recorded at or before this time (ISO 8601 with offset)",
+                "schema": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+            },
+            {
+                "name": "actionType",
+                "required": false,
+                "in": "query",
+                "description": "Filter by action. Repeat the parameter to match any of several actions.",
+                "schema": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "enum": "<AUDIT_ACTION_TYPES>"
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": "<AUDIT_ACTION_TYPES>"
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                "name": "objectType",
+                "required": false,
+                "in": "query",
+                "description": "Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.",
+                "schema": {
+                    "type": "string",
+                    "enum": "<AUDIT_OBJECT_TYPES>"
+                }
+            },
+            {
+                "name": "actorType",
+                "required": false,
+                "in": "query",
+                "description": "Filter by the kind of actor",
+                "schema": {
+                    "type": "string",
+                    "enum": "<AUDIT_ACTOR_TYPES>"
+                }
+            },
+            {
+                "name": "actorId",
+                "required": false,
+                "in": "query",
+                "description": "Id of the user or client that acted (exact match)",
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                }
+            },
+            {
+                "name": "requestId",
+                "required": false,
+                "in": "query",
+                "description": "The `X-Request-Id` header of the call that caused the entry (exact match). Recorded only when the caller or a reverse proxy sets the header.",
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                }
+            },
+            {
+                "name": "q",
+                "required": false,
+                "in": "query",
+                "description": "Text to find, ignoring case, in the action (as written, `credential_config_created`, or as the web client shows it, `Credential Config Created`), in the id of the actor or the client it used (`actorId`, `actorDisplay`), or in the name of a changed field. SQLite ignores case only for ASCII letters",
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                }
+            }
+        ]
     }
 }
