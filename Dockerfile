@@ -113,9 +113,11 @@ USER 1000:1000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
   CMD curl -f http://localhost:3000/health || exit 1
 
-# Run compiled NestJS app
+# Run compiled NestJS app. SIGUSR2 writes a heap snapshot to /tmp. The flags
+# are on the command line, not in NODE_OPTIONS, so an operator's NODE_OPTIONS
+# adds to them; apps/backend/test/docker/image-user.sh checks this command.
 ENTRYPOINT [ "/usr/local/bin/eudiplo-entrypoint.sh" ]
-CMD [ "node", "dist/main.js" ]
+CMD [ "node", "--heapsnapshot-signal=SIGUSR2", "--diagnostic-dir=/tmp", "dist/main.js" ]
 
 FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS client
 # Copy the Angular build output into the nginx html directory.

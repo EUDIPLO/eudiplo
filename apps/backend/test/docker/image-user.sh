@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks which user the backend image runs as and how its entrypoint
+# Checks which user the backend image runs as, its start command (heap
+# snapshot on SIGUSR2) and how its entrypoint
 # (apps/backend/docker-entrypoint.sh) reports data folders that user cannot
 # write.
 # Needs Docker. Usage: apps/backend/test/docker/image-user.sh <image>
@@ -76,6 +77,38 @@ check "default start runs as 1000:1000" "1000:1000" "$(ids "$c")"
 check "default start has no capabilities" "0000000000000000" "$(docker exec "$c" awk '/^CapEff:/ { print $2 }' /proc/1/status)"
 check "docker exec runs as node" "1000" "$(docker exec "$c" id -u)"
 check "no setuid or setgid programs" "" "$(docker run --rm --user 0 --entrypoint find "$img" / -xdev -perm /6000 -type f)"
+
+# --- SIGUSR2 writes a heap snapshot to /tmp; the backend is PID 1 (so
+# `kill -USR2 1` in the container reaches it) and keeps running
+check "backend is PID 1 with the heap snapshot flags" "node --heapsnapshot-signal=SIGUSR2 --diagnostic-dir=/tmp dist/main.js" "$(docker exec "$c" sh -c 'tr "\\0" " " < /proc/1/cmdline' | sed 's/ $//')"
+docker kill --signal=USR2 "$c" >/dev/null
+snapshot=""
+for _ in $(seq 1 30); do
+    snapshot="$(docker exec "$c" sh -c 'ls /tmp/*.heapsnapshot 2>/dev/null' || true)"
+    [ -n "$snapshot" ] && break
+    sleep 1
+done
+check "SIGUSR2 writes one heap snapshot to /tmp" "1" "$(printf '%s\n' "$snapshot" | grep -c '^/tmp/Heap\..*\.heapsnapshot$')"
+check "the heap snapshot is readable by node only" "600 node" "$(docker exec "$c" stat -c '%a %U' "$snapshot")"
+healthy=""
+for _ in $(seq 1 30); do
+    docker exec "$c" curl -fs http://localhost:3000/health >/dev/null 2>&1 && { healthy=ok; break; }
+    sleep 1
+done
+check "backend answers after a heap snapshot" "ok" "$healthy"
+check "the heap snapshot holds a snapshot" '{"snapshot":' "$(docker exec "$c" head -c 12 "$snapshot")"
+
+# --- NODE_OPTIONS of an operator adds to the flags of the command: the
+# backend starts (start_backend waits for /health) and still takes snapshots
+c=$(start_backend nodeoptions -e NODE_OPTIONS=--max-old-space-size=300)
+docker kill --signal=USR2 "$c" >/dev/null
+snapshot=""
+for _ in $(seq 1 30); do
+    snapshot="$(docker exec "$c" sh -c 'ls /tmp/*.heapsnapshot 2>/dev/null' || true)"
+    [ -n "$snapshot" ] && break
+    sleep 1
+done
+check "with NODE_OPTIONS, SIGUSR2 still writes a heap snapshot" "1" "$(printf '%s\n' "$snapshot" | grep -c '^/tmp/Heap\..*\.heapsnapshot$')"
 
 # --- A root-owned volume of an earlier release stops the start with the fix
 v=$(volume legacy)
