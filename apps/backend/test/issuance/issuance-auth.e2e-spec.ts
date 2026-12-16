@@ -297,6 +297,57 @@ describe("Issuance - Authorization Code Flow", () => {
             expect(issuerState).not.toBe(offerResponse.body.session);
         });
 
+        test("ignores unrecognized parameters at PAR and the authorization endpoint", async () => {
+            // RFC 6749 Section 3.1, RFC 9126 Section 2.1; the OIDF conformance
+            // suite sends such a parameter in its happy flow.
+            const offerResponse = await createOffer("authorization_code");
+            const parResponse = await request(app.getHttpServer())
+                .post("/issuers/root/authorize/par")
+                .type("form")
+                .send({
+                    response_type: "code",
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_challenge: codeChallenge,
+                    code_challenge_method: "S256",
+                    issuer_state: issuerStateOf(offerResponse.body.uri),
+                    "9Ze3x7hgWZUwD9uy": "unknown",
+                })
+                .expect(201);
+            const authorizeResponse = await request(app.getHttpServer())
+                .get("/issuers/root/authorize")
+                .query({
+                    client_id: "wallet",
+                    request_uri: parResponse.body.request_uri,
+                    ui_locales: "de",
+                })
+                .redirects(0)
+                .expect(302);
+            expect(
+                new URL(authorizeResponse.headers.location).searchParams.get(
+                    "code",
+                ),
+            ).toEqual(expect.any(String));
+        });
+
+        test("refuses a request object at PAR instead of ignoring it", async () => {
+            const offerResponse = await createOffer("authorization_code");
+            const response = await request(app.getHttpServer())
+                .post("/issuers/root/authorize/par")
+                .type("form")
+                .send({
+                    response_type: "code",
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_challenge: codeChallenge,
+                    code_challenge_method: "S256",
+                    issuer_state: issuerStateOf(offerResponse.body.uri),
+                    request: "eyJhbGciOiJFUzI1NiJ9.e30.sig",
+                })
+                .expect(400);
+            expect(response.body.error).toBe("invalid_request");
+        });
+
         test("returns authorization_details only when the authorization request carried them", async () => {
             const redeem = async (extra: Record<string, string>) => {
                 const offerResponse = await createOffer("authorization_code");

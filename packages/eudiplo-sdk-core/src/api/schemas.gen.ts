@@ -12431,6 +12431,10 @@ export const AuthorizeQueriesSchema = {
         dpop_jkt: {
             type: 'string'
         },
+        request: {
+            type: 'string',
+            description: 'Request object (RFC 9126 Section 3); refused at PAR.'
+        },
         request_uri: {
             type: 'string'
         },
@@ -12452,8 +12456,7 @@ export const AuthorizeQueriesSchema = {
             ],
             description: 'RFC 9396 authorization details. When passed via\napplication/x-www-form-urlencoded (PAR) the value is a JSON string; when\npassed inside a signed request object it can already be an array.'
         }
-    },
-    additionalProperties: false
+    }
 } as const;
 
 export const OfferRequestDtoSchema = {
