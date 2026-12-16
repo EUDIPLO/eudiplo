@@ -4,7 +4,7 @@ import {
     Inject,
     Injectable,
     Logger,
-    OnModuleDestroy,
+    OnApplicationShutdown,
     OnModuleInit,
 } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
@@ -79,7 +79,9 @@ const TENANT_KMS_MAX_BYTES = 1024 * 1024;
  * the id `"db"` so existing deployments keep working.
  */
 @Injectable()
-export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
+export class KmsProviderRegistry
+    implements OnModuleInit, OnApplicationShutdown
+{
     private readonly logger = new Logger(KmsProviderRegistry.name);
     private globalBundle: {
         adapters: Map<string, KmsAdapter>;
@@ -410,8 +412,12 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         }
     }
 
-    /** Dispose every adapter: retired ones at once, then those in use. */
-    async onModuleDestroy(): Promise<void> {
+    /**
+     * Dispose every adapter: retired ones at once, then those in use. Runs
+     * after the HTTP server has closed, so requests that finish during the
+     * shutdown can still sign and decrypt.
+     */
+    async onApplicationShutdown(): Promise<void> {
         const retired = [...this.retiring.entries()];
         this.retiring.clear();
         for (const [timer, adapters] of retired) {

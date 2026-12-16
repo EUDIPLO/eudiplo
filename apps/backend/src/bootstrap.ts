@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
 import { NestExpressApplication } from "@nestjs/platform-express";
@@ -23,10 +24,15 @@ import { splitCommaSeparatedList } from "./shared/domain/comma-separated-list.js
 import { oidcDiscoveryUrl } from "./shared/domain/oidc-discovery-url.js";
 import { registerTolerantX509Extensions } from "./shared/utils/x509-tolerant-extensions.js";
 
+export interface BootstrapOptions {
+    /** Called once the application exists, e.g. to close it on a signal. */
+    onApplicationCreated?: (app: INestApplication) => void;
+}
+
 /**
  * Bootstrap function to initialize the NestJS application.
  */
-async function bootstrap() {
+export async function bootstrap(options: BootstrapOptions = {}) {
     // Tolerate malformed X.509 extensions (e.g. the nested-Extension
     // issuerAltName in the EU AV reference certificates) before any
     // certificate is parsed.
@@ -43,6 +49,7 @@ async function bootstrap() {
         httpsOptions: tlsOptions,
         routeConflictPolicy: ROUTE_CONFLICT_POLICY,
     });
+    options.onApplicationCreated?.(app);
 
     configureBodyParsers(app);
 
@@ -245,4 +252,3 @@ async function bootstrap() {
         });
     }
 }
-await bootstrap();
