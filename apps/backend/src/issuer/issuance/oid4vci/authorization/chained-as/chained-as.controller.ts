@@ -228,7 +228,7 @@ export class ChainedAsController {
     })
     @ApiResponse({
         status: 401,
-        description: "Invalid authorization code",
+        description: "Wallet attestation rejected (invalid_client)",
         type: ChainedAsErrorResponseDto,
     })
     async token(

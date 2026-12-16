@@ -41,12 +41,6 @@
     "issuer/issuance/oid4vci/authorization/chained-as/chained-as.service.ts": [
         "http-exception"
     ],
-    "issuer/issuance/oid4vci/authorization/shared/chained-as-token.util.ts": [
-        "http-exception"
-    ],
-    "issuer/issuance/oid4vci/authorization/shared/pkce.util.ts": [
-        "http-exception"
-    ],
     "issuer/issuance/oid4vci/exceptions/credential-request.exception.ts": [
         "http-exception"
     ],
