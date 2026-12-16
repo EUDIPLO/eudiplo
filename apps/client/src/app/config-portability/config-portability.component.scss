@@ -1,4 +1,5 @@
 @use '@angular/material' as mat;
+@use 'page';
 
 // Material 3 page: outlined cards on the page surface, tonal badges for states. Colours come
 // from the theme (--mat-sys-*) and the status colours in styles.scss (--eudiplo-*).
@@ -41,6 +42,8 @@
   justify-content: space-between;
   gap: 16px;
 
+  @include page.header-wrap;
+
   h1 {
     margin: 0;
     font: var(--mat-sys-headline-medium);
@@ -67,7 +70,7 @@ mat-card-header {
 
   .header-action {
     flex: none;
-    margin: -4px -8px 0 auto;
+    margin: 0 -4px 0 auto;
   }
 }
 

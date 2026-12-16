@@ -1,0 +1,79 @@
+@use '@angular/material' as mat;
+
+// The parts of the theme that make the client look like a console of its own instead of stock
+// Material 3: the typeface, compact controls, smaller corner radii and stronger headings.
+// Colours are in _theme-colors.scss.
+
+$font-family: 'Inter Variable', Inter, system-ui, 'Helvetica Neue', sans-serif;
+
+$typography: (
+  plain-family: $font-family,
+  brand-family: $font-family,
+  bold-weight: 600,
+  medium-weight: 500,
+  regular-weight: 400,
+);
+
+// Two steps more compact than the Material default, which is sized for touch.
+$density: -2;
+
+// Height of an outlined form field at that density (Material: 56px at 0, 4px less per step).
+// Change it together with $density.
+$field-height: 48px;
+
+// A semibold level of the type scale: the shorthand token and its parts, which Material reads
+// separately.
+@mixin _heading($level, $size, $line-height) {
+  --mat-sys-#{$level}: 600 #{$size} / #{$line-height} #{$font-family};
+  --mat-sys-#{$level}-size: #{$size};
+  --mat-sys-#{$level}-weight: 600;
+  --mat-sys-#{$level}-line-height: #{$line-height};
+}
+
+// Included after each mat.theme() call, so it holds for the light and the dark theme.
+@mixin shape-and-type {
+  // Corner radii: Material's scale runs up to 28px and full pills; a console reads calmer
+  // with small radii.
+  --mat-sys-corner-extra-small: 4px;
+  --mat-sys-corner-small: 6px;
+  --mat-sys-corner-medium: 8px;
+  --mat-sys-corner-large: 10px;
+  --mat-sys-corner-large-top: 10px 10px 0 0;
+  --mat-sys-corner-large-start: 10px 0 0 10px;
+  --mat-sys-corner-large-end: 0 10px 10px 0;
+  --mat-sys-corner-extra-large: 14px;
+  --mat-sys-corner-extra-large-top: 14px 14px 0 0;
+
+  // Headings: semibold and slightly smaller instead of large and regular.
+  @include _heading(headline-medium, 1.5rem, 2rem);
+  @include _heading(headline-small, 1.25rem, 1.75rem);
+  @include _heading(title-large, 1.125rem, 1.625rem);
+  @include _heading(title-medium, 1rem, 1.5rem);
+
+  // Buttons: rounded rectangles instead of pills.
+  @include mat.button-overrides(
+    (
+      filled-container-shape: var(--mat-sys-corner-medium),
+      outlined-container-shape: var(--mat-sys-corner-medium),
+      protected-container-shape: var(--mat-sys-corner-medium),
+      tonal-container-shape: var(--mat-sys-corner-medium),
+      text-container-shape: var(--mat-sys-corner-medium),
+    )
+  );
+
+  // Toggle groups: the shape and height of the buttons beside them. Material keeps them at 40px
+  // down to this density.
+  @include mat.button-toggle-overrides(
+    (
+      shape: var(--mat-sys-corner-medium),
+      height: 32px,
+    )
+  );
+
+  // Expansion panels: Material gives them a fixed 12px radius, outside the corner scale.
+  @include mat.expansion-overrides(
+    (
+      container-shape: var(--mat-sys-corner-large),
+    )
+  );
+}

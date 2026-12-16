@@ -151,7 +151,7 @@ input[readonly] {
   align-items: center;
   gap: 20px;
   padding: 20px;
-  border-radius: 12px;
+  border-radius: var(--mat-sys-corner-large);
   background: var(--mat-sys-surface-container);
 }
 .setup-guide p {

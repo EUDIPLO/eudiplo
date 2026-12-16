@@ -11,7 +11,7 @@
 }
 fieldset {
   border: 1px solid var(--mat-sys-outline-variant);
-  border-radius: 12px;
+  border-radius: var(--mat-sys-corner-large);
   padding: 20px;
   margin: 0 0 20px;
   min-width: 0;
