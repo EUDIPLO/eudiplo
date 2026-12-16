@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { createDpopHeadersForRequest } from "@openid4vc/oauth2";
@@ -42,6 +42,7 @@ import {
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
+import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { PresentationConfigCreateDto } from "../../src/verifier/presentations/dto/presentation-config-create.dto.js";
 import {
     callbacks,
@@ -209,7 +210,7 @@ describe("Issuance - Chained AS Flow", () => {
         }).compile();
 
         app = moduleFixture.createNestApplication();
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
 
         const configService = app.get(ConfigService);
         configService.set("CONFIG_IMPORT_MODE", "disabled");

@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import https from "node:https";
 import { join, resolve } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -17,6 +17,7 @@ import { Logger } from "nestjs-pino";
 import type { StartedTestContainer } from "testcontainers";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
+import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { getDefaultSecret, readConfig } from "../utils.js";
 import {
     EUDI_DEV_IMAGE,
@@ -249,7 +250,7 @@ describe("eudi-dev wallet interoperability", () => {
             },
         });
         app.useLogger(app.get(Logger));
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
         const configService = app.get(ConfigService);
         configService.set("FOLDER", resolve(__dirname, "../../../../tmp"));
         configService.set("CONFIG_FOLDER", CONFIG_FOLDER);

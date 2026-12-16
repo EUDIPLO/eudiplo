@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import https from "node:https";
 import { join, resolve } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -15,6 +15,7 @@ import {
     OfferRequestDto,
     OfferResponse,
 } from "../../src/issuer/issuance/oid4vci/dto/offer-request.dto.js";
+import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
 import { getDefaultSecret, readConfig } from "../utils.js";
 import {
@@ -452,7 +453,7 @@ describe("OIDF - oid4vci-1_0-issuer-haip-test-plan", () => {
 
         // Use Pino logger for all NestJS logging (same as main.ts)
         app.useLogger(app.get(Logger));
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
 
         const configService = app.get(ConfigService);
         const tmpFolder = resolve(__dirname, "../../../../tmp");
