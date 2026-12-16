@@ -66,12 +66,12 @@ apps/client/src/
 │   ├── registrar/ (EUDI Hub dialogs), webhook-endpoint/, secrets/, config-portability/
 │   ├── tenants/, users/, admin/   # tenants and clients, users, activity log
 │   └── types/
-├── styles/                  # shared Sass, on the include path (`@use 'page'`): _page.scss (page mixins), _a11y.scss (global .visually-hidden), _theme-colors.scss (palettes)
+├── styles/                  # shared Sass, on the include path (`@use 'page'`): _page.scss (page mixins), _a11y.scss (global .visually-hidden), _role-picker.scss (role picker of the tenant, client and user forms), _theme-colors.scss (palettes), _theme.scss (typeface, density, shapes)
 ├── environments/
 └── test-setup.ts            # shared unit-test setup
 ```
 
-`_theme-colors.scss` holds the Material 3 palettes of the theme, generated from the [brand colors](../brand.md) with `ng generate @angular/material:theme-color --primary-color='#343DFF' --tertiary-color='#964900'`. After regenerating, set primary tone 80 back to `#bec2ff` (the generator gives `#bfc2ff`).
+`_theme-colors.scss` holds the Material 3 palettes of the theme, generated from the [brand colors](../brand.md) with `ng generate @angular/material:theme-color --primary-color='#343DFF' --tertiary-color='#964900'`. After regenerating, set primary tone 80 back to `#bec2ff` (the generator gives `#bfc2ff`). The generator also overwrites the `neutral` and `neutral-variant` palettes, which are set by hand to near-grey values so that surfaces and outlines carry no lavender tint; keep them as they are in the file. The parts of the theme that are not colors (typeface, density, corner radii, heading sizes and button shapes) are in `_theme.scss`.
 
 Features follow a list / show / create pattern (`*-list/`, `*-show/`, `*-create/`) with routes in a `*.routes.ts` file and a feature service that wraps the SDK calls. Forms use Reactive Forms.
 

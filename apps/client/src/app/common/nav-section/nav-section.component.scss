@@ -18,11 +18,11 @@ mat-divider {
   margin-inline: 0;
   padding-inline: 16px 12px;
   // The whole row is clickable instead of a margin around the label.
-  min-height: 44px;
+  min-height: 40px;
   margin-block: 0;
   padding-block: 0;
   border: 0;
-  border-radius: var(--mat-sys-corner-full);
+  border-radius: var(--mat-sys-corner-medium);
   background: none;
   color: var(--mat-sys-on-surface-variant);
   font: var(--mat-sys-title-small);
