@@ -22,9 +22,7 @@
         "@semantic-release/npm",
         "@codedependant/semantic-release-docker",
         "@noble/hashes",
-        "tslib",
-        "@types/k6",
-        "k6"
+        "tslib"
       ]
     },
     "apps/backend": {
