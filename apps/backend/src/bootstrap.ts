@@ -15,6 +15,7 @@ import {
     docsConnectUrls,
     filterOpenApiPaths,
     GLOBAL_PREFIX_EXCLUSIONS,
+    ROUTE_CONFLICT_POLICY,
     securityHeadersOptions,
 } from "./main.helpers.js";
 import { loadTlsOptions } from "./platform/config/tls-options.js";
@@ -42,6 +43,7 @@ async function bootstrap() {
         bufferLogs: true,
         snapshot: true,
         httpsOptions: tlsOptions,
+        routeConflictPolicy: ROUTE_CONFLICT_POLICY,
     });
 
     // First, so that every response carries them, errors and 404s included.

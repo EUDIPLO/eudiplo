@@ -3,6 +3,7 @@ import {
     type INestApplication,
     Logger,
     RequestMethod,
+    type RouteConflictPolicy,
     type SecurityHeadersOptions,
 } from "@nestjs/common";
 import type {
@@ -12,6 +13,20 @@ import type {
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { OpenAPIObject } from "@nestjs/swagger";
 import type { AuthSettings } from "./auth/auth-settings.js";
+
+/**
+ * Two routes with the same method, path, host and version stop the backend at
+ * startup instead of one silently never matching. Overlapping routes
+ * (`/key-chain/providers` next to `/key-chain/:id`) are allowed: in the right
+ * order they are intended, and `test/route-conflicts.e2e-spec.ts` fails when
+ * one makes another unreachable. `routeResolutionStrategy: "specificity"`
+ * would prevent that at runtime too, but it changes the registration order of
+ * every existing route, wallet-facing ones included.
+ */
+export const ROUTE_CONFLICT_POLICY: RouteConflictPolicy = {
+    duplicate: "error",
+    shadow: "off",
+};
 
 /** Media types of encrypted (JWE) credential and deferred credential requests. */
 const ENCRYPTED_REQUEST_MEDIA_TYPES = [

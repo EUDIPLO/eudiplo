@@ -63,7 +63,8 @@ groups:
         execErrState: Alerting
         for: 2m
         annotations:
-          description: 'Session failure rate is {{ humanizePercentage $values.B.Value }} for tenant {{ $labels.tenant_id }}'
+          # $values.B is unset while there is no data (the rule reports OK).
+          description: 'Session failure rate is {{ with $values.B }}{{ humanizePercentage .Value }}{{ end }} for tenant {{ $labels.tenant_id }}'
           summary: High session error rate detected
         labels:
           severity: warning

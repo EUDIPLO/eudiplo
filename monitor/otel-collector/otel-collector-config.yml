@@ -7,6 +7,17 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  # Refuses data before the collector runs out of memory, for example while
+  # Tempo or Loki is down and the exporters keep retrying. The limits are a
+  # share of the container's memory limit (mem_limit in docker-compose.yml):
+  # data is refused from 60 % (limit minus spike limit), and a garbage
+  # collection is forced at 80 %.
+  # Must be the first processor of every pipeline.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
   batch:
     timeout: 5s
     send_batch_size: 1024
@@ -15,9 +26,16 @@ exporters:
   # Metrics: expose /metrics for Prometheus to scrape
   prometheus:
     endpoint: 0.0.0.0:8889
-    # Every resource attribute (service.name, host.name, ...) becomes a label.
+    # These resource attributes become labels of every series: the alert rules
+    # and dashboards group by them. All resource attributes stay on the
+    # target_info series. Attributes such as process.command_args or the
+    # runtime version would multiply the series without telling them apart.
     resource_constant_labels:
-      included: ['*']
+      included: ['service.name', 'service.version', 'host.name', 'process.pid']
+    # A series the backend stops sending disappears after this time, so the
+    # BackendDown alert sees a stopped backend within minutes. The backend
+    # sends every 30 seconds.
+    metric_expiration: 2m
 
   # Traces: forward to Tempo via OTLP gRPC
   otlp_grpc/tempo:
@@ -39,13 +57,13 @@ service:
   pipelines:
     metrics:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, batch]
       exporters: [prometheus]
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, batch]
       exporters: [otlp_grpc/tempo]
     logs:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, batch]
       exporters: [otlp_http/loki]

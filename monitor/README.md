@@ -15,6 +15,8 @@ flowchart LR
     Collector --> Tempo["Tempo<br/>(traces)"]
     Collector --> Loki["Loki<br/>(logs)"]
     Prometheus --> Grafana
+    Prometheus -- alerts --> Alertmanager
+    Grafana -- alerts --> Alertmanager
     Tempo --> Grafana
     Loki --> Grafana
 ```
@@ -45,6 +47,7 @@ This will start:
 - **Prometheus** on http://localhost:9090 — metrics storage, scraped from the collector
 - **Tempo** on http://localhost:3200 — distributed tracing backend
 - **Loki** on http://localhost:3100 — log aggregation with OTLP ingestion
+- **Alertmanager** on http://localhost:9093 — routes the alerts of Prometheus and Grafana
 - **Grafana** on http://localhost:3001 — dashboards and exploration
 
 ## Backend Configuration
@@ -115,6 +118,14 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
 - Supports structured metadata from OpenTelemetry attributes
 - Config: `loki/loki.yml`
 
+### Alertmanager
+
+- URL: http://localhost:9093
+- Receives the alerts of Prometheus and of Grafana
+- Config: `alertmanager/alertmanager.yml`. Its receiver has no integration:
+  add one (email, Slack, webhook...), or set `ALERTMANAGER_CONFIG` in `.env` to
+  your own file
+
 ### Grafana
 
 - URL: http://localhost:3001
@@ -145,7 +156,10 @@ Edit `otel-collector/otel-collector-config.yml` to:
 ### Add Custom Alerts
 
 1. Edit `prometheus/rules/eudiplo.yml`
-2. Restart Prometheus: `docker compose restart prometheus`
+2. Update and run the rule tests in `prometheus/tests/eudiplo.test.yml` (CI runs
+   them too):
+   `docker run --rm -v "$PWD/prometheus:/p" -w /p/tests --entrypoint promtool prom/prometheus:v3.16.0 test rules eudiplo.test.yml`
+3. Restart Prometheus: `docker compose restart prometheus`
 
 ### Add Custom Dashboards
 
@@ -179,6 +193,11 @@ docker compose restart grafana
 - **Tempo data**: `tempo_data` Docker volume
 - **Loki data**: `loki_data` Docker volume
 - **Grafana data**: `grafana_data` Docker volume
+- **Alertmanager data** (silences, notification log): `alertmanager_data` Docker volume
+
+Prometheus keeps 200 hours or 10 GB, Loki 31 days and Tempo 14 days; each
+container has a memory limit. `.env.example` lists the variables that change
+them.
 
 ## Troubleshooting
 
@@ -221,7 +240,8 @@ curl http://localhost:3001/api/health
 
 - Follow [Run the stack on a server](https://docs.eudiplo.dev/operate/monitoring#run-the-stack-on-a-server):
   Grafana behind a TLS reverse proxy, the other services on loopback
-- Configure proper data retention policies
+- Add a receiver to `alertmanager/alertmanager.yml` (or `ALERTMANAGER_CONFIG`)
+- Adjust retention and memory limits in `.env` to your volume
 - Use production-grade storage backends for Tempo and Loki (e.g., S3, GCS)
 - Set up external storage for long-term data
 - Add SSL/TLS termination

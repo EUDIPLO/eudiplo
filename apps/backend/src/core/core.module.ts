@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { OpenTelemetryModule } from "nestjs-otel";
 import { AuthSettingsModule } from "../auth/auth-settings.module.js";
+import { HeapLimitMetric } from "../platform/observability/heap-limit-metric.js";
 import { AppController } from "./app/app.controller.js";
 import { HealthModule } from "./health/health.module.js";
 import { TraceIdInterceptor } from "./interceptors/trace-id.interceptor.js";
@@ -12,7 +13,8 @@ import { TraceIdInterceptor } from "./interceptors/trace-id.interceptor.js";
  * Responsibilities:
  * - Service information endpoint
  * - Health checks
- * - OpenTelemetry metrics and tracing (via nestjs-otel)
+ * - OpenTelemetry metrics and tracing (via nestjs-otel), and the V8 heap
+ *   size limit as a metric
  * - Trace ID propagation to HTTP response headers (X-Trace-Id)
  *
  * Tracing:
@@ -33,6 +35,7 @@ import { TraceIdInterceptor } from "./interceptors/trace-id.interceptor.js";
     ],
     controllers: [AppController],
     providers: [
+        HeapLimitMetric,
         {
             provide: APP_INTERCEPTOR,
             useClass: TraceIdInterceptor,
