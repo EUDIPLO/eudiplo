@@ -1,4 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+    deprecatedCodeProperty,
+    errorCodeProperty,
+} from "../../../../shared/common/error-code-property.js";
 
 /** A configuration of the tenant that names the attribute provider. */
 export class AttributeProviderReferenceDto {
@@ -34,17 +38,15 @@ export class AttributeProviderInUseDto {
     })
     path!: string;
 
-    @ApiProperty({
-        enum: ["ATTRIBUTE_PROVIDER_IN_USE"],
-        description: "Credential configs still name the attribute provider.",
-    })
+    @ApiProperty(
+        errorCodeProperty(
+            "ATTRIBUTE_PROVIDER_IN_USE",
+            "Credential configs still name the attribute provider.",
+        ),
+    )
     errorCode!: "ATTRIBUTE_PROVIDER_IN_USE";
 
-    @ApiProperty({
-        enum: ["ATTRIBUTE_PROVIDER_IN_USE"],
-        deprecated: true,
-        description: "Same as `errorCode`; sent until 12.0.",
-    })
+    @ApiProperty(deprecatedCodeProperty("ATTRIBUTE_PROVIDER_IN_USE"))
     code!: "ATTRIBUTE_PROVIDER_IN_USE";
 
     @ApiProperty({

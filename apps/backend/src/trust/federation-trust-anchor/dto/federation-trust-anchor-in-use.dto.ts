@@ -1,4 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+    deprecatedCodeProperty,
+    errorCodeProperty,
+} from "../../../shared/common/error-code-property.js";
 import type { FederationTrustAnchorReferenceKind } from "../domain/federation-trust-anchor-reference.js";
 
 /** A configuration of the tenant that names the trust anchor's entity ID. */
@@ -42,17 +46,15 @@ export class FederationTrustAnchorInUseDto {
     })
     path!: string;
 
-    @ApiProperty({
-        enum: ["FEDERATION_TRUST_ANCHOR_IN_USE"],
-        description: "Configurations still name the trust anchor's entity ID.",
-    })
+    @ApiProperty(
+        errorCodeProperty(
+            "FEDERATION_TRUST_ANCHOR_IN_USE",
+            "Configurations still name the trust anchor's entity ID.",
+        ),
+    )
     errorCode!: "FEDERATION_TRUST_ANCHOR_IN_USE";
 
-    @ApiProperty({
-        enum: ["FEDERATION_TRUST_ANCHOR_IN_USE"],
-        deprecated: true,
-        description: "Same as `errorCode`; sent until 12.0.",
-    })
+    @ApiProperty(deprecatedCodeProperty("FEDERATION_TRUST_ANCHOR_IN_USE"))
     code!: "FEDERATION_TRUST_ANCHOR_IN_USE";
 
     @ApiProperty({

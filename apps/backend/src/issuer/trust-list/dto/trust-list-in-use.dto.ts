@@ -1,4 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+    deprecatedCodeProperty,
+    errorCodeProperty,
+} from "../../../shared/common/error-code-property.js";
 import type { TrustListReferenceKind } from "../domain/trust-list-reference.js";
 
 /** A configuration of the tenant that references the trust list. */
@@ -39,17 +43,15 @@ export class TrustListInUseDto {
     })
     path!: string;
 
-    @ApiProperty({
-        enum: ["TRUST_LIST_IN_USE"],
-        description: "Configurations still reference the trust list.",
-    })
+    @ApiProperty(
+        errorCodeProperty(
+            "TRUST_LIST_IN_USE",
+            "Configurations still reference the trust list.",
+        ),
+    )
     errorCode!: "TRUST_LIST_IN_USE";
 
-    @ApiProperty({
-        enum: ["TRUST_LIST_IN_USE"],
-        deprecated: true,
-        description: "Same as `errorCode`; sent until 12.0.",
-    })
+    @ApiProperty(deprecatedCodeProperty("TRUST_LIST_IN_USE"))
     code!: "TRUST_LIST_IN_USE";
 
     @ApiProperty({

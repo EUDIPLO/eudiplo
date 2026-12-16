@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
+    deprecatedCodeProperty,
+    errorCodeProperty,
+} from "../../../shared/common/error-code-property.js";
+import {
     KEY_CHAIN_REFERENCE_KINDS,
     type KeyChainReferenceKind,
 } from "../domain/key-chain-reference.js";
@@ -42,17 +46,15 @@ export class KeyChainInUseDto {
     })
     path!: string;
 
-    @ApiProperty({
-        enum: ["KEY_CHAIN_IN_USE"],
-        description: "Configurations still name the key chain.",
-    })
+    @ApiProperty(
+        errorCodeProperty(
+            "KEY_CHAIN_IN_USE",
+            "Configurations still name the key chain.",
+        ),
+    )
     errorCode!: "KEY_CHAIN_IN_USE";
 
-    @ApiProperty({
-        enum: ["KEY_CHAIN_IN_USE"],
-        deprecated: true,
-        description: "Same as `errorCode`; sent until 12.0.",
-    })
+    @ApiProperty(deprecatedCodeProperty("KEY_CHAIN_IN_USE"))
     code!: "KEY_CHAIN_IN_USE";
 
     @ApiProperty({
