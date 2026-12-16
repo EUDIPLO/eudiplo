@@ -396,6 +396,26 @@ describe("config plan / import outcomes", () => {
         );
     });
 
+    it.each([
+        [
+            "errorCode and code, as 11.x sends",
+            { errorCode: "CONFIG_APPLY_FAILED" },
+        ],
+        [
+            "errorCode alone, as 12.0 will send",
+            { errorCode: "CONFIG_APPLY_FAILED", code: undefined },
+        ],
+    ])("reads the failure report by %s", async (_name, codes) => {
+        respond({ ...applyFailure, ...codes }, 500);
+
+        const code = await run("import", { "plan-fingerprint": fingerprint });
+
+        expect(code).toBe(1);
+        expect(output.stderr).toContain(
+            "Import stopped at resource KeyChain/signing",
+        );
+    });
+
     it("falls back to the generic error when the failure report has no operations", async () => {
         respond(
             { statusCode: 500, code: "CONFIG_APPLY_FAILED", message: "x" },

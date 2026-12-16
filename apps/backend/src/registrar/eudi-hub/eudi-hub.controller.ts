@@ -166,7 +166,7 @@ export class EudiHubController {
     })
     @ApiResponse({
         status: 502,
-        description: `${HUB_UNAVAILABLE}. When this happens while finding or registering the credential request, before a certificate is requested, the body has the code ${EUDI_HUB_NO_CERTIFICATE_REQUESTED}`,
+        description: `${HUB_UNAVAILABLE}. When this happens while finding or registering the credential request, before a certificate is requested, the body has the errorCode ${EUDI_HUB_NO_CERTIFICATE_REQUESTED}`,
     })
     requestPresentationRegistrationCertificate(
         @Token() token: TokenPayload,
@@ -203,7 +203,7 @@ export class EudiHubController {
     })
     @ApiResponse({
         status: 502,
-        description: `${HUB_UNAVAILABLE}, or it issued a certificate that does not list every credential type, which is then revoked. When the EUDI Hub fails while reading or registering the credential issuances, before a certificate is requested, the body has the code ${EUDI_HUB_NO_CERTIFICATE_REQUESTED}`,
+        description: `${HUB_UNAVAILABLE}, or it issued a certificate that does not list every credential type, which is then revoked. When the EUDI Hub fails while reading or registering the credential issuances, before a certificate is requested, the body has the errorCode ${EUDI_HUB_NO_CERTIFICATE_REQUESTED}`,
     })
     requestIssuerRegistrationCertificate(
         @Token() token: TokenPayload,

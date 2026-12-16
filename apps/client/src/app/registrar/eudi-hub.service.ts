@@ -27,7 +27,7 @@ export type EudiHubOrganizationDetails = EudiHubOrganizationDetailsDto;
 export type EudiHubRegistrationCertificate = EudiHubRegistrationCertificateDto;
 
 /**
- * `code` of a backend error for an EUDI Hub failure before a certificate was
+ * `errorCode` (formerly `code`) of a backend error for an EUDI Hub failure before a certificate was
  * requested, so the request cannot have stored one. Same value as in the
  * backend's `eudi-hub-errors.ts`; without it the dialog says a certificate
  * may have been stored.

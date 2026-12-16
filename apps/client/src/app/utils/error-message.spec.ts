@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   asSentence,
+  errorCodeOf,
   getApiErrorMessage,
   getHttpErrorMessage,
   getValidationIssues,
@@ -361,5 +362,18 @@ describe('joinFailures', () => {
         (labels) => labels
       )
     ).toBe('a: Forbidden resource; b: Not found');
+  });
+});
+
+describe('errorCodeOf', () => {
+  it.each([
+    ['errorCode', { errorCode: 'KEY_CHAIN_IN_USE', code: 'KEY_CHAIN_IN_USE' }, 'KEY_CHAIN_IN_USE'],
+    ['code of an older backend', { code: 'KEY_CHAIN_IN_USE' }, 'KEY_CHAIN_IN_USE'],
+    ['errorCode before code', { errorCode: 'NEW', code: 'OLD' }, 'NEW'],
+    ['no code', { statusCode: 500, message: 'x' }, undefined],
+    ['a code that is not a string', { code: 42 }, undefined],
+    ['no body', undefined, undefined],
+  ])('reads %s', (_name, error, expected) => {
+    expect(errorCodeOf(error)).toBe(expected);
   });
 });

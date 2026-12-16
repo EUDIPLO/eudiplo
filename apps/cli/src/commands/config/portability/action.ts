@@ -385,7 +385,9 @@ interface ApplyOperation {
 }
 
 interface ApplyFailure {
-    code: "CONFIG_APPLY_FAILED";
+    errorCode?: "CONFIG_APPLY_FAILED";
+    /** The name of `errorCode` before 11.x; older servers send only this. */
+    code?: "CONFIG_APPLY_FAILED";
     operationId: string;
     message?: string;
     failedOperation?: { stage: string; kind?: string; id?: string };
@@ -404,7 +406,7 @@ async function applyFailure(
     try {
         const body = await response.clone().json();
         if (
-            body?.code === "CONFIG_APPLY_FAILED" &&
+            (body?.errorCode ?? body?.code) === "CONFIG_APPLY_FAILED" &&
             typeof body.operationId === "string" &&
             Array.isArray(body.operations)
         )

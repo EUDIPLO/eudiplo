@@ -149,6 +149,7 @@ A response without it fails the credential request. A response whose `session` n
     "statusCode": 409,
     "timestamp": "2026-11-19T12:00:00.000Z",
     "path": "/api/issuer/attribute-providers/member-db",
+    "errorCode": "ATTRIBUTE_PROVIDER_IN_USE",
     "code": "ATTRIBUTE_PROVIDER_IN_USE",
     "message": "Attribute provider \"member-db\" is still used by 1 credential config (\"membership\"). Remove these references before deleting the attribute provider.",
     "references": [

@@ -2112,6 +2112,12 @@ export type KeyChainInUseDto = {
     /**
      * Configurations still name the key chain.
      */
+    errorCode: 'KEY_CHAIN_IN_USE';
+    /**
+     * Same as `errorCode`; sent until 12.0.
+     *
+     * @deprecated
+     */
     code: 'KEY_CHAIN_IN_USE';
     /**
      * Names the configurations the caller may read and counts the others.
@@ -2334,6 +2340,12 @@ export type AttributeProviderInUseDto = {
     path: string;
     /**
      * Credential configs still name the attribute provider.
+     */
+    errorCode: 'ATTRIBUTE_PROVIDER_IN_USE';
+    /**
+     * Same as `errorCode`; sent until 12.0.
+     *
+     * @deprecated
      */
     code: 'ATTRIBUTE_PROVIDER_IN_USE';
     /**
@@ -5276,6 +5288,12 @@ export type TrustListInUseDto = {
     /**
      * Configurations still reference the trust list.
      */
+    errorCode: 'TRUST_LIST_IN_USE';
+    /**
+     * Same as `errorCode`; sent until 12.0.
+     *
+     * @deprecated
+     */
     code: 'TRUST_LIST_IN_USE';
     /**
      * Names the referencing configurations the caller may read and counts the others.
@@ -5430,6 +5448,12 @@ export type FederationTrustAnchorInUseDto = {
     path: string;
     /**
      * Configurations still name the trust anchor's entity ID.
+     */
+    errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE';
+    /**
+     * Same as `errorCode`; sent until 12.0.
+     *
+     * @deprecated
      */
     code: 'FEDERATION_TRUST_ANCHOR_IN_USE';
     /**
@@ -13245,7 +13269,7 @@ export type EudiHubControllerRequestPresentationRegistrationCertificateErrors = 
      */
     404: unknown;
     /**
-     * The EUDI Hub could not be reached, answered with a server error, or answered with something other than its API describes. When this happens while finding or registering the credential request, before a certificate is requested, the body has the code EUDI_HUB_NO_CERTIFICATE_REQUESTED
+     * The EUDI Hub could not be reached, answered with a server error, or answered with something other than its API describes. When this happens while finding or registering the credential request, before a certificate is requested, the body has the errorCode EUDI_HUB_NO_CERTIFICATE_REQUESTED
      */
     502: unknown;
 };
@@ -13276,7 +13300,7 @@ export type EudiHubControllerRequestIssuerRegistrationCertificateErrors = {
      */
     403: unknown;
     /**
-     * The EUDI Hub could not be reached, answered with a server error, or answered with something other than its API describes, or it issued a certificate that does not list every credential type, which is then revoked. When the EUDI Hub fails while reading or registering the credential issuances, before a certificate is requested, the body has the code EUDI_HUB_NO_CERTIFICATE_REQUESTED
+     * The EUDI Hub could not be reached, answered with a server error, or answered with something other than its API describes, or it issued a certificate that does not list every credential type, which is then revoked. When the EUDI Hub fails while reading or registering the credential issuances, before a certificate is requested, the body has the errorCode EUDI_HUB_NO_CERTIFICATE_REQUESTED
      */
     502: unknown;
 };
@@ -13565,7 +13589,7 @@ export type ConfigPortabilityControllerPlanReattachData = {
 
 export type ConfigPortabilityControllerPlanReattachErrors = {
     /**
-     * Unknown resource kind, or a file of the requested kind in the tenant folder cannot be imported, for example a trust list file of 9.x without `contactUri` and `website`: `code` `CONFIG_FOLDER_INVALID` and `files` with every file of that kind that cannot be imported, each with the `file` relative to the tenant folder, its `message` and `issues` with the JSON pointer `path`, the issue `code` and the `resource` of every blocking issue, as the plan of a bundle reports them; `file` and `issues` at the top level are those of the first file and `message` joins all messages with ` | `; a file without the document envelope (`$schema`, `metadata`, `spec`), other than `kms.json`, gets one `BARE_CONFIG_FILE` issue, and another file that cannot be read as a document one `CONFIG_FILE_INVALID` issue, each with the reason as `message`, an empty `path` and no `resource`. Fix the file and plan again.
+     * Unknown resource kind, or a file of the requested kind in the tenant folder cannot be imported, for example a trust list file of 9.x without `contactUri` and `website`: `errorCode` `CONFIG_FOLDER_INVALID` and `files` with every file of that kind that cannot be imported, each with the `file` relative to the tenant folder, its `message` and `issues` with the JSON pointer `path`, the issue `code` and the `resource` of every blocking issue, as the plan of a bundle reports them; `file` and `issues` at the top level are those of the first file and `message` joins all messages with ` | `; a file without the document envelope (`$schema`, `metadata`, `spec`), other than `kms.json`, gets one `BARE_CONFIG_FILE` issue, and another file that cannot be read as a document one `CONFIG_FILE_INVALID` issue, each with the reason as `message`, an empty `path` and no `resource`. Fix the file and plan again.
      */
     400: unknown;
     /**
@@ -13606,7 +13630,7 @@ export type ConfigPortabilityControllerReattachData = {
 
 export type ConfigPortabilityControllerReattachErrors = {
     /**
-     * Unknown resource kind, or a file of the requested kind in the tenant folder cannot be imported, for example a trust list file of 9.x without `contactUri` and `website`: `code` `CONFIG_FOLDER_INVALID` and `files` with every file of that kind that cannot be imported, each with the `file` relative to the tenant folder, its `message` and `issues` with the JSON pointer `path`, the issue `code` and the `resource` of every blocking issue, as the plan of a bundle reports them; `file` and `issues` at the top level are those of the first file and `message` joins all messages with ` | `; a file without the document envelope (`$schema`, `metadata`, `spec`), other than `kms.json`, gets one `BARE_CONFIG_FILE` issue, and another file that cannot be read as a document one `CONFIG_FILE_INVALID` issue, each with the reason as `message`, an empty `path` and no `resource`. Fix the file and plan again. Also a missing `planFingerprint`, or a plan with blocking issues (`CONFIG_APPLY_BLOCKED`).
+     * Unknown resource kind, or a file of the requested kind in the tenant folder cannot be imported, for example a trust list file of 9.x without `contactUri` and `website`: `errorCode` `CONFIG_FOLDER_INVALID` and `files` with every file of that kind that cannot be imported, each with the `file` relative to the tenant folder, its `message` and `issues` with the JSON pointer `path`, the issue `code` and the `resource` of every blocking issue, as the plan of a bundle reports them; `file` and `issues` at the top level are those of the first file and `message` joins all messages with ` | `; a file without the document envelope (`$schema`, `metadata`, `spec`), other than `kms.json`, gets one `BARE_CONFIG_FILE` issue, and another file that cannot be read as a document one `CONFIG_FILE_INVALID` issue, each with the reason as `message`, an empty `path` and no `resource`. Fix the file and plan again. Also a missing `planFingerprint`, or a plan with blocking issues (`CONFIG_APPLY_BLOCKED`).
      */
     400: unknown;
     /**

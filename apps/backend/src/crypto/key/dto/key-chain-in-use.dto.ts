@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { CodedErrorBody } from "../../../shared/common/coded-error-body.dto.js";
 import {
     KEY_CHAIN_REFERENCE_KINDS,
     type KeyChainReferenceKind,
@@ -26,28 +27,12 @@ export class KeyChainReferenceDto {
 }
 
 /** Body of the 409 response when a key chain that is still named is deleted. */
-export class KeyChainInUseDto {
-    @ApiProperty({ description: "HTTP status code.", example: 409 })
-    statusCode!: number;
-
-    @ApiProperty({
-        description: "Time of the response.",
-        example: "2026-10-17T12:00:00.000Z",
-    })
-    timestamp!: string;
-
-    @ApiProperty({
-        description: "Path of the request.",
-        example: "/api/key-chain/pid-signing",
-    })
-    path!: string;
-
-    @ApiProperty({
-        enum: ["KEY_CHAIN_IN_USE"],
-        description: "Configurations still name the key chain.",
-    })
-    code!: "KEY_CHAIN_IN_USE";
-
+export class KeyChainInUseDto extends CodedErrorBody({
+    code: "KEY_CHAIN_IN_USE",
+    description: "Configurations still name the key chain.",
+    path: "/api/key-chain/pid-signing",
+    timestamp: "2026-10-17T12:00:00.000Z",
+}) {
     @ApiProperty({
         description:
             "Names the configurations the caller may read and counts the others.",

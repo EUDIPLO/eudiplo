@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { CodedErrorBody } from "../../../shared/common/coded-error-body.dto.js";
 import type { TrustListReferenceKind } from "../domain/trust-list-reference.js";
 
 /** A configuration of the tenant that references the trust list. */
@@ -23,28 +24,12 @@ export class TrustListReferenceDto {
 }
 
 /** Body of the 409 response when a trust list that is still referenced is deleted. */
-export class TrustListInUseDto {
-    @ApiProperty({ description: "HTTP status code.", example: 409 })
-    statusCode!: number;
-
-    @ApiProperty({
-        description: "Time of the response.",
-        example: "2026-10-11T12:00:00.000Z",
-    })
-    timestamp!: string;
-
-    @ApiProperty({
-        description: "Path of the request.",
-        example: "/api/trust-list/pid-issuers",
-    })
-    path!: string;
-
-    @ApiProperty({
-        enum: ["TRUST_LIST_IN_USE"],
-        description: "Configurations still reference the trust list.",
-    })
-    code!: "TRUST_LIST_IN_USE";
-
+export class TrustListInUseDto extends CodedErrorBody({
+    code: "TRUST_LIST_IN_USE",
+    description: "Configurations still reference the trust list.",
+    path: "/api/trust-list/pid-issuers",
+    timestamp: "2026-10-11T12:00:00.000Z",
+}) {
     @ApiProperty({
         description:
             "Names the referencing configurations the caller may read and counts the others.",

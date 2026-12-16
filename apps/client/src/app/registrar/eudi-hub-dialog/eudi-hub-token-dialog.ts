@@ -7,6 +7,7 @@ import { firstFieldWithError, showFieldsToFix } from '../../common/field-to-fix.
 import {
   apiErrorDetail,
   asSentence,
+  errorCodeOf,
   getApiErrorMessage,
   hasHttpStatus,
 } from '../../utils/error-message';
@@ -125,8 +126,7 @@ export abstract class EudiHubTokenDialog<R> {
     } catch (error) {
       const message = this.errorMessage(error, fallback);
       const refused = [400, 403, 404, 409].some((status) => hasHttpStatus(error, status));
-      const nothingRequested =
-        (error as { code?: unknown } | null)?.code === EUDI_HUB_NO_CERTIFICATE_REQUESTED;
+      const nothingRequested = errorCodeOf(error) === EUDI_HUB_NO_CERTIFICATE_REQUESTED;
       if (refused) {
         this.error.set(message);
       } else if (nothingRequested) {
