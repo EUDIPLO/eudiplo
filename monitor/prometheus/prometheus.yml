@@ -14,9 +14,9 @@ scrape_configs:
     scrape_interval: 30s
     scrape_timeout: 10s
 
-# Alerting configuration (optional)
-# alerting:
-#   alertmanagers:
-#     - static_configs:
-#         - targets:
-#           # - alertmanager:9093
+# Firing alerts go to the Alertmanager of the stack, which routes them
+# (alertmanager/alertmanager.yml).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']

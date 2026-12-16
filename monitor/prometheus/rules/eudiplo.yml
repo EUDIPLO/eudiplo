@@ -96,6 +96,57 @@ groups:
           summary: "Backend memory keeps growing, possible memory leak"
           description: "Resident memory of process {{ $labels.process_pid }} on {{ $labels.host_name }} grows by {{ $value | humanize1024 }}B per hour"
 
+      # Heap close to its limit: the process is about to crash with "heap out
+      # of memory". HeapGrowing needs hours of data; this fires within minutes
+      # of a fast leak or a load spike. The limit comes from the backend's
+      # eudiplo_heap_size_limit gauge (--max-old-space-size or V8's default).
+      - alert: HeapNearLimit
+        expr: >-
+          sum by (service_name, host_name, process_pid) (v8js_memory_heap_used_bytes)
+          / on (service_name, host_name, process_pid)
+          max by (service_name, host_name, process_pid) (eudiplo_heap_size_limit_bytes)
+          > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Backend heap is close to its limit"
+          description: "Process {{ $labels.process_pid }} on {{ $labels.host_name }} uses {{ $value | humanizePercentage }} of its heap limit"
+
+      # Backend restarting repeatedly, for example after out-of-memory kills.
+      # Each restart also resets the HeapGrowing and ProcessMemoryGrowing
+      # trends, so a leak that crashes every few hours shows up here only.
+      # Counts the resets of the process CPU counter (a restart that keeps the
+      # PID, as PID 1 in a container) plus the additional PIDs within the hour.
+      # host_name is the container or pod hostname: a restart of the same
+      # container counts, a deploy that creates a new container does not.
+      - alert: BackendRestarting
+        expr: >-
+          sum by (service_name, host_name) (resets(process_cpu_time_seconds_total{process_cpu_state="user"}[1h]))
+          + count by (service_name, host_name) (count_over_time(process_cpu_time_seconds_total{process_cpu_state="user"}[1h]))
+          - 1
+          > 2
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Backend restarts repeatedly"
+          description: "{{ $labels.service_name }} on {{ $labels.host_name }} restarted {{ $value }} times in the last hour"
+
+      # No backend sends metrics: it is down, or cannot reach the collector.
+      # ServiceDown covers the collector itself. With several replicas this
+      # fires only when all of them are gone.
+      - alert: BackendDown
+        expr: absent(v8js_memory_heap_used_bytes)
+        for: 2m
+        labels:
+          severity: critical
+          service: eudiplo
+        annotations:
+          summary: "No EUDIPLO backend sends telemetry"
+          description: "The collector has received no runtime metrics from any backend for at least 4 minutes"
+
       # Event loop blocked: requests wait for CPU-bound work.
       - alert: EventLoopBlocked
         expr: nodejs_eventloop_delay_p99_seconds > 0.5

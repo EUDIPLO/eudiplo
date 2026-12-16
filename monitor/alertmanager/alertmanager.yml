@@ -1,0 +1,45 @@
+# Alertmanager receives the alerts of Prometheus (prometheus/rules/) and of
+# Grafana (grafana/provisioning/alerting/) and sends them on.
+#
+# The receiver below has no integration: alerts are visible at
+# http://localhost:9093 and under Alerting in Grafana, but reach nobody. Add an
+# integration to the `default` receiver, or keep a copy of this file outside
+# the repository and point ALERTMANAGER_CONFIG in .env at it, so that updating
+# the monitor folder does not overwrite it. Configuration reference:
+# https://prometheus.io/docs/alerting/latest/configuration/
+
+route:
+  receiver: default
+  group_by: ['alertname', 'service']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default
+    # Examples, uncomment and fill in one of them. The *_file settings read a
+    # secret from a file: mount it into the container with a volume in
+    # docker-compose.override.yml.
+    #
+    # email_configs:
+    #   - to: ops@example.com
+    #     from: alertmanager@example.com
+    #     smarthost: smtp.example.com:587
+    #     auth_username: alertmanager@example.com
+    #     auth_password_file: /etc/alertmanager/smtp_password
+    #
+    # webhook_configs:
+    #   - url: https://hooks.example.com/alerts
+    #
+    # slack_configs:
+    #   - api_url_file: /etc/alertmanager/slack_webhook_url
+    #     channel: '#alerts'
+    #     send_resolved: true
+
+# A critical alert silences the warnings of the same service while it fires:
+# when the telemetry pipeline or the backend is down, the other alerts only
+# repeat that.
+inhibit_rules:
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity="warning"']
+    equal: ['service']
