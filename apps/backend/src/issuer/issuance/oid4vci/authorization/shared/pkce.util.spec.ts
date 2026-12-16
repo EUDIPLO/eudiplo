@@ -1,4 +1,4 @@
-import { BadRequestException, UnauthorizedException } from "@nestjs/common";
+import { type HttpException, HttpStatus } from "@nestjs/common";
 import { describe, expect, it } from "vitest";
 import {
     assertPkceCodeChallenge,
@@ -25,10 +25,13 @@ describe("assertPkceCodeChallenge", () => {
             } catch (error) {
                 thrown = error;
             }
-            expect(thrown).toBeInstanceOf(BadRequestException);
-            expect((thrown as BadRequestException).getResponse()).toMatchObject(
-                { error: "invalid_request" },
+            expect((thrown as HttpException).getStatus()).toBe(
+                HttpStatus.BAD_REQUEST,
             );
+            expect((thrown as HttpException).getResponse()).toEqual({
+                error: "invalid_request",
+                error_description: expect.any(String),
+            });
         }
     });
 });
@@ -40,21 +43,44 @@ describe("verifyPkceCodeChallenge", () => {
         ).not.toThrow();
     });
 
-    it("rejects a session without an S256 challenge", () => {
-        expect(() =>
-            verifyPkceCodeChallenge(undefined, undefined, undefined),
-        ).toThrow(BadRequestException);
-        expect(() =>
-            verifyPkceCodeChallenge(verifier, "plain", verifier),
-        ).toThrow(BadRequestException);
+    const tokenError = (check: () => void) => {
+        try {
+            check();
+        } catch (error) {
+            return error as HttpException;
+        }
+        throw new Error("no error thrown");
+    };
+
+    it("answers invalid_grant for a session without an S256 challenge", () => {
+        for (const check of [
+            () => verifyPkceCodeChallenge(undefined, undefined, undefined),
+            () => verifyPkceCodeChallenge(verifier, "plain", verifier),
+        ]) {
+            const error = tokenError(check);
+            expect(error.getStatus()).toBe(HttpStatus.BAD_REQUEST);
+            expect(error.getResponse()).toMatchObject({
+                error: "invalid_grant",
+            });
+        }
     });
 
-    it("rejects a missing or wrong verifier", () => {
-        expect(() => verifyPkceCodeChallenge(s256, "S256", undefined)).toThrow(
-            BadRequestException,
+    it("answers invalid_request without a verifier", () => {
+        const error = tokenError(() =>
+            verifyPkceCodeChallenge(s256, "S256", undefined),
         );
-        expect(() => verifyPkceCodeChallenge(s256, "S256", "wrong")).toThrow(
-            UnauthorizedException,
+        expect(error.getStatus()).toBe(HttpStatus.BAD_REQUEST);
+        expect(error.getResponse()).toMatchObject({ error: "invalid_request" });
+    });
+
+    it("answers invalid_grant for a wrong verifier", () => {
+        const error = tokenError(() =>
+            verifyPkceCodeChallenge(s256, "S256", "wrong"),
         );
+        expect(error.getStatus()).toBe(HttpStatus.BAD_REQUEST);
+        expect(error.getResponse()).toMatchObject({
+            error: "invalid_grant",
+            error_description: "Invalid code_verifier",
+        });
     });
 });

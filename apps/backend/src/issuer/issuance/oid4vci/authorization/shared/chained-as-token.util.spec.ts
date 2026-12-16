@@ -1,4 +1,4 @@
-import { BadRequestException, UnauthorizedException } from "@nestjs/common";
+import { HttpStatus } from "@nestjs/common";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     type ChainedAsSession,
@@ -10,6 +10,7 @@ import {
     refreshTokenPolicy,
 } from "../domain/token-grant-rules.js";
 import {
+    assertTokenRequestSessionValid,
     issueRefreshTokenIfEnabled,
     resolveSessionForTokenRequest,
     retainSessionForIssuedTokens,
@@ -34,6 +35,17 @@ function chainedSession(
         expiresAt: new Date(NOW.getTime() - DAY_MS + 600_000),
         ...overrides,
     };
+}
+
+/** RFC 6749 Section 5.2 token error response: HTTP 400 with `error`. */
+async function expectTokenError(
+    result: Promise<unknown>,
+    error: string,
+): Promise<void> {
+    await expect(result).rejects.toMatchObject({
+        status: HttpStatus.BAD_REQUEST,
+        response: { error, error_description: expect.any(String) },
+    });
 }
 
 describe("issueRefreshTokenIfEnabled", () => {
@@ -142,6 +154,92 @@ describe("resolveSessionForTokenRequest with authorization_code", () => {
             hashAuthorizationCode("wallet-code"),
         );
     });
+
+    it("answers invalid_grant for an unknown code", async () => {
+        await expectTokenError(
+            resolveSessionForTokenRequest(
+                {
+                    findByRefreshToken: vi.fn(),
+                    findAuthorizedByCode: vi.fn().mockResolvedValue(null),
+                },
+                "tenant-1",
+                {
+                    grant_type: "authorization_code",
+                    code: "unknown",
+                } as ChainedAsTokenRequestDto,
+                refreshTokenPolicy(undefined),
+            ),
+            "invalid_grant",
+        );
+    });
+
+    it("answers invalid_request without a code", async () => {
+        await expectTokenError(
+            resolveSessionForTokenRequest(
+                { findByRefreshToken: vi.fn(), findAuthorizedByCode: vi.fn() },
+                "tenant-1",
+                {
+                    grant_type: "authorization_code",
+                } as ChainedAsTokenRequestDto,
+                refreshTokenPolicy(undefined),
+            ),
+            "invalid_request",
+        );
+    });
+});
+
+describe("assertTokenRequestSessionValid", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("answers invalid_grant for an expired code", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+        const session = chainedSession({
+            authorizationCodeExpiresAt: new Date(NOW.getTime() - 1),
+        });
+
+        const save = vi.fn();
+        await expectTokenError(
+            assertTokenRequestSessionValid({ save }, session, {
+                grant_type: "authorization_code",
+                code: "wallet-code",
+            } as ChainedAsTokenRequestDto),
+            "invalid_grant",
+        );
+        expect(session.status).toBe(ChainedAsSessionStatus.EXPIRED);
+        expect(save).toHaveBeenCalledWith(session);
+    });
+
+    it("answers invalid_grant for another redirect_uri", async () => {
+        await expectTokenError(
+            assertTokenRequestSessionValid(
+                { save: vi.fn() },
+                chainedSession(),
+                {
+                    grant_type: "authorization_code",
+                    code: "wallet-code",
+                    redirect_uri: "https://other.example/cb",
+                } as ChainedAsTokenRequestDto,
+            ),
+            "invalid_grant",
+        );
+    });
+
+    it("ignores redirect_uri on a refresh request", async () => {
+        await expect(
+            assertTokenRequestSessionValid(
+                { save: vi.fn() },
+                chainedSession(),
+                {
+                    grant_type: "refresh_token",
+                    refresh_token: "refresh",
+                    redirect_uri: "https://other.example/cb",
+                } as ChainedAsTokenRequestDto,
+            ),
+        ).resolves.toBeUndefined();
+    });
 });
 
 describe("resolveSessionForTokenRequest with refresh_token", () => {
@@ -190,11 +288,32 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             refreshTokenPolicy({ refreshTokenEnabled: false }),
         );
 
-        await expect(result).rejects.toBeInstanceOf(BadRequestException);
-        await expect(result).rejects.toMatchObject({
-            response: { error: "unsupported_grant_type" },
-        });
+        await expectTokenError(result, "unsupported_grant_type");
         expect(sessions.findByRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it("answers invalid_request without a refresh token", async () => {
+        await expectTokenError(
+            resolveSessionForTokenRequest(
+                repository(null),
+                "tenant-1",
+                { grant_type: "refresh_token" } as ChainedAsTokenRequestDto,
+                refreshTokenPolicy(undefined),
+            ),
+            "invalid_request",
+        );
+    });
+
+    it("answers invalid_grant for an unknown refresh token", async () => {
+        await expectTokenError(
+            resolveSessionForTokenRequest(
+                repository(null),
+                "tenant-1",
+                request,
+                refreshTokenPolicy(undefined),
+            ),
+            "invalid_grant",
+        );
     });
 
     it("rejects an expired refresh token", async () => {
@@ -203,14 +322,15 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             refreshTokenExpiresAt: new Date(NOW.getTime() - 1),
         });
 
-        await expect(
+        await expectTokenError(
             resolveSessionForTokenRequest(
                 repository(session),
                 "tenant-1",
                 request,
                 refreshTokenPolicy(undefined),
             ),
-        ).rejects.toBeInstanceOf(UnauthorizedException);
+            "invalid_grant",
+        );
     });
 
     it("expires a refresh token stored without an expiry", async () => {
@@ -219,14 +339,15 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             createdAt: new Date(NOW.getTime() - 31 * DAY_MS),
         });
 
-        await expect(
+        await expectTokenError(
             resolveSessionForTokenRequest(
                 repository(session),
                 "tenant-1",
                 request,
                 refreshTokenPolicy(undefined),
             ),
-        ).rejects.toBeInstanceOf(UnauthorizedException);
+            "invalid_grant",
+        );
     });
 });
 
