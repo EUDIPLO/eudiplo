@@ -42,7 +42,18 @@
                 "noUnusedVariables": "error"
             },
             "style": {
-                "useImportType": "off"
+                "useImportType": "off",
+                "noRestrictedImports": {
+                    "level": "error",
+                    "options": {
+                        "paths": {
+                            "@nestjs/common": {
+                                "importNames": ["ValidationPipe"],
+                                "message": "Nest's ValidationPipe skips the Zod DTOs. Use createAppValidationPipe() from src/shared/common/zod/zod-schema.util.ts."
+                            }
+                        }
+                    }
+                }
             }
         }
     },

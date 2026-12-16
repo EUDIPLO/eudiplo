@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import {
     PostgreSqlContainer,
@@ -11,6 +11,7 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { createAppValidationPipe } from "../src/shared/common/zod/zod-schema.util.js";
 import { describeWithContainers } from "./container-runtime.js";
 
 /**
@@ -40,7 +41,7 @@ describe("Database boot & health", () => {
             ).compile();
 
             app = moduleFixture.createNestApplication();
-            app.useGlobalPipes(new ValidationPipe());
+            app.useGlobalPipes(createAppValidationPipe());
             await app.init();
         }, 30_000);
 
@@ -108,7 +109,7 @@ describe("Database boot & health", () => {
             ).compile();
 
             app = moduleFixture.createNestApplication();
-            app.useGlobalPipes(new ValidationPipe());
+            app.useGlobalPipes(createAppValidationPipe());
             await app.init();
         }, 60_000);
 

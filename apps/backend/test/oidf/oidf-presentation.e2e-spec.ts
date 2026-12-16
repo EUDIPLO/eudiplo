@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import https from "node:https";
 import { join, resolve } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -11,6 +11,7 @@ import { Logger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { KeyChainService } from "../../src/crypto/key/key-chain.service.js";
+import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { getDefaultSecret, readConfig } from "../utils.js";
 import {
     BACKEND_TEST_CA_PATH,
@@ -416,7 +417,7 @@ describe("OIDF", () => {
 
         // Use Pino logger for all NestJS logging (same as main.ts)
         app.useLogger(app.get(Logger));
-        app.useGlobalPipes(new ValidationPipe());
+        app.useGlobalPipes(createAppValidationPipe());
 
         const configService = app.get(ConfigService);
         const configFolder = resolve(__dirname + "/../fixtures");

@@ -6,6 +6,9 @@ services:
     image: otel/opentelemetry-collector-contrib:0.166.0
     restart: always
     container_name: otel-collector
+    # The collector's memory_limiter refuses data from 60 % of this limit and
+    # forces a garbage collection at 80 %.
+    mem_limit: ${OTEL_COLLECTOR_MEM_LIMIT:-512m}
     ports:
       # OTLP is unauthenticated: published on the loopback interface unless
       # OTLP_BIND_ADDRESS opens it (see .env.example).
@@ -25,12 +28,15 @@ services:
     image: grafana/tempo:3.1.1
     restart: always
     container_name: tempo
+    mem_limit: ${TEMPO_MEM_LIMIT:-2g}
+    environment:
+      - TEMPO_RETENTION=${TEMPO_RETENTION:-336h}
     ports:
       - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:3200:3200' # Tempo query API
     volumes:
       - ./tempo/tempo.yml:/etc/tempo/tempo.yml:ro
       - tempo_data:/var/tempo
-    command: ['-config.file=/etc/tempo/tempo.yml']
+    command: ['-config.file=/etc/tempo/tempo.yml', '-config.expand-env=true']
     networks:
       - monitoring
 
@@ -39,12 +45,15 @@ services:
     image: grafana/loki:3.7.11
     restart: always
     container_name: loki
+    mem_limit: ${LOKI_MEM_LIMIT:-1g}
+    environment:
+      - LOKI_RETENTION=${LOKI_RETENTION:-744h}
     ports:
       - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:3100:3100'
     volumes:
       - ./loki/loki.yml:/etc/loki/loki.yml:ro
       - loki_data:/loki
-    command: ['-config.file=/etc/loki/loki.yml']
+    command: ['-config.file=/etc/loki/loki.yml', '-config.expand-env=true']
     networks:
       - monitoring
 
@@ -53,6 +62,7 @@ services:
     image: prom/prometheus:v3.16.0
     restart: always
     container_name: prometheus
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:-2g}
     ports:
       - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:9090:9090'
     volumes:
@@ -64,19 +74,43 @@ services:
       - '--storage.tsdb.path=/prometheus'
       - '--web.console.libraries=/etc/prometheus/console_libraries'
       - '--web.console.templates=/etc/prometheus/consoles'
-      - '--storage.tsdb.retention.time=200h'
+      # Prometheus deletes the oldest data once either limit is reached.
+      - '--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-200h}'
+      - '--storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-10GB}'
       # Tempo's metrics generator writes span metrics through remote write.
       - '--web.enable-remote-write-receiver'
     networks:
       - monitoring
     depends_on:
       - otel-collector
+      - alertmanager
+
+  # ── Alertmanager (alert routing) ──────────────────────────────────
+  # Receives the alerts of Prometheus and Grafana and sends them to the
+  # receivers of alertmanager/alertmanager.yml.
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    restart: always
+    container_name: alertmanager
+    mem_limit: ${ALERTMANAGER_MEM_LIMIT:-128m}
+    ports:
+      - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:9093:9093'
+    volumes:
+      - ${ALERTMANAGER_CONFIG:-./alertmanager/alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=${ALERTMANAGER_EXTERNAL_URL:-http://localhost:9093}'
+    networks:
+      - monitoring
 
   # ── Grafana (Dashboards) ──────────────────────────────────────────
   grafana:
     image: grafana/grafana:13.4.0
     restart: always
     container_name: grafana
+    mem_limit: ${GRAFANA_MEM_LIMIT:-1g}
     ports:
       - '${GRAFANA_BIND_ADDRESS:-127.0.0.1}:3001:3000'
     environment:
@@ -98,6 +132,7 @@ services:
       - prometheus
       - tempo
       - loki
+      - alertmanager
 
 networks:
   monitoring:
@@ -108,3 +143,4 @@ volumes:
   grafana_data:
   tempo_data:
   loki_data:
+  alertmanager_data:

@@ -178,6 +178,11 @@ export class AuthorizationServersController {
     })
     @ApiResponse({ status: 200, type: ChainedAsTokenResponseDto })
     @ApiResponse({ status: 400, type: ChainedAsErrorResponseDto })
+    @ApiResponse({
+        status: 401,
+        description: "Wallet attestation rejected (invalid_client)",
+        type: ChainedAsErrorResponseDto,
+    })
     async token(
         @Param("tenantId") tenantId: string,
         @Param("authorizationServerId") authorizationServerId: string,

@@ -12431,6 +12431,14 @@ export const AuthorizeQueriesSchema = {
         dpop_jkt: {
             type: 'string'
         },
+        nonce: {
+            type: 'string',
+            maxLength: 2048
+        },
+        request: {
+            type: 'string',
+            description: 'Request object (RFC 9126 Section 3); refused at PAR.'
+        },
         request_uri: {
             type: 'string'
         },
@@ -12440,7 +12448,45 @@ export const AuthorizeQueriesSchema = {
         state: {
             type: 'string'
         },
+        display: {
+            type: 'string',
+            maxLength: 2048
+        },
+        prompt: {
+            type: 'string',
+            maxLength: 2048
+        },
+        max_age: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 9007199254740991
+        },
+        ui_locales: {
+            type: 'string',
+            maxLength: 2048
+        },
+        claims_locales: {
+            type: 'string',
+            maxLength: 2048
+        },
+        id_token_hint: {
+            type: 'string',
+            maxLength: 8192
+        },
+        login_hint: {
+            type: 'string',
+            maxLength: 2048
+        },
+        acr_values: {
+            type: 'string',
+            maxLength: 2048
+        },
+        response_mode: {
+            type: 'string',
+            maxLength: 2048
+        },
         authorization_details: {
+            description: 'RFC 9396 authorization details. When passed via\napplication/x-www-form-urlencoded (PAR) the value is a JSON string; when\npassed inside a signed request object it can already be an array.',
             anyOf: [
                 {
                     type: 'string'
@@ -12449,11 +12495,9 @@ export const AuthorizeQueriesSchema = {
                     type: 'array',
                     items: {}
                 }
-            ],
-            description: 'RFC 9396 authorization details. When passed via\napplication/x-www-form-urlencoded (PAR) the value is a JSON string; when\npassed inside a signed request object it can already be an array.'
+            ]
         }
-    },
-    additionalProperties: false
+    }
 } as const;
 
 export const OfferRequestDtoSchema = {

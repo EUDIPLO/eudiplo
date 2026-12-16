@@ -32,7 +32,10 @@ import { upstreamClientSecretUse } from "../../../../configuration/issuance/doma
 import type { ChainedAsConfig } from "../../../../configuration/issuance/dto/chained-as-config.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
 import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
-import { toOAuthHttpError } from "../../exceptions/token-error.exception.js";
+import {
+    tokenErrorResponse,
+    toOAuthHttpError,
+} from "../../exceptions/token-error.exception.js";
 import {
     OID4VCI_SETTINGS,
     type Oid4vciSettings,
@@ -405,8 +408,11 @@ export class ChainedAsService {
 
         // Validate response_type
         if (request.response_type !== "code") {
-            throw new BadRequestException(
-                'Invalid response_type, must be "code"',
+            throw tokenErrorResponse(
+                new OAuthError(
+                    "unsupported_response_type",
+                    'Invalid response_type, must be "code"',
+                ),
             );
         }
 
@@ -455,7 +461,9 @@ export class ChainedAsService {
             );
         } catch (error) {
             if (error instanceof InvalidIssuerState)
-                throw new BadRequestException(error.message);
+                throw tokenErrorResponse(
+                    new OAuthError("invalid_request", error.message),
+                );
             throw toOAuthHttpError(error, this.logger);
         }
         // A wallet-initiated request gets an issuer_state of its own.
@@ -466,10 +474,8 @@ export class ChainedAsService {
             this.dpopVerification(tenantId),
             "par",
             dpopJwt,
+            { required: !!config.requireDPoP },
         );
-        if (config.requireDPoP && !dpopJkt) {
-            throw new BadRequestException("DPoP is required");
-        }
 
         // Create the session
         const sessionId = v4();
@@ -835,8 +841,11 @@ export class ChainedAsService {
             request.grant_type !== "authorization_code" &&
             request.grant_type !== "refresh_token"
         ) {
-            throw new BadRequestException(
-                'Invalid grant_type, must be "authorization_code" or "refresh_token"',
+            throw tokenErrorResponse(
+                new OAuthError(
+                    "unsupported_grant_type",
+                    'Invalid grant_type, must be "authorization_code" or "refresh_token"',
+                ),
             );
         }
 

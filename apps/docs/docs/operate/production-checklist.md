@@ -185,6 +185,9 @@ Back up all of these together; a restore needs every part. The event register is
       [CLI](cli.md#upgrade-the-application)).
 - [ ] Metrics, traces and logs reach your monitoring, and someone receives the
       alerts ([Monitoring](monitoring.md)).
+- [ ] The backend container has a memory limit of at least 512 MiB, which also
+      sizes its heap ([Monitoring](monitoring.md#heap-size-and-heap-snapshots),
+      [Compose and CLI](docker-compose.md#memory-limit)).
 - [ ] The orchestrator gives the backend at least 10 seconds between SIGTERM
       and SIGKILL, Docker's default
       ([Stopping the backend](index.md#stopping-the-backend)).
