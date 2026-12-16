@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from "@nestjs/swagger";
-import { SecretRefDto } from "../../../platform/secrets/tenant-secrets/dto/secret.dto.js";
+import {
+    type SecretRefDto as SecretRef,
+    SecretRefDto,
+} from "../../../platform/secrets/tenant-secrets/dto/secret.dto.js";
+import { schemaRef } from "../../../shared/common/zod/standard-schema-openapi.js";
 import { Role } from "../../roles/role.enum.js";
 
 /**
@@ -43,11 +47,13 @@ export class ClientResponseDto {
     allowedIssuanceConfigs?: string[] | null;
 
     @ApiPropertyOptional({
-        type: () => SecretRefDto,
         description:
             "The secret of the tenant that is the client's secret, when the client names one (`/api/secrets`). Absent for a client with its own secret, which is never returned.",
+        ...schemaRef(SecretRefDto),
     })
-    secret?: SecretRefDto;
+    // A type-only name: SWC would reflect the schema of the same name as the
+    // property's type, and @nestjs/swagger would document it as a class.
+    secret?: SecretRef;
 }
 
 /**

@@ -135,6 +135,9 @@ describe("OpenAPI contract", () => {
         components: Record<string, unknown>;
         requestBodies: Record<string, unknown>;
         parameters: Record<string, unknown>;
+        responses: Record<string, unknown>;
+        referenceProperties: Record<string, unknown>;
+        componentOrder: Record<string, string>;
     };
 
     test.each(Object.keys(migrated.components))(
@@ -195,6 +198,43 @@ describe("OpenAPI contract", () => {
                     >,
                 ).parameters,
             ).toEqual(withEnums(migrated.parameters[operation]));
+        },
+    );
+
+    test.each(Object.keys(migrated.responses))(
+        "keeps the response %s as it was under createZodDto",
+        (key) => {
+            const [method, path, status] = key.split(" ");
+            const operation = getOperation(
+                document,
+                path,
+                method.toLowerCase() as keyof NonNullable<
+                    (typeof document.paths)[string]
+                >,
+            );
+            expect(operation.responses?.[status]).toEqual(
+                migrated.responses[key],
+            );
+        },
+    );
+
+    test.each(Object.keys(migrated.referenceProperties))(
+        "keeps the property %s that refers to a migrated schema",
+        (key) => {
+            const [component, property] = key.split(".");
+            const schemas = document.components?.schemas ?? {};
+            expect(
+                (schemas[component] as { properties: Record<string, unknown> })
+                    .properties[property],
+            ).toEqual(migrated.referenceProperties[key]);
+        },
+    );
+
+    test.each(Object.entries(migrated.componentOrder))(
+        "keeps the component %s right before %s, where the SDK lists it",
+        (name, next) => {
+            const names = Object.keys(document.components?.schemas ?? {});
+            expect(names[names.indexOf(name) + 1]).toBe(next);
         },
     );
 

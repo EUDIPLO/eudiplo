@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
     documentAs,
     StandardSchemaOpenApi,
+    schemaRef,
 } from "./standard-schema-openapi.js";
 
 function emptyDocument(schemas: Record<string, unknown> = {}): OpenAPIObject {
@@ -69,12 +70,12 @@ describe("StandardSchemaOpenApi", () => {
         ]);
     });
 
-    it("turns named sub-schemas into components, suffixed _Output for output", () => {
+    it("documents a named schema by its input, also where a response asks for the output, as nestjs-zod did", () => {
         const shared = z
             .object({ value: z.string() })
             .meta({ id: "SharedPart" });
         const schema = documentAs(
-            z.object({ part: shared }),
+            z.object({ part: shared, count: z.number().default(1) }),
             "WithSharedPartDto",
         );
         const openApi = new StandardSchemaOpenApi();
@@ -82,17 +83,38 @@ describe("StandardSchemaOpenApi", () => {
         const converted = openApi.converter(schema, { schemaType: "output" });
 
         expect(converted).toEqual({
-            schema: { $ref: "#/components/schemas/WithSharedPartDto_Output" },
-            components: { SharedPart_Output: {}, WithSharedPartDto_Output: {} },
+            schema: { $ref: "#/components/schemas/WithSharedPartDto" },
+            components: { SharedPart: {}, WithSharedPartDto: {} },
         });
         const schemas = openApi.apply(emptyDocument()).components?.schemas;
-        expect(schemas?.WithSharedPartDto_Output).toMatchObject({
-            properties: {
-                part: { $ref: "#/components/schemas/SharedPart_Output" },
-            },
-        });
-        expect(schemas?.SharedPart_Output).toMatchObject({
+        expect(schemas?.SharedPart).toMatchObject({
             properties: { value: { type: "string" } },
+        });
+        // The input side: a defaulted member is optional, as a client sends it.
+        expect(schemas?.WithSharedPartDto).toMatchObject({
+            properties: {
+                part: { $ref: "#/components/schemas/SharedPart" },
+                count: { default: 1 },
+            },
+            required: ["part"],
+        });
+    });
+
+    it("suffixes the named sub-schemas of an unnamed output schema with _Output", () => {
+        const shared = z
+            .object({ value: z.string() })
+            .meta({ id: "OutputPart" });
+        const openApi = new StandardSchemaOpenApi();
+
+        const converted = openApi.converter(z.object({ part: shared }), {
+            schemaType: "output",
+        });
+
+        expect(converted?.components).toEqual({ OutputPart_Output: {} });
+        expect(converted?.schema).toMatchObject({
+            properties: {
+                part: { $ref: "#/components/schemas/OutputPart_Output" },
+            },
         });
     });
 
@@ -115,6 +137,13 @@ describe("StandardSchemaOpenApi", () => {
                 { schemaType: "input" },
             ),
         ).toBeUndefined();
+    });
+
+    it("refuses a second schema under a name already in use", () => {
+        documentAs(z.object({ a: z.string() }), "Taken twice");
+        expect(() =>
+            documentAs(z.object({ b: z.string() }), "Taken twice"),
+        ).toThrow("already documented as Taken twice");
     });
 
     it("refuses a second name for the same schema", () => {
@@ -312,5 +341,135 @@ describe("StandardSchemaOpenApi", () => {
                 schemaType: "input",
             })?.schema,
         ).toEqual({ type: "array", items: { type: "string" } });
+    });
+
+    describe("schemaRef", () => {
+        it("refers to a documented schema as @nestjs/swagger did to a nested class", () => {
+            const ref = documentAs(z.object({ a: z.string() }), "NestedRef");
+
+            expect(schemaRef(ref)).toEqual({
+                allOf: [{ $ref: "#/components/schemas/NestedRef" }],
+            });
+        });
+
+        it("leaves out a referenced schema no component of the document refers to", () => {
+            schemaRef(
+                documentAs(z.object({ a: z.string() }), "NotInThisDocument"),
+            );
+
+            const schemas = new StandardSchemaOpenApi().apply(
+                emptyDocument({ Other: { type: "object" } }),
+            ).components?.schemas;
+
+            expect(Object.keys(schemas ?? {})).toEqual(["Other"]);
+        });
+
+        it("adds the named parts of a referenced schema before it", () => {
+            const part = z.object({ v: z.string() }).meta({ id: "RefPart" });
+            const allOf = schemaRef(
+                documentAs(z.object({ part }), "RefWithPart"),
+            );
+
+            const schemas = new StandardSchemaOpenApi().apply(
+                emptyDocument({
+                    Referrer: { type: "object", properties: { x: allOf } },
+                }),
+            ).components?.schemas;
+
+            expect(Object.keys(schemas ?? {})).toEqual([
+                "RefPart",
+                "RefWithPart",
+                "Referrer",
+            ]);
+            expect(schemas?.RefWithPart).toMatchObject({
+                properties: {
+                    part: { $ref: "#/components/schemas/RefPart" },
+                },
+            });
+        });
+
+        it("keeps a referenced schema a response already converted where the converter put it", () => {
+            const schema = documentAs(
+                z.object({ id: z.string() }),
+                "UsedAndReferenced",
+            );
+            const allOf = schemaRef(schema);
+            const openApi = new StandardSchemaOpenApi();
+            openApi.converter(schema, { schemaType: "output" });
+
+            const schemas = openApi.apply(
+                emptyDocument({
+                    Referrer: { type: "object", properties: { x: allOf } },
+                    UsedAndReferenced: {},
+                }),
+            ).components?.schemas;
+
+            expect(Object.keys(schemas ?? {})).toEqual([
+                "Referrer",
+                "UsedAndReferenced",
+            ]);
+            expect(schemas?.UsedAndReferenced).toMatchObject({
+                properties: { id: { type: "string" } },
+            });
+        });
+
+        it("adds a named part two referenced schemas share once", () => {
+            const part = z
+                .object({ v: z.string() })
+                .meta({ id: "SharedRefPart" });
+            const first = schemaRef(
+                documentAs(z.object({ part }), "FirstWithPart"),
+            );
+            const second = schemaRef(
+                documentAs(z.object({ part }), "SecondWithPart"),
+            );
+
+            const schemas = new StandardSchemaOpenApi().apply(
+                emptyDocument({
+                    Referrer: {
+                        type: "object",
+                        properties: { a: first, b: second },
+                    },
+                }),
+            ).components?.schemas;
+
+            expect(Object.keys(schemas ?? {})).toEqual([
+                "SharedRefPart",
+                "FirstWithPart",
+                "SecondWithPart",
+                "Referrer",
+            ]);
+        });
+
+        it("refuses a schema without a component name", () => {
+            expect(() => schemaRef(z.object({}))).toThrow("documentAs");
+        });
+
+        it("adds a referenced schema no parameter uses before the first component that refers to it", () => {
+            const ref = documentAs(
+                z.object({ secretRef: z.string() }),
+                "OnlyReferenced",
+            );
+            const allOf = schemaRef(ref);
+
+            const schemas = new StandardSchemaOpenApi().apply(
+                emptyDocument({
+                    First: { type: "object" },
+                    Referrer: {
+                        type: "object",
+                        properties: { secret: { ...allOf } },
+                    },
+                }),
+            ).components?.schemas;
+
+            expect(Object.keys(schemas ?? {})).toEqual([
+                "First",
+                "OnlyReferenced",
+                "Referrer",
+            ]);
+            expect(schemas?.OnlyReferenced).toMatchObject({
+                properties: { secretRef: { type: "string" } },
+            });
+        });
     });
 });
