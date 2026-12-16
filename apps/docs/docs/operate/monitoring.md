@@ -253,6 +253,47 @@ every replica reports the same values. Deduplicate with `max` before summing:
 sum by (tenant_id) (max by (tenant_id, session_type, status) (sessions{status="active"}))
 ```
 
+## Heap size and heap snapshots
+
+Node.js sizes the JavaScript heap from the container's memory limit: about
+half of it, and not less than about 260 MiB. A limit of 512 MiB gives a heap of
+about 268 MiB, 1 GiB about 536 MiB; the rest is for memory outside the heap
+(buffers, native modules, compiled code). Without a memory limit, Node.js sizes
+the heap from the memory of the host. Below 512 MiB the heap may grow past the
+container's limit, and the kernel kills the backend before Node.js can report
+"JavaScript heap out of memory", so give the backend container at least
+512 MiB. To change the share, set `NODE_OPTIONS=--max-old-space-size-percentage=<percent>`
+(or `--max-old-space-size=<MiB>`) and leave room for the memory outside the
+heap.
+
+The image starts the backend with `--heapsnapshot-signal=SIGUSR2
+--diagnostic-dir=/tmp`: on the signal `SIGUSR2`, the backend writes a snapshot
+of its heap to `/tmp` in the container. Open it in the **Memory** tab of the
+Chrome DevTools to see which objects keep memory; compare two snapshots taken
+some time apart while the heap grows. With Compose or Docker:
+
+```bash
+docker kill --signal=USR2 <container>
+docker exec <container> ls /tmp                  # Heap.<date>.<time>.1.0.001.heapsnapshot
+docker cp <container>:/tmp/<file>.heapsnapshot .
+docker exec <container> rm /tmp/<file>.heapsnapshot
+```
+
+In Kubernetes, send the signal with `kubectl exec <pod> -- sh -c 'kill -USR2 1'`
+and copy the file with `kubectl cp`; it counts against the pod's
+`ephemeral-storage`. With a read-only root file system, mount a writable
+volume (an `emptyDir`) at `/tmp`. Setting `NODE_OPTIONS` adds to these flags; a command that
+starts `node dist/main.js` without them, instead of the image's command, drops
+them.
+
+- Writing a snapshot stops the backend for a few seconds and takes about as
+  much memory again as the heap: close to the limit, it can get the container
+  killed. While it writes, the backend answers no health checks; with a large
+  heap, Kubernetes may restart the pod when its liveness probe fails.
+- A snapshot holds everything in the backend's memory, including keys,
+  secrets and tokens. Treat it as a secret, delete it from the container and
+  your machine when you are done, and never attach it to an issue.
+
 ## Traces
 
 Every session status change adds a span event (`session.created`,

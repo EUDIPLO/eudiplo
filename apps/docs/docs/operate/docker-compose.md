@@ -112,6 +112,25 @@ The Compose file also reads these variables from `.env`:
 | `API_BASE_URL`          | `http://localhost:3000`                              | Backend URL prefilled on the web client's login page; set it to the URL your browser uses for the backend. The login page asks before signing in at another instance that a link (`?apiUrl=`) chose. `eudiplo init --client-url` sets it to the public URL for a client that is not on `localhost` or a loopback address |
 | `CLIENT_BASE_HREF`      | `/`                                                  | Path of the web client behind a reverse proxy ([TLS and reverse proxy](tls.md#serving-the-client-from-a-subpath)); `eudiplo init --client-url` sets it from the URL's path |
 
+### Memory limit
+
+The Compose file sets no memory limit, so the backend may use all memory of
+the host and sizes its JavaScript heap from it. Give it a limit of at least
+512 MiB with an override file next to the Compose file; the limit also sizes
+the heap ([Heap size and heap snapshots](monitoring.md#heap-size-and-heap-snapshots)):
+
+```yaml title="docker-compose.override.yml"
+services:
+    eudiplo:
+        mem_limit: 1g
+```
+
+Compose reads this file only when you run `docker compose` without `-f`. An
+instance of the [CLI](cli.md) passes its Compose files with `-f` and ignores
+it: add `mem_limit` to the `eudiplo` service in `eudiplo.compose.yaml` instead,
+and again after `eudiplo init --force`, which rewrites that file. The
+[Kubernetes manifests](kubernetes.md) set a limit of 512 MiB.
+
 ### Web client addresses
 
 The web client runs in the browser, so the browser sends its requests, to two
