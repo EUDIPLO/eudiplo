@@ -2,20 +2,14 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 
-const authorizationDetailsSchema = z.preprocess(
-    (value) => {
-        if (typeof value === "string") {
-            try {
-                return JSON.parse(value);
-            } catch {
-                return value;
-            }
-        }
-        return value;
-    },
-    z.array(z.record(z.string(), z.unknown())),
-);
-
+/**
+ * The pushed authorization request of the chained and OID4VP-based
+ * authorization servers. Unknown parameters are stripped, not refused: OID4VCI
+ * 1.0 Section 5.1.3 (and RFC 6749 Section 3.1 before it) requires the server
+ * to ignore unrecognized request parameters. `authorization_details` is
+ * checked by the service, which answers `invalid_authorization_details`
+ * (RFC 9396 Section 5): form-encoded it is a JSON string.
+ */
 const ChainedAsParRequestSchema = z
     .object({
         response_type: z.string(),
@@ -26,18 +20,20 @@ const ChainedAsParRequestSchema = z
         state: z.string().optional(),
         scope: z.string().optional(),
         issuer_state: z.string().optional(),
-        authorization_details: authorizationDetailsSchema.optional(),
+        authorization_details: z.unknown().optional(),
     })
-    .strict();
+    .strip();
 
+/** Unknown parameters are stripped (RFC 6749 Section 3.1). */
 const ChainedAsAuthorizeQuerySchema = z
     .object({
         client_id: z.string(),
         request_uri: z.string(),
         state: z.string().optional(),
     })
-    .strict();
+    .strip();
 
+/** Unknown parameters are stripped (RFC 6749 Section 3.2). */
 const ChainedAsTokenRequestSchema = z
     .object({
         grant_type: z.string(),
@@ -47,7 +43,7 @@ const ChainedAsTokenRequestSchema = z
         redirect_uri: z.string().optional(),
         code_verifier: z.string().optional(),
     })
-    .strict();
+    .strip();
 
 /**
  * Pushed Authorization Request (PAR) body for Chained AS.
@@ -113,7 +109,7 @@ export class ChainedAsParRequestDto extends createZodDto(
         ],
         description: "Authorization details",
     })
-    authorization_details?: Record<string, unknown>[];
+    authorization_details?: unknown;
 }
 
 /**
