@@ -34,8 +34,8 @@ describe("isUnreachable", () => {
             shadowed: "/api/session/:id",
             winner: "/api/session/stats",
         });
-        expect(parseRouteShadow("Mapped {/api/session, GET} route")).toBe(
-            undefined,
-        );
+        expect(
+            parseRouteShadow("Mapped {/api/session, GET} route"),
+        ).toBeUndefined();
     });
 });
