@@ -17828,13 +17828,6 @@ export const ChainedAsParRequestDtoSchema = {
             description: 'Issuer state from credential offer'
         },
         authorization_details: {
-            items: {
-                type: 'object',
-                propertyNames: {
-                    type: 'string'
-                },
-                additionalProperties: {}
-            },
             oneOf: [
                 {
                     type: 'string',
@@ -17848,16 +17841,14 @@ export const ChainedAsParRequestDtoSchema = {
                     }
                 }
             ],
-            description: 'Authorization details',
-            type: 'array'
+            description: 'Authorization details'
         }
     },
     required: [
         'response_type',
         'client_id',
         'redirect_uri'
-    ],
-    additionalProperties: false
+    ]
 } as const;
 
 export const OrgIsoMdocRequestSchema = {
