@@ -54,8 +54,10 @@ export class SessionEventsController {
      * - completed: Session successfully completed
      * - expired: Session expired
      * - failed: Session failed
+     * - cancelled: Session cancelled through the API
      *
-     * After a terminal status (completed, expired, failed) the stream ends.
+     * After a terminal status (completed, expired, failed, cancelled) the
+     * stream ends.
      * Changes processed by another backend instance arrive within a few
      * seconds.
      *
@@ -70,7 +72,7 @@ export class SessionEventsController {
         description:
             "Server-Sent Events endpoint for real-time session status updates. " +
             "The first event carries the current status; the stream ends after " +
-            "a terminal status (completed, expired, failed). " +
+            "a terminal status (completed, expired, failed, cancelled). " +
             "Authorized like GET /session/{id}: send the token in the Authorization header.",
     })
     @ApiParam({

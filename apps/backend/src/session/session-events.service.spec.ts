@@ -112,6 +112,7 @@ describe("SessionEventsService", () => {
         SessionStatus.Completed,
         SessionStatus.Failed,
         SessionStatus.Expired,
+        SessionStatus.Cancelled,
     ])(
         "delivers a %s status written by another replica via the database",
         async (status) => {

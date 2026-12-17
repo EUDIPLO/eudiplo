@@ -13,8 +13,9 @@ Statuses, result fields and failure codes of EUDIPLO sessions, as returned by `G
 | `completed` | The presentation was verified.                                                                                 | The wallet reported `credential_accepted` ([Notifications](../issuance/notifications.md)).        |
 | `failed`    | Verification failed, or the wallet sent an error response (for example the user declined).                    | The wallet reported `credential_failure` or `credential_deleted`; see [Issuance notifications](#issuance-notifications). |
 | `expired`   | `expiresAt` passed before the session finished.                                                                | The offer expired before it was redeemed ([Credential Offers](../issuance/credential-offers.md)). |
+| `cancelled` | An operator cancelled the request.                                                                             | An operator [cancelled](../concepts/sessions.md#cancelling-an-offer) the offer before it was redeemed. |
 
-Sessions only move forward: `active` → `fetched` → `completed`, `failed` or `expired`. The last three are terminal; a later offer redemption or presentation request is rejected with `400`, and a late presentation response never overwrites the final status. A late [issuance notification](#issuance-notifications) is accepted and recorded but leaves status and result alone.
+Sessions only move forward: `active` → `fetched` → `completed`, `failed`, `expired` or `cancelled`. The last four are terminal; a later offer redemption or presentation request is rejected with `400`, and a late presentation response never overwrites the final status. A late [issuance notification](#issuance-notifications) is accepted and recorded but leaves status and result alone.
 
 Expiry is enforced when a wallet uses the session: a presentation request or response after `expiresAt` gets `400` ("The session has expired"). The status itself changes to `expired` when the session maintenance job runs, every `SESSION_TIDY_UP_INTERVAL` seconds (default 3600). Until then an overdue session still shows `active` or `fetched`.
 

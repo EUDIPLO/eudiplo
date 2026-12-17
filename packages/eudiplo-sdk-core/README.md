@@ -188,12 +188,13 @@ Get the current state of a session.
 
 ```typescript
 const session = await client.getSession(sessionId);
-console.log(session.status); // 'active' | 'fetched' | 'completed' | 'expired' | 'failed'
+console.log(session.status); // 'active' | 'fetched' | 'completed' | 'expired' | 'failed' | 'cancelled'
 ```
 
 ### `waitForSession(sessionId, options)`
 
-Poll until a session completes or fails.
+Poll until a session completes. Rejects when it fails, expires or is
+cancelled, or when the timeout passes.
 
 ```typescript
 const session = await client.waitForSession(sessionId, {
@@ -219,7 +220,7 @@ are retried up to three times in total.
 const subscription = await client.subscribeToSession(sessionId, {
   onStatusChange: (event) => {
     console.log(`Status: ${event.status}`);
-    if (['completed', 'expired', 'failed'].includes(event.status)) {
+    if (['completed', 'expired', 'failed', 'cancelled'].includes(event.status)) {
       subscription.close();
     }
   },
@@ -234,8 +235,8 @@ subscription.close();
 ### `waitForSessionWithSse(sessionId, options)`
 
 Wait for session completion using SSE instead of polling. Returns a Promise
-that resolves when the session completes and rejects when it fails or expires,
-or when the stream cannot be opened.
+that resolves when the session completes and rejects when it fails, expires or
+is cancelled, or when the stream cannot be opened.
 
 ```typescript
 try {

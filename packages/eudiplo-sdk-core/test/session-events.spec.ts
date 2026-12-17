@@ -62,6 +62,49 @@ describe("session events", () => {
     );
   });
 
+  it("rejects when the session is cancelled", async () => {
+    const { client } = createClient(() => eventStream("active", "cancelled"));
+
+    await expect(client.waitForSessionWithSse("session-1")).rejects.toThrow(
+      "Session cancelled: session-1",
+    );
+  });
+
+  it("ends a subscription on a cancelled session without an error", async () => {
+    const { client } = createClient(() => eventStream("active", "cancelled"));
+    const onError = vi.fn();
+    const statuses: string[] = [];
+
+    await new Promise<void>((resolve) => {
+      void client.subscribeToSession("session-1", {
+        onError,
+        onStatusChange: (event) => {
+          statuses.push(event.status);
+          if (event.status === "cancelled") resolve();
+        },
+      });
+    });
+    // Gives the reader time to finish the stream, after which an error for
+    // a stream without a final status would have been reported.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(statuses).toEqual(["active", "cancelled"]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("stops polling a cancelled session", async () => {
+    // The helper hands every request but the token request to this callback.
+    const { client, eventRequests: sessionRequests } = createClient(() =>
+      Response.json({ id: "session-1", status: "cancelled" }),
+    );
+
+    await expect(
+      client.waitForSession("session-1", { interval: 1, timeout: 1000 }),
+    ).rejects.toThrow("Session cancelled: session-1");
+    expect(sessionRequests).toHaveLength(1);
+    expect(sessionRequests[0].url).toBe(`${baseUrl}/api/session/session-1`);
+  });
+
   it("stops retrying a refused stream after three attempts", async () => {
     vi.useFakeTimers();
     const { client, eventRequests } = createClient(

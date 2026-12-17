@@ -102,8 +102,13 @@ function mapDcApiPresentationResult(result: any): DcApiPresentationResult {
 }
 
 /** Statuses after which a session no longer changes; its event stream ends. */
-function isTerminalStatus(status: SessionStatusEvent['status']): boolean {
-  return status === 'completed' || status === 'expired' || status === 'failed';
+function isTerminalStatus(status: Session['status']): boolean {
+  return (
+    status === 'completed' ||
+    status === 'expired' ||
+    status === 'failed' ||
+    status === 'cancelled'
+  );
 }
 
 /**
@@ -143,7 +148,7 @@ export interface SessionStatusEvent {
   /** Session ID */
   id: string;
   /** Current session status */
-  status: 'active' | 'fetched' | 'completed' | 'expired' | 'failed';
+  status: Session['status'];
   /** Timestamp of the status update */
   updatedAt: string;
 }
@@ -554,7 +559,7 @@ export class EudiploClient {
         return session;
       }
 
-      if (session.status === 'expired' || session.status === 'failed') {
+      if (isTerminalStatus(session.status)) {
         throw new Error(`Session ${session.status}: ${sessionId}`);
       }
 
@@ -638,7 +643,8 @@ export class EudiploClient {
    * Subscribe to session and wait for completion via SSE.
    *
    * Returns a Promise that resolves when the session completes,
-   * or rejects if it fails/expires or the stream cannot be read.
+   * or rejects if it fails, expires or is cancelled, or the stream cannot
+   * be read.
    *
    * @example
    * ```typescript
