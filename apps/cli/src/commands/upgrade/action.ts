@@ -28,7 +28,7 @@ import type {
     DriverCommandOptions,
     ParsedArgs,
 } from "../../types.js";
-import { createPrompter } from "../shared.js";
+import { confirm } from "../shared.js";
 
 export async function runUpgradeCommand(
     config: CliConfig,
@@ -129,7 +129,7 @@ export async function runUpgradeCommand(
         context.stdout.write(`Note: ${note}\n`);
     }
 
-    if (!(await confirmUpgrade(parsed, context))) {
+    if (!(await confirm("Continue?", "upgrade", parsed, context))) {
         context.stdout.write("Upgrade cancelled. Nothing was changed.\n");
         return 0;
     }
@@ -219,26 +219,5 @@ async function readEnvFile(path: string): Promise<string> {
             throw new Error(`Env file not found: ${path}`);
         }
         throw error;
-    }
-}
-
-async function confirmUpgrade(
-    parsed: ParsedArgs,
-    context: CommandContext,
-): Promise<boolean> {
-    if (parsed.flags.yes === true) {
-        return true;
-    }
-    if (context.interactive !== true) {
-        throw new Error("upgrade requires --yes in non-interactive mode.");
-    }
-    const prompter = createPrompter(context);
-    try {
-        const answer = (await prompter.ask("Continue? [y/N]: "))
-            .trim()
-            .toLowerCase();
-        return answer === "y" || answer === "yes";
-    } finally {
-        prompter.close();
     }
 }

@@ -244,7 +244,7 @@ const offer = await client.createIssuanceOffer({
 console.log('Offer:', offer.uri, offer.sessionId);
 ```
 
-The client fetches and renews its token. `waitForSession` polls the session every second for up to five minutes and throws on `failed` or `expired`. For issuance it waits for `completed`, which needs a wallet notification, so check for `fetched` with `getSession` instead. The SDK has no options for `webhookEndpointId` or `offerLifetimeSeconds`; use the REST call for those.
+The client fetches and renews its token. `waitForSession` polls the session every second for up to five minutes and throws on `failed`, `expired` or `cancelled`. For issuance it waits for `completed`, which needs a wallet notification, so check for `fetched` with `getSession` instead. The SDK has no options for `webhookEndpointId` or `offerLifetimeSeconds`; use the REST call for those.
 
 **Checkpoint:** the script prints the verified claims after you approve, and `not verified: failed access_denied` after you decline.
 

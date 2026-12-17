@@ -139,6 +139,15 @@ describe('KeyCreateWizardComponent', () => {
       'Paste the private key or load a key file',
       'Paste the certificate chain or load certificate files',
     ]);
+    // Both fields say they are required, to sight and to screen readers.
+    for (const id of ['external-private-key', 'external-certificate-chain']) {
+      const field = element.querySelector(`#${id}`) as HTMLTextAreaElement;
+      expect(field.required).toBe(true);
+      expect(field.getAttribute('aria-required')).toBe('true');
+      expect(
+        field.closest('mat-form-field')?.querySelector('.mat-mdc-form-field-required-marker')
+      ).not.toBeNull();
+    }
     expect(snackBar.open).toHaveBeenLastCalledWith(
       'Check the highlighted fields in Certificate.',
       'Close',
@@ -250,6 +259,16 @@ describe('KeyCreateWizardComponent errors', () => {
     expect(component.configForm.get('externalCertificate')?.hasError('required')).toBe(true);
     expect(component.configForm.get('externalCertificate')?.touched).toBe(true);
     expect(snackBar.open.mock.lastCall?.[0]).toBe('Check the highlighted fields in Certificate.');
+  });
+
+  it('asks for the private key instead of importing one of only spaces', async () => {
+    const component = create(TEST_CERTIFICATE);
+    component.configForm.patchValue({ externalPrivateKey: '  \n' });
+
+    await component.createKey();
+
+    expect(keyChainService.import).not.toHaveBeenCalled();
+    expect(component.configForm.get('externalPrivateKey')?.hasError('required')).toBe(true);
   });
 
   it("shows the backend's reason when the import is rejected", async () => {

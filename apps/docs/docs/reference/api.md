@@ -110,7 +110,7 @@ const session = await eudiplo.waitForSession(sessionId);
 | --------------------------------------------------------------- | ------------------------------------------------------------- |
 | `createIssuanceOffer()`                                         | `POST /api/issuer/offer` with inline claims                   |
 | `createPresentationRequest()`                                   | `POST /api/verifier/offer`                                    |
-| `getSession()`, `waitForSession()`                              | Read or poll a session until it is `completed`, `failed` or `expired` |
+| `getSession()`, `waitForSession()`                              | Read or poll a session until it is `completed`, `failed`, `expired` or `cancelled` |
 | `subscribeToSession()`, `waitForSessionWithSse()`               | Follow a session over Server-Sent Events                      |
 | `createDcApiPresentationRequest()`, `submitDcApiPresentation()`, `verifyWithDcApi()` | Digital Credentials API flow in the browser |
 

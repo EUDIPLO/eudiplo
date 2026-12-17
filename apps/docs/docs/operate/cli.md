@@ -321,6 +321,58 @@ is skipped; a
 `issuance:read`, `presentation:read` or `keys:manage`, or a role that includes
 one of them, covers it too.
 
+## Troubleshoot sessions
+
+```bash
+export EUDIPLO_TOKEN='<access token>'
+eudiplo session list --type presentation --status failed,expired
+eudiplo session show <id>
+eudiplo session logs <id>
+eudiplo session watch <id>
+```
+
+The `session` commands call the
+[session endpoints](../concepts/sessions.md#finding-sessions) with the token
+from `--token` or `EUDIPLO_TOKEN`, which decides the tenant and the sessions
+they see ([roles](tenants-and-access.md#api-clients-with-least-privilege)).
+With only `sessions:read`, sessions a wallet can still use answer as not
+found; watching an open offer or request needs `issuance:offer` or
+`presentation:request`.
+
+- `list` shows one page (`--page`, `--page-size` up to 100) or all with
+  `--all`, filtered by `--type`, `--status` (comma-separated), `--search`,
+  `--credential-config`, `--presentation-config`, `--failure-code`,
+  `--created-from` and `--created-to`.
+- `show` prints type, status, times, configurations, failure and outcome;
+  `logs` prints the log entries with time, level and stage.
+- `watch` prints each status change from the
+  [event stream](../presentation/receive-results.md#server-sent-events) until
+  a final status. If the stream fails, is not an event stream or ends early,
+  it says so and polls every 3 seconds (`--interval`); a rejected token
+  (401 or 403) stops it with an error. Behind a proxy that
+  buffers the stream, pass `--poll`. Exit code 0 for `completed`, 1 for the
+  other final statuses, 130 for Ctrl+C.
+
+The output leaves out claims, presented credentials, caller references, the
+values a wallet redeems a session with and log details; `show` names the
+fields it left out. `--json` is redacted the same way, `--raw` prints the API
+response as it is.
+
+`cancel`, `revoke` and `delete` ask for confirmation, or need `--yes` without
+a terminal:
+
+- `cancel <id>` [cancels an offer](../concepts/sessions.md#cancelling-an-offer)
+  a wallet has not used yet (`--reason`; role `issuance:offer` or
+  `presentation:request`).
+- `revoke <id>` [revokes](../issuance/revocation.md) the session's credentials
+  (role `credentials:status`), optionally only those of `--credential-config`,
+  with a [reason code](../issuance/revocation.md#reasons-and-requester) and
+  `--comment`. It prints their status afterwards and exits with 1 if one is
+  not revoked.
+- `delete <id>` deletes the session and its logs (role `issuance:offer` or
+  `presentation:request`) without revoking its credentials; it refuses a
+  session [kept by retention or a legal hold](data-retention.md).
+
 ## Reconcile status lists after a restore
 
 ```bash
@@ -344,7 +396,7 @@ behind and `--apply-export` was not given. See
 | `EUDIPLO_CLI_HOME`                           | Directory of `config.json` (default `~/.eudiplo`)                              |
 | `EUDIPLO_CLI_CONFIG`                         | Path of the CLI config file; overrides `EUDIPLO_CLI_HOME`                     |
 | `EUDIPLO_CLIENT_ID`, `EUDIPLO_CLIENT_SECRET` | Client credentials for the authenticated `doctor` checks                      |
-| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export`, `export --all` and `status-lists reconcile` (or `--token`) |
+| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export`, `export --all`, `session` and `status-lists reconcile` (or `--token`) |
 | `EUDIPLO_IMAGE_TAG`                          | Image tag for `demo` and `init` (default `latest`)                            |
 | `EUDIPLO_CONTAINER_RUNTIME`                  | `docker` or `podman` for Compose instances                                    |
 | `EUDIPLO_KUBECTL`                            | Path of the `kubectl` binary for Kubernetes instances                         |
