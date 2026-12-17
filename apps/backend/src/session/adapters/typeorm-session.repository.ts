@@ -272,7 +272,14 @@ export class TypeOrmSessionRepository implements SessionRepository {
     private async findSession(
         where: FindOptionsWhere<Session>,
     ): Promise<SessionData | null> {
-        const session = await this.sessions.findOneBy(where);
+        // One statement. `findOneBy` runs two for an entity with an eager
+        // relation: one for the ID of the first match, one for its row. The
+        // tenant is a to-one join, so a plain LIMIT picks one session too.
+        const session = await this.sessions
+            .createQueryBuilder("Session")
+            .setFindOptions({ where, order: { id: "ASC" } })
+            .limit(1)
+            .getOne();
         return session ? this.toData(session) : null;
     }
 

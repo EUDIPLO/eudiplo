@@ -5,6 +5,7 @@ import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
 import { Session } from "../session/entities/session.entity.js";
 import { SessionLogEntry } from "../session/entities/session-log-entry.entity.js";
 import { AddSessionListFilters1784300000000 } from "./migrations/1784300000000-AddSessionListFilters.js";
+import { AddSessionTokenLookupIndexes1789600000000 } from "./migrations/1789600000000-AddSessionTokenLookupIndexes.js";
 
 const entities = [Session, SessionLogEntry, TenantEntity, ClientEntity];
 const indexes = [
@@ -15,6 +16,17 @@ const indexes = [
     ["IDX_session_tenant_updated_at", ["tenantId", "updatedAt"]],
     ["IDX_session_wallet_nonce", ["walletNonce"]],
 ];
+/** Added later, by AddSessionTokenLookupIndexes1789600000000. */
+const tokenLookupIndexes = [
+    [
+        "IDX_session_tenant_authorization_code",
+        ["tenantId", "authorization_code"],
+    ],
+    ["IDX_session_tenant_refresh_token", ["tenantId", "refresh_token"]],
+    ["IDX_session_tenant_request_uri", ["tenantId", "request_uri"]],
+];
+const byName = (list: (string | string[])[][]) =>
+    [...list].sort(([a], [b]) => String(a).localeCompare(String(b)));
 
 /** Columns of the session table by name, independent of their order. */
 async function sessionColumns(dataSource: DataSource) {
@@ -71,6 +83,8 @@ describe("AddSessionListFilters1784300000000", () => {
         await dataSource.initialize();
         const queryRunner = dataSource.createQueryRunner();
         const migration = new AddSessionListFilters1784300000000();
+        // The later indexes first, as a revert of both migrations does.
+        await new AddSessionTokenLookupIndexes1789600000000().down(queryRunner);
         await migration.down(queryRunner);
         expect(await sessionIndexes(dataSource)).toEqual([]);
         await dataSource.query(
@@ -103,6 +117,41 @@ describe("AddSessionListFilters1784300000000", () => {
             synchronize: true,
         });
         await dataSource.initialize();
+        expect(await sessionIndexes(dataSource)).toEqual(
+            byName([...indexes, ...tokenLookupIndexes]),
+        );
+    });
+});
+
+describe("AddSessionTokenLookupIndexes1789600000000", () => {
+    let dataSource: DataSource | undefined;
+
+    afterEach(async () => {
+        await dataSource?.destroy();
+        dataSource = undefined;
+    });
+
+    test("adds the three indexes idempotently and removes them again", async () => {
+        dataSource = new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities,
+            synchronize: true,
+        });
+        await dataSource.initialize();
+        const queryRunner = dataSource.createQueryRunner();
+        const migration = new AddSessionTokenLookupIndexes1789600000000();
+
+        await migration.down(queryRunner);
+        await migration.down(queryRunner);
         expect(await sessionIndexes(dataSource)).toEqual(indexes);
+
+        await migration.up(queryRunner);
+        await migration.up(queryRunner);
+        await queryRunner.release();
+
+        expect(await sessionIndexes(dataSource)).toEqual(
+            byName([...indexes, ...tokenLookupIndexes]),
+        );
     });
 });
