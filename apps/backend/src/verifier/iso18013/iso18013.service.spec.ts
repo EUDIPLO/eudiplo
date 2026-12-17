@@ -1,4 +1,6 @@
+import { BadRequestException } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
 
 // Isolate createOffer's config→session logic from the real CBOR/crypto builders.
 vi.mock("./cbor-request", () => ({
@@ -261,6 +263,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
     let publish: ReturnType<typeof vi.fn>;
     let verify: ReturnType<typeof vi.fn>;
     let mdlQuery: Record<string, unknown>;
+    let resolveRefs: ReturnType<typeof vi.fn>;
     let logFlowError: ReturnType<typeof vi.fn>;
     let service: Iso18013Service;
 
@@ -293,6 +296,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         announce = vi.fn();
         publish = vi.fn().mockResolvedValue({});
         verify = vi.fn();
+        resolveRefs = vi.fn().mockResolvedValue([]);
         logFlowError = vi.fn();
         mdlQuery = {
             id: "mdl",
@@ -332,9 +336,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
             {} as any, // keyChainService
             { findOneBy: vi.fn() } as any,
             { warn: vi.fn() } as any,
-            {
-                resolveTrustListRefsForTenant: vi.fn().mockResolvedValue([]),
-            } as any,
+            { resolveTrustListRefsForTenant: resolveRefs } as any,
             { announce } as any,
         );
     });
@@ -397,6 +399,103 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
                 }),
             }),
         );
+    });
+
+    describe("with several etsi_tl entries", () => {
+        const first = [{ trustListId: "playground-eaa" }];
+        const second = [{ trustListId: "mdl-provider" }];
+        const notTrusted = (reason: string) => ({
+            verified: false,
+            docType: "org.iso.18013.5.1.mDL",
+            failure: {
+                type: "trust_chain_not_trusted",
+                reason,
+                message: "failed",
+            },
+        });
+
+        beforeEach(() => {
+            mdlQuery.trusted_authorities = [
+                { type: "etsi_tl", values: first },
+                { type: "etsi_tl", values: second },
+            ];
+            resolveRefs.mockImplementation(async (refs) => refs);
+        });
+
+        it("accepts an mDOC trusted by a later entry", async () => {
+            verify.mockImplementation(async (_, input) =>
+                input.options.trustListSource.lotes === second
+                    ? {
+                          verified: true,
+                          docType: "org.iso.18013.5.1.mDL",
+                          claims: {},
+                          missingClaims: [],
+                          mismatchedClaims: [],
+                      }
+                    : notTrusted("first"),
+            );
+
+            await service.processResponse("wallet-nonce", "encrypted");
+
+            expect(resolveRefs).toHaveBeenNthCalledWith(
+                1,
+                first,
+                "tenant",
+                "https://eudiplo.example/issuers/tenant",
+            );
+            expect(resolveRefs).toHaveBeenNthCalledWith(
+                2,
+                second,
+                "tenant",
+                "https://eudiplo.example/issuers/tenant",
+            );
+            expect(sessionStore.updateIfUnconsumed).not.toHaveBeenCalledWith(
+                "tenant",
+                "session",
+                expect.objectContaining({ status: "failed" }),
+            );
+        });
+
+        it("answers 400 when the first entry's reference cannot be resolved and no entry verifies", async () => {
+            resolveRefs.mockRejectedValueOnce(
+                new InvalidTrustedAuthoritiesError("bad reference"),
+            );
+            verify.mockResolvedValue(notTrusted("second"));
+
+            const error = await service
+                .processResponse("wallet-nonce", "encrypted")
+                .catch((e) => e);
+
+            expect(error).toBeInstanceOf(BadRequestException);
+            expect(error.message).toBe("bad reference");
+        });
+
+        it("fails with the first entry's reason when no entry trusts the issuer", async () => {
+            verify
+                .mockResolvedValueOnce(notTrusted("first"))
+                .mockResolvedValueOnce({
+                    ...notTrusted("second"),
+                    failure: {
+                        type: "trust_list_unavailable",
+                        reason: "second",
+                        message: "failed",
+                    },
+                });
+
+            const error = await service
+                .processResponse("wallet-nonce", "encrypted")
+                .catch((e) => e);
+
+            expect(error.getStatus()).toBe(400);
+            expect(sessionStore.updateIfUnconsumed).toHaveBeenCalledWith(
+                "tenant",
+                "session",
+                expect.objectContaining({
+                    status: "failed",
+                    failureCode: "trust_chain_not_trusted",
+                }),
+            );
+        });
     });
 
     it("reports a failed mDOC verification with status, outcome and no credentials", async () => {

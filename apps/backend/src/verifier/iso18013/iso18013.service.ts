@@ -43,6 +43,7 @@ import { parseX509Certificate } from "../../shared/utils/x509-certificate-cache.
 import {
     DEFAULT_VERIFIER_SKEW_SECONDS,
     RevocationCheckMode,
+    type TrustListRef,
     VerifierOptions,
 } from "../../trust/types.js";
 import { storedWebhook } from "../../webhook/domain/webhook-configuration.js";
@@ -60,8 +61,9 @@ import { verificationFailureDetails } from "../presentations/credential/verifica
 import { credentialTypeViolation } from "../presentations/domain/dcql-claim-policy.js";
 import { missingTrustedAuthorities } from "../presentations/domain/trusted-authority-requirement.js";
 import {
-    trustListAuthorities,
+    trustListAlternatives,
     verifierTrustOptions,
+    verifyWithTrustListAlternatives,
 } from "../presentations/domain/verifier-trust-options.js";
 import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
 import { TrustedAuthoritiesService } from "../presentations/trusted-authorities.service.js";
@@ -557,44 +559,50 @@ export class Iso18013Service {
         const host = this.configService.getOrThrow<string>("PUBLIC_URL");
         const tenantHost = `${host}/issuers/${session.tenantId}`;
 
-        const resolvedLoteAuthorities = await this.trustedAuthoritiesService
-            .resolveTrustListRefsForTenant(
-                trustListAuthorities(mdocCred.trusted_authorities),
-                session.tenantId,
-                tenantHost,
-            )
-            .catch((error: unknown) => {
-                if (error instanceof InvalidTrustedAuthoritiesError) {
-                    throw new BadRequestException(error.message);
-                }
-                throw error;
+        const optionsFor = async (
+            refs: TrustListRef[],
+        ): Promise<VerifierOptions> =>
+            verifierTrustOptions({
+                trustLists:
+                    await this.trustedAuthoritiesService.resolveTrustListRefsForTenant(
+                        refs,
+                        session.tenantId,
+                        tenantHost,
+                    ),
+                tenantId: session.tenantId,
+                authorities: mdocCred.trusted_authorities,
+                statusCheckMode:
+                    config.statusCheckMode ?? RevocationCheckMode.Strict,
+                skewSeconds: session.skewSeconds ?? config.skewSeconds,
             });
-
-        const verifyOptions: VerifierOptions = verifierTrustOptions({
-            trustLists: resolvedLoteAuthorities,
-            tenantId: session.tenantId,
-            authorities: mdocCred.trusted_authorities,
-            statusCheckMode:
-                config.statusCheckMode ?? RevocationCheckMode.Strict,
-            skewSeconds: session.skewSeconds ?? config.skewSeconds,
-        });
 
         const deviceResponseB64 = deviceResponseCbor.toString("base64url");
 
-        // Verify the mDOC using the pre-built DCAPIHandover transcript. The
-        // requested elements are part of the DeviceRequest; a missing
-        // element is not rejected separately in this flow.
-        const verifyResult = await this.credentialVerifierFormats
-            .resolve("mso_mdoc")
-            .verify(deviceResponseB64, {
-                credentialId: mdocCred.id,
-                binding: {
-                    protocol: "iso-18013-7",
-                    sessionTranscript: transcript.sessionTranscript,
-                },
-                options: verifyOptions,
-                claims: mdocCred.claims,
-            });
+        // Verify the mDOC using the pre-built DCAPIHandover transcript, with
+        // each etsi_tl entry as an alternative. The requested elements are
+        // part of the DeviceRequest; a missing element is not rejected
+        // separately in this flow.
+        const verifyResult = await verifyWithTrustListAlternatives(
+            trustListAlternatives(mdocCred.trusted_authorities),
+            async (refs) =>
+                this.credentialVerifierFormats
+                    .resolve("mso_mdoc")
+                    .verify(deviceResponseB64, {
+                        credentialId: mdocCred.id,
+                        binding: {
+                            protocol: "iso-18013-7",
+                            sessionTranscript: transcript.sessionTranscript,
+                        },
+                        options: await optionsFor(refs),
+                        claims: mdocCred.claims,
+                    }),
+        ).catch((error: unknown) => {
+            // Reported only when no entry verified, for the first entry.
+            if (error instanceof InvalidTrustedAuthoritiesError) {
+                throw new BadRequestException(error.message);
+            }
+            throw error;
+        });
 
         this.auditLogService.logCredentialVerification(
             logContext,

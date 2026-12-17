@@ -91,7 +91,7 @@ describe("VerifyPresentationResponse", () => {
             { id: "pid", values: [{ given_name: "Erika" }] },
         ]);
         expect(trustLists.resolveTrustListRefsForTenant).toHaveBeenCalledWith(
-            undefined,
+            [],
             "tenant",
             "https://eudiplo.example/issuers/tenant",
         );
@@ -163,6 +163,125 @@ describe("VerifyPresentationResponse", () => {
             authorities[0].values,
             "tenant",
             "https://eudiplo.example/issuers/tenant",
+        );
+    });
+
+    it("accepts a credential trusted by a later etsi_tl entry", async () => {
+        const eaa = [{ trustListId: "playground-eaa" }];
+        const mdl = [{ trustListId: "mdl-provider" }];
+        const { run, format, trustLists } = setup(
+            [
+                {
+                    id: "mdl",
+                    trusted_authorities: [
+                        { type: "etsi_tl", values: eaa },
+                        { type: "etsi_tl", values: mdl },
+                    ],
+                },
+            ],
+            {},
+            {},
+            undefined,
+            { allowUntrustedIssuers: false },
+        );
+        trustLists.resolveTrustListRefsForTenant.mockImplementation(
+            async (refs) => refs,
+        );
+        vi.mocked(format.verify).mockImplementation(async (_, input) =>
+            input.options.trustListSource?.lotes === mdl
+                ? {
+                      verified: true,
+                      claims: { given_name: "Erika" },
+                      missingClaims: [],
+                      mismatchedClaims: [],
+                  }
+                : {
+                      verified: false,
+                      failure: { type: "trust_chain_not_trusted" },
+                  },
+        );
+
+        await expect(run({ mdl: ["vp"] })).resolves.toEqual([
+            { id: "mdl", values: [{ given_name: "Erika" }] },
+        ]);
+        expect(
+            trustLists.resolveTrustListRefsForTenant,
+        ).toHaveBeenNthCalledWith(
+            1,
+            eaa,
+            "tenant",
+            "https://eudiplo.example/issuers/tenant",
+        );
+        expect(
+            trustLists.resolveTrustListRefsForTenant,
+        ).toHaveBeenNthCalledWith(
+            2,
+            mdl,
+            "tenant",
+            "https://eudiplo.example/issuers/tenant",
+        );
+    });
+
+    it("resolves the lists of each entry once for several presentations", async () => {
+        const { run, format, trustLists } = setup(
+            [
+                {
+                    id: "mdl",
+                    multiple: true,
+                    trusted_authorities: [
+                        { type: "etsi_tl", values: [{ trustListId: "a" }] },
+                        { type: "etsi_tl", values: [{ trustListId: "b" }] },
+                    ],
+                },
+            ],
+            {},
+            {},
+            undefined,
+            { allowUntrustedIssuers: false },
+        );
+        vi.mocked(format.verify).mockResolvedValue({
+            verified: false,
+            failure: { type: "trust_chain_not_trusted", message: "x" },
+        });
+
+        await run({ mdl: ["vp1", "vp2"] }).catch(() => undefined);
+
+        expect(format.verify).toHaveBeenCalledTimes(4);
+        expect(trustLists.resolveTrustListRefsForTenant).toHaveBeenCalledTimes(
+            2,
+        );
+    });
+
+    it("reports the failure of the first etsi_tl entry when no entry trusts the issuer", async () => {
+        const { run, format } = setup(
+            [
+                {
+                    id: "mdl",
+                    trusted_authorities: [
+                        { type: "etsi_tl", values: [{ trustListId: "a" }] },
+                        { type: "etsi_tl", values: [{ trustListId: "b" }] },
+                    ],
+                },
+            ],
+            {},
+            {},
+            undefined,
+            { allowUntrustedIssuers: false },
+        );
+        vi.mocked(format.verify)
+            .mockResolvedValueOnce({
+                verified: false,
+                failure: { type: "trust_chain_not_trusted", reason: "first" },
+            })
+            .mockResolvedValueOnce({
+                verified: false,
+                failure: { type: "trust_list_unavailable", reason: "second" },
+            });
+
+        const error = await run({ mdl: ["vp"] }).catch((e) => e);
+        expect(error).toBeInstanceOf(CredentialVerificationFailedError);
+        expect(error.failure).toEqual(
+            expect.objectContaining({ type: "trust_chain_not_trusted" }),
         );
     });
 
