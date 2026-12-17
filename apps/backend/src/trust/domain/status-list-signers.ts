@@ -60,13 +60,34 @@ export function getStatusListSigners(
     entity: TrustedEntity,
     matchedService: TrustedEntityServiceCert,
 ): TrustedEntityServiceCert[] {
-    const revocationServices = getRevocationServices(
-        entity,
-        matchedService.serviceTypeIdentifier,
-    );
-    return revocationServices.length > 0
-        ? revocationServices
-        : [matchedService];
+    return getSharedStatusListSigners([entity], matchedService);
+}
+
+/**
+ * The services that may sign the status list of a credential or attestation
+ * whose certificate `matchedService` is listed by each of `entities` with the
+ * same service type: the revocation services paired with it of every one of
+ * them ({@link getRevocationServices}), each once. Only when none of them
+ * lists a revocation service is it the matched service itself. An entity
+ * without revocation services so adds no signer of its own: once another
+ * entity names the revocation certificates for the issuer, the issuer itself
+ * cannot sign the list that would revoke its credentials.
+ */
+export function getSharedStatusListSigners(
+    entities: TrustedEntity[],
+    matchedService: TrustedEntityServiceCert,
+): TrustedEntityServiceCert[] {
+    const signers = new Map<string, TrustedEntityServiceCert>();
+    for (const entity of entities) {
+        for (const signer of getRevocationServices(
+            entity,
+            matchedService.serviceTypeIdentifier,
+        )) {
+            const key = `${signer.serviceTypeIdentifier} ${signer.certValue}`;
+            if (!signers.has(key)) signers.set(key, signer);
+        }
+    }
+    return signers.size > 0 ? [...signers.values()] : [matchedService];
 }
 
 /**

@@ -753,6 +753,18 @@ describe("MdocverifierService status list fetch", () => {
                     },
                 ),
             });
+            published.set("/status/issuer-signed", {
+                contentType: "application/statuslist+cwt",
+                token: await signStatusListCwt(
+                    `${loopbackIp}/status/issuer-signed`,
+                    {
+                        signer: await issuedBy(
+                            issuerCa,
+                            "Issuer Status Signer",
+                        ),
+                    },
+                ),
+            });
             published.set("/status/other-issuer", {
                 contentType: "application/statuslist+cwt",
                 token: await signStatusListCwt(
@@ -1044,6 +1056,7 @@ describe("MdocverifierService status list fetch", () => {
                         issuance: [issuerCa.certificate],
                         status: [otherRevocationCa.certificate],
                     },
+                    issuerSigns: false,
                 },
                 {
                     serviceType: PID,
@@ -1051,6 +1064,7 @@ describe("MdocverifierService status list fetch", () => {
                         issuance: [issuerCa.certificate],
                         status: [revocationCa.certificate],
                     },
+                    issuerSigns: false,
                 },
             ];
 
@@ -1078,6 +1092,70 @@ describe("MdocverifierService status list fetch", () => {
                 documentSigner,
             );
             expect(merged).toMatchObject({ verified: true });
+        });
+
+        it("rejects a status list under the issuer CA once another entity listing it names a revocation CA", async () => {
+            const PID = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
+            // The first entity lists no revocation service, so its entry
+            // falls back to the issuer CA; the second names a revocation CA.
+            const merged = mergeEntriesSharingCertificate([
+                {
+                    serviceType: PID,
+                    entry: {
+                        issuance: [issuerCa.certificate],
+                        status: [issuerCa.certificate],
+                    },
+                    issuerSigns: true,
+                },
+                {
+                    serviceType: PID,
+                    entry: {
+                        issuance: [issuerCa.certificate],
+                        status: [revocationCa.certificate],
+                    },
+                    issuerSigns: false,
+                },
+            ]);
+            expect(merged).toEqual([
+                {
+                    issuance: [issuerCa.certificate],
+                    status: [revocationCa.certificate],
+                },
+            ]);
+
+            const result = await verify(
+                verifier(policy(), loopbackIp, merged),
+                statusListAt(`${loopbackIp}/status/issuer-signed`),
+                true,
+                documentSigner,
+            );
+            expect(result.verified).toBe(false);
+            expect(result.failureReason).toContain("No trusted certificate");
+            expect(requests).toEqual(["/status/issuer-signed"]);
+        });
+
+        it("leaves no status list signer when the only revocation certificates named for the issuer do not parse", async () => {
+            const PID = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
+            // The second entity lists PID/Revocation services that did not
+            // parse: they still exclude the issuer CA, so the check fails
+            // closed, as for SD-JWT VCs.
+            expect(
+                mergeEntriesSharingCertificate([
+                    {
+                        serviceType: PID,
+                        entry: {
+                            issuance: [issuerCa.certificate],
+                            status: [issuerCa.certificate],
+                        },
+                        issuerSigns: true,
+                    },
+                    {
+                        serviceType: PID,
+                        entry: { issuance: [issuerCa.certificate], status: [] },
+                        issuerSigns: false,
+                    },
+                ]),
+            ).toEqual([{ issuance: [issuerCa.certificate], status: [] }]);
         });
 
         it("rejects another issuer's status list for a pinned document signer", async () => {

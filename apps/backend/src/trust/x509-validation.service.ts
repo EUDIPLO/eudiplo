@@ -7,7 +7,7 @@ import { parseX509Certificate } from "../shared/utils/x509-certificate-cache.js"
 import { assertAttestationPathValidAt } from "./domain/attestation-certificate-validity.js";
 import {
     getRevocationCert,
-    getStatusListSigners,
+    getSharedStatusListSigners,
 } from "./domain/status-list-signers.js";
 import {
     TrustedEntity,
@@ -477,12 +477,14 @@ export class X509ValidationService {
      * The services that may sign the status list of a credential or
      * attestation matched as `matched`: the revocation services paired with
      * the matched service, or the matched certificate itself when the entity
-     * lists none ({@link getStatusListSigners}). When further entities list
+     * lists none. When further entities list
      * the matched certificate with the same service type (`alsoListedBy`),
-     * the signers of each of them count too: each vouches for the issuer
-     * under that type. An entity that lists the certificate with another
-     * type adds none, so that, for example, an `EAA/Revocation` signer does
-     * not sign the status lists of PIDs.
+     * the revocation services of each of them count too: each vouches for
+     * the issuer under that type. The matched certificate itself signs only
+     * when none of them lists a revocation service
+     * ({@link getSharedStatusListSigners}). An entity that lists the
+     * certificate with another type adds none, so that, for example, an
+     * `EAA/Revocation` signer does not sign the status lists of PIDs.
      */
     statusListSigners(
         matched: MatchedTrustedEntity,
@@ -493,17 +495,10 @@ export class X509ValidationService {
                 "base64",
             ),
         };
-        const signers = new Map<string, TrustedEntityServiceCert>();
-        for (const entity of [
-            matched.entity,
-            ...(matched.alsoListedBy ?? []),
-        ]) {
-            for (const signer of getStatusListSigners(entity, matchedService)) {
-                const key = `${signer.serviceTypeIdentifier} ${signer.certValue}`;
-                if (!signers.has(key)) signers.set(key, signer);
-            }
-        }
-        return [...signers.values()];
+        return getSharedStatusListSigners(
+            [matched.entity, ...(matched.alsoListedBy ?? [])],
+            matchedService,
+        );
     }
 
     /**

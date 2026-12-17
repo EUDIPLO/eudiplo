@@ -3,6 +3,7 @@ import { ServiceTypeIdentifiers, type TrustedEntity } from "../types.js";
 import {
     getRevocationCert,
     getRevocationServices,
+    getSharedStatusListSigners,
     getStatusListSigners,
 } from "./status-list-signers.js";
 
@@ -159,6 +160,54 @@ describe("getStatusListSigners", () => {
                 { services: [pidIssuance, walletRevocation] },
                 pidIssuance,
             ),
+        ).toEqual([pidIssuance]);
+    });
+});
+
+describe("getSharedStatusListSigners", () => {
+    const pidIssuance = {
+        serviceTypeIdentifier: ServiceTypeIdentifiers.PIDIssuance,
+        certValue: "pid-issuance",
+    };
+    const pidRevocation = (certValue: string) => ({
+        serviceTypeIdentifier: ServiceTypeIdentifiers.PIDRevocation,
+        certValue,
+    });
+    const issuerOnly: TrustedEntity = { services: [pidIssuance] };
+
+    it("returns the revocation services of every entity, each once", () => {
+        expect(
+            getSharedStatusListSigners(
+                [
+                    { services: [pidIssuance, pidRevocation("a")] },
+                    {
+                        services: [
+                            pidIssuance,
+                            pidRevocation("b"),
+                            pidRevocation("a"),
+                        ],
+                    },
+                ],
+                pidIssuance,
+            ),
+        ).toEqual([pidRevocation("a"), pidRevocation("b")]);
+    });
+
+    it("leaves out the matched service when another entity lists a revocation service", () => {
+        const withRevocation = { services: [pidIssuance, pidRevocation("a")] };
+        for (const entities of [
+            [issuerOnly, withRevocation],
+            [withRevocation, issuerOnly],
+        ]) {
+            expect(getSharedStatusListSigners(entities, pidIssuance)).toEqual([
+                pidRevocation("a"),
+            ]);
+        }
+    });
+
+    it("returns the matched service when no entity lists a revocation service", () => {
+        expect(
+            getSharedStatusListSigners([issuerOnly, issuerOnly], pidIssuance),
         ).toEqual([pidIssuance]);
     });
 });

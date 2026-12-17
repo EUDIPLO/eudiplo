@@ -1105,6 +1105,73 @@ describe("X509ValidationService.matchAttestationStatusListSigner", () => {
             ),
         ).resolves.toMatchObject({ matched: true });
     });
+    it("leaves out the attestation CA as a status list signer once another provider listing it names a revocation CA", async () => {
+        const attestationCa = await certificate(
+            "CN=Shared Wallet Provider CA",
+            await keys(),
+            { isCa: true },
+        );
+        const revocationCa = await certificate(
+            "CN=Second Provider Status List CA",
+            await keys(),
+            { isCa: true },
+        );
+        const issuerOnly = entity("issuer-only", [
+            [
+                ServiceTypeIdentifiers.WalletSolutionIssuance,
+                der(attestationCa.cert),
+            ],
+        ]);
+        const withRevocation = entity("with-revocation", [
+            [
+                ServiceTypeIdentifiers.WalletSolutionIssuance,
+                der(attestationCa.cert),
+            ],
+            [
+                ServiceTypeIdentifiers.WalletSolutionRevocation,
+                der(revocationCa.cert),
+            ],
+        ]);
+        const underAttestationCa = await certificate(
+            "CN=Status List Signer",
+            await keys(),
+            { issuer: attestationCa },
+        );
+        const underRevocationCa = await certificate(
+            "CN=Status List Signer",
+            await keys(),
+            { issuer: revocationCa },
+        );
+
+        // Either provider may come first in the trust list.
+        for (const entities of [
+            [issuerOnly, withRevocation],
+            [withRevocation, issuerOnly],
+        ]) {
+            const matched = await service.pathMatchesTrustedEntities(
+                [attestationCa.cert],
+                entities,
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            );
+            expect(matched?.alsoListedBy).toHaveLength(1);
+
+            await expect(
+                service.matchAttestationStatusListSigner(
+                    [der(underAttestationCa.cert)],
+                    matched!,
+                    entities,
+                ),
+            ).resolves.toMatchObject({ matched: false });
+            await expect(
+                service.matchAttestationStatusListSigner(
+                    [der(underRevocationCa.cert)],
+                    matched!,
+                    entities,
+                ),
+            ).resolves.toMatchObject({ matched: true });
+        }
+    });
 });
 
 // The chain builder's work grows with the square of the chain's length (a

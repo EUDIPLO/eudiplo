@@ -1681,6 +1681,86 @@ describe("CredentialChainValidationService — status list signer", () => {
                 },
             ]);
         });
+
+        describe("when only one of the entities lists a revocation service", () => {
+            // Either entity may come first in the trust list.
+            const orders = [
+                ["without revocation service first", true],
+                ["with revocation service first", false],
+            ] as const;
+            const mixed = (issuerOnlyFirst: boolean) => {
+                const issuerOnly = {
+                    entityId: "issuer-only",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                    ],
+                };
+                const withRevocation = {
+                    entityId: "with-revocation",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                        {
+                            serviceTypeIdentifier: PID_REVOCATION,
+                            cert: secondRevocationCa,
+                        },
+                    ],
+                };
+                return serviceWith(
+                    issuerOnlyFirst
+                        ? [issuerOnly, withRevocation]
+                        : [withRevocation, issuerOnly],
+                );
+            };
+
+            for (const [order, issuerOnlyFirst] of orders) {
+                it(`rejects a status list signed under the issuance certificate (${order})`, async () => {
+                    const service = mixed(issuerOnlyFirst);
+                    const matched = await credentialMatch(service, [
+                        b64(await issuedBy(issuerCa, "PID")),
+                    ]);
+
+                    await expect(
+                        service.checkStatusListSignature(
+                            [b64(await issuedBy(issuerCa, "Status List"))],
+                            matched,
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toMatchObject({
+                        verified: false,
+                        error: "no_trusted_entity_match",
+                    });
+                    await expect(
+                        service.checkStatusListSignature(
+                            [
+                                b64(
+                                    await issuedBy(
+                                        secondRevocationCa,
+                                        "Status List",
+                                    ),
+                                ),
+                            ],
+                            matched,
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toMatchObject({ verified: true });
+                });
+
+                it(`gives the merged mdoc entry only the revocation certificate (${order})`, async () => {
+                    await expect(
+                        mixed(issuerOnlyFirst).getTrustedCertificateEntries(
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toEqual([
+                        {
+                            issuance: [new Uint8Array(issuerCa.cert.rawData)],
+                            status: [
+                                new Uint8Array(secondRevocationCa.cert.rawData),
+                            ],
+                        },
+                    ]);
+                });
+            }
+        });
     });
 
     describe("entity with an EAA/Revocation service", () => {

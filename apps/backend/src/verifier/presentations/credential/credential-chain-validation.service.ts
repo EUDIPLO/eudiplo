@@ -134,10 +134,15 @@ export interface MdocTrustedCertificates {
     status: Uint8Array[];
 }
 
-/** An mdoc trust anchor entry and the service type it was listed with. */
+/**
+ * An mdoc trust anchor entry and the service type it was listed with.
+ * `issuerSigns` marks an entry whose `status` is the issuance certificate
+ * itself, because its entity lists no revocation service for the type.
+ */
 export interface TypedMdocEntry {
     serviceType: string;
     entry: MdocTrustedCertificates;
+    issuerSigns: boolean;
 }
 
 /**
@@ -146,41 +151,54 @@ export interface TypedMdocEntry {
  * once. The mdoc library takes the status signers of the first entry whose
  * issuance certificate ends the chain; without the merge, a second entity
  * that lists the same issuer with the same service type could not sign its
- * status lists. Entries of the same entity and type share one `status` array,
- * which is added once, so the work stays linear in the size of the list.
+ * status lists. As in `getSharedStatusListSigners`, the issuance certificate
+ * signs only when no entry of the group names revocation certificates: an
+ * entry with `issuerSigns` adds nothing once another one does. Entries of the
+ * same entity and type share one `status` array, which is added once, so the
+ * work stays linear in the size of the list.
  */
 export function mergeEntriesSharingCertificate(
     typed: TypedMdocEntry[],
 ): MdocTrustedCertificates[] {
     const groups = new Map<
         string,
-        { issuance: Uint8Array[]; statusArrays: Set<Uint8Array[]> }
+        {
+            issuance: Uint8Array[];
+            revocationArrays: Set<Uint8Array[]>;
+            issuerStatus?: Uint8Array[];
+        }
     >();
-    for (const { serviceType, entry } of typed) {
+    for (const { serviceType, entry, issuerSigns } of typed) {
         const key = `${serviceType} ${Buffer.from(entry.issuance[0]).toString("hex")}`;
-        const group = groups.get(key);
-        if (group) {
-            group.statusArrays.add(entry.status);
+        let group = groups.get(key);
+        if (!group) {
+            group = { issuance: entry.issuance, revocationArrays: new Set() };
+            groups.set(key, group);
+        }
+        if (issuerSigns) {
+            group.issuerStatus ??= entry.status;
         } else {
-            groups.set(key, {
-                issuance: entry.issuance,
-                statusArrays: new Set([entry.status]),
-            });
+            group.revocationArrays.add(entry.status);
         }
     }
-    return [...groups.values()].map(({ issuance, statusArrays }) => {
-        if (statusArrays.size === 1) {
-            return { issuance, status: [...statusArrays][0] };
-        }
-        const status = new Map<string, Uint8Array>();
-        for (const certs of statusArrays) {
-            for (const cert of certs) {
-                const hex = Buffer.from(cert).toString("hex");
-                if (!status.has(hex)) status.set(hex, cert);
+    return [...groups.values()].map(
+        ({ issuance, revocationArrays, issuerStatus }) => {
+            if (revocationArrays.size === 0) {
+                return { issuance, status: issuerStatus ?? [] };
             }
-        }
-        return { issuance, status: [...status.values()] };
-    });
+            if (revocationArrays.size === 1) {
+                return { issuance, status: [...revocationArrays][0] };
+            }
+            const status = new Map<string, Uint8Array>();
+            for (const certs of revocationArrays) {
+                for (const cert of certs) {
+                    const hex = Buffer.from(cert).toString("hex");
+                    if (!status.has(hex)) status.set(hex, cert);
+                }
+            }
+            return { issuance, status: [...status.values()] };
+        },
+    );
 }
 
 /**
@@ -663,9 +681,10 @@ export class CredentialChainValidationService {
 
     /**
      * Verify a status list JWT signature against the revocation certificates
-     * paired with the matched issuance service, or the matched issuance
-     * certificate if the entity lists no such revocation service
-     * (`getStatusListSigners` in `trust/domain/status-list-signers.ts`).
+     * paired with the matched issuance service by every entity that lists it
+     * with that type, or the matched issuance certificate if none of them
+     * lists such a revocation service (`getSharedStatusListSigners` in
+     * `trust/domain/status-list-signers.ts`).
      *
      * A refused status list comes with `error`, a
      * {@link ChainValidationResult.error} code (absent for a status list
@@ -761,12 +780,13 @@ export class CredentialChainValidationService {
      * Trust anchors for the mdoc library, one per credential issuer service
      * ({@link credentialIssuerServiceTypes}) of the trust list: its
      * certificate as `issuance`, and the certificates its status lists must
-     * be signed under (`getStatusListSigners`) as `status`. The mdoc
+     * be signed under (`getSharedStatusListSigners`) as `status`. The mdoc
      * library checks a status list against the `status` certificates of the
      * first entry whose `issuance` certificate the credential chain ended at,
      * so a status list signer of another service or entity is not accepted.
      * Entries of one certificate and service type are merged into the first
-     * of them, with the `status` certificates of all, as
+     * of them, with the `status` certificates of all and the issuance
+     * certificate only when none of them names revocation certificates, as
      * `X509ValidationService.statusListSigners` does for SD-JWT VCs; entries
      * of another service type stay apart.
      */
@@ -806,7 +826,7 @@ export class CredentialChainValidationService {
             return parsed.get(certValue);
         };
         // Per service type: the paired revocation certificates, or null
-        // when the entity lists none (see getStatusListSigners).
+        // when the entity lists none (see getSharedStatusListSigners).
         const revocationByType = new Map<string, Uint8Array[] | null>();
         const revocationOf = (type: string) => {
             if (!revocationByType.has(type)) {
@@ -832,10 +852,14 @@ export class CredentialChainValidationService {
             // An entity without paired revocation services signs status
             // lists under the matched certificate. Paired ones that do not
             // parse leave no signer: the status check then fails.
-            const status = revocationOf(type) ?? [issuance];
+            const revocation = revocationOf(type);
             entries.push({
                 serviceType: type,
-                entry: { issuance: [issuance], status },
+                entry: {
+                    issuance: [issuance],
+                    status: revocation ?? [issuance],
+                },
+                issuerSigns: revocation === null,
             });
         }
         return entries;
