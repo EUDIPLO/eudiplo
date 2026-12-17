@@ -2700,7 +2700,7 @@ export class StatusListService implements OnApplicationBootstrap {
             }
             await queryRunner.commitTransaction();
             committed = evidence;
-            return { applied, reserved: reserved.sort((a, b) => a - b) };
+            return { applied, reserved: reserved.toSorted((a, b) => a - b) };
         } catch (error) {
             await this.safeRollback(queryRunner);
             throw error;
