@@ -13,6 +13,7 @@ import {
 import { readStringFlag } from "../../options.js";
 import { resolveInstance } from "../../services/instance-selection.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../types.js";
+import { printable } from "../shared.js";
 
 /**
  * `eudiplo export --all`: download the full export of the tenant to a file,
@@ -124,14 +125,6 @@ function report(result: TenantExportCheck, context: CommandContext): number {
             `Invalid: events.jsonl: ${printable(chainError.problem)} at sequence ${printable(chainError.sequence)}: ${printable(chainError.message)}\n`,
         );
     return 1;
-}
-
-/**
- * A value read from the archive, without control characters, so a crafted
- * archive cannot rewrite the terminal output with escape sequences.
- */
-export function printable(value: unknown): string {
-    return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
 }
 
 function resolvePath(value: string, context: CommandContext): string {
