@@ -154,11 +154,18 @@ documentation.
 
 ### OTel Collector
 
-Edit `otel-collector/otel-collector-config.yml` to:
+The collector merges a second file over `otel-collector/otel-collector-config.yml`.
+Point `OTEL_COLLECTOR_EXTRA_CONFIG` in `.env` at a file of your own to:
 
-- Add new exporters (e.g., Jaeger, Zipkin, OTLP to a cloud vendor)
+- Add new receivers or exporters (e.g., Jaeger, Zipkin, OTLP to a cloud vendor)
 - Modify batching or sampling processors
 - Add new pipelines
+
+### Add Scrape Jobs
+
+Put files with a `scrape_configs` list into a folder of your own and set
+`PROMETHEUS_SCRAPE_CONFIG_DIR` in `.env`. Both settings are described under
+[Add scrape jobs and collector pipelines](https://docs.eudiplo.dev/operate/monitoring#add-scrape-jobs-and-collector-pipelines).
 
 ### Add Custom Alerts
 

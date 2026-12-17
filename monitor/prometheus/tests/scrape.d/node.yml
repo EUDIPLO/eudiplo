@@ -1,0 +1,7 @@
+# A copy of the example of "Add scrape jobs and collector pipelines" in the
+# monitoring docs; keep both in step. CI loads it through
+# PROMETHEUS_SCRAPE_CONFIG_DIR.
+scrape_configs:
+  - job_name: 'node'
+    static_configs:
+      - targets: ['node-exporter:9100']

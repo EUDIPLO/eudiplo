@@ -86,3 +86,5 @@ build
 .claude/worktrees/
 .claude/settings.local.json
 
+# Scrape jobs an operator adds to the default folder of the monitoring stack
+monitor/prometheus/scrape.d/*.yml

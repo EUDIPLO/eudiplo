@@ -1,0 +1,8 @@
+# A pipeline with an exporter that no file defines. CI expects the collector to
+# refuse it, which shows that the second file is read.
+service:
+  pipelines:
+    traces/extra:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/missing]
