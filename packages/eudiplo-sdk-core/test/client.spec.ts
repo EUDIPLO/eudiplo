@@ -207,3 +207,79 @@ describe("EudiploClient URLs", () => {
     ]);
   });
 });
+
+describe("EudiploClient instances", () => {
+  /** A server at `origin` that issues `token` and answers session reads. */
+  function server(origin: string, token: string) {
+    const seen: { url: string; authorization: string | null }[] = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        seen.push({
+          url: request.url,
+          authorization: request.headers.get("authorization"),
+        });
+        if (request.url === `${origin}/api/oauth2/token`) {
+          return json({ access_token: token, expires_in: 3600 });
+        }
+        if (request.url === `${origin}/api/session/session-1`) {
+          return json({ id: "session-1", status: "active" });
+        }
+        return json({ message: "Not Found" }, 404);
+      }
+    );
+    return { fetch: fetchMock as unknown as typeof fetch, seen };
+  }
+
+  it("keep their own server and token when several are used in one process", async () => {
+    const a = server("https://a.example.com", "token-a");
+    const b = server("https://b.example.com", "token-b");
+    const clientA = new EudiploClient({
+      baseUrl: "https://a.example.com",
+      clientId: "a",
+      clientSecret: "a",
+      fetch: a.fetch,
+    });
+    const clientB = new EudiploClient({
+      baseUrl: "https://b.example.com",
+      clientId: "b",
+      clientSecret: "b",
+      fetch: b.fetch,
+    });
+
+    await clientA.getSession("session-1");
+    await clientB.getSession("session-1");
+    await clientA.getSession("session-1");
+
+    expect(a.seen.filter((r) => r.url.endsWith("/api/session/session-1"))).toEqual([
+      { url: "https://a.example.com/api/session/session-1", authorization: "Bearer token-a" },
+      { url: "https://a.example.com/api/session/session-1", authorization: "Bearer token-a" },
+    ]);
+    expect(b.seen.filter((r) => r.url.endsWith("/api/session/session-1"))).toEqual([
+      { url: "https://b.example.com/api/session/session-1", authorization: "Bearer token-b" },
+    ]);
+  });
+
+  it("leave the shared client of the generated API as the integrator configured it", async () => {
+    const { client } = await import("../src/api/client.gen");
+    const own = server("https://own.example.com", "unused");
+    client.setConfig({
+      baseUrl: "https://own.example.com",
+      fetch: own.fetch,
+      headers: { Authorization: "Bearer own-token" },
+    });
+    const other = server("https://other.example.com", "token-other");
+    const eudiplo = new EudiploClient({
+      baseUrl: "https://other.example.com",
+      clientId: "c",
+      clientSecret: "s",
+      fetch: other.fetch,
+    });
+    await eudiplo.authenticate();
+
+    expect(client.getConfig().baseUrl).toBe("https://own.example.com");
+    expect(new Headers(client.getConfig().headers as HeadersInit).get("authorization")).toBe(
+      "Bearer own-token"
+    );
+  });
+});

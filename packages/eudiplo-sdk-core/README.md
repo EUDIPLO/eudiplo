@@ -335,6 +335,8 @@ client.setConfig({
 const configs = await credentialConfigControllerGetConfigs({});
 ```
 
+`EudiploClient` does not use or change this shared `client`: each instance has an API client of its own.
+
 ## Requirements
 
 - Node.js 20+ (uses native `fetch`)

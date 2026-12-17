@@ -131,7 +131,7 @@ const { data: session } = await sessionControllerGetSession({
 });
 ```
 
-`EudiploClient` authenticates only against the built-in OAuth 2.0 server. With an external OIDC provider, obtain the token yourself and use the generated functions as shown above.
+Each `EudiploClient` uses an API client of its own, so several instances (for other tenants or servers) can run in one process; it does not change the shared `client` above. `EudiploClient` authenticates only against the built-in OAuth 2.0 server. With an external OIDC provider, obtain the token yourself and use the generated functions as shown above.
 
 ## Related pages
 
