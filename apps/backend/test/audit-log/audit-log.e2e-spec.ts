@@ -142,6 +142,23 @@ describe("Audit log filters, search and retention", () => {
         await get(`/admin/audit-logs/search?${query}`).expect(400);
     });
 
+    test("answers a refused query parameter with the validation error body", async () => {
+        const res = await get("/admin/audit-logs/search?pageSize=101").expect(
+            400,
+        );
+
+        expect(res.body).toMatchObject({
+            statusCode: 400,
+            message: "Validation failed",
+            errors: [
+                expect.objectContaining({
+                    path: ["pageSize"],
+                    code: "too_big",
+                }),
+            ],
+        });
+    });
+
     test("the list endpoint takes the same filters and stays an array", async () => {
         const { body } = await get(
             "/admin/audit-logs?limit=5&actorId=alice&unknown=ignored",
