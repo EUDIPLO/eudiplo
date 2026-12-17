@@ -145,9 +145,12 @@ stateDiagram-v2
     fetched --> failed: verification failed or wallet error
     active --> expired: expiresAt passed
     fetched --> expired: expiresAt passed
+    active --> cancelled: cancelled by an operator
+    fetched --> cancelled: cancelled by an operator
     completed --> [*]
     failed --> [*]
     expired --> [*]
+    cancelled --> [*]
 ```
 
-A request expires after the configuration's `lifeTime` (default 300 seconds). The DC API and ISO 18013-7 variants can complete without a `fetched` step. Rules shared with issuance are on [Sessions](sessions.md).
+A request expires after the configuration's `lifeTime` (default 300 seconds). The DC API and ISO 18013-7 variants can complete without a `fetched` step. An operator can cancel a request that the wallet has not answered yet ([Cancelling an offer](sessions.md#cancelling-an-offer)). Rules shared with issuance are on [Sessions](sessions.md).
