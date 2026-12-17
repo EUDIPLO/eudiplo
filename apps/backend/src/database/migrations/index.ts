@@ -110,3 +110,4 @@ export { AddClaimSources1789100000000 } from "./1789100000000-AddClaimSources.js
 export { AddAuthenticSources1789200000000 } from "./1789200000000-AddAuthenticSources.js";
 export { AddOidcSubjectKey1789300000000 } from "./1789300000000-AddOidcSubjectKey.js";
 export { AddOidcClientRequireSameDevice1789400000000 } from "./1789400000000-AddOidcClientRequireSameDevice.js";
+export { AddSessionTokenLookupIndexes1789600000000 } from "./1789600000000-AddSessionTokenLookupIndexes.js";

@@ -54,6 +54,13 @@ import { SubjectBindingRecordDto } from "../dto/subject-binding-record.dto.js";
 @Index("IDX_session_tenant_request_id", ["tenantId", "requestId"])
 @Index("IDX_session_tenant_reference", ["tenantId", "reference"])
 @Index("IDX_session_wallet_nonce", ["walletNonce"])
+// The token endpoint and PAR find a session by these values on every request.
+@Index("IDX_session_tenant_authorization_code", [
+    "tenantId",
+    "authorization_code",
+])
+@Index("IDX_session_tenant_refresh_token", ["tenantId", "refresh_token"])
+@Index("IDX_session_tenant_request_uri", ["tenantId", "request_uri"])
 export class Session {
     /**
      * Unique identifier for the session.
