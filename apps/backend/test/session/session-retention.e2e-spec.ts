@@ -1,4 +1,5 @@
 import { INestApplication } from "@nestjs/common";
+import { decodeStatusListJwt } from "@owf/token-status-list";
 import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
@@ -17,6 +18,7 @@ describe("Session retention: issuance records and legal holds", () => {
     let authToken: string;
     /** A tenant:admin client of the root tenant: sets legal holds. */
     let adminToken: string;
+    let listId: string;
 
     const api = () => request(app.getHttpServer());
     const auth = (token = adminToken) => `Bearer ${token}`;
@@ -57,7 +59,13 @@ describe("Session retention: issuance records and legal holds", () => {
             exceptionFilter: true,
         }));
         adminToken = authToken;
+        // Publish status changes at once, so a test can read them from the list.
         await api()
+            .put("/status-list-config")
+            .set("Authorization", auth())
+            .send({ immediateUpdate: true })
+            .expect(200);
+        const list = await api()
             .post("/status-lists")
             .set("Authorization", auth())
             .send({
@@ -66,6 +74,7 @@ describe("Session retention: issuance records and legal holds", () => {
                 capacity: 1000,
             })
             .expect(201);
+        listId = list.body.id;
     });
 
     afterAll(async () => {
@@ -330,6 +339,74 @@ describe("Session retention: issuance records and legal holds", () => {
                 "session_config_reset",
             ]),
         );
+    });
+
+    test("credentials stay revocable after their session is deleted, by session ID and by reference", async () => {
+        /** An issued session with one status entry; returns the entry's index. */
+        async function issued(reference: string) {
+            const sessionId = await offer(reference);
+            const { status } = await app
+                .get(StatusListService)
+                .createEntry(
+                    { tenantId: "root", id: sessionId, reference } as never,
+                    STATUS_CONFIG,
+                );
+            return { sessionId, index: status.status_list.idx };
+        }
+        async function publishedStatus(index: number): Promise<number> {
+            const response = await api()
+                .get(`/issuers/root/status-management/status-list/${listId}`)
+                .expect(200);
+            return decodeStatusListJwt(response.text).statusList.getStatus(
+                index,
+            );
+        }
+
+        const byApi = await issued("order-deleted-api");
+        const byJob = await issued("order-deleted-job");
+        try {
+            await api()
+                .put("/session-config")
+                .set("Authorization", auth())
+                .send({ keepIssuanceRecords: false, cleanupMode: "full" })
+                .expect(200);
+            // One session is deleted through the API, one by the retention job.
+            await api()
+                .delete(`/session/${byApi.sessionId}`)
+                .set("Authorization", auth())
+                .expect(204);
+            await ageAndCleanUp(byJob.sessionId);
+        } finally {
+            await api()
+                .delete("/session-config")
+                .set("Authorization", auth())
+                .expect(204);
+        }
+        expect(await stored(byApi.sessionId)).toBeNull();
+        expect(await stored(byJob.sessionId)).toBeNull();
+        expect(await publishedStatus(byApi.index)).toBe(0);
+        expect(await publishedStatus(byJob.index)).toBe(0);
+
+        await api()
+            .post("/session/revoke")
+            .set("Authorization", auth())
+            .send({ sessionId: byApi.sessionId, status: 1 })
+            .expect(204);
+        expect(await publishedStatus(byApi.index)).toBe(1);
+        expect(await publishedStatus(byJob.index)).toBe(0);
+
+        const byReference = await api()
+            .post("/session/revoke-by-reference")
+            .set("Authorization", auth())
+            .send({ reference: "order-deleted-job", status: 1 })
+            .expect(200);
+        expect(byReference.body).toEqual({
+            sessions: 1,
+            credentials: 1,
+            changed: 1,
+            sessionIds: [byJob.sessionId],
+        });
+        expect(await publishedStatus(byJob.index)).toBe(1);
     });
 
     test("audit readers list legal holds but cannot change them", async () => {
