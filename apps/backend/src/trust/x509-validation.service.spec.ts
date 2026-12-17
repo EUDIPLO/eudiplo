@@ -1105,6 +1105,54 @@ describe("X509ValidationService.matchAttestationStatusListSigner", () => {
             ),
         ).resolves.toMatchObject({ matched: true });
     });
+    it("skips a later provider whose certificate of the same service type does not parse", async () => {
+        const attestationCa = await certificate(
+            "CN=Shared Wallet Provider CA",
+            await keys(),
+            { isCa: true },
+        );
+        const entities = [
+            entity("provider-1", [
+                [
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    der(attestationCa.cert),
+                ],
+            ]),
+            entity("broken", [
+                [
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    "not-a-certificate",
+                ],
+            ]),
+            entity("provider-3", [
+                [
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    der(attestationCa.cert),
+                ],
+            ]),
+        ];
+
+        const matched = await service.pathMatchesTrustedEntities(
+            [attestationCa.cert],
+            entities,
+            "leaf",
+            walletAttestationSignerServiceTypes,
+        );
+
+        expect(matched?.entity.entityId).toBe("provider-1");
+        expect(matched?.alsoListedBy?.map((e) => e.entityId)).toEqual([
+            "provider-3",
+        ]);
+        expect(
+            await service.pathMatchesTrustedEntities(
+                [attestationCa.cert],
+                entities.slice(0, 2),
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            ),
+        ).not.toHaveProperty("alsoListedBy");
+    });
+
     it("leaves out the attestation CA as a status list signer once another provider listing it names a revocation CA", async () => {
         const attestationCa = await certificate(
             "CN=Shared Wallet Provider CA",

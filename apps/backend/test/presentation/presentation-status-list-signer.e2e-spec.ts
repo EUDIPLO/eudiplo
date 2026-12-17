@@ -427,23 +427,24 @@ describe("Presentation - status checks against a trust list with several service
     });
 
     test("accepts a status list signed under the entity's PID/Revocation service", async () => {
-        const { status, session } = await presentWithStatusListSignedBy(
-            presentation,
-            pidRevocation,
-        );
+        const { status, session, statusListFetched } =
+            await presentWithStatusListSignedBy(presentation, pidRevocation);
 
         expect(status).toBe(200);
         expect(session.status).toBe("completed");
+        expect(statusListFetched).toBe(true);
     });
 
     test("accepts a status list signed under the PID/Revocation service of a second entity listing the issuer as PID provider", async () => {
-        const { status, session } = await presentWithStatusListSignedBy(
-            presentation,
-            secondPidRevocation,
-        );
+        const { status, session, statusListFetched } =
+            await presentWithStatusListSignedBy(
+                presentation,
+                secondPidRevocation,
+            );
 
         expect(status).toBe(200);
         expect(session.status).toBe("completed");
+        expect(statusListFetched).toBe(true);
     });
 
     test.each<[string, () => Signer]>([
