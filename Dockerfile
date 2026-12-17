@@ -1,4 +1,4 @@
-FROM node:26-trixie@sha256:e18c3ccdf7d71619990b0e85639f506e2028a95410999cab24cc373cbd10e0ac AS base
+FROM node:26-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 # Node 25 and later no longer bundle corepack, so install it before enabling it.
@@ -42,7 +42,7 @@ RUN pnpm --filter @eudiplo/client build
 # instead of the full one with build tools and image libraries. Native modules
 # (better-sqlite3, bcrypt, pkcs11js) are built in the base stage, so both
 # FROM lines must name the same Debian release (trixie).
-FROM node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS eudiplo
+FROM node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS eudiplo
 # Copy production dependencies for backend and built dist
 COPY --from=build-backend /prod/backend /app
 COPY --from=build-backend /usr/src/app/apps/backend/dist /app/dist
