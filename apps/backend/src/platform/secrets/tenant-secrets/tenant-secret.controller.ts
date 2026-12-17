@@ -8,7 +8,7 @@ import {
     Post,
     Put,
 } from "@nestjs/common";
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
 import { AuditMeta } from "../../../audit-log/audit-log-context.util.js";
 import { Role } from "../../../auth/roles/role.enum.js";
@@ -57,7 +57,11 @@ export class TenantSecretController {
         description:
             "Returns where each secret comes from, which fields may use it and which origins it may be sent to. A value is never returned. Requires the `secrets:manage` role.",
     })
-    @ApiResponse({ status: 200, type: [SecretResponseDto] })
+    @ApiResponse({
+        status: 200,
+        standardSchema: SecretResponseDto,
+        isArray: true,
+    })
     async getAll(@Token() token: TokenPayload): Promise<SecretResponse[]> {
         const secrets = await this.service.getAll(requireTenantContext(token));
         return secrets.map(toResponse);
@@ -69,7 +73,7 @@ export class TenantSecretController {
         description:
             "Returns the secret without its value, with the resources of the tenant that name it (`usedBy`). Requires the `secrets:manage` role.",
     })
-    @ApiResponse({ status: 200, type: SecretResponseDto })
+    @ApiResponse({ status: 200, standardSchema: SecretResponseDto })
     @ApiResponse({ status: 404, description: "Secret not found" })
     async getById(
         @Param("id") id: string,
@@ -88,16 +92,15 @@ export class TenantSecretController {
         description:
             "Stores a value (`stored`, encrypted in the database) or names where it is read (`env`, `vault`). A source other than `stored` must be one of the tenant's own: a variable `EUDIPLO_<TENANT>__…` or a Vault secret below `<mount>/eudiplo/<tenant>/`. The response never contains the value. Requires the `secrets:manage` role.",
     })
-    @ApiResponse({ status: 201, type: SecretResponseDto })
+    @ApiResponse({ status: 201, standardSchema: SecretResponseDto })
     @ApiResponse({ status: 400, description: REFUSED })
     @ApiResponse({
         status: 409,
         description:
             "The tenant already has a secret with this ID. Replace it with PUT.",
     })
-    @ApiBody({ type: CreateSecretDto })
     async create(
-        @Body() dto: CreateSecretDto,
+        @Body({ schema: CreateSecretDto }) dto: CreateSecretDto,
         @Token() token: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<SecretResponse> {
@@ -117,7 +120,7 @@ export class TenantSecretController {
         description:
             "Replaces the secret; fields that are left out are removed. For a `stored` source, leaving out `source.value` keeps the stored value, unless the request adds a field to `uses` or lets the value go to another origin: then the value must be sent again (400). Requires the `secrets:manage` role, and for a secret that is the secret of a client the right to grant each of the client's roles (403 otherwise): whoever sets its value can sign in as the client.",
     })
-    @ApiResponse({ status: 200, type: SecretResponseDto })
+    @ApiResponse({ status: 200, standardSchema: SecretResponseDto })
     @ApiResponse({ status: 400, description: REFUSED })
     @ApiResponse({
         status: 403,
@@ -130,10 +133,9 @@ export class TenantSecretController {
         description:
             "Another request changed the secret at the same time. Read it again and repeat the change.",
     })
-    @ApiBody({ type: UpdateSecretDto })
     async replace(
         @Param("id") id: string,
-        @Body() dto: UpdateSecretDto,
+        @Body({ schema: UpdateSecretDto }) dto: UpdateSecretDto,
         @Token() token: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<SecretResponse> {

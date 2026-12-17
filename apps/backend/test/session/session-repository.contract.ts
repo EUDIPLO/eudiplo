@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { CredentialOfferObject } from "@openid4vc/openid4vci";
 import { DataSource } from "typeorm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { TypeOrmAuthenticSourceRetention } from "../../src/issuer/authentic-sources/adapters/typeorm-authentic-source-retention.js";
@@ -285,6 +285,51 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     consumed: true,
                 }),
             ).resolves.toBe(true);
+        });
+
+        it("finds a session and its tenant with one statement", async () => {
+            const db = getDataSource();
+            const statements: string[] = [];
+            const spy = vi
+                .spyOn(db.logger, "logQuery")
+                .mockImplementation((query: string) => {
+                    statements.push(query);
+                });
+            let found: Awaited<ReturnType<typeof adapter.findForTenant>>;
+            try {
+                found = await adapter.findForTenant("tenant-a", sessionId);
+            } finally {
+                spy.mockRestore();
+            }
+
+            expect(found).toMatchObject({
+                id: sessionId,
+                tenant: { id: "tenant-a" },
+            });
+            expect(statements).toHaveLength(1);
+            expect(statements[0]).not.toMatch(/DISTINCT/i);
+            expect(statements[0]).toMatch(/LIMIT 1\b/);
+        });
+
+        it("returns the session with the lowest ID when a lookup matches several", async () => {
+            const db = getDataSource();
+            // Highest ID first, so the first row stored is never the answer.
+            const ids = [randomUUID(), randomUUID(), randomUUID()]
+                .sort()
+                .reverse();
+            for (const id of ids)
+                await db.getRepository(Session).save({
+                    id,
+                    tenantId: "tenant-a",
+                    authorization_code: "shared-code",
+                });
+
+            const found = await adapter.findByAuthorizationCode(
+                "tenant-a",
+                "shared-code",
+            );
+
+            expect(found?.id).toBe([...ids].sort()[0]);
         });
 
         it("keeps token and PAR lookups tenant scoped and matches only the requested identifier", async () => {

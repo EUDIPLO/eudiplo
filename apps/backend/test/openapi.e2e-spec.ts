@@ -7,6 +7,11 @@ import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../src/app.module.js";
 import {
+    AUDIT_ACTION_TYPES,
+    AUDIT_ACTOR_TYPES,
+    AUDIT_OBJECT_TYPES,
+} from "../src/audit-log/audit-action-types.js";
+import {
     configureDocsHeaders,
     createOpenApiDocument,
     GLOBAL_PREFIX_EXCLUSIONS,
@@ -118,8 +123,9 @@ describe("OpenAPI contract", () => {
     );
 
     // Taken from the document before these endpoints moved from createZodDto
-    // to `@Body({ schema })`: each migration adds its components and request
-    // bodies, so a moved endpoint keeps its OpenAPI and SDK types.
+    // to a schema on the parameter: each migration adds its components,
+    // request bodies and parameters, so a moved endpoint keeps its OpenAPI
+    // and SDK types. Deliberate differences are named in the migration's PR.
     const migrated = JSON.parse(
         readFileSync(
             `${import.meta.dirname}/openapi/standard-schema-migrated.json`,
@@ -128,6 +134,10 @@ describe("OpenAPI contract", () => {
     ) as {
         components: Record<string, unknown>;
         requestBodies: Record<string, unknown>;
+        parameters: Record<string, unknown>;
+        responses: Record<string, unknown>;
+        referenceProperties: Record<string, unknown>;
+        componentOrder: Record<string, string>;
     };
 
     test.each(Object.keys(migrated.components))(
@@ -152,6 +162,79 @@ describe("OpenAPI contract", () => {
                     >,
                 ).requestBody,
             ).toEqual(migrated.requestBodies[operation]);
+        },
+    );
+
+    // Enums that grow with every feature are kept as placeholders in the
+    // fixture and compared with the constants they are built from.
+    const ENUMS: Record<string, readonly string[]> = {
+        "<AUDIT_ACTION_TYPES>": AUDIT_ACTION_TYPES,
+        "<AUDIT_OBJECT_TYPES>": AUDIT_OBJECT_TYPES,
+        "<AUDIT_ACTOR_TYPES>": AUDIT_ACTOR_TYPES,
+    };
+    function withEnums(value: unknown): unknown {
+        if (Array.isArray(value)) return value.map(withEnums);
+        if (!value || typeof value !== "object") return value;
+        return Object.fromEntries(
+            Object.entries(value).map(([key, child]) => [
+                key,
+                key === "enum" && typeof child === "string"
+                    ? [...ENUMS[child]]
+                    : withEnums(child),
+            ]),
+        );
+    }
+
+    test.each(Object.keys(migrated.parameters))(
+        "keeps the parameters of %s",
+        (operation) => {
+            const [method, path] = operation.split(" ");
+            expect(
+                getOperation(
+                    document,
+                    path,
+                    method.toLowerCase() as keyof NonNullable<
+                        (typeof document.paths)[string]
+                    >,
+                ).parameters,
+            ).toEqual(withEnums(migrated.parameters[operation]));
+        },
+    );
+
+    test.each(Object.keys(migrated.responses))(
+        "keeps the response %s as it was under createZodDto",
+        (key) => {
+            const [method, path, status] = key.split(" ");
+            const operation = getOperation(
+                document,
+                path,
+                method.toLowerCase() as keyof NonNullable<
+                    (typeof document.paths)[string]
+                >,
+            );
+            expect(operation.responses?.[status]).toEqual(
+                migrated.responses[key],
+            );
+        },
+    );
+
+    test.each(Object.keys(migrated.referenceProperties))(
+        "keeps the property %s that refers to a migrated schema",
+        (key) => {
+            const [component, property] = key.split(".");
+            const schemas = document.components?.schemas ?? {};
+            expect(
+                (schemas[component] as { properties: Record<string, unknown> })
+                    .properties[property],
+            ).toEqual(migrated.referenceProperties[key]);
+        },
+    );
+
+    test.each(Object.entries(migrated.componentOrder))(
+        "keeps the component %s right before %s, where the SDK lists it",
+        (name, next) => {
+            const names = Object.keys(document.components?.schemas ?? {});
+            expect(names[names.indexOf(name) + 1]).toBe(next);
         },
     );
 

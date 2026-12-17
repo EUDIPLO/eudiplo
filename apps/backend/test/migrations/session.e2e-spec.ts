@@ -1,10 +1,12 @@
 import { DataSource, MigrationInterface } from "typeorm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { AddOauthBindingsToSession1782000000000 } from "../../src/database/migrations/1782000000000-AddOauthBindingsToSession.js";
 import { ChangeSessionExpiresAtToTimestamp1784000000000 } from "../../src/database/migrations/1784000000000-ChangeSessionExpiresAtToTimestamp.js";
 import { AddOfferLifetimeToIssuanceConfig1784100000000 } from "../../src/database/migrations/1784100000000-AddOfferLifetimeToIssuanceConfig.js";
 import { AddSessionListFilters1784300000000 } from "../../src/database/migrations/1784300000000-AddSessionListFilters.js";
 import { ChangeSessionOauthBindingsToTimestamp1784400000000 } from "../../src/database/migrations/1784400000000-ChangeSessionOauthBindingsToTimestamp.js";
+import { AddSessionTokenLookupIndexes1789600000000 } from "../../src/database/migrations/1789600000000-AddSessionTokenLookupIndexes.js";
+import type { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     createPostgresDatabase,
@@ -221,6 +223,9 @@ describe("Migration tests: session", () => {
 
                 // Recreate the schema before the migration.
                 const queryRunner = dataSource.createQueryRunner();
+                await new AddSessionTokenLookupIndexes1789600000000().down(
+                    queryRunner,
+                );
                 await new AddSessionListFilters1784300000000().down(
                     queryRunner,
                 );
@@ -266,7 +271,181 @@ describe("Migration tests: session", () => {
                         credentialConfigurationIds: null,
                     },
                 ]);
+                // The later indexes, so the table matches the entity again.
+                const later = dataSource.createQueryRunner();
+                await new AddSessionTokenLookupIndexes1789600000000().up(later);
+                await later.release();
                 expect(await drift()).toEqual(driftAfterSynchronize);
+            });
+        });
+    });
+
+    describe("AddSessionTokenLookupIndexes1789600000000", () => {
+        describeWithContainers("PostgreSQL", () => {
+            const migration = new AddSessionTokenLookupIndexes1789600000000();
+            let dataSource: DataSource;
+            let postgresContainer: PostgresDatabase;
+            let driftAfterSynchronize: string[];
+            let sessions: TypeOrmSessionRepository;
+
+            const drift = async () =>
+                (await dataSource.driver.createSchemaBuilder().log()).upQueries
+                    .map((query) => query.query)
+                    .sort();
+            const indexes = async () =>
+                (
+                    await dataSource.query(
+                        `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'session' AND indexname LIKE 'IDX_session_%' ORDER BY indexname`,
+                    )
+                ).map(
+                    (row: { indexname: string; indexdef: string }) =>
+                        `${row.indexname}: ${row.indexdef.replace(/^.* USING btree /, "")}`,
+                );
+            const earlier = [
+                'IDX_session_tenant_created_at: ("tenantId", "createdAt")',
+                'IDX_session_tenant_reference: ("tenantId", reference)',
+                'IDX_session_tenant_request_id: ("tenantId", "requestId")',
+                'IDX_session_tenant_status: ("tenantId", status)',
+                'IDX_session_tenant_updated_at: ("tenantId", "updatedAt")',
+                'IDX_session_wallet_nonce: ("walletNonce")',
+            ];
+            const added = [
+                'IDX_session_tenant_authorization_code: ("tenantId", authorization_code)',
+                'IDX_session_tenant_refresh_token: ("tenantId", refresh_token)',
+                'IDX_session_tenant_request_uri: ("tenantId", request_uri)',
+            ];
+
+            beforeAll(async () => {
+                const [
+                    { Session },
+                    { SessionLogEntry },
+                    { TenantEntity },
+                    { ClientEntity },
+                    { TypeOrmSessionRepository },
+                ] = await Promise.all([
+                    import("../../src/session/entities/session.entity.js"),
+                    import(
+                        "../../src/session/entities/session-log-entry.entity.js"
+                    ),
+                    import("../../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../../src/auth/client/entities/client.entity.js"),
+                    import(
+                        "../../src/session/adapters/typeorm-session.repository.js"
+                    ),
+                ]);
+                postgresContainer = await createPostgresDatabase();
+                dataSource = new DataSource({
+                    type: "postgres",
+                    url: postgresContainer.getConnectionUri(),
+                    entities: [
+                        Session,
+                        SessionLogEntry,
+                        TenantEntity,
+                        ClientEntity,
+                    ],
+                    synchronize: true,
+                    logging: false,
+                });
+                await dataSource.initialize();
+                driftAfterSynchronize = await drift();
+                sessions = new TypeOrmSessionRepository(
+                    dataSource.getRepository(Session),
+                );
+
+                // The schema before the migration, with enough sessions of
+                // one tenant that reading them all costs more than an index.
+                const queryRunner = dataSource.createQueryRunner();
+                await migration.down(queryRunner);
+                await queryRunner.release();
+                await dataSource.query(
+                    `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                );
+                await dataSource.query(
+                    `INSERT INTO "session" ("id", "tenantId", "authorization_code", "refresh_token", "request_uri") SELECT gen_random_uuid(), 't', 'code-' || n, 'refresh-' || n, 'uri-' || n FROM generate_series(1, 5000) AS n`,
+                );
+                await dataSource.query(`ANALYZE "session"`);
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            /** The plan of the statement the repository runs for a lookup. */
+            async function planOf(lookup: () => Promise<unknown>) {
+                const statements: [string, unknown[] | undefined][] = [];
+                const spy = vi
+                    .spyOn(dataSource.logger, "logQuery")
+                    .mockImplementation(
+                        (query: string, parameters?: unknown[]) => {
+                            statements.push([query, parameters]);
+                        },
+                    );
+                try {
+                    await lookup();
+                } finally {
+                    spy.mockRestore();
+                }
+                expect(statements).toHaveLength(1);
+                const [[statement, parameters]] = statements;
+                const plan: { "QUERY PLAN": string }[] = await dataSource.query(
+                    `EXPLAIN ${statement}`,
+                    parameters,
+                );
+                return plan.map((row) => row["QUERY PLAN"]).join("\n");
+            }
+            const lookups = [
+                [
+                    "IDX_session_tenant_authorization_code",
+                    "authorization_code",
+                    () => sessions.findByAuthorizationCode("t", "code-4711"),
+                ],
+                [
+                    "IDX_session_tenant_refresh_token",
+                    "refresh_token",
+                    () => sessions.findByRefreshToken("t", "refresh-4711"),
+                ],
+                [
+                    "IDX_session_tenant_request_uri",
+                    "request_uri",
+                    () => sessions.findByRequestUri("t", "uri-4711"),
+                ],
+            ] as const;
+
+            test("without the indexes the lookups check the value on every session they read", async () => {
+                expect(await indexes()).toEqual(earlier);
+                for (const [, column, lookup] of lookups) {
+                    // The value is a filter on the rows read, not an index
+                    // condition.
+                    expect(await planOf(lookup)).toMatch(
+                        new RegExp(`Filter: .*${column}`),
+                    );
+                }
+            });
+
+            test("adds the indexes idempotently, matches the entity, and the lookups use them", async () => {
+                const queryRunner = dataSource.createQueryRunner();
+                await migration.up(queryRunner);
+                await migration.up(queryRunner);
+                await queryRunner.release();
+
+                expect(await indexes()).toEqual([...earlier, ...added].sort());
+                expect(await drift()).toEqual(driftAfterSynchronize);
+                for (const [index, , lookup] of lookups) {
+                    expect(await planOf(lookup)).toContain(index);
+                }
+                expect(
+                    await sessions.findByAuthorizationCode("t", "code-4711"),
+                ).toMatchObject({ authorization_code: "code-4711" });
+            });
+
+            test("reverting removes only these indexes", async () => {
+                const queryRunner = dataSource.createQueryRunner();
+                await migration.down(queryRunner);
+                await migration.down(queryRunner);
+                await queryRunner.release();
+
+                expect(await indexes()).toEqual(earlier);
             });
         });
     });
