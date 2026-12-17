@@ -1,0 +1,125 @@
+name: npm Pre-release
+
+# Publishes @eudiplo/sdk-core and @eudiplo/cli from every push to main that
+# passed CI / Docker, as <last release>-main.<short sha> with the dist-tag
+# `main`. Versioned releases are published by release.yml.
+#
+# This is a separate file because npm binds a trusted publisher to a workflow
+# file and, optionally, an environment. With its own file, the trusted
+# publisher of release.yml can require the `release` environment (Maintainer
+# approval) without breaking these pre-releases. This job runs in the
+# `npm-prerelease` environment, which only main may use, so a branch copy of
+# this file cannot obtain an npm token either. See
+# apps/docs/docs/contributing/releases.md#release-credentials.
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# Pre-releases of main run one at a time; a newer push replaces a pending one.
+# Releases use the group `versioned-release` (release.yml, image-rebuild.yml).
+concurrency:
+  group: npm-prerelease-main
+  cancel-in-progress: false
+
+jobs:
+  npm-prerelease:
+    name: Publish npm Pre-release
+    runs-on: ubuntu-latest
+    environment: npm-prerelease
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Wait for successful CI
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // CI / Docker on main takes 10 to 16 minutes; poll every 10 s for up to 20 minutes.
+            for (let attempt = 0; attempt < 120; attempt += 1) {
+              const response = await github.rest.actions.listWorkflowRunsForRepo({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                event: 'push',
+                head_sha: context.sha,
+                per_page: 100,
+              });
+              const ciRun = response.data.workflow_runs.find(
+                (run) => run.name === 'CI / Docker' && run.id !== context.runId
+              );
+
+              if (ciRun?.conclusion === 'success') {
+                core.info(`Using successful CI run ${ciRun.html_url}`);
+                return;
+              }
+
+              if (ciRun?.conclusion && ciRun.conclusion !== 'success') {
+                core.setFailed(`CI / Docker did not succeed: ${ciRun.conclusion}`);
+                return;
+              }
+
+              await new Promise((resolve) => setTimeout(resolve, 10000));
+            }
+
+            core.setFailed(`Timed out after 20 minutes waiting for CI / Docker for ${context.sha}.`);
+
+      - name: Checkout CI commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        name: Install pnpm
+        with:
+          run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build SDK
+        run: pnpm --filter @eudiplo/sdk-core build
+
+      - name: Build config format
+        run: pnpm --filter @eudiplo/config-format build
+
+      - name: Build CLI
+        run: pnpm --filter @eudiplo/cli build
+
+      - name: Set pre-release version
+        working-directory: packages/eudiplo-sdk-core
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          # Same version string as the main Docker images (e.g. 5.1.0-main.abc1234).
+          PRE_VERSION=$(../../scripts/ci-version.sh "$SOURCE_SHA")
+          echo "Publishing version: ${PRE_VERSION}"
+          npm version "${PRE_VERSION}" --no-git-tag-version
+          node ../../apps/cli/scripts/sync-cli-version.cjs "${PRE_VERSION}"
+
+      # This job needs no Maintainer approval, so it publishes only versions
+      # that cannot be mistaken for a release.
+      - name: Check pre-release versions
+        run: |
+          for package in packages/eudiplo-sdk-core apps/cli; do
+            VERSION=$(node -p "require('./${package}/package.json').version")
+            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-main\.[0-9a-f]+$ ]]; then
+              echo "${package} has version ${VERSION}, expected <release>-main.<short sha>"
+              exit 1
+            fi
+          done
+
+      - name: Publish SDK to npm with main tag
+        working-directory: packages/eudiplo-sdk-core
+        run: npm publish --tag main --access public --provenance
+
+      - name: Publish CLI to npm with main tag
+        run: node apps/cli/scripts/publish-cli.cjs main
