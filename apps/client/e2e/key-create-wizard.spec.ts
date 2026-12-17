@@ -324,10 +324,35 @@ test.describe('key creation wizard certificate requests', () => {
     await page.getByRole('button', { name: 'Store Certificate' }).click();
     await expect(page.getByRole('alert')).toContainText('not issued for the active key');
 
-    await certificateField.fill(
-      `${issueWithTestCa(await csrField.inputValue())}\n${caCertificate}`
+    // Text that is not certificates keeps Store Certificate disabled, and the field says why.
+    const store = page.getByRole('button', { name: 'Store Certificate' });
+    await certificateField.fill('not a certificate');
+    await certificateField.blur();
+    await expect(store).toHaveAttribute('aria-disabled', 'true');
+    await expect(
+      page.getByText('Enter X.509 certificates as PEM or Base64 DER, or load certificate files.')
+    ).toBeVisible();
+
+    // The issued certificate as a binary DER file and its CA as PEM, chosen together.
+    const issued = issueWithTestCa(await csrField.inputValue());
+    await page
+      .locator('app-certificate-input')
+      .filter({ has: certificateField })
+      .locator('input[type="file"]')
+      .setInputFiles([
+        {
+          name: 'issued.der',
+          mimeType: 'application/pkix-cert',
+          buffer: Buffer.from(issued.replaceAll(/-----[^-]+-----|\s/g, ''), 'base64'),
+        },
+        { name: 'ca.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(caCertificate) },
+      ]);
+    // Both files, as two PEM blocks.
+    await expect(certificateField).toHaveValue(
+      /^(-----BEGIN CERTIFICATE-----\n[\s\S]+?-----END CERTIFICATE-----\s*){2}$/
     );
-    await page.getByRole('button', { name: 'Store Certificate' }).click();
+    await expect(store).not.toHaveAttribute('aria-disabled', 'true');
+    await store.click();
     await expect(page.getByText('Certificate stored for this key')).toBeVisible();
 
     const stored = await keyChain(request, id);
