@@ -322,7 +322,7 @@
           <h3 id="entities-heading">Trusted Entities</h3>
           <p>
             The credential and wallet providers the list names. Internal entities use key chains in
-            this tenant, external ones PEM certificates of other providers.
+            this tenant, external ones the certificates of other providers.
           </p>
         </div>
         <mat-card appearance="outlined">
@@ -342,7 +342,7 @@
                 matButton="outlined"
                 type="button"
                 (click)="addExternalEntity()"
-                matTooltip="Add entity using external PEM certificates"
+                matTooltip="Add entity using certificates of other providers"
               >
                 <mat-icon>upload_file</mat-icon>
                 Add External Entity
@@ -358,8 +358,8 @@
                       <strong>No Entities Added</strong>
                       <p class="info-text">
                         Add at least one trusted entity. Use <strong>Internal</strong> for
-                        certificates already in your system, or <strong>External</strong> to paste
-                        PEM certificates from other issuers.
+                        certificates already in your system, or <strong>External</strong> to enter
+                        or load certificates of other issuers.
                       </p>
                     </div>
                   </div>
@@ -396,7 +396,7 @@
                       @if (entityShowsErrors(entity)) {
                         Check the highlighted fields
                       } @else if (getEntityType(i) !== 'internal') {
-                        Using external PEM certificates
+                        Using external certificates
                       } @else if (entityKeyChainsToCheck(entity)) {
                         Check the selected key chains
                       } @else {
@@ -696,44 +696,25 @@
                     </mat-form-field>
 
                     @if (getEntityType(i) === 'external') {
-                      <!-- External Entity - PEM Certificates -->
+                      <!-- External Entity - Certificates -->
                       <mat-divider></mat-divider>
 
-                      <h4>Certificates (PEM Format)</h4>
+                      <h4>Certificates</h4>
                       <div class="field-stack">
-                        <div>
-                          <p class="editor-label">Issuer Certificate (for credential signing) *</p>
-                          <app-editor
-                            formControlName="issuerCertPem"
-                            [editorOptions]="issuerCertEditorOptions"
-                          ></app-editor>
-                          @if (
-                            certificateError(
-                              'entities.' + i + '.issuerCertPem',
-                              'Paste the issuer certificate.'
-                            );
-                            as message
-                          ) {
-                            <p class="editor-error" role="alert">{{ message }}</p>
-                          }
-                        </div>
-
-                        <div>
-                          <p class="editor-label">Revocation Certificate (for status list) *</p>
-                          <app-editor
-                            formControlName="revocationCertPem"
-                            [editorOptions]="revocationCertEditorOptions"
-                          ></app-editor>
-                          @if (
-                            certificateError(
-                              'entities.' + i + '.revocationCertPem',
-                              'Paste the revocation certificate.'
-                            );
-                            as message
-                          ) {
-                            <p class="editor-error" role="alert">{{ message }}</p>
-                          }
-                        </div>
+                        <app-certificate-input
+                          formControlName="issuerCertPem"
+                          label="Issuer Certificate (for credential signing)"
+                          format="pem"
+                          requiredMessage="Enter or load the issuer certificate."
+                          [rows]="6"
+                        />
+                        <app-certificate-input
+                          formControlName="revocationCertPem"
+                          label="Revocation Certificate (for status list)"
+                          format="pem"
+                          requiredMessage="Enter or load the revocation certificate."
+                          [rows]="6"
+                        />
                       </div>
                     }
 

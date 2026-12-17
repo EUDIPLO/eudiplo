@@ -401,16 +401,16 @@
                   @if (ref.trustListId === undefined) {
                     <details [open]="!!ref.verifierX509Der || !!ref.verifierKey">
                       <summary>Trust-list verification material</summary>
-                      <mat-form-field class="full-width"
-                        ><mat-label>Verification certificate (base64 DER)</mat-label>
-                        <textarea
-                          matInput
-                          rows="3"
-                          [ngModel]="ref.verifierX509Der || ''"
-                          (ngModelChange)="ref.verifierX509Der = $event; updateQuery()"
-                          [ngModelOptions]="{ standalone: true }"
-                        ></textarea>
-                      </mat-form-field>
+                      <app-certificate-input
+                        label="Trust list signer certificate"
+                        hint="The certificate that signs the list, not a chain."
+                        [rows]="3"
+                        [ngModel]="ref.verifierX509Der || ''"
+                        [disabled]="!!ref.verifierKey"
+                        disabledReason="A verification key is configured; EUDIPLO uses it instead of a certificate"
+                        (ngModelChange)="ref.verifierX509Der = $event; updateQuery()"
+                        [ngModelOptions]="{ standalone: true }"
+                      />
                       @if (ref.verifierKey) {
                         <p>
                           A custom verification key is configured and will be preserved. Use DCQL

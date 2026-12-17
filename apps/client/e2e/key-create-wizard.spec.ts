@@ -34,7 +34,7 @@ async function configure(page: Page, choices: string[], description: string): Pr
 
 async function fillKeyAndCertificate(page: Page, key: string, certificate: string): Promise<void> {
   await page.getByRole('textbox', { name: 'External private key' }).fill(key);
-  await page.getByRole('textbox', { name: 'External certificate chain' }).fill(certificate);
+  await page.getByRole('textbox', { name: /Certificate Chain/ }).fill(certificate);
 }
 
 async function keyChain(request: APIRequestContext, id: string): Promise<KeyChainResponseDto> {
@@ -318,16 +318,44 @@ test.describe('key creation wizard certificate requests', () => {
     const csrField = page.getByRole('textbox', { name: 'CSR (PEM)' });
     await expect(csrField).toHaveValue(/-----BEGIN CERTIFICATE REQUEST-----/);
 
-    const certificateField = page.getByRole('textbox', { name: 'Certificate Chain (PEM)' });
+    const certificateField = page.getByRole('textbox', { name: 'Certificate Chain' });
     // A certificate for another key is refused, and the reason is shown.
     await certificateField.fill(leafCertificate);
     await page.getByRole('button', { name: 'Store Certificate' }).click();
-    await expect(page.getByRole('alert')).toContainText('not issued for the active key');
+    const refusal = page.getByRole('alert').filter({ hasText: 'not issued for the active key' });
+    await expect(refusal).toBeVisible();
 
-    await certificateField.fill(
-      `${issueWithTestCa(await csrField.inputValue())}\n${caCertificate}`
+    // Text that is not certificates keeps Store Certificate disabled, and the field says why.
+    const store = page.getByRole('button', { name: 'Store Certificate' });
+    await certificateField.fill('not a certificate');
+    // The refusal was about the chain sent before, so it goes with it.
+    await expect(refusal).toHaveCount(0);
+    await certificateField.blur();
+    await expect(store).toHaveAttribute('aria-disabled', 'true');
+    await expect(
+      page.getByText('Enter X.509 certificates as PEM or Base64 DER, or load certificate files.')
+    ).toBeVisible();
+
+    // The issued certificate as a binary DER file and its CA as PEM, chosen together.
+    const issued = issueWithTestCa(await csrField.inputValue());
+    await page
+      .locator('app-certificate-input')
+      .filter({ has: certificateField })
+      .locator('input[type="file"]')
+      .setInputFiles([
+        {
+          name: 'issued.der',
+          mimeType: 'application/pkix-cert',
+          buffer: Buffer.from(issued.replaceAll(/-----[^-]+-----|\s/g, ''), 'base64'),
+        },
+        { name: 'ca.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(caCertificate) },
+      ]);
+    // Both files, as two PEM blocks.
+    await expect(certificateField).toHaveValue(
+      /^(-----BEGIN CERTIFICATE-----\n[\s\S]+?-----END CERTIFICATE-----\s*){2}$/
     );
-    await page.getByRole('button', { name: 'Store Certificate' }).click();
+    await expect(store).not.toHaveAttribute('aria-disabled', 'true');
+    await store.click();
     await expect(page.getByText('Certificate stored for this key')).toBeVisible();
 
     const stored = await keyChain(request, id);

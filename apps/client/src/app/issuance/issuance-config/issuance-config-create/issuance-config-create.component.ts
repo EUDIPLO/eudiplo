@@ -76,6 +76,7 @@ import { ConfigOwnershipDirective } from '../../../config-portability/config-own
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
 import { asSentence, getApiErrorMessage } from '../../../utils/error-message';
 import { openErrorSnackBar } from '../../../utils/error-snackbar';
+import { CertificateInputComponent } from '../../../utils/certificate-input/certificate-input.component';
 import { certificateBase64, certificateValidator } from '../../../utils/certificate-validator';
 import {
   KEY_ADMIN_ROLE,
@@ -136,6 +137,7 @@ type WalletProviderTrustListEntry = Omit<WalletProviderTrustListRefDto, 'verifie
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     FederationTrustAnchorSelectComponent,
+    CertificateInputComponent,
     LoadErrorComponent,
     ApiKeyValueFieldsComponent,
     DocsLinkComponent,

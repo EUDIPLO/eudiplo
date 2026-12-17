@@ -1,0 +1,42 @@
+<div class="certificate-input">
+  <mat-form-field class="certificate-field" subscriptSizing="dynamic">
+    <mat-label>{{ label }}</mat-label>
+    <textarea
+      matInput
+      class="certificate-text"
+      [id]="inputId"
+      [formControl]="text"
+      [errorStateMatcher]="errorStateMatcher"
+      [required]="required"
+      [rows]="rows"
+      placeholder="-----BEGIN CERTIFICATE-----"
+      spellcheck="false"
+      (blur)="markTouched()"
+    ></textarea>
+    <mat-hint>{{ hintText }}</mat-hint>
+    <mat-error>{{ errorMessage }}</mat-error>
+  </mat-form-field>
+  <input
+    #fileInput
+    type="file"
+    hidden
+    [id]="inputId + '-file'"
+    accept=".pem,.crt,.cer,.der,application/x-pem-file,application/pkix-cert"
+    [multiple]="multiple"
+    [attr.aria-label]="fileButtonText + ' for ' + label"
+    (change)="loadFiles($event)"
+  />
+  <button
+    matButton="tonal"
+    type="button"
+    class="file-button"
+    [disabled]="disabled"
+    disabledInteractive
+    [matTooltip]="disabled ? disabledReason : ''"
+    [attr.aria-label]="fileButtonText + ' for ' + label"
+    (click)="disabled || fileInput.click()"
+  >
+    <mat-icon>upload_file</mat-icon>
+    {{ fileButtonText }}
+  </button>
+</div>

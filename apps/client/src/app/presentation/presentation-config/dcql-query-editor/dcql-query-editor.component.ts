@@ -9,6 +9,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { TrustList, trustListControllerGetAllTrustLists } from '@eudiplo/sdk-core';
 import { Subscription } from 'rxjs';
+import { CertificateInputComponent } from '../../../utils/certificate-input/certificate-input.component';
 import { EditorComponent } from '../../../utils/editor/editor.component';
 import { DCQLSchema } from '../../../utils/schemas';
 import {
@@ -51,6 +52,7 @@ import { FederationTrustAnchorSelectComponent } from '../../../federation-trust-
     MatIconModule,
     MatInputModule,
     MatSelectModule,
+    CertificateInputComponent,
     EditorComponent,
     FederationTrustAnchorSelectComponent,
   ],

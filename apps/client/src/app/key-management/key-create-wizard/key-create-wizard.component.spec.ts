@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { JwtService } from '../../services/jwt.service';
 import { KeyChainService } from '../key-chain.service';
 import { KeyCreateWizardComponent } from './key-create-wizard.component';
+import { TEST_ROOT_CERTIFICATE_PEM } from '../../utils/certificate-validator.testing';
+
+const TEST_CERTIFICATE = TEST_ROOT_CERTIFICATE_PEM.trim();
 
 describe('KeyCreateWizardComponent', () => {
   let fixture: ComponentFixture<KeyCreateWizardComponent>;
@@ -143,6 +146,57 @@ describe('KeyCreateWizardComponent', () => {
     );
     expect(keyChainImport).not.toHaveBeenCalled();
   });
+
+  it('flags a certificate chain that is not certificates at the field and sends nothing', async () => {
+    const component = await create(['keys:manage']);
+    component.usageForm.patchValue({ usage: 'access' });
+    component.accessSourceForm.patchValue({ accessSource: 'external' });
+    fixture.detectChanges();
+    component.stepper.selectedIndex = component.stepper.steps.length - 1;
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    component.configForm.patchValue({
+      externalPrivateKey: '-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----',
+    });
+    const chain = element.querySelector(
+      '[formcontrolname="externalCertificate"] textarea'
+    ) as HTMLTextAreaElement;
+
+    chain.value = 'not a certificate';
+    chain.dispatchEvent(new Event('input'));
+    chain.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+
+    // Typing re-runs the key material validators, which must keep the field's own.
+    expect(component.configForm.get('externalCertificate')!.hasError('certificate')).toBe(true);
+    await component.createKey();
+    fixture.detectChanges();
+    expect(
+      [...element.querySelectorAll('mat-error')].map((error) => error.textContent?.trim())
+    ).toContain('Enter X.509 certificates as PEM or Base64 DER, or load certificate files.');
+    expect(keyChainImport).not.toHaveBeenCalled();
+  });
+
+  it('lets a hidden certificate chain that is not certificates not block the form', async () => {
+    const component = await create(['keys:manage']);
+    component.usageForm.patchValue({ usage: 'access' });
+    component.accessSourceForm.patchValue({ accessSource: 'external' });
+    fixture.detectChanges();
+    component.stepper.selectedIndex = component.stepper.steps.length - 1;
+    fixture.detectChanges();
+    const chain = (fixture.nativeElement as HTMLElement).querySelector(
+      '[formcontrolname="externalCertificate"] textarea'
+    ) as HTMLTextAreaElement;
+    chain.value = 'not a certificate';
+    chain.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(component.configForm.valid).toBe(false);
+
+    component.accessSourceForm.patchValue({ accessSource: 'selfSigned' });
+    fixture.detectChanges();
+
+    expect(component.configForm.valid).toBe(true);
+  });
 });
 
 describe('KeyCreateWizardComponent errors', () => {
@@ -204,7 +258,7 @@ describe('KeyCreateWizardComponent errors', () => {
       message: 'The certificate does not match the private key',
     });
 
-    await create('-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----').createKey();
+    await create(TEST_CERTIFICATE).createKey();
 
     expect(snackBar.open.mock.lastCall?.[0]).toBe(
       'Failed to import key chain: The certificate does not match the private key'
@@ -215,7 +269,7 @@ describe('KeyCreateWizardComponent errors', () => {
 describe('KeyCreateWizardComponent imports', () => {
   let snackBar: { open: ReturnType<typeof vi.fn> };
   const key = '-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----';
-  const certificate = '-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----';
+  const certificate = TEST_CERTIFICATE;
   let keyChainService: { import: ReturnType<typeof vi.fn> };
 
   function create(): KeyCreateWizardComponent {
@@ -247,21 +301,16 @@ describe('KeyCreateWizardComponent imports', () => {
     snackBar = { open: vi.fn() };
   });
 
-  it('counts a key or certificate read from a selected file as unsaved changes', async () => {
+  it('counts a key read from a selected file as unsaved changes', async () => {
     const component = create();
+    component.usageForm.patchValue({ usage: 'access' });
+    component.accessSourceForm.patchValue({ accessSource: 'external' });
     const selected = (...files: File[]) => ({ target: { files } }) as unknown as Event;
 
     component.configForm.markAsPristine();
     expect(component.hasUnsavedChanges()).toBe(false);
     await component.onPrivateKeyFileSelected(selected(new File([`${key}\n`], 'key.pem')));
     expect(component.configForm.value.externalPrivateKey).toBe(`${key}\n`);
-    expect(component.hasUnsavedChanges()).toBe(true);
-
-    component.configForm.markAsPristine();
-    await component.onCertificateFilesSelected(
-      selected(new File([certificate], 'leaf.pem'), new File([certificate], 'ca.pem'))
-    );
-    expect(component.configForm.value.externalCertificate).toBe(`${certificate}\n${certificate}`);
     expect(component.hasUnsavedChanges()).toBe(true);
   });
 
@@ -851,7 +900,7 @@ describe('KeyCreateWizardComponent opened from a form in another tab', () => {
       useExternalCertificate: true,
       externalCertificateSource: 'import',
       externalPrivateKey: '-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----',
-      externalCertificate: '-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----',
+      externalCertificate: TEST_CERTIFICATE,
     });
 
     await component.createKey();

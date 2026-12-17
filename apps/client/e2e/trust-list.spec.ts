@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page, Response } from '@playwright/test';
 import { expect, test } from './support/test';
 import { useTenantClient } from './support/clients';
@@ -378,7 +380,44 @@ test.describe('edit page', () => {
     expect(updates).toBe(0);
   });
 
-  test('Enter moves focus into an empty certificate editor, where a paste goes', async ({
+  test('a DER file loaded as the issuer certificate is stored as PEM', async ({ page }) => {
+    const token = await signInWithTrustList(page);
+    const caPem = readFileSync(join(__dirname, 'fixtures', 'key-chain', 'ca-cert.pem'), 'utf8');
+    const caDer = caPem.replaceAll(/-----[^-]+-----|\s/g, '');
+    await page.goto(`/trust-list/${id}/edit`);
+    const entity = page.getByRole('region', { name: /External Entity #1/ });
+    const issuerCertificate = entity.getByRole('textbox', { name: /Issuer Certificate/ });
+
+    await entity
+      .locator('app-certificate-input')
+      // `has` takes a locator from the page: it is matched inside each certificate input.
+      .filter({ has: page.getByRole('textbox', { name: /Issuer Certificate/ }) })
+      .locator('input[type="file"]')
+      .setInputFiles({
+        name: 'issuer.cer',
+        mimeType: 'application/pkix-cert',
+        buffer: Buffer.from(caDer, 'base64'),
+      });
+    await expect(issuerCertificate).toHaveValue(/^-----BEGIN CERTIFICATE-----\n/);
+
+    const save = page.getByRole('button', { name: 'Save Changes' });
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    await save.click();
+    await expect(page).toHaveURL(new RegExp(`/trust-list/${id}$`));
+
+    const stored = await fetch(`${resolvedE2EConfig.apiBaseUrl}/api/trust-list/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(stored.ok).toBe(true);
+    const { entityConfig } = (await stored.json()) as {
+      entityConfig: { type: string; issuerCertPem?: string }[];
+    };
+    const external = entityConfig.find((entry) => entry.type === 'external');
+    expect(external?.issuerCertPem).toMatch(/^-----BEGIN CERTIFICATE-----\n/);
+    expect(external?.issuerCertPem?.replaceAll(/-----[^-]+-----|\s/g, '')).toBe(caDer);
+  });
+
+  test('Enter moves focus into an empty certificate field, where a paste goes', async ({
     page,
   }) => {
     await signInWithTrustList(page);
@@ -396,13 +435,13 @@ test.describe('edit page', () => {
     // Enter submits the form as a click on Save does.
     await entityName.press('Enter');
 
-    // Monaco's input, named after its certificate, takes the focus.
-    const issuerCertificate = second.getByRole('textbox', { name: /Issuer certificate \(PEM\)/ });
+    // The certificate field, named after its certificate, takes the focus.
+    const issuerCertificate = second.getByRole('textbox', { name: /Issuer Certificate/ });
     await expect(issuerCertificate).toBeFocused();
     await expect(issuerCertificate).toHaveAttribute('aria-required', 'true');
-    await expect(second.getByText('Paste the issuer certificate.')).toBeVisible();
+    await expect(second.getByText('Enter or load the issuer certificate.')).toBeVisible();
     await page.keyboard.type('-----BEGIN CERTIFICATE-----');
-    await expect(second.locator('app-editor').first()).toContainText('-----BEGIN CERTIFICATE-----');
+    await expect(issuerCertificate).toHaveValue('-----BEGIN CERTIFICATE-----');
   });
 });
 

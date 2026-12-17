@@ -7,10 +7,14 @@ import type { KeyChainResponseDto } from '@eudiplo/sdk-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { KeyChainService } from '../key-chain.service';
+import {
+  pemToBase64Der,
+  TEST_ROOT_CERTIFICATE_PEM,
+} from '../../utils/certificate-validator.testing';
 import { KeyCertificateRequestComponent } from './key-certificate-request.component';
 
 const CSR = '-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE REQUEST-----';
-const CERTIFICATE = '-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----';
+const CERTIFICATE = TEST_ROOT_CERTIFICATE_PEM.trim();
 
 function keyChain(overrides: Partial<KeyChainResponseDto> = {}): KeyChainResponseDto {
   return {
@@ -131,6 +135,28 @@ describe('KeyCertificateRequestComponent', () => {
     expect(saved).not.toHaveBeenCalled();
     expect(component.certificate.value).toBe(CERTIFICATE);
     expect(text()).toContain('not issued for the active key');
+
+    // Another chain in the field: the refusal of the earlier one no longer applies.
+    component.certificate.setValue(`${CERTIFICATE}\n`);
+    fixture.detectChanges();
+    expect(text()).not.toContain('not issued for the active key');
+  });
+
+  it('does not show a refusal under a chain entered while the request was running', async () => {
+    let refuse!: (reason: unknown) => void;
+    keyChainService.update.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    render();
+    component.certificate.setValue(CERTIFICATE);
+
+    const saving = component.saveCertificate();
+    component.certificate.setValue(`${CERTIFICATE}\n${CERTIFICATE}`);
+    refuse({
+      message: 'activeCertificate: the first certificate is not issued for the active key',
+    });
+    await saving;
+    fixture.detectChanges();
+
+    expect(text()).not.toContain('not issued for the active key');
   });
 
   it('asks before replacing a certificate issued by someone else', async () => {
@@ -184,21 +210,79 @@ describe('KeyCertificateRequestComponent', () => {
     expect(component.csrError()).toBe('');
   });
 
-  it('enables Store Certificate after certificate files were loaded', async () => {
+  it('enables Store Certificate after a DER certificate file was loaded, and stores it as PEM', async () => {
     render();
     const store = fixture.debugElement
       .queryAll(By.css('button'))
       .find((b) => b.nativeElement.textContent.includes('Store Certificate'))!;
     expect(store.nativeElement.getAttribute('aria-disabled')).toBe('true');
-    const input = document.createElement('input');
-    Object.defineProperty(input, 'files', {
-      value: [new File([CERTIFICATE], 'cert.pem')],
-    });
+    const input = (fixture.nativeElement as HTMLElement).querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    const der = Uint8Array.from(atob(pemToBase64Der(CERTIFICATE)), (c) => c.charCodeAt(0));
+    Object.defineProperty(input, 'files', { value: [new File([der], 'cert.cer')] });
 
-    await component.onCertificateFilesSelected({ target: input } as unknown as Event);
+    input.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(component.certificate.value).toBe(CERTIFICATE));
     fixture.detectChanges();
 
     expect(store.nativeElement.getAttribute('aria-disabled')).not.toBe('true');
+    await component.saveCertificate();
+    expect(keyChainService.update).toHaveBeenCalledWith('access-key', {
+      activeCertificate: CERTIFICATE,
+    });
+  });
+
+  it('keeps Store Certificate disabled for text that is not a certificate', () => {
+    render();
+    const store = fixture.debugElement
+      .queryAll(By.css('button'))
+      .find((b) => b.nativeElement.textContent.includes('Store Certificate'))!;
+
+    component.certificate.setValue(CERTIFICATE);
+    fixture.detectChanges();
+    expect(store.nativeElement.getAttribute('aria-disabled')).not.toBe('true');
+
+    component.certificate.setValue('not a certificate');
+    fixture.detectChanges();
+
+    expect(component.certificate.hasError('certificate')).toBe(true);
+    expect(store.nativeElement.getAttribute('aria-disabled')).toBe('true');
+    expect(store.injector.get(MatTooltip).message).toBe(
+      'Enter X.509 certificates as PEM or Base64 DER first'
+    );
+  });
+
+  it('says that the chosen file keeps Store Certificate disabled', async () => {
+    render();
+    component.certificate.setValue(CERTIFICATE);
+    fixture.detectChanges();
+    const input = fixture.debugElement.query(By.css('input[type="file"]')).nativeElement;
+    Object.defineProperty(input, 'files', {
+      value: [new File([new Uint8Array(1024 * 1024 + 1)], 'backup.zip')],
+    });
+
+    input.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const store = fixture.debugElement
+      .queryAll(By.css('button'))
+      .find((b) => b.nativeElement.textContent.includes('Store Certificate'))!;
+    expect(component.certificate.hasError('file')).toBe(true);
+    expect(store.nativeElement.getAttribute('aria-disabled')).toBe('true');
+    expect(store.injector.get(MatTooltip).message).toBe(
+      'Load a readable certificate file or edit the field first'
+    );
+  });
+
+  it('does not store text that is not a certificate when Store Certificate is clicked anyway', async () => {
+    render();
+    component.certificate.setValue('not a certificate');
+
+    await component.saveCertificate();
+
+    expect(keyChainService.update).not.toHaveBeenCalled();
   });
 
   it('takes the user to the subject when the page opens the steps', async () => {
@@ -261,6 +345,11 @@ describe('KeyCertificateRequestComponent', () => {
     expect(ownership.get).toHaveBeenCalledWith('KeyChain', 'access-key');
     expect(text()).toContain('managed by folder:key-chains');
     expect(component.certificate.disabled).toBe(true);
+    const load = fixture.debugElement
+      .queryAll(By.css('button'))
+      .find((b) => b.nativeElement.textContent.includes('Load Certificate Files'))!;
+    expect(load.nativeElement.getAttribute('aria-disabled')).toBe('true');
+    expect(load.injector.get(MatTooltip).message).toBe('Managed by folder:key-chains, read-only');
     await component.saveCertificate();
     expect(keyChainService.update).not.toHaveBeenCalled();
   });

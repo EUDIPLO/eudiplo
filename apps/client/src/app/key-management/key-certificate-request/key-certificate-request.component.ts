@@ -1,6 +1,5 @@
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
@@ -27,7 +26,7 @@ import { ConfigOwnershipDirective } from '../../config-portability/config-owners
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { copyToClipboard } from '../../utils/copy-to-clipboard';
-import { readCertificateFiles } from '../certificate-files';
+import { CertificateInputComponent } from '../../utils/certificate-input/certificate-input.component';
 import { KeyChainService } from '../key-chain.service';
 
 /**
@@ -47,6 +46,7 @@ import { KeyChainService } from '../key-chain.service';
     MatInputModule,
     MatTooltipModule,
     ConfigOwnershipDirective,
+    CertificateInputComponent,
     RouterLink,
   ],
   templateUrl: './key-certificate-request.component.html',
@@ -57,7 +57,6 @@ export class KeyCertificateRequestComponent {
   private readonly keyChainService = inject(KeyChainService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly injector = inject(Injector);
-  private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly ownership = inject(ConfigOwnershipService);
 
   @Input({ required: true }) set keyChain(keyChain: KeyChainResponseDto) {
@@ -123,6 +122,10 @@ export class KeyCertificateRequestComponent {
     this.subject.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.csr.set('');
       this.csrError.set('');
+    });
+    // The refusal was about the chain that was sent, not the one the field holds now.
+    this.certificate.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.saveError.set('');
     });
   }
 
@@ -196,16 +199,6 @@ export class KeyCertificateRequestComponent {
     URL.revokeObjectURL(url);
   }
 
-  async onCertificateFilesSelected(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    if (!input.files?.length) return;
-    this.certificate.setValue(await readCertificateFiles(input.files));
-    // Read after the change event's check, so Store Certificate is checked again.
-    this.changeDetector.markForCheck();
-    // The same file can be chosen again after the field was edited.
-    input.value = '';
-  }
-
   /**
    * What to confirm before the certificate is stored: replacing a
    * certificate issued by someone else, such as a registrar certificate.
@@ -219,7 +212,7 @@ export class KeyCertificateRequestComponent {
 
   async saveCertificate(): Promise<void> {
     const pem = this.certificate.value.trim();
-    if (this.saving() || !pem || this.managedBy()) return;
+    if (this.saving() || !pem || this.certificate.invalid || this.managedBy()) return;
     const question = this.replaceQuestion();
     if (question && !confirm(question)) return;
 
@@ -235,7 +228,8 @@ export class KeyCertificateRequestComponent {
       this.certificateSaved.emit();
     } catch (error) {
       console.error('Certificate save error:', error);
-      if (keyId === this.keyChain.id) {
+      // Not for a chain the user replaced while the request was running.
+      if (keyId === this.keyChain.id && this.certificate.value.trim() === pem) {
         this.saveError.set(getApiErrorMessage(error, 'Failed to store the certificate'));
       }
     } finally {

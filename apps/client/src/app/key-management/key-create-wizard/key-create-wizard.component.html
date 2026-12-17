@@ -478,54 +478,24 @@
                       </div>
 
                       <div class="key-material-field">
-                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                          <mat-label for="external-certificate-chain">
-                            {{
-                              isExternalCaChain
-                                ? 'External CA Certificate Chain (PEM)'
-                                : 'Certificate Chain (PEM)'
-                            }}
-                          </mat-label>
-                          <textarea
-                            matInput
-                            id="external-certificate-chain"
-                            class="mono"
-                            aria-label="External certificate chain"
-                            formControlName="externalCertificate"
-                            rows="8"
-                            placeholder="-----BEGIN CERTIFICATE-----"
-                          ></textarea>
-                          <mat-hint>
-                            {{
-                              isExternalCaChain
-                                ? 'The last certificate must be the CA certificate matching the supplied key.'
-                                : 'Paste the leaf certificate first, followed by any issuing certificates.'
-                            }}
-                            Or load certificate files.
-                          </mat-hint>
-                          <mat-error
-                            >Paste the certificate chain or load certificate files</mat-error
-                          >
-                          <input
-                            #certificateFiles
-                            id="external-certificate-chain-file"
-                            aria-label="Upload certificate chain files"
-                            type="file"
-                            accept=".pem,.crt,.cer,.der,application/x-pem-file,application/pkix-cert"
-                            multiple
-                            hidden
-                            (change)="onCertificateFilesSelected($event)"
-                          />
-                        </mat-form-field>
-                        <button
-                          matButton="tonal"
-                          type="button"
-                          class="file-button"
-                          (click)="certificateFiles.click()"
-                        >
-                          <mat-icon>upload_file</mat-icon>
-                          Load Certificate Files
-                        </button>
+                        <app-certificate-input
+                          formControlName="externalCertificate"
+                          inputId="external-certificate-chain"
+                          mode="chain"
+                          format="pem"
+                          [label]="
+                            isExternalCaChain
+                              ? 'External CA Certificate Chain'
+                              : 'Certificate Chain'
+                          "
+                          [hint]="
+                            isExternalCaChain
+                              ? 'The last certificate must be the CA certificate matching the supplied key.'
+                              : 'The leaf certificate first, followed by any issuing certificates.'
+                          "
+                          requiredMessage="Paste the certificate chain or load certificate files"
+                          [rows]="8"
+                        />
                       </div>
                     </div>
                   }
