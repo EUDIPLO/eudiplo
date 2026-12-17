@@ -189,6 +189,56 @@ describe("PresentationConfigCreateSchema", () => {
         });
     });
 
+    describe("credential_sets", () => {
+        const credentials = ["pid-sd-jwt", "pid-mso-mdoc", "diploma"].map(
+            (id) =>
+                id === "pid-mso-mdoc"
+                    ? {
+                          id,
+                          format: "mso_mdoc",
+                          meta: { doctype_value: "eu.europa.ec.eudi.pid.1" },
+                      }
+                    : {
+                          id,
+                          format: "dc+sd-jwt",
+                          meta: { vct_values: [`https://example.com/${id}`] },
+                      },
+        );
+        const withSets = (credential_sets: unknown) =>
+            PresentationConfigCreateSchema.safeParse({
+                ...basePresentationConfig,
+                dcql_query: { credentials, credential_sets },
+            });
+
+        it("accepts options that reference credential ids", () => {
+            expect(
+                withSets([
+                    {
+                        options: [
+                            ["pid-sd-jwt", "diploma"],
+                            ["pid-mso-mdoc", "diploma"],
+                        ],
+                    },
+                ]).success,
+            ).toBe(true);
+        });
+
+        it("rejects an unknown credential id, also in an optional set", () => {
+            const result = withSets([
+                { options: [["pid-sd-jwt", "diploma"]] },
+                { options: [["pid-mso-mdoc"], ["diplom"]], required: false },
+            ]);
+
+            expect(result.success).toBe(false);
+            expect(result.error?.issues).toEqual([
+                expect.objectContaining({
+                    path: ["dcql_query", "credential_sets", 1, "options", 1, 0],
+                    message: expect.stringContaining("'diplom'"),
+                }),
+            ]);
+        });
+    });
+
     it("continues rejecting unrelated fields", () => {
         const result = PresentationConfigCreateSchema.safeParse({
             ...basePresentationConfig,

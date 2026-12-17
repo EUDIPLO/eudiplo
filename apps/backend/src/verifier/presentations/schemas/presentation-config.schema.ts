@@ -298,6 +298,28 @@ export const DCQLSchema = z
 
             seen.set(credential.id, index);
         });
+
+        // Every option entry references a credential query by id (OID4VP
+        // 1.0 §6.2); an unknown id makes the option impossible to satisfy.
+        dcql.credential_sets?.forEach((credentialSet, setIndex) => {
+            credentialSet.options.forEach((option, optionIndex) => {
+                option.forEach((credentialId, idIndex) => {
+                    if (!seen.has(credentialId)) {
+                        ctx.addIssue({
+                            code: "custom",
+                            path: [
+                                "credential_sets",
+                                setIndex,
+                                "options",
+                                optionIndex,
+                                idIndex,
+                            ],
+                            message: `Unknown credential id '${credentialId}': credential_sets options must reference an id in credentials`,
+                        });
+                    }
+                });
+            });
+        });
     });
 
 export const TransactionDataSchema = z
