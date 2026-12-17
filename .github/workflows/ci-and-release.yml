@@ -85,6 +85,43 @@ jobs:
           for f in grafana/dashboards/*.json; do
             jq empty "$f" || { echo "invalid JSON in $f" >&2; exit 1; }
           done
+      # Through Compose, so the mounts and the collector's command of
+      # docker-compose.yml are checked too: with the defaults, with the
+      # examples of the docs, and with files that Prometheus and the collector
+      # must refuse for the expected reason.
+      - name: Check Prometheus scrape job folder
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci
+        run: |
+          check() {
+            PROMETHEUS_SCRAPE_CONFIG_DIR="$1" docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+          }
+          check ""
+          check "$PWD/prometheus/tests/scrape.d"
+          if out=$(check "$PWD/prometheus/tests/scrape.d-duplicate" 2>&1); then
+            echo "A duplicate job name in the scrape job folder was accepted" >&2
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -q 'multiple scrape configs with job name "otel-collector"'
+      - name: Check collector config
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci
+        run: |
+          # The --config arguments of the Compose file, not a copy of them.
+          flags=$(docker compose config --format json | jq -r '.services["otel-collector"].command | join(" ")')
+          validate() {
+            # shellcheck disable=SC2086 # one word per argument
+            OTEL_COLLECTOR_EXTRA_CONFIG="$1" docker compose run --rm --no-deps otel-collector validate $flags
+          }
+          validate ""
+          validate "$PWD/otel-collector/tests/extra-example.yml"
+          if out=$(validate "$PWD/otel-collector/tests/extra-unknown-exporter.yml" 2>&1); then
+            echo "A pipeline with an unknown exporter in the extra config was accepted" >&2
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -q 'references exporter "otlp_grpc/missing"'
       - name: Check Alertmanager config
         run: docker run --rm -v "$PWD/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.35.1 check-config /a/alertmanager.yml
       - name: Check Compose file

@@ -17,6 +17,12 @@ services:
       - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:8889:8889' # Prometheus exporter (scraped by Prometheus)
     volumes:
       - ./otel-collector/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
+      # Receivers, exporters and pipelines of your own, merged over the file
+      # above (see .env.example).
+      - ${OTEL_COLLECTOR_EXTRA_CONFIG:-./otel-collector/extra-config.yml}:/etc/otelcol-contrib/extra-config.yaml:ro
+    command:
+      - '--config=/etc/otelcol-contrib/config.yaml'
+      - '--config=/etc/otelcol-contrib/extra-config.yaml'
     networks:
       - monitoring
     depends_on:
@@ -68,6 +74,8 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules:/etc/prometheus/rules:ro
+      # Scrape jobs of your own (see .env.example).
+      - ${PROMETHEUS_SCRAPE_CONFIG_DIR:-./prometheus/scrape.d}:/etc/prometheus/scrape.d:ro
       - prometheus_data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'

@@ -214,6 +214,8 @@ To upgrade, `git fetch --tags` and `git checkout` the new release's tag, then
 `docker compose up -d`. Keep settings of the server in `.env` and
 `docker-compose.override.yml` in the `monitor` folder: git ignores `.env`, and
 neither file is part of the repository, so a checkout does not touch them.
+Scrape jobs and collector pipelines of your own go into files of their own as
+well, see [Add scrape jobs and collector pipelines](#add-scrape-jobs-and-collector-pipelines).
 
 The defaults keep every port on the loopback interface. Reach them as follows:
 
@@ -243,6 +245,139 @@ Docker's published ports bypass host firewalls such as `ufw`, so a binding to
 On Linux, Docker Engine before 28.0 also forwards packets that hosts on the same
 network send to a container's address, past a `127.0.0.1` binding; use Docker
 Engine 28.0 or later on a server.
+
+### Add scrape jobs and collector pipelines
+
+To monitor more than the EUDIPLO backend, for example the host with
+node-exporter or a second application that sends OTLP, add files of your own
+instead of editing `prometheus/prometheus.yml` or
+`otel-collector/otel-collector-config.yml`. A checkout of a new release
+replaces those two files, and your additions stay as they are. Tags up to
+`v11.2.0` do not read the two settings below; with such a release, take the
+`monitor` folder of a later tag.
+
+Keep both in a folder outside the checkout, as the examples do, above all when
+they hold credentials such as a scrape password or a vendor token: the default
+`monitor/otel-collector/extra-config.yml` is a file of the repository.
+
+**Prometheus scrape jobs.** Prometheus loads every `*.yml` file of one folder as
+additional scrape jobs. Set the folder in `monitor/.env`:
+
+```env title="monitor/.env"
+PROMETHEUS_SCRAPE_CONFIG_DIR=/etc/eudiplo-monitor/scrape.d
+```
+
+Use an absolute path, here and for the collector file below: Compose reads a
+value without a leading `/` or `./` as the name of a volume. Each file has a
+top-level `scrape_configs` list, as in `prometheus.yml`:
+
+```yaml title="/etc/eudiplo-monitor/scrape.d/node.yml"
+scrape_configs:
+    - job_name: 'node'
+      static_configs:
+          - targets: ['node-exporter:9100']
+```
+
+Prometheus must reach the target over a Docker network that both are on. The
+example expects a container named `node-exporter`, which is not part of the
+stack. The stack's network `monitoring` is called `monitor_monitoring` for
+containers outside its Compose project. Every container on it, a backend that
+joined it included, can read an exporter on it and query all series in Prometheus
+without authentication. For an exporter that shows more than the backend
+should see, such as host metrics, add a network that only Prometheus and the
+exporter join, as the stack does for cAdvisor:
+
+```yaml title="monitor/docker-compose.override.yml"
+services:
+    prometheus:
+        networks:
+            - exporters
+
+networks:
+    exporters:
+        internal: true
+```
+
+The exporter's container then joins the network `monitor_exporters`. Job names
+must differ from the bundled ones
+(`otel-collector`, `cadvisor`) and from each other. Prometheus does not start
+with a duplicate job name or an invalid file, so check the result first. Then
+recreate the container, which applies a changed `.env` and changed files
+(neither service reloads its files on its own):
+
+```bash
+docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+docker compose up -d --force-recreate prometheus
+```
+
+`http://localhost:9090/targets` then lists the new job. A folder path that does
+not exist, or a file that does not end in `.yml`, loads nothing and reports no
+error: Compose creates the missing folder empty.
+
+Without `PROMETHEUS_SCRAPE_CONFIG_DIR`, the folder is
+`monitor/prometheus/scrape.d`, which has no scrape files in the repository.
+
+**Collector receivers, exporters and pipelines.** The collector reads a second
+configuration file and merges it over the bundled one. Set the file in
+`monitor/.env`:
+
+```env title="monitor/.env"
+OTEL_COLLECTOR_EXTRA_CONFIG=/etc/eudiplo-monitor/otel-collector-extra.yml
+```
+
+This example adds a second OTLP receiver on its own port, with a pipeline that
+sends its traces to Tempo:
+
+```yaml title="/etc/eudiplo-monitor/otel-collector-extra.yml"
+receivers:
+    otlp/extra:
+        protocols:
+            http:
+                endpoint: 0.0.0.0:4319
+
+service:
+    pipelines:
+        traces/extra:
+            receivers: [otlp/extra]
+            processors: [memory_limiter, batch]
+            exporters: [otlp_grpc/tempo]
+```
+
+The merge works by key: a component or pipeline with a new name is added, one
+with a bundled name is changed. A list is replaced as a whole, not extended.
+`receivers: [otlp/extra]` in the bundled pipeline `traces` would therefore
+remove `otlp` from it and cut off the backend, so add a pipeline with a name of
+its own (`traces/extra`), which can reuse the bundled processors and exporters.
+Keep `memory_limiter` as the first processor of every pipeline.
+
+A receiver on a new port is reachable from other containers on the `monitoring`
+network. To reach it from outside, publish the port with an explicit address,
+on the loopback interface for a reverse proxy on the same host:
+
+```yaml title="monitor/docker-compose.override.yml"
+services:
+    otel-collector:
+        ports:
+            - '127.0.0.1:4319:4319'
+```
+
+Like the bundled OTLP receiver, the new one has no authentication unless you
+configure one: anyone who reaches it can write traces, logs and metrics.
+A port published without an address is open on every interface, past host
+firewalls such as `ufw`. Open it only on a private network, or put a proxy
+with authentication in front of it.
+
+Check the merged configuration before you recreate the collector. Compose
+creates an empty folder for a path in `OTEL_COLLECTOR_EXTRA_CONFIG` that does
+not exist, and the collector then does not start:
+
+```bash
+docker compose run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml --config=/etc/otelcol-contrib/extra-config.yaml
+docker compose up -d --force-recreate otel-collector
+```
+
+Without `OTEL_COLLECTOR_EXTRA_CONFIG`, the file is
+`monitor/otel-collector/extra-config.yml`, which is empty in the repository.
 
 ## Metrics
 

@@ -31,6 +31,11 @@ scrape_configs:
       - action: labeldrop
         regex: image
 
+# Scrape jobs of your own: every *.yml file of the folder that
+# PROMETHEUS_SCRAPE_CONFIG_DIR names (see .env.example).
+scrape_config_files:
+  - "scrape.d/*.yml"
+
 # Firing alerts go to the Alertmanager of the stack, which routes them
 # (alertmanager/alertmanager.yml).
 alerting:

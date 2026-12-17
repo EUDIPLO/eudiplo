@@ -1,0 +1,15 @@
+# A copy of the example of "Add scrape jobs and collector pipelines" in the
+# monitoring docs; keep both in step. It uses the bundled processors and the bundled Tempo exporter, so CI
+# fails when one of them is renamed.
+receivers:
+  otlp/extra:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+
+service:
+  pipelines:
+    traces/extra:
+      receivers: [otlp/extra]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/tempo]

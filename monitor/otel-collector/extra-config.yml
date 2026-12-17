@@ -1,0 +1,2 @@
+# Merged over otel-collector-config.yml. Empty in the repository: point
+# OTEL_COLLECTOR_EXTRA_CONFIG at a file of your own (see .env.example).
