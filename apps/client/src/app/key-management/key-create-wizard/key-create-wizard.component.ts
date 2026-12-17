@@ -59,7 +59,10 @@ const SIGNING_ALGORITHM_LABELS: Record<SigningAlgorithm, string> = {
 /** Whether the external certificate comes with its key, or is requested for a key EUDIPLO creates. */
 type ExternalCertificateSource = 'import' | 'csr';
 
-/** A pasted key or certificate chain: required, and blank text does not count. */
+/**
+ * Refuses blank text in a pasted key or certificate chain, which `Validators.required` lets
+ * through. Use it next to `Validators.required`, which marks the field as required.
+ */
 function requiredText(control: AbstractControl): ValidationErrors | null {
   return typeof control.value === 'string' && control.value.trim() ? null : { required: true };
 }
@@ -275,8 +278,10 @@ export class KeyCreateWizardComponent implements OnInit, OnDestroy, PageWithUnsa
       rotationEnabled: [true],
       rotationIntervalDays: [30, rotationDaysValidators],
       certValidityDays: [365, rotationDaysValidators],
-      externalPrivateKey: ['', requiredText],
-      externalCertificate: ['', requiredText],
+      // Validators.required marks the fields as required (asterisk, aria-required); requiredText
+      // also refuses blank text.
+      externalPrivateKey: ['', [Validators.required, requiredText]],
+      externalCertificate: ['', [Validators.required, requiredText]],
       useExternalCertificate: [false],
       externalCertificateSource: ['import' as ExternalCertificateSource],
     });

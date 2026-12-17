@@ -33,7 +33,8 @@ async function configure(page: Page, choices: string[], description: string): Pr
 }
 
 async function fillKeyAndCertificate(page: Page, key: string, certificate: string): Promise<void> {
-  await page.getByRole('textbox', { name: 'External private key' }).fill(key);
+  // "External Private Key" or, for an external CA chain, "External CA Private Key".
+  await page.getByRole('textbox', { name: /^External (CA )?Private Key/ }).fill(key);
   await page.getByRole('textbox', { name: /Certificate Chain/ }).fill(certificate);
 }
 
@@ -298,7 +299,7 @@ test.describe('key creation wizard certificate requests', () => {
         name: 'Create the key in EUDIPLO and request its certificate with a CSR',
       })
       .check();
-    await expect(page.getByRole('textbox', { name: 'External private key' })).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: /^External (CA )?Private Key/ })).toHaveCount(0);
 
     const answered = page.waitForResponse(
       (response) =>
