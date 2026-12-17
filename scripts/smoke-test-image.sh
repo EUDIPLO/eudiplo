@@ -71,7 +71,11 @@ for _ in $(seq 1 "$ATTEMPTS"); do
         # ignored: it has to close on SIGTERM within Docker's default 10 s.
         docker stop -t 10 "$NAME" >/dev/null
         EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' "$NAME")
-        if [[ "$EXIT_CODE" != 0 ]] || ! docker logs "$NAME" 2>&1 | grep -q "Application closed"; then
+        # Read the logs before searching them: piped into grep -q, docker logs
+        # gets SIGPIPE when grep stops at the match while lines follow, and
+        # pipefail turns that into a failed check.
+        LOGS=$(docker logs "$NAME" 2>&1) || LOGS=""
+        if [[ "$EXIT_CODE" != 0 ]] || ! grep -q "Application closed" <<<"$LOGS"; then
           echo "${IMAGE} did not shut down cleanly on SIGTERM (exit code ${EXIT_CODE}) ❌"
           report
           exit 1
