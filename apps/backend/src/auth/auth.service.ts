@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AccessAuditService } from "../audit-log/access-audit.service.js";
+import { parseBasicClientCredentials } from "../shared/utils/basic-client-credentials.js";
 import { AUTH_SETTINGS, type AuthSettings } from "./auth-settings.js";
 import { InternalClientsProvider } from "./client/adapters/internal-clients.service.js";
 import { CLIENTS_PROVIDER } from "./client/client.provider.js";
@@ -61,31 +62,20 @@ export class AuthService {
             );
         }
 
-        let clientId: string;
-        let clientSecret: string;
-
-        // Try to extract credentials from Authorization header (Basic auth)
-        const authHeader = headers.authorization;
-        if (authHeader && authHeader.startsWith("Basic ")) {
-            try {
-                const base64Credentials = authHeader.substring(6);
-                const credentials = Buffer.from(
-                    base64Credentials,
-                    "base64",
-                ).toString("utf-8");
-                const [id, secret] = credentials.split(":");
-                clientId = decodeURI(id);
-                clientSecret = decodeURI(secret);
-            } catch {
-                throw new UnauthorizedException(
-                    "Invalid Authorization header format",
-                );
-            }
-        } else {
-            // Fall back to request body
-            clientId = body.client_id;
-            clientSecret = body.client_secret;
+        // Basic credentials take precedence over the body, as before.
+        const basic = parseBasicClientCredentials(headers.authorization);
+        if (basic.kind === "malformed") {
+            throw new UnauthorizedException(
+                "Invalid Authorization header format",
+            );
         }
+        const { clientId, clientSecret } =
+            basic.kind === "present"
+                ? basic
+                : {
+                      clientId: body.client_id,
+                      clientSecret: body.client_secret,
+                  };
 
         if (!clientId || !clientSecret) {
             throw new UnauthorizedException(

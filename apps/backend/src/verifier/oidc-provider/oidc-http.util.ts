@@ -1,3 +1,4 @@
+import { parseBasicClientCredentials } from "../../shared/utils/basic-client-credentials.js";
 import type { ClientCredentials } from "./application/authenticate-client.js";
 import { OidcError } from "./domain/oidc-error.js";
 
@@ -27,22 +28,6 @@ export function readCookie(
     return undefined;
 }
 
-function decodeFormComponent(value: string): string {
-    return decodeURIComponent(value.replace(/\+/g, " "));
-}
-
-/**
- * The credentials of an `Authorization: Basic` header, trimmed, or undefined
- * for another scheme. No regular expression: a backtracking pattern over
- * whitespace would take quadratic time on a crafted header.
- */
-function basicCredentials(authorization: string | undefined) {
-    if (!authorization || authorization.length < 6) return undefined;
-    if (authorization.slice(0, 5).toLowerCase() !== "basic") return undefined;
-    if (authorization[5].trim() !== "") return undefined;
-    return authorization.slice(6).trim();
-}
-
 /**
  * Client credentials from `Authorization: Basic` (RFC 6749 Section 2.3.1,
  * form-encoded before base64) or the body (`client_secret_post`). A client
@@ -52,53 +37,32 @@ export function clientCredentials(
     authorization: string | undefined,
     body: { client_id?: string; client_secret?: string },
 ): ClientCredentials & { method?: "basic" | "post" } {
-    const basic = basicCredentials(authorization);
-    if (basic !== undefined) {
+    const basic = parseBasicClientCredentials(authorization);
+    if (basic.kind !== "absent") {
         if (body.client_secret !== undefined) {
             throw new OidcError(
                 "invalid_request",
                 "Use only one client authentication method",
             );
         }
-        if (!basic) {
+        if (basic.kind === "malformed") {
             throw new OidcError(
                 "invalid_client",
                 "Malformed Basic credentials",
                 { clientAuthenticationFailed: true },
             );
         }
-        const decoded = Buffer.from(basic, "base64").toString("utf8");
-        const separator = decoded.indexOf(":");
-        if (separator < 0) {
+        if (body.client_id !== undefined && body.client_id !== basic.clientId) {
             throw new OidcError(
-                "invalid_client",
-                "Malformed Basic credentials",
-                {
-                    clientAuthenticationFailed: true,
-                },
+                "invalid_request",
+                "client_id does not match the authenticated client",
             );
         }
-        try {
-            const clientId = decodeFormComponent(decoded.slice(0, separator));
-            if (body.client_id !== undefined && body.client_id !== clientId) {
-                throw new OidcError(
-                    "invalid_request",
-                    "client_id does not match the authenticated client",
-                );
-            }
-            return {
-                clientId,
-                clientSecret: decodeFormComponent(decoded.slice(separator + 1)),
-                method: "basic",
-            };
-        } catch (error) {
-            if (error instanceof OidcError) throw error;
-            throw new OidcError(
-                "invalid_client",
-                "Malformed Basic credentials",
-                { clientAuthenticationFailed: true },
-            );
-        }
+        return {
+            clientId: basic.clientId,
+            clientSecret: basic.clientSecret,
+            method: "basic",
+        };
     }
     return {
         clientId: body.client_id,
