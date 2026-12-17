@@ -330,11 +330,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Only Maintainers start releases (GOVERNANCE.md). Anyone with write access
+  # can dispatch this workflow, so this job waits until a reviewer of the
+  # `release` environment (the eudiplo-maintainers team) approves it. This is a
+  # process gate: npm, GHCR and the release tag use credentials that are not
+  # bound to the environment, so a branch copy of this file can still skip it.
   publish-release:
     name: Publish GitHub Release
     needs: [prepare-release, build-cli-release]
     if: needs.prepare-release.outputs.has_release == 'true'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
       packages: write
