@@ -322,11 +322,14 @@ test.describe('key creation wizard certificate requests', () => {
     // A certificate for another key is refused, and the reason is shown.
     await certificateField.fill(leafCertificate);
     await page.getByRole('button', { name: 'Store Certificate' }).click();
-    await expect(page.getByRole('alert')).toContainText('not issued for the active key');
+    const refusal = page.getByRole('alert').filter({ hasText: 'not issued for the active key' });
+    await expect(refusal).toBeVisible();
 
     // Text that is not certificates keeps Store Certificate disabled, and the field says why.
     const store = page.getByRole('button', { name: 'Store Certificate' });
     await certificateField.fill('not a certificate');
+    // The refusal was about the chain sent before, so it goes with it.
+    await expect(refusal).toHaveCount(0);
     await certificateField.blur();
     await expect(store).toHaveAttribute('aria-disabled', 'true');
     await expect(

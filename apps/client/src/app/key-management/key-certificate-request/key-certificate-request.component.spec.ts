@@ -135,6 +135,28 @@ describe('KeyCertificateRequestComponent', () => {
     expect(saved).not.toHaveBeenCalled();
     expect(component.certificate.value).toBe(CERTIFICATE);
     expect(text()).toContain('not issued for the active key');
+
+    // Another chain in the field: the refusal of the earlier one no longer applies.
+    component.certificate.setValue(`${CERTIFICATE}\n`);
+    fixture.detectChanges();
+    expect(text()).not.toContain('not issued for the active key');
+  });
+
+  it('does not show a refusal under a chain entered while the request was running', async () => {
+    let refuse!: (reason: unknown) => void;
+    keyChainService.update.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    render();
+    component.certificate.setValue(CERTIFICATE);
+
+    const saving = component.saveCertificate();
+    component.certificate.setValue(`${CERTIFICATE}\n${CERTIFICATE}`);
+    refuse({
+      message: 'activeCertificate: the first certificate is not issued for the active key',
+    });
+    await saving;
+    fixture.detectChanges();
+
+    expect(text()).not.toContain('not issued for the active key');
   });
 
   it('asks before replacing a certificate issued by someone else', async () => {

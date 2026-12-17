@@ -123,6 +123,10 @@ export class KeyCertificateRequestComponent {
       this.csr.set('');
       this.csrError.set('');
     });
+    // The refusal was about the chain that was sent, not the one the field holds now.
+    this.certificate.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.saveError.set('');
+    });
   }
 
   get defaultSubject(): string {
@@ -224,7 +228,8 @@ export class KeyCertificateRequestComponent {
       this.certificateSaved.emit();
     } catch (error) {
       console.error('Certificate save error:', error);
-      if (keyId === this.keyChain.id) {
+      // Not for a chain the user replaced while the request was running.
+      if (keyId === this.keyChain.id && this.certificate.value.trim() === pem) {
         this.saveError.set(getApiErrorMessage(error, 'Failed to store the certificate'));
       }
     } finally {
