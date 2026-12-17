@@ -15,6 +15,18 @@ describe("privateJwkProblem", () => {
         },
     );
 
+    it("accepts a private key with kid, alg, use and key_ops", () => {
+        expect(
+            privateJwkProblem({
+                ...privateJwk("P-256"),
+                kid: "signing-key",
+                alg: "ES256",
+                use: "sig",
+                key_ops: ["sign"],
+            }),
+        ).toBeUndefined();
+    });
+
     it.each([
         ["null", null],
         ["a string", "key"],
