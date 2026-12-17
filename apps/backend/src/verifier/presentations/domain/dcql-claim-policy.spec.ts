@@ -117,6 +117,39 @@ describe("findMissingCredentials", () => {
         );
     });
 
+    it("needs every credential of one option when options share a credential", () => {
+        const pidOrPidWithDiploma = [
+            {
+                options: [
+                    ["pid-sd-jwt", "diploma"],
+                    ["pid-mso-mdoc", "diploma"],
+                ],
+            },
+        ];
+        const query = [
+            { id: "pid-sd-jwt" },
+            { id: "pid-mso-mdoc" },
+            { id: "diploma" },
+        ];
+        const check = (received: string[]) =>
+            findMissingCredentials(received, query, pidOrPidWithDiploma);
+
+        expect(check(["pid-sd-jwt", "diploma"])).toBeUndefined();
+        expect(check(["pid-mso-mdoc", "diploma"])).toBeUndefined();
+        expect(
+            check(["pid-sd-jwt", "pid-mso-mdoc", "diploma"]),
+        ).toBeUndefined();
+        for (const received of [
+            ["diploma"],
+            ["pid-sd-jwt"],
+            ["pid-sd-jwt", "pid-mso-mdoc"],
+        ]) {
+            expect(check(received)?.details).toEqual({
+                unsatisfiedCredentialSets: [0],
+            });
+        }
+    });
+
     it("reports unsatisfied required sets by index and skips optional sets", () => {
         const sets = [
             { options: [["pid", "mdl"]] },
