@@ -1,1 +1,28 @@
-* @cre8
+# Code owners of EUDIPLO/eudiplo. Roles and how to become a code owner:
+# GOVERNANCE.md. A pull request needs approval from an owner of every path
+# it touches. Owners need write access, through a team in the governance
+# repository (https://github.com/EUDIPLO/governance), or GitHub ignores them.
+#
+# The last matching line wins. Committers own their area with a line such as:
+#   /apps/client/ @EUDIPLO/eudiplo-maintainers @their-handle
+# Add area lines here, above the Maintainer-only block.
+
+* @EUDIPLO/eudiplo-maintainers
+
+# Maintainer-only. Keep this block last, so no area line overrides it.
+# Governance and ownership files, CI, release configuration and the scripts
+# and manifests the release jobs run with publishing credentials.
+/CODEOWNERS @EUDIPLO/eudiplo-maintainers
+/GOVERNANCE.md @EUDIPLO/eudiplo-maintainers
+/MAINTAINERS.md @EUDIPLO/eudiplo-maintainers
+/SECURITY.md @EUDIPLO/eudiplo-maintainers
+/.github/ @EUDIPLO/eudiplo-maintainers
+/.releaserc.js @EUDIPLO/eudiplo-maintainers
+/Dockerfile.release @EUDIPLO/eudiplo-maintainers
+/scripts/ @EUDIPLO/eudiplo-maintainers
+/apps/cli/scripts/ @EUDIPLO/eudiplo-maintainers
+/package.json @EUDIPLO/eudiplo-maintainers
+/pnpm-lock.yaml @EUDIPLO/eudiplo-maintainers
+/pnpm-workspace.yaml @EUDIPLO/eudiplo-maintainers
+/packages/eudiplo-sdk-core/package.json @EUDIPLO/eudiplo-maintainers
+/apps/cli/package.json @EUDIPLO/eudiplo-maintainers
