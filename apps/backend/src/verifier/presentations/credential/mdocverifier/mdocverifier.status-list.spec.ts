@@ -37,7 +37,10 @@ import { TrustFetchService } from "../../../../trust/trust-fetch.service.js";
 import { ServiceTypeIdentifiers } from "../../../../trust/types.js";
 import { OutboundUrlPolicyService } from "../../../../webhook/outbound-url-policy.service.js";
 import { mdocContext } from "../../mdoc-context.js";
-import type { MdocTrustedCertificates } from "../credential-chain-validation.service.js";
+import {
+    type MdocTrustedCertificates,
+    mergeEntriesSharingCertificate,
+} from "../credential-chain-validation.service.js";
 import { MdocverifierService } from "./mdocverifier.service.js";
 
 const docType = "eu.europa.ec.eudi.pid.1";
@@ -1028,6 +1031,53 @@ describe("MdocverifierService status list fetch", () => {
             expect(result.verified).toBe(false);
             expect(result.failureReason).toContain("No trusted certificate");
             expect(requests).toEqual(["/status/other-issuer"]);
+        });
+
+        it("accepts a status list under the revocation CA of a second entity listing the issuer with the same type", async () => {
+            const PID = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
+            // The first entity names another revocation CA; the second the
+            // one that signed the list.
+            const listedTwice = [
+                {
+                    serviceType: PID,
+                    entry: {
+                        issuance: [issuerCa.certificate],
+                        status: [otherRevocationCa.certificate],
+                    },
+                },
+                {
+                    serviceType: PID,
+                    entry: {
+                        issuance: [issuerCa.certificate],
+                        status: [revocationCa.certificate],
+                    },
+                },
+            ];
+
+            // The library takes the status signers of the first entry only.
+            const unmerged = await verify(
+                verifier(
+                    policy(),
+                    loopbackIp,
+                    listedTwice.map(({ entry }) => entry),
+                ),
+                statusListAt(`${loopbackIp}/status/paired`),
+                true,
+                documentSigner,
+            );
+            expect(unmerged.verified).toBe(false);
+
+            const merged = await verify(
+                verifier(
+                    policy(),
+                    loopbackIp,
+                    mergeEntriesSharingCertificate(listedTwice),
+                ),
+                statusListAt(`${loopbackIp}/status/paired`),
+                true,
+                documentSigner,
+            );
+            expect(merged).toMatchObject({ verified: true });
         });
 
         it("rejects another issuer's status list for a pinned document signer", async () => {

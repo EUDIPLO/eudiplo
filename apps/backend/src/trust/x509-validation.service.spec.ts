@@ -1049,6 +1049,62 @@ describe("X509ValidationService.matchAttestationStatusListSigner", () => {
             "CN=Status List CA",
         ]);
     });
+
+    it("accepts the revocation CA of a second provider that lists the attestation CA with the same service type", async () => {
+        const attestationCa = await certificate(
+            "CN=Shared Wallet Provider CA",
+            await keys(),
+            { isCa: true },
+        );
+        const firstRevocation = await certificate(
+            "CN=First Status List CA",
+            await keys(),
+            { isCa: true },
+        );
+        const secondRevocation = await certificate(
+            "CN=Second Status List CA",
+            await keys(),
+            { isCa: true },
+        );
+        const entities = [firstRevocation, secondRevocation].map(
+            (revocation, index) =>
+                entity(`provider-${index + 1}`, [
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(attestationCa.cert),
+                    ],
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionRevocation,
+                        der(revocation.cert),
+                    ],
+                ]),
+        );
+        const matched = await service.pathMatchesTrustedEntities(
+            [attestationCa.cert],
+            entities,
+            "leaf",
+            walletAttestationSignerServiceTypes,
+        );
+        expect(matched?.entity.entityId).toBe("provider-1");
+        expect(matched?.alsoListedBy?.map((e) => e.entityId)).toEqual([
+            "provider-2",
+        ]);
+        const signer = await certificate(
+            "CN=Status List Signer",
+            await keys(),
+            {
+                issuer: secondRevocation,
+            },
+        );
+
+        await expect(
+            service.matchAttestationStatusListSigner(
+                [der(signer.cert)],
+                matched!,
+                entities,
+            ),
+        ).resolves.toMatchObject({ matched: true });
+    });
 });
 
 // The chain builder's work grows with the square of the chain's length (a

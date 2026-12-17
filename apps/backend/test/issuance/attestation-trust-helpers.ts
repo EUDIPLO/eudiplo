@@ -103,6 +103,33 @@ export async function generateSelfSignedCertificate(
     };
 }
 
+/** A trust-list service: its type and its certificate. */
+export type MockTrustListService = {
+    serviceTypeIdentifier: string;
+    certificate: X509Certificate;
+};
+
+/** The LoTE form of a {@link MockTrustListService}. */
+function loteService(
+    { serviceTypeIdentifier, certificate }: MockTrustListService,
+    name: string,
+) {
+    return {
+        ServiceInformation: {
+            ServiceTypeIdentifier: serviceTypeIdentifier,
+            ServiceName: [{ lang: "en", value: name }],
+            ServiceDigitalIdentity: {
+                X509Certificates: [{ val: certificate.toString("base64") }],
+            },
+        },
+    };
+}
+
+/**
+ * A signed LoTE whose first entity lists `walletProviderCert` with
+ * `serviceTypeIdentifier`, then the `revocationCertificates` and the
+ * further `services`. `entities` adds more entities, each with its services.
+ */
 export async function createMockTrustListJwt(
     signingCert: { certificate: X509Certificate; privateKey: CryptoKey },
     walletProviderCert: X509Certificate,
@@ -110,11 +137,17 @@ export async function createMockTrustListJwt(
         serviceTypeIdentifier = "http://uri.etsi.org/19602/SvcType/WalletSolution",
         sequenceNumber = 1,
         revocationCertificates = [],
+        services = [],
+        entities = [],
     }: {
         serviceTypeIdentifier?: string;
         sequenceNumber?: number;
         /** Listed as the provider's `WalletSolution/Revocation` services. */
         revocationCertificates?: X509Certificate[];
+        /** Further services of the first entity. */
+        services?: MockTrustListService[];
+        /** Further entities, after the first, each with its services. */
+        entities?: MockTrustListService[][];
     } = {},
 ): Promise<string> {
     const privateKeyArrayBuffer = await globalThis.crypto.subtle.exportKey(
@@ -185,8 +218,21 @@ export async function createMockTrustListJwt(
                                 },
                             },
                         })),
+                        ...services.map((service) =>
+                            loteService(service, "Additional Service"),
+                        ),
                     ],
                 },
+                ...entities.map((entityServices, index) => ({
+                    TrustedEntityInformation: {
+                        TEName: [
+                            { lang: "en", value: `Test Entity ${index + 2}` },
+                        ],
+                    },
+                    TrustedEntityServices: entityServices.map((service) =>
+                        loteService(service, "Service"),
+                    ),
+                })),
             ],
         },
     };

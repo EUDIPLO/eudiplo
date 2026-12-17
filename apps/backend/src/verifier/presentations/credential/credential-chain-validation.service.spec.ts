@@ -1333,6 +1333,356 @@ describe("CredentialChainValidationService — status list signer", () => {
         });
     });
 
+    describe("listed intermediate CA below a root the trust list does not name", () => {
+        /** A CA certificate issued by `issuer`, valid by default. */
+        async function intermediate(issuer: Cert, name: string): Promise<Cert> {
+            const keys = await generateKeys();
+            const cert = await x509.X509CertificateGenerator.create({
+                serialNumber: String(serial++).padStart(2, "0"),
+                subject: `CN=${name}`,
+                issuer: issuer.cert.subject,
+                notBefore: new Date(Date.now() - 60_000),
+                notAfter: new Date(Date.now() + 3_600_000),
+                publicKey: keys.publicKey,
+                signingKey: issuer.keys.privateKey,
+                signingAlgorithm: algorithm,
+                extensions: [
+                    new x509.BasicConstraintsExtension(true, undefined, true),
+                ],
+            });
+            return { cert, keys };
+        }
+
+        it("accepts a credential whose x5c goes on past the listed intermediate to the root", async () => {
+            const root = await selfSigned("Unlisted Root", true);
+            const issuerCa = await intermediate(root, "Issuer CA");
+            const service = serviceWith([
+                {
+                    entityId: "issuer",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    ],
+                },
+            ]);
+            const signer = await issuedBy(issuerCa, "Signer");
+
+            const result = await service.validateChain(
+                [b64(signer), b64(issuerCa), b64(root)],
+                LOTE_SOURCE,
+            );
+
+            expect(result).toMatchObject({
+                verified: true,
+                matchedEntity: {
+                    entity: { entityId: "issuer" },
+                    matchMode: "ca",
+                },
+            });
+            expect(result.path?.map((cert) => cert.subject)).toEqual([
+                "CN=Signer",
+                "CN=Issuer CA",
+            ]);
+        });
+
+        it("does not check the validity period of the root above the listed intermediate", async () => {
+            const keys = await generateKeys();
+            const expiredRoot = {
+                keys,
+                cert: await x509.X509CertificateGenerator.createSelfSigned({
+                    serialNumber: String(serial++).padStart(2, "0"),
+                    name: "CN=Expired Root",
+                    notBefore: new Date(Date.now() - 7_200_000),
+                    notAfter: new Date(Date.now() - 3_600_000),
+                    keys,
+                    signingAlgorithm: algorithm,
+                    extensions: [
+                        new x509.BasicConstraintsExtension(
+                            true,
+                            undefined,
+                            true,
+                        ),
+                    ],
+                }),
+            };
+            const issuerCa = await intermediate(expiredRoot, "Issuer CA");
+            const service = serviceWith([
+                {
+                    entityId: "issuer",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    ],
+                },
+            ]);
+
+            const result = await service.validateChain(
+                [
+                    b64(await issuedBy(issuerCa, "Signer")),
+                    b64(issuerCa),
+                    b64(expiredRoot),
+                ],
+                LOTE_SOURCE,
+            );
+
+            expect(result.verified).toBe(true);
+        });
+
+        it("still ends the path at a listed root above a listed intermediate", async () => {
+            const root = await selfSigned("Listed Root", true);
+            const issuerCa = await intermediate(root, "Issuer CA");
+            const service = serviceWith([
+                {
+                    entityId: "intermediate",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    ],
+                },
+                {
+                    entityId: "root",
+                    services: [{ serviceTypeIdentifier: ISSUANCE, cert: root }],
+                },
+            ]);
+
+            const result = await service.validateChain(
+                [b64(await issuedBy(issuerCa, "Signer")), b64(issuerCa)],
+                LOTE_SOURCE,
+            );
+
+            expect(result.matchedEntity?.entity.entityId).toBe("root");
+            expect(result.path).toHaveLength(3);
+        });
+
+        it("does not end the path at a listed certificate of another service type", async () => {
+            const root = await selfSigned("Unlisted Root", true);
+            const walletCa = await intermediate(root, "Wallet CA");
+            const service = serviceWith([
+                {
+                    entityId: "wallet-provider",
+                    services: [
+                        {
+                            serviceTypeIdentifier: WALLET_ISSUANCE,
+                            cert: walletCa,
+                        },
+                    ],
+                },
+            ]);
+
+            const result = await service.validateChain(
+                [
+                    b64(await issuedBy(walletCa, "Credential")),
+                    b64(walletCa),
+                    b64(root),
+                ],
+                LOTE_SOURCE,
+            );
+
+            expect(result).toMatchObject({
+                verified: false,
+                error: "no_trusted_entity_match",
+            });
+        });
+
+        it("accepts a status list whose x5c goes on past the listed revocation CA", async () => {
+            const root = await selfSigned("Unlisted Root", true);
+            const issuerCa = await intermediate(root, "Issuer CA");
+            const revocationCa = await intermediate(root, "Revocation CA");
+            const service = serviceWith([
+                {
+                    entityId: "issuer",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        {
+                            serviceTypeIdentifier: REVOCATION,
+                            cert: revocationCa,
+                        },
+                    ],
+                },
+            ]);
+            const matched = await credentialMatch(service, [
+                b64(await issuedBy(issuerCa, "Signer")),
+                b64(issuerCa),
+                b64(root),
+            ]);
+
+            await expect(
+                service.checkStatusListSignature(
+                    [
+                        b64(await issuedBy(revocationCa, "Status List")),
+                        b64(revocationCa),
+                        b64(root),
+                    ],
+                    matched,
+                    LOTE_SOURCE,
+                ),
+            ).resolves.toMatchObject({ verified: true });
+        });
+
+        it("classifies the issuer as PID issuer when the PID-listed intermediate is followed by the root", async () => {
+            const root = await selfSigned("Unlisted Root", true);
+            const issuerCa = await intermediate(root, "Issuer CA");
+            const service = serviceWith([
+                {
+                    entityId: "eaa-provider",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    ],
+                },
+                {
+                    entityId: "pid-provider",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                    ],
+                },
+            ]);
+
+            const result = await service.validateChain(
+                [
+                    b64(await issuedBy(issuerCa, "Signer")),
+                    b64(issuerCa),
+                    b64(root),
+                ],
+                LOTE_SOURCE,
+            );
+
+            expect(result).toMatchObject({
+                verified: true,
+                matchedEntity: { issuanceServiceType: ISSUANCE },
+                pidIssuer: true,
+            });
+        });
+    });
+
+    describe("issuance certificate listed by more than one entity", () => {
+        let issuerCa: Cert;
+        let firstRevocationCa: Cert;
+        let secondRevocationCa: Cert;
+        let eaaRevocationCa: Cert;
+        let service: CredentialChainValidationService;
+
+        beforeEach(async () => {
+            issuerCa = await selfSigned("Shared Issuer CA", true);
+            firstRevocationCa = await selfSigned("First Revocation CA", true);
+            secondRevocationCa = await selfSigned("Second Revocation CA", true);
+            eaaRevocationCa = await selfSigned("EAA Revocation CA", true);
+            service = serviceWith([
+                {
+                    entityId: "first",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                        {
+                            serviceTypeIdentifier: PID_REVOCATION,
+                            cert: firstRevocationCa,
+                        },
+                    ],
+                },
+                {
+                    entityId: "second",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                        {
+                            serviceTypeIdentifier: PID_REVOCATION,
+                            cert: secondRevocationCa,
+                        },
+                    ],
+                },
+                {
+                    entityId: "eaa",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        {
+                            serviceTypeIdentifier: REVOCATION,
+                            cert: eaaRevocationCa,
+                        },
+                    ],
+                },
+            ]);
+        });
+
+        it("matches the first entity and names the others with the same service type", async () => {
+            const matched = await credentialMatch(service, [
+                b64(await issuedBy(issuerCa, "PID")),
+            ]);
+
+            expect(matched?.entity.entityId).toBe("first");
+            expect(
+                matched?.alsoListedBy?.map((entity) => entity.entityId),
+            ).toEqual(["second"]);
+        });
+
+        it("accepts a status list under the revocation CA of either entity of the same service type", async () => {
+            const matched = await credentialMatch(service, [
+                b64(await issuedBy(issuerCa, "PID")),
+            ]);
+
+            for (const revocationCa of [
+                firstRevocationCa,
+                secondRevocationCa,
+            ]) {
+                await expect(
+                    service.checkStatusListSignature(
+                        [b64(await issuedBy(revocationCa, "Status List"))],
+                        matched,
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toMatchObject({ verified: true });
+            }
+        });
+
+        it("rejects a status list under the revocation CA of an entity that lists the certificate with another type", async () => {
+            const matched = await credentialMatch(service, [
+                b64(await issuedBy(issuerCa, "PID")),
+            ]);
+
+            await expect(
+                service.checkStatusListSignature(
+                    [b64(await issuedBy(eaaRevocationCa, "Status List"))],
+                    matched,
+                    LOTE_SOURCE,
+                ),
+            ).resolves.toMatchObject({
+                verified: false,
+                error: "no_trusted_entity_match",
+            });
+        });
+
+        it("merges the mdoc entries of one certificate and service type, not those of another type", async () => {
+            const der = ({ cert }: Cert) => new Uint8Array(cert.rawData);
+
+            await expect(
+                service.getTrustedCertificateEntries(LOTE_SOURCE),
+            ).resolves.toEqual([
+                {
+                    issuance: [der(issuerCa)],
+                    status: [der(firstRevocationCa), der(secondRevocationCa)],
+                },
+                { issuance: [der(issuerCa)], status: [der(eaaRevocationCa)] },
+            ]);
+        });
+
+        it("adds the issuance certificate once when neither entity lists a revocation service", async () => {
+            const entries = await serviceWith([
+                {
+                    entityId: "first",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                    ],
+                },
+                {
+                    entityId: "second",
+                    services: [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                    ],
+                },
+            ]).getTrustedCertificateEntries(LOTE_SOURCE);
+
+            expect(entries).toEqual([
+                {
+                    issuance: [new Uint8Array(issuerCa.cert.rawData)],
+                    status: [new Uint8Array(issuerCa.cert.rawData)],
+                },
+            ]);
+        });
+    });
+
     describe("entity with an EAA/Revocation service", () => {
         let issuerCa: Cert;
         let revocationCa: Cert;

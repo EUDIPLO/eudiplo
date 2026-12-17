@@ -134,6 +134,55 @@ export interface MdocTrustedCertificates {
     status: Uint8Array[];
 }
 
+/** An mdoc trust anchor entry and the service type it was listed with. */
+export interface TypedMdocEntry {
+    serviceType: string;
+    entry: MdocTrustedCertificates;
+}
+
+/**
+ * The entries of `typed`, those of one issuance certificate and service type
+ * merged into the first of them with the `status` certificates of all, each
+ * once. The mdoc library takes the status signers of the first entry whose
+ * issuance certificate ends the chain; without the merge, a second entity
+ * that lists the same issuer with the same service type could not sign its
+ * status lists. Entries of the same entity and type share one `status` array,
+ * which is added once, so the work stays linear in the size of the list.
+ */
+export function mergeEntriesSharingCertificate(
+    typed: TypedMdocEntry[],
+): MdocTrustedCertificates[] {
+    const groups = new Map<
+        string,
+        { issuance: Uint8Array[]; statusArrays: Set<Uint8Array[]> }
+    >();
+    for (const { serviceType, entry } of typed) {
+        const key = `${serviceType} ${Buffer.from(entry.issuance[0]).toString("hex")}`;
+        const group = groups.get(key);
+        if (group) {
+            group.statusArrays.add(entry.status);
+        } else {
+            groups.set(key, {
+                issuance: entry.issuance,
+                statusArrays: new Set([entry.status]),
+            });
+        }
+    }
+    return [...groups.values()].map(({ issuance, statusArrays }) => {
+        if (statusArrays.size === 1) {
+            return { issuance, status: [...statusArrays][0] };
+        }
+        const status = new Map<string, Uint8Array>();
+        for (const certs of statusArrays) {
+            for (const cert of certs) {
+                const hex = Buffer.from(cert).toString("hex");
+                if (!status.has(hex)) status.set(hex, cert);
+            }
+        }
+        return { issuance, status: [...status.values()] };
+    });
+}
+
 /**
  * Result of a status list signer check: `error` is a
  * {@link ChainValidationResult.error} code.
@@ -423,13 +472,25 @@ export class CredentialChainValidationService {
             ),
         ]);
 
-        // 5) Build the certificate path
+        // 5) Build the certificate path. It ends at the topmost listed CA
+        // that may end it, also when the presented chain goes on to a root
+        // the trust list does not name: the preferred anchors, or else the
+        // certificates of the requested service types.
         let path: x509.X509Certificate[];
         try {
             path = await this.x509v.buildPath(leaf, presented, anchors, []);
         } catch (e: any) {
             return this.chainBuildFailed(presented, store, trustListSource, e);
         }
+        path = this.x509v.trimPathToListedCa(
+            path,
+            preferredAnchors.length > 0
+                ? this.x509v.parseTrustAnchors(preferredAnchors)
+                : this.x509v.listedCertificates(
+                      store.entities,
+                      serviceTypeFilter,
+                  ),
+        );
 
         await this.logChainKeyIdentifiers(path, anchors);
 
@@ -592,7 +653,7 @@ export class CredentialChainValidationService {
         }
         return (
             (await this.x509v.pathMatchesTrustedEntities(
-                path,
+                this.x509v.trimPathToListedCa(path, pidCertificates),
                 pidEntities,
                 pinnedCertMode,
                 pidTypes,
@@ -702,8 +763,12 @@ export class CredentialChainValidationService {
      * certificate as `issuance`, and the certificates its status lists must
      * be signed under (`getStatusListSigners`) as `status`. The mdoc
      * library checks a status list against the `status` certificates of the
-     * entry whose `issuance` certificate the credential chain ended at, so a
-     * status list signer of another service or entity is not accepted.
+     * first entry whose `issuance` certificate the credential chain ended at,
+     * so a status list signer of another service or entity is not accepted.
+     * Entries of one certificate and service type are merged into the first
+     * of them, with the `status` certificates of all, as
+     * `X509ValidationService.statusListSigners` does for SD-JWT VCs; entries
+     * of another service type stay apart.
      */
     async getTrustedCertificateEntries(
         trustListSource?: TrustListSource,
@@ -713,8 +778,8 @@ export class CredentialChainValidationService {
             return [];
         }
 
-        const entries = store.entities.flatMap((entity) =>
-            this.mdocEntriesOf(entity),
+        const entries = mergeEntriesSharingCertificate(
+            store.entities.flatMap((entity) => this.mdocEntriesOf(entity)),
         );
 
         this.logger.debug(
@@ -732,7 +797,7 @@ export class CredentialChainValidationService {
      * services are the same. Otherwise the work grows with issuance times
      * revocation services.
      */
-    private mdocEntriesOf(entity: TrustedEntity): MdocTrustedCertificates[] {
+    private mdocEntriesOf(entity: TrustedEntity): TypedMdocEntry[] {
         const parsed = new Map<string, Uint8Array | undefined>();
         const parse = (certValue: string) => {
             if (!parsed.has(certValue)) {
@@ -758,7 +823,7 @@ export class CredentialChainValidationService {
             return revocationByType.get(type) ?? null;
         };
 
-        const entries: MdocTrustedCertificates[] = [];
+        const entries: TypedMdocEntry[] = [];
         for (const svc of entity.services) {
             const type = svc.serviceTypeIdentifier;
             if (!isCredentialIssuerServiceType(type)) continue;
@@ -768,7 +833,10 @@ export class CredentialChainValidationService {
             // lists under the matched certificate. Paired ones that do not
             // parse leave no signer: the status check then fails.
             const status = revocationOf(type) ?? [issuance];
-            entries.push({ issuance: [issuance], status });
+            entries.push({
+                serviceType: type,
+                entry: { issuance: [issuance], status },
+            });
         }
         return entries;
     }

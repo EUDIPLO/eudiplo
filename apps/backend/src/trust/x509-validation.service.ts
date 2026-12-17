@@ -67,6 +67,12 @@ export type MatchedTrustedEntity = {
     matchMode: "ca" | "leaf-pinned" | "pathEnd-pinned";
     /** Thumbprint of the revocation certificate (if available) */
     revocationThumbprint?: string;
+    /**
+     * The other entities that list the issuance certificate with the same
+     * service type, in trust-list order. Their status list signers count as
+     * well as those of `entity` ({@link X509ValidationService.statusListSigners}).
+     */
+    alsoListedBy?: TrustedEntity[];
 };
 
 @Injectable()
@@ -208,6 +214,45 @@ export class X509ValidationService {
     }
 
     /**
+     * The certificates of the trust-list services of `serviceTypeFilter`, in
+     * trust-list order; those that do not parse are left out.
+     */
+    listedCertificates(
+        entities: TrustedEntity[],
+        serviceTypeFilter: ServiceTypeFilter,
+    ): x509.X509Certificate[] {
+        return this.parseTrustAnchors(
+            this.anchorCertValueGroups(entities, serviceTypeFilter).preferred,
+        );
+    }
+
+    /**
+     * `path` up to the last certificate in it that is a CA certificate of
+     * `listed`, or all of `path` when it holds none. A listed CA is a trust
+     * anchor and ends the path (RFC 5280, section 6.1), also when the
+     * presented chain goes on to a root the trust list does not name. The
+     * certificates above it are not part of the trust decision, so their
+     * validity periods, constraints and CRLs are not checked. A path that
+     * already ends at a listed certificate is returned unchanged.
+     * @param path The path, leaf first, as built by {@link buildPath}
+     */
+    trimPathToListedCa(
+        path: x509.X509Certificate[],
+        listed: x509.X509Certificate[],
+    ): x509.X509Certificate[] {
+        for (let index = path.length - 1; index >= 0; index--) {
+            const cert = path[index];
+            if (
+                this.isCaCert(cert) &&
+                listed.some((listedCert) => listedCert.equal(cert))
+            ) {
+                return path.slice(0, index + 1);
+            }
+        }
+        return path;
+    }
+
+    /**
      * Whether `now` lies in the certificate's validity period, both ends
      * included. The chain builder does not check it. The mDOC chain check in
      * `mdoc-context.ts` applies the same rule.
@@ -338,6 +383,10 @@ export class X509ValidationService {
      *   - pinnedMode "leaf": leaf equals pinned cert
      *   - pinnedMode "pathEnd": path end equals pinned cert
      *
+     * The first entity and service that match decide. The later entities
+     * that list the same certificate with the same service type are returned
+     * as `alsoListedBy`.
+     *
      * @param serviceTypeFilter The service types to match, see {@link ServiceTypeFilter}.
      * @returns The matched entity info, or null if no match
      */
@@ -349,7 +398,7 @@ export class X509ValidationService {
     ): Promise<MatchedTrustedEntity | null> {
         const { leafThumb, endThumb } = await this.pathThumbprints(path);
 
-        for (const entity of entities) {
+        for (const [entityIndex, entity] of entities.entries()) {
             // Find certificates matching the specified service type in this entity
             const matchingServices = entity.services.filter((s) =>
                 serviceMatchesFilter(
@@ -379,6 +428,11 @@ export class X509ValidationService {
                               ).getThumbprint("SHA-256"),
                           )
                         : undefined;
+                    const alsoListedBy = this.entitiesListing(
+                        entities.slice(entityIndex + 1),
+                        svc.serviceTypeIdentifier,
+                        match.cert,
+                    );
 
                     return {
                         entity,
@@ -388,6 +442,7 @@ export class X509ValidationService {
                         issuanceServiceType: svc.serviceTypeIdentifier,
                         matchMode: match.matchMode,
                         revocationThumbprint,
+                        ...(alsoListedBy.length > 0 ? { alsoListedBy } : {}),
                     };
                 }
             }
@@ -397,20 +452,58 @@ export class X509ValidationService {
     }
 
     /**
+     * The entities of `entities` that list `cert` with a service of
+     * `serviceType`. A service whose certificate does not parse lists
+     * nothing.
+     */
+    private entitiesListing(
+        entities: TrustedEntity[],
+        serviceType: string,
+        cert: x509.X509Certificate,
+    ): TrustedEntity[] {
+        return entities.filter((entity) =>
+            entity.services.some((svc) => {
+                if (svc.serviceTypeIdentifier !== serviceType) return false;
+                try {
+                    return parseX509Certificate(svc.certValue).equal(cert);
+                } catch {
+                    return false;
+                }
+            }),
+        );
+    }
+
+    /**
      * The services that may sign the status list of a credential or
      * attestation matched as `matched`: the revocation services paired with
      * the matched service, or the matched certificate itself when the entity
-     * lists none ({@link getStatusListSigners}).
+     * lists none ({@link getStatusListSigners}). When further entities list
+     * the matched certificate with the same service type (`alsoListedBy`),
+     * the signers of each of them count too: each vouches for the issuer
+     * under that type. An entity that lists the certificate with another
+     * type adds none, so that, for example, an `EAA/Revocation` signer does
+     * not sign the status lists of PIDs.
      */
     statusListSigners(
         matched: MatchedTrustedEntity,
     ): TrustedEntityServiceCert[] {
-        return getStatusListSigners(matched.entity, {
+        const matchedService: TrustedEntityServiceCert = {
             serviceTypeIdentifier: matched.issuanceServiceType,
             certValue: Buffer.from(matched.issuanceCert.rawData).toString(
                 "base64",
             ),
-        });
+        };
+        const signers = new Map<string, TrustedEntityServiceCert>();
+        for (const entity of [
+            matched.entity,
+            ...(matched.alsoListedBy ?? []),
+        ]) {
+            for (const signer of getStatusListSigners(entity, matchedService)) {
+                const key = `${signer.serviceTypeIdentifier} ${signer.certValue}`;
+                if (!signers.has(key)) signers.set(key, signer);
+            }
+        }
+        return [...signers.values()];
     }
 
     /**
