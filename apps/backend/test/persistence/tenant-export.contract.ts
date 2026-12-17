@@ -76,6 +76,8 @@ export function tenantExportContract(getDb: () => DataSource): void {
                 tenantId,
                 elements: [],
                 stack: [],
+                allocationOrder: [],
+                freeCount: 0,
                 bits: 1,
             } as unknown as StatusListEntity);
         }

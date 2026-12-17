@@ -15,6 +15,7 @@ import { AddLegalHold1787700000000 } from "../../src/database/migrations/1787700
 import { FollowWalletUnitIdentifierLists1789000000000 } from "../../src/database/migrations/1789000000000-FollowWalletUnitIdentifierLists.js";
 import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
 import { AddOidcClientRequireSameDevice1789400000000 } from "../../src/database/migrations/1789400000000-AddOidcClientRequireSameDevice.js";
+import { AddStatusListAllocationOrder1789500000000 } from "../../src/database/migrations/1789500000000-AddStatusListAllocationOrder.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     createPostgresDatabase,
@@ -1242,6 +1243,124 @@ describe("Migration tests: issuance-and-presentation", () => {
                 await migration.down(queryRunner);
                 expect(await queryRunner.hasTable("oidc_client")).toBe(false);
                 expect(await queryRunner.hasTable("oidc_sign_in")).toBe(false);
+                await queryRunner.release();
+            });
+        });
+    });
+
+    describe("AddStatusListAllocationOrder1789500000000", () => {
+        const migration = new AddStatusListAllocationOrder1789500000000();
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let postgresContainer: PostgresDatabase;
+            const drift = async () =>
+                (await dataSource.driver.createSchemaBuilder().log()).upQueries
+                    .map((query) => query.query)
+                    .sort();
+            const stored = async () =>
+                dataSource.query(
+                    `SELECT "id", "stack", "allocationOrder", "freeCount" FROM "status_list_entity" ORDER BY "id"`,
+                );
+
+            beforeAll(async () => {
+                const entities = await Promise.all([
+                    import(
+                        "../../src/auth/tenant/entities/tenant.entity.js"
+                    ).then((m) => m.TenantEntity),
+                    import(
+                        "../../src/auth/client/entities/client.entity.js"
+                    ).then((m) => m.ClientEntity),
+                    import(
+                        "../../src/issuer/status-list/entities/status-list.entity.js"
+                    ).then((m) => m.StatusListEntity),
+                ]);
+                postgresContainer = await createPostgresDatabase();
+                dataSource = new DataSource({
+                    type: "postgres",
+                    url: postgresContainer.getConnectionUri(),
+                    entities,
+                    synchronize: true,
+                    logging: false,
+                });
+                await dataSource.initialize();
+                driftAfterSynchronize = await drift();
+                const queryRunner = dataSource.createQueryRunner();
+                // The schema of the release before: no count, and `stack`
+                // holds exactly the free indexes.
+                await queryRunner.dropColumns("status_list_entity", [
+                    "freeCount",
+                    "allocationOrder",
+                ]);
+                await queryRunner.query(
+                    `INSERT INTO "tenant_entity" ("id", "name", "status") VALUES ('t', 'T', 'active')`,
+                );
+                for (const [id, stack] of [
+                    ["full", "[4,1,3]"],
+                    ["used-up", "[]"],
+                ]) {
+                    await queryRunner.query(
+                        `INSERT INTO "status_list_entity" ("id", "tenantId", "elements", "stack", "bits", "version") VALUES ($1, 't', '[0,0,0,0,0]', $2, 1, 1)`,
+                        [id, stack],
+                    );
+                }
+                await queryRunner.release();
+            }, 60_000);
+
+            afterAll(async () => {
+                if (dataSource?.isInitialized) await dataSource.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("moves and counts the free indexes, matches the entity and is idempotent", async () => {
+                const queryRunner = dataSource.createQueryRunner();
+
+                await migration.up(queryRunner);
+                await migration.up(queryRunner);
+
+                expect(await drift()).toEqual(driftAfterSynchronize);
+                expect(await stored()).toEqual([
+                    {
+                        id: "full",
+                        stack: [],
+                        allocationOrder: [4, 1, 3],
+                        freeCount: 3,
+                    },
+                    {
+                        id: "used-up",
+                        stack: [],
+                        allocationOrder: [],
+                        freeCount: 0,
+                    },
+                ]);
+                await queryRunner.release();
+            });
+
+            test("reverting puts only the free indexes back", async () => {
+                const queryRunner = dataSource.createQueryRunner();
+                // This release handed out index 3: the count went down, the
+                // stored order stayed.
+                await queryRunner.query(
+                    `UPDATE "status_list_entity" SET "freeCount" = 2 WHERE "id" = 'full'`,
+                );
+
+                await migration.down(queryRunner);
+                await migration.down(queryRunner);
+
+                const table = await queryRunner.getTable("status_list_entity");
+                expect(table?.findColumnByName("freeCount")).toBeUndefined();
+                expect(
+                    table?.findColumnByName("allocationOrder"),
+                ).toBeUndefined();
+                expect(
+                    await dataSource.query(
+                        `SELECT "id", "stack" FROM "status_list_entity" ORDER BY "id"`,
+                    ),
+                ).toEqual([
+                    { id: "full", stack: [4, 1] },
+                    { id: "used-up", stack: [] },
+                ]);
                 await queryRunner.release();
             });
         });

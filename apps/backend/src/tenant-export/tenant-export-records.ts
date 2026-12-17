@@ -270,6 +270,8 @@ export const STATUS_LIST_COLUMNS = {
     elements: "export",
     // Free indexes, an allocation detail.
     stack: "omit",
+    allocationOrder: "omit",
+    freeCount: "omit",
     bits: "export",
     jwt: "export",
     cwt: "export",

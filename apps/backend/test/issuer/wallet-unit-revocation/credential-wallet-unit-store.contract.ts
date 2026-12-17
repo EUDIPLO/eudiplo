@@ -65,6 +65,8 @@ export function credentialWalletUnitStoreContract(
                     credentialConfigurationId: null,
                     bits: 1,
                     stack: [],
+                    allocationOrder: [],
+                    freeCount: 0,
                     elements: [0, 0, 0, 0, 0, 0, 0, 0],
                 });
             }
@@ -74,6 +76,8 @@ export function credentialWalletUnitStoreContract(
                 credentialConfigurationId: null,
                 bits: 1,
                 stack: [],
+                allocationOrder: [],
+                freeCount: 0,
                 elements: [0, 0, 0, 0, 0, 0, 0, 0],
             });
             store = new TypeOrmCredentialWalletUnitStore(

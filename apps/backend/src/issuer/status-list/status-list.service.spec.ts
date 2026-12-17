@@ -5,6 +5,7 @@ import { ClientEntity } from "../../auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { initializeEncryptionTransformer } from "../../platform/data-encryption/encrypted-column.transformer.js";
 import { MAX_STATUS_LIST_CAPACITY } from "../../shared/domain/status-list-capacity.js";
+import { freeStatusIndexes } from "./domain/free-status-indexes.js";
 import type { StatusChangeContext } from "./domain/status-change.js";
 import { StatusListValuesOutOfRange } from "./domain/status-value.js";
 import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.js";
@@ -74,7 +75,9 @@ describe("StatusListService SQLite concurrency", () => {
             tenantId: "tenant-1",
             credentialConfigurationId: null,
             elements: [0, 0],
-            stack: [0, 1],
+            stack: [],
+            allocationOrder: [0, 1],
+            freeCount: 2,
             bits: 1,
         });
     });
@@ -87,7 +90,7 @@ describe("StatusListService SQLite concurrency", () => {
         const repository = dataSource.getRepository(StatusListEntity);
         await repository.update(
             { tenantId: "tenant-1", id: "list-1" },
-            { elements: [1, 0], stack: [1] },
+            { elements: [1, 0], stack: [], allocationOrder: [1], freeCount: 1 },
         );
         await service.processStatusListConfig("tenant-1", {
             id: "list-1",
@@ -100,7 +103,7 @@ describe("StatusListService SQLite concurrency", () => {
             id: "list-1",
         });
         expect(list.elements).toEqual([1, 0]);
-        expect(list.stack).toEqual([1]);
+        expect(freeStatusIndexes(list)).toEqual([1]);
         expect(list.credentialConfigurationId).toBe("new-binding");
     });
 
@@ -178,7 +181,7 @@ describe("StatusListService SQLite concurrency", () => {
     });
 
     test("keeps an allocation made while a binding update was validated", async () => {
-        // Allocation writes only `stack` and keeps the version, so it does not
+        // Allocation writes only `freeCount` and keeps the version, so it does not
         // conflict with a binding update, and neither write loses the other.
         const repository = dataSource.getRepository(StatusListEntity);
         Object.assign(service, {
@@ -203,11 +206,13 @@ describe("StatusListService SQLite concurrency", () => {
             id: "list-1",
         });
         expect(list.keyChainId).toBe("new-key");
-        expect(list.stack).toHaveLength(1);
+        expect(freeStatusIndexes(list)).toHaveLength(1);
         const mappings = await dataSource
             .getRepository(StatusMapping)
             .findBy({ tenantId: "tenant-1", statusListId: "list-1" });
-        expect(mappings.map((m) => m.index)).not.toContain(list.stack[0]);
+        expect(mappings.map((m) => m.index)).not.toContain(
+            freeStatusIndexes(list)[0],
+        );
         expect(mappings).toHaveLength(1);
     });
 
@@ -248,8 +253,8 @@ describe("StatusListService SQLite concurrency", () => {
                 .getRepository(StatusListEntity)
                 .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
             // Not given to another credential.
-            expect(list.stack).not.toContain(entry.idx);
-            expect(list.stack).toHaveLength(1);
+            expect(freeStatusIndexes(list)).not.toContain(entry.idx);
+            expect(freeStatusIndexes(list)).toHaveLength(1);
         });
 
         test("leaves the entries of other sessions alone", async () => {
@@ -303,7 +308,7 @@ describe("StatusListService SQLite concurrency", () => {
         const list = await dataSource
             .getRepository(StatusListEntity)
             .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
-        expect(list.stack).toHaveLength(1);
+        expect(freeStatusIndexes(list)).toHaveLength(1);
         // Allocation does not touch the values, so it keeps the version that
         // guards them and the tokens signed from them.
         expect(list.version).toBe(1);
@@ -414,7 +419,7 @@ describe("StatusListService SQLite concurrency", () => {
             id: snapshot.id,
             tenantId: snapshot.tenantId,
         });
-        expect(current.stack).toHaveLength(1);
+        expect(freeStatusIndexes(current)).toHaveLength(1);
         expect(current.jwt).toEqual(expect.any(String));
     });
 
@@ -513,12 +518,15 @@ describe("StatusListService SQLite concurrency", () => {
         // "cannot rollback - no transaction is active". Allocation is
         // serialised on such drivers; this asserts concurrent callers still
         // each get a distinct index.
-        await dataSource
-            .getRepository(StatusListEntity)
-            .update(
-                { id: "list-1", tenantId: "tenant-1" },
-                { elements: [0, 0, 0, 0], stack: [0, 1, 2, 3] },
-            );
+        await dataSource.getRepository(StatusListEntity).update(
+            { id: "list-1", tenantId: "tenant-1" },
+            {
+                elements: [0, 0, 0, 0],
+                stack: [],
+                allocationOrder: [0, 1, 2, 3],
+                freeCount: 4,
+            },
+        );
 
         const results = await Promise.all([
             service.createEntry(
@@ -569,7 +577,10 @@ describe("StatusListService SQLite concurrency", () => {
         });
         await dataSource
             .getRepository(StatusListEntity)
-            .update({ id: "list-1", tenantId: "tenant-1" }, { stack: [] });
+            .update(
+                { id: "list-1", tenantId: "tenant-1" },
+                { stack: [], allocationOrder: [], freeCount: 0 },
+            );
 
         const results = await Promise.all([
             service.createEntry(
@@ -592,12 +603,15 @@ describe("StatusListService SQLite concurrency", () => {
     });
 
     test("concurrent status updates to different indices are both kept", async () => {
-        await dataSource
-            .getRepository(StatusListEntity)
-            .update(
-                { id: "list-1", tenantId: "tenant-1" },
-                { elements: [0, 0, 0, 0], stack: [2, 3] },
-            );
+        await dataSource.getRepository(StatusListEntity).update(
+            { id: "list-1", tenantId: "tenant-1" },
+            {
+                elements: [0, 0, 0, 0],
+                stack: [],
+                allocationOrder: [2, 3],
+                freeCount: 2,
+            },
+        );
         await dataSource.getRepository(StatusMapping).insert([
             {
                 tenantId: "tenant-1",
@@ -654,12 +668,15 @@ describe("StatusListService SQLite concurrency", () => {
     });
 
     test("changes no status of a credential configuration outside the caller's limit", async () => {
-        await dataSource
-            .getRepository(StatusListEntity)
-            .update(
-                { id: "list-1", tenantId: "tenant-1" },
-                { elements: [0, 0, 0, 0], stack: [2, 3] },
-            );
+        await dataSource.getRepository(StatusListEntity).update(
+            { id: "list-1", tenantId: "tenant-1" },
+            {
+                elements: [0, 0, 0, 0],
+                stack: [],
+                allocationOrder: [2, 3],
+                freeCount: 2,
+            },
+        );
         const entry = (index: number, credentialConfigurationId: string) => ({
             tenantId: "tenant-1",
             // No session row: status entries outlive their session.
@@ -723,6 +740,237 @@ describe("StatusListService SQLite concurrency", () => {
         // Null is no limit.
         await service.updateStatus(update(), "tenant-1", null, API_CHANGE);
         expect(await elements()).toEqual([1, 1, 0, 0]);
+    });
+
+    describe("allocating without rewriting the index order", () => {
+        const allocate = (session: string) =>
+            service.createEntry(
+                { id: session, tenantId: "tenant-1" } as never,
+                "config-1",
+            );
+        const stored = () =>
+            dataSource.getRepository(StatusListEntity).findOneByOrFail({
+                tenantId: "tenant-1",
+                id: "list-1",
+            });
+
+        beforeEach(async () => {
+            await dataSource.getRepository(StatusListEntity).update(
+                { tenantId: "tenant-1", id: "list-1" },
+                {
+                    elements: [0, 0, 0, 0],
+                    stack: [],
+                    allocationOrder: [2, 0, 3, 1],
+                    freeCount: 3,
+                },
+            );
+        });
+
+        test("hands out the last free index and only lowers the count", async () => {
+            const first = await allocate("session-1");
+            const second = await allocate("session-2");
+
+            // Position 3 (index 1) was handed out before; 3 and 0 are next.
+            expect(
+                [first, second].map((entry) => entry.status.status_list.idx),
+            ).toEqual([3, 0]);
+            const list = await stored();
+            expect(list.allocationOrder).toEqual([2, 0, 3, 1]);
+            expect(list.freeCount).toBe(1);
+            expect(freeStatusIndexes(list)).toEqual([2]);
+        });
+
+        test("neither reads nor writes the whole index order", async () => {
+            const statements: string[] = [];
+            const spy = vi
+                .spyOn(dataSource.logger, "logQuery")
+                .mockImplementation((query: string) => {
+                    statements.push(query);
+                });
+            try {
+                await allocate("session-1");
+            } finally {
+                spy.mockRestore();
+            }
+
+            const touching = statements.filter((query) =>
+                /"stack"|"allocationOrder"/.test(query),
+            );
+            // The one statement that names the column picks single entries.
+            expect(touching).toHaveLength(1);
+            expect(touching[0]).toMatch(
+                /json_extract\("allocationOrder", '\$\[2\]'\)/,
+            );
+            expect(
+                statements.filter((query) =>
+                    /^\s*UPDATE "status_list_entity"/i.test(query),
+                ),
+            ).toEqual([expect.stringMatching(/SET "freeCount" = /)]);
+        });
+
+        test("uses another list once the free ones are handed out", async () => {
+            await allocate("session-1");
+            await allocate("session-2");
+            await allocate("session-3");
+            expect((await stored()).freeCount).toBe(0);
+            Object.assign(service, {
+                insertNewList: vi.fn(async () => {
+                    await dataSource.getRepository(StatusListEntity).save({
+                        id: "list-2",
+                        tenantId: "tenant-1",
+                        credentialConfigurationId: null,
+                        elements: [0],
+                        stack: [],
+                        allocationOrder: [0],
+                        freeCount: 1,
+                        bits: 1,
+                    });
+                    return { id: "list-2", order: [0] };
+                }),
+                regenerateListTokens: vi.fn(async () =>
+                    dataSource.getRepository(StatusListEntity).findOneByOrFail({
+                        tenantId: "tenant-1",
+                        id: "list-2",
+                    }),
+                ),
+            });
+
+            const entry = await allocate("session-4");
+
+            expect(entry.status.status_list.uri).toContain("list-2");
+            // The handed-out indexes of the first list are not given again.
+            expect((await stored()).freeCount).toBe(0);
+        });
+
+        describe("a list written by an instance of an earlier release", () => {
+            // That release keeps the free indexes in `stack` and knows
+            // neither the order column nor the count.
+            beforeEach(async () => {
+                await dataSource.getRepository(StatusListEntity).update(
+                    { tenantId: "tenant-1", id: "list-1" },
+                    {
+                        stack: [2, 0, 3],
+                        allocationOrder: null,
+                        freeCount: null,
+                    },
+                );
+            });
+
+            test("is taken over when it is chosen, so that release finds nothing left to take", async () => {
+                const entry = await allocate("session-1");
+
+                expect(entry.status.status_list.idx).toBe(3);
+                const list = await stored();
+                expect(list.stack).toEqual([]);
+                expect(list.allocationOrder).toEqual([2, 0, 3]);
+                expect(list.freeCount).toBe(2);
+            });
+
+            test("is passed over when it has no free index left", async () => {
+                await dataSource
+                    .getRepository(StatusListEntity)
+                    .update(
+                        { tenantId: "tenant-1", id: "list-1" },
+                        { stack: [] },
+                    );
+                await dataSource.getRepository(StatusListEntity).save({
+                    id: "list-2",
+                    tenantId: "tenant-1",
+                    credentialConfigurationId: null,
+                    elements: [0],
+                    stack: [],
+                    allocationOrder: [0],
+                    freeCount: 1,
+                    bits: 1,
+                    createdAt: new Date(Date.now() + 60_000),
+                });
+
+                const entry = await allocate("session-1");
+
+                expect(entry.status.status_list.uri).toContain("list-2");
+                expect((await stored()).freeCount).toBe(0);
+            });
+        });
+
+        test("refuses a count that points past the stored order", async () => {
+            await dataSource
+                .getRepository(StatusListEntity)
+                .update(
+                    { tenantId: "tenant-1", id: "list-1" },
+                    { allocationOrder: [2], freeCount: 3 },
+                );
+
+            await expect(allocate("session-1")).rejects.toThrow(
+                "Status list has no free index at position 2",
+            );
+            expect((await stored()).freeCount).toBe(3);
+        });
+
+        test("refuses an entry of the order that is not an index", async () => {
+            await dataSource
+                .getRepository(StatusListEntity)
+                .update(
+                    { tenantId: "tenant-1", id: "list-1" },
+                    { allocationOrder: ["x"] as never, freeCount: 1 },
+                );
+
+            await expect(allocate("session-1")).rejects.toThrow(
+                "Status list has no free index at position 0",
+            );
+            expect((await stored()).freeCount).toBe(1);
+        });
+
+        test("takes several indexes at once, the last free one first", async () => {
+            const entries = await (
+                service as unknown as {
+                    allocateEntries(
+                        options: object,
+                    ): Promise<{ index: number }[]>;
+                }
+            ).allocateEntries({
+                tenantId: "tenant-1",
+                sessionId: "session-1",
+                credentialConfigurationId: "config-1",
+                count: 2,
+            });
+
+            expect(entries.map((entry) => entry.index)).toEqual([3, 0]);
+            expect((await stored()).freeCount).toBe(1);
+        });
+
+        test("chooses again when the list was bound elsewhere before its index was read", async () => {
+            const repository = dataSource.getRepository(StatusListEntity);
+            const internals = service as unknown as {
+                findAvailableListForAllocation(
+                    ...args: unknown[]
+                ): Promise<unknown>;
+            };
+            const find =
+                internals.findAvailableListForAllocation.bind(internals);
+            const choose = vi
+                .spyOn(internals, "findAvailableListForAllocation")
+                .mockImplementation(async (...args: unknown[]) => {
+                    const found = await find(...args);
+                    if (choose.mock.calls.length === 1) {
+                        // SQLite has one connection, so this write is part
+                        // of the allocation's transaction and is undone
+                        // with it.
+                        await repository.update(
+                            { tenantId: "tenant-1", id: "list-1" },
+                            { credentialConfigurationId: "other-config" },
+                        );
+                    }
+                    return found;
+                });
+
+            const entry = await allocate("session-1");
+
+            // The first choice no longer matched when its index was read,
+            // so nothing was taken from it and the allocation ran again.
+            expect(choose).toHaveBeenCalledTimes(2);
+            expect(entry.status.status_list.idx).toBe(3);
+            expect((await stored()).freeCount).toBe(2);
+        });
     });
 
     describe("reading status lists without their entries", () => {
@@ -810,7 +1058,9 @@ describe("StatusListService SQLite concurrency", () => {
                 tenantId: "tenant-1",
                 credentialConfigurationId: null,
                 elements: [0],
-                stack: [0],
+                stack: [],
+                allocationOrder: [0],
+                freeCount: 1,
                 bits: 1,
                 createdAt: new Date(Date.now() + 60_000),
             });
@@ -913,7 +1163,7 @@ describe("StatusListService SQLite concurrency", () => {
             const list = await dataSource
                 .getRepository(StatusListEntity)
                 .findOneByOrFail({ tenantId: "tenant-1", id: "list-1" });
-            expect(list.stack).toEqual([0]);
+            expect(freeStatusIndexes(list)).toEqual([0]);
             expect(list.elements).toEqual([0, 0]);
             expect(list.jwt).toBe("cached.status.jwt");
         });
@@ -1000,6 +1250,8 @@ describe("StatusListService SQLite concurrency", () => {
                 credentialConfigurationId: null,
                 elements: [0, 0],
                 stack: [],
+                allocationOrder: [],
+                freeCount: 0,
                 bits: 2,
             });
             Object.assign(service as object, {
@@ -1496,7 +1748,12 @@ describe("StatusListService SQLite concurrency", () => {
             const lists = dataSource.getRepository(StatusListEntity);
             await lists.update(
                 { tenantId: "tenant-1", id: "list-1" },
-                { elements: [0, 0, 0, 1], stack: [] },
+                {
+                    elements: [0, 0, 0, 1],
+                    stack: [],
+                    allocationOrder: [],
+                    freeCount: 0,
+                },
             );
             await lists.save([
                 {
@@ -1505,6 +1762,8 @@ describe("StatusListService SQLite concurrency", () => {
                     credentialConfigurationId: null,
                     elements: [0, 2],
                     stack: [],
+                    allocationOrder: [],
+                    freeCount: 0,
                     bits: 2,
                 },
                 {
@@ -1513,6 +1772,8 @@ describe("StatusListService SQLite concurrency", () => {
                     credentialConfigurationId: null,
                     elements: [0, 0],
                     stack: [],
+                    allocationOrder: [],
+                    freeCount: 0,
                     bits: 1,
                 },
             ]);
@@ -1784,11 +2045,11 @@ describe("StatusListService with a publication target", () => {
 
     test("a new list keeps the target URIs only when its first tokens were pushed", async () => {
         fakeSigning();
-        const stackDuringPush: number[] = [];
+        const freeDuringPush: number[] = [];
         const firstPush = vi.fn(async (tenantId: string, listId: string) => {
             // No credential may take an index while the URI can change.
             const list = await service.getListById(tenantId, listId);
-            stackDuringPush.push(list.stack.length);
+            freeDuringPush.push(freeStatusIndexes(list).length);
             return firstPushResult;
         });
         let firstPushResult = true;
@@ -1818,10 +2079,10 @@ describe("StatusListService with a publication target", () => {
         expect(payload.sub).toBe(
             "https://issuer.example/issuers/tenant-1/status-management/status-list/unpushed",
         );
-        expect(stackDuringPush).toEqual([0, 0]);
-        expect(list.stack).toHaveLength(100);
+        expect(freeDuringPush).toEqual([0, 0]);
+        expect(freeStatusIndexes(list)).toHaveLength(100);
         expect(
-            (await service.getListById("tenant-1", "pushed")).stack,
+            freeStatusIndexes(await service.getListById("tenant-1", "pushed")),
         ).toHaveLength(100);
     });
 
@@ -1841,7 +2102,9 @@ describe("StatusListService with a publication target", () => {
             id: "old",
             tenantId: "tenant-1",
             elements: [0],
-            stack: [0],
+            stack: [],
+            allocationOrder: [0],
+            freeCount: 1,
             bits: 1,
         });
         const list = await service.getListById("tenant-1", "old");

@@ -57,6 +57,7 @@ import type { SessionData as Session } from "../../session/domain/session-data.j
 import { parseX509Certificate } from "../../shared/utils/x509-certificate-cache.js";
 import type { AttestationKind } from "../../trust/domain/attestation-status-claims.js";
 import type { CredentialConfiguration } from "../configuration/credentials/domain/credential-configuration.js";
+import { freeStatusIndexes } from "./domain/free-status-indexes.js";
 import type { IssuedStatusEntry } from "./domain/issued-status-entry.js";
 import {
     automaticStatusChange,
@@ -145,7 +146,7 @@ interface AppliedChange {
 export interface ReconciledList {
     /** Entries set to the status of their latest register event. */
     applied: (ReapplyEntry & { reason?: string })[];
-    /** Free indexes taken off the list's free stack. */
+    /** Indexes taken off the list's free ones. */
     reserved: number[];
     /** Whether the list's tokens were signed again. */
     published: boolean;
@@ -392,7 +393,7 @@ export class StatusListService implements OnApplicationBootstrap {
         return this.publishNewList(
             tenantId,
             created.id,
-            created.stack,
+            created.order,
             "created",
         );
     }
@@ -410,14 +411,14 @@ export class StatusListService implements OnApplicationBootstrap {
             bits?: BitsPerStatus;
             capacity?: number;
         },
-    ): Promise<{ id: string; stack: number[] }> {
+    ): Promise<{ id: string; order: number[] }> {
         const size =
             options?.capacity ?? (await this.getEffectiveCapacity(tenantId));
         assertStatusListCapacity(size);
         // create an empty array with the size
         const elements = new Array(size).fill(0).map(() => 0);
         // create a list of indexes and shuffle them using crypto-secure randomness
-        const stack = this.shuffleArray(
+        const order = this.shuffleArray(
             new Array(size).fill(0).map((_, i) => i),
         );
 
@@ -448,11 +449,10 @@ export class StatusListService implements OnApplicationBootstrap {
                 options?.credentialConfigurationId ?? null,
             keyChainId: options?.keyChainId ?? null,
             elements,
-            // No free index until the list's URI is final (publishNewList).
-            stack: uris.uri ? [] : stack,
+            ...this.newListFreeIndexes(uris, order),
             bits,
         });
-        return { id, stack };
+        return { id, order };
     }
 
     /**
@@ -657,13 +657,13 @@ export class StatusListService implements OnApplicationBootstrap {
      * target: credentials must not reference an object that does not exist
      * (draft-ietf-oauth-status-list, section 8.1). Otherwise the list falls
      * back to EUDIPLO's URI. Such a list is stored without free indexes and
-     * gets `stack` only once its URI is final, so no credential names a URI
+     * gets its free indexes only once its URI is final, so no credential names a URI
      * the list then gives up.
      */
     private async publishNewList(
         tenantId: string,
         listId: string,
-        stack: number[],
+        order: number[],
         trigger: StatusListPublicationTrigger,
     ): Promise<StatusListEntity> {
         const list = await this.getListById(tenantId, listId);
@@ -671,7 +671,7 @@ export class StatusListService implements OnApplicationBootstrap {
             return this.regenerateListTokens(tenantId, listId, trigger);
         await this.regenerateListTokens(tenantId, listId, trigger, false);
         if (this.firstPush && (await this.firstPush(tenantId, listId))) {
-            await this.openForAllocation(tenantId, listId, stack);
+            await this.openForAllocation(tenantId, listId, order);
             return this.getListById(tenantId, listId);
         }
         this.logger.warn(
@@ -686,19 +686,38 @@ export class StatusListService implements OnApplicationBootstrap {
                 "Status list changed concurrently; retry",
             );
         await this.regenerateListTokens(tenantId, listId, trigger);
-        await this.openForAllocation(tenantId, listId, stack);
+        await this.openForAllocation(tenantId, listId, order);
         return this.getListById(tenantId, listId);
     }
 
-    /** Hands a new list its free indexes; allocation only writes `stack`. */
+    /**
+     * The free indexes a new list is stored with: none until its URI is
+     * final ({@link publishNewList}). `stack` stays empty, see the entity.
+     */
+    private newListFreeIndexes(
+        uris: { uri?: string | null },
+        order: number[],
+    ): Pick<StatusListEntity, "stack" | "allocationOrder" | "freeCount"> {
+        return {
+            stack: [],
+            allocationOrder: uris.uri ? [] : order,
+            freeCount: uris.uri ? 0 : order.length,
+        };
+    }
+
+    /** Hands a new list its free indexes. */
     private async openForAllocation(
         tenantId: string,
         listId: string,
-        stack: number[],
+        order: number[],
     ): Promise<void> {
         await this.statusListRepository.update(
             { tenantId, id: listId },
-            { stack, version: () => "version" },
+            {
+                allocationOrder: order,
+                freeCount: order.length,
+                version: () => "version",
+            },
         );
     }
 
@@ -831,7 +850,7 @@ export class StatusListService implements OnApplicationBootstrap {
      * @returns Array of status list URIs.
      */
     async getStatusListUris(tenantId: string): Promise<string[]> {
-        // Only the IDs: a full row carries `elements` and `stack`, one number
+        // Only the IDs: a full row carries `elements` and `allocationOrder`, one number
         // per entry, and this endpoint is polled by relying parties.
         const lists = await this.statusListRepository.find({
             select: { id: true, tenantId: true, uri: true, cwtUri: true },
@@ -888,7 +907,7 @@ export class StatusListService implements OnApplicationBootstrap {
     /**
      * Load only the cached tokens of a status list and their expiry.
      *
-     * Serving a status list token does not need `elements` or `stack`, which
+     * Serving a status list token does not need `elements` or `allocationOrder`, which
      * hold one number per entry (10,000 by default) and would otherwise be
      * transferred from the database and parsed on every request. The full row
      * is loaded only when the tokens have to be regenerated.
@@ -943,69 +962,6 @@ export class StatusListService implements OnApplicationBootstrap {
         }
 
         return Uint8Array.from(Buffer.from(list.cwt!, "base64url"));
-    }
-
-    /**
-     * Check if there are still free entries available for a credential configuration.
-     * @param tenantId The tenant ID.
-     * @param credentialConfigurationId The credential configuration ID.
-     * @returns True if there are free entries.
-     */
-    async hasStillFreeEntries(
-        tenantId: string,
-        credentialConfigurationId?: string,
-    ): Promise<boolean> {
-        // Check for dedicated list first, then shared lists
-        const list = await this.findAvailableList(
-            tenantId,
-            credentialConfigurationId,
-        );
-        return list !== null;
-    }
-
-    /**
-     * Find an available status list with free entries.
-     * Priority: dedicated list for the credential config > shared lists
-     * @param tenantId The tenant ID.
-     * @param credentialConfigurationId Optional credential config ID.
-     * @returns The available list or null if none found.
-     */
-    private async findAvailableList(
-        tenantId: string,
-        credentialConfigurationId?: string,
-    ): Promise<StatusListEntity | null> {
-        // First, try to find a dedicated list for this credential config with free entries
-        if (credentialConfigurationId) {
-            const dedicatedList = await this.statusListRepository.findOne({
-                where: {
-                    tenantId,
-                    credentialConfigurationId,
-                    // TypeORM doesn't support array length checks directly,
-                    // so we'll filter after fetching
-                },
-                order: { createdAt: "ASC" },
-            });
-            if (dedicatedList && dedicatedList.stack.length > 0) {
-                return dedicatedList;
-            }
-        }
-
-        // Then, try to find any shared list (credentialConfigurationId is null) with free entries
-        const sharedLists = await this.statusListRepository.find({
-            where: {
-                tenantId,
-                credentialConfigurationId: IsNull(),
-            },
-            order: { createdAt: "ASC" },
-        });
-
-        for (const list of sharedLists) {
-            if (list.stack.length > 0) {
-                return list;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -1438,6 +1394,7 @@ export class StatusListService implements OnApplicationBootstrap {
                     manager,
                     list.list,
                     list.where,
+                    list.freeCount,
                     options,
                 );
                 await queryRunner.commitTransaction();
@@ -1464,10 +1421,11 @@ export class StatusListService implements OnApplicationBootstrap {
      * Find a list with enough free indexes for the allocation and, where the
      * driver supports it, lock its row until the transaction ends.
      *
-     * Allocation pops indexes off one list's `stack`, so concurrent issuances
-     * all compete for the same row. With the row locked (`SELECT ... FOR
-     * UPDATE` on PostgreSQL) they wait for each other and each one reads the
-     * stack the previous one committed, instead of failing a version check
+     * Allocation takes the last free indexes of one list and lowers its
+     * `freeCount`, so concurrent issuances all compete for the same row. With
+     * the row locked (`SELECT ... FOR UPDATE` on PostgreSQL) they wait for
+     * each other and each one reads the count the previous one committed,
+     * instead of failing a version check
      * and running out of retries under load. Lists are tried in creation
      * order (then by ID), dedicated before shared, so two transactions never
      * lock rows in opposite order.
@@ -1476,7 +1434,7 @@ export class StatusListService implements OnApplicationBootstrap {
      * process ({@link runSerialized}), and SQLite itself refuses the write of
      * a transaction whose read was overtaken by another connection.
      *
-     * The returned `where` includes the list's binding, so the stack write
+     * The returned `where` includes the list's binding, so the count write
      * fails (and the allocation is retried) when the list was bound to
      * another credential configuration in the meantime.
      */
@@ -1487,21 +1445,24 @@ export class StatusListService implements OnApplicationBootstrap {
         | {
               list: StatusListEntity;
               where: FindOptionsWhere<StatusListEntity>;
+              freeCount: number;
           }
         | undefined
     > {
-        // Allocation reads and writes `stack` only, so `elements` and the
-        // cached tokens are not transferred and parsed on every issuance.
+        // Allocation reads and writes `freeCount` only. `allocationOrder`,
+        // `elements` and the cached tokens hold one number per entry or
+        // more, so they are not transferred and parsed on every issuance.
         const select = {
             id: true,
             tenantId: true,
-            stack: true,
+            freeCount: true,
             uri: true,
             cwtUri: true,
         } as const;
         const lockRows = this.supportsConcurrentTransactions();
-        const fits = (list: StatusListEntity) =>
-            list.stack.length >= options.count;
+        // No count: written by an earlier release, counted when chosen.
+        const mayFit = (list: StatusListEntity) =>
+            list.freeCount === null || list.freeCount >= options.count;
 
         const candidateFilters = [
             { credentialConfigurationId: options.credentialConfigurationId },
@@ -1514,25 +1475,35 @@ export class StatusListService implements OnApplicationBootstrap {
                 // `id` breaks ties, so every transaction locks in one order.
                 order: { createdAt: "ASC", id: "ASC" },
             });
-            for (const list of lists.filter(fits)) {
+            for (const list of lists.filter(mayFit)) {
                 const where = {
                     id: list.id,
                     tenantId: options.tenantId,
                     ...filter,
                 };
-                if (!lockRows) {
-                    return { list, where };
-                }
                 // Read again under the lock: another allocation may have
                 // taken the last free indexes, or the list may have been
                 // bound elsewhere, since the read above.
-                const locked = await manager.findOne(StatusListEntity, {
-                    select,
-                    where,
-                    lock: { mode: "pessimistic_write" },
-                });
-                if (locked && fits(locked)) {
-                    return { list: locked, where };
+                let chosen = lockRows
+                    ? await manager.findOne(StatusListEntity, {
+                          select,
+                          where,
+                          lock: { mode: "pessimistic_write" },
+                      })
+                    : list;
+                if (chosen?.freeCount === null) {
+                    await this.adoptEarlierReleaseList(manager, where);
+                    chosen = await manager.findOne(StatusListEntity, {
+                        select,
+                        where,
+                    });
+                }
+                if (
+                    chosen &&
+                    chosen.freeCount !== null &&
+                    chosen.freeCount >= options.count
+                ) {
+                    return { list: chosen, where, freeCount: chosen.freeCount };
                 }
             }
         }
@@ -1543,25 +1514,23 @@ export class StatusListService implements OnApplicationBootstrap {
         manager: EntityManager,
         list: StatusListEntity,
         where: FindOptionsWhere<StatusListEntity>,
+        freeCount: number,
         options: EntryAllocationOptions,
     ): Promise<AllocatedStatusEntry[]> {
-        const allocatedIndices = Array.from({ length: options.count }, () => {
-            const index = list.stack.pop();
-            if (index === undefined) {
-                throw new ConflictException(
-                    "Stack underflow during allocation",
-                );
-            }
-            return index;
-        });
-        // Only `stack` is written, and `version` is kept as it is: the version
+        const allocatedIndices = await this.readFreeIndexes(
+            manager,
+            where,
+            freeCount,
+            options.count,
+        );
+        // Only `freeCount` is written, and `version` is kept as it is: the version
         // guards the values and the cached tokens built from them, which an
         // allocation does not change. Bumping it made every issuance fail
         // concurrent revocations and discard freshly signed tokens. TypeORM
         // increments a version column on every update unless the update sets
         // it, hence the explicit no-op.
         const updateResult = await manager.update(StatusListEntity, where, {
-            stack: list.stack,
+            freeCount: freeCount - options.count,
             version: () => "version",
         });
         if (updateResult.affected === 0) {
@@ -1599,6 +1568,84 @@ export class StatusListService implements OnApplicationBootstrap {
         }));
     }
 
+    /**
+     * Read the last `count` free indexes of a list, the last one first. The
+     * database picks them out of `allocationOrder`, so the array (one number
+     * per entry of the list) is neither transferred nor written back for an
+     * issuance.
+     */
+    private async readFreeIndexes(
+        manager: EntityManager,
+        where: FindOptionsWhere<StatusListEntity>,
+        freeCount: number,
+        count: number,
+    ): Promise<number[]> {
+        const positions = Array.from(
+            { length: count },
+            (_, taken) => freeCount - 1 - taken,
+        );
+        const order = manager.connection.driver.escape("allocationOrder");
+        // The positions are integers computed above, never input. Each
+        // database has its own syntax for one element of a JSON array.
+        const element =
+            manager.connection.driver.options.type === "postgres"
+                ? (position: number) => `${order}->>${position}`
+                : (position: number) =>
+                      `json_extract(${order}, '$[${position}]')`;
+        const query = manager
+            .createQueryBuilder()
+            .from(StatusListEntity, "list")
+            .where(where);
+        for (const [n, position] of positions.entries()) {
+            query.addSelect(element(position), `index${n}`);
+        }
+        const row = await query.getRawOne<Record<string, unknown>>();
+        if (!row) {
+            // Deleted or bound to another configuration since it was read;
+            // the retry picks another list.
+            throw new ConflictException(
+                "Status list changed during allocation",
+            );
+        }
+        return positions.map((position, n) => {
+            const value = row[`index${n}`];
+            const index = Number(value);
+            if (value == null || value === "" || !Number.isInteger(index)) {
+                throw new Error(
+                    `Status list has no free index at position ${position}`,
+                );
+            }
+            return index;
+        });
+    }
+
+    /**
+     * Take over a list that an instance of an earlier release wrote: move
+     * its free indexes from `stack` to `allocationOrder` and count them.
+     *
+     * That release keeps exactly the free indexes in `stack` and takes one
+     * by writing the shorter array. The migration empties `stack` of every
+     * list, so such an instance, still running during a rolling update,
+     * finds no free index and creates a list of its own. With `stack` empty
+     * afterwards, it does not take from this list again.
+     */
+    private async adoptEarlierReleaseList(
+        manager: EntityManager,
+        where: FindOptionsWhere<StatusListEntity>,
+    ): Promise<void> {
+        const stack = manager.connection.driver.escape("stack");
+        await manager.update(
+            StatusListEntity,
+            { ...where, freeCount: IsNull() },
+            {
+                allocationOrder: () => stack,
+                freeCount: () => `json_array_length(${stack})`,
+                stack: () => "'[]'",
+                version: () => "version",
+            },
+        );
+    }
+
     private async createListAndAllocateEntries(
         options: EntryAllocationOptions,
     ): Promise<AllocatedStatusEntry[]> {
@@ -1622,7 +1669,7 @@ export class StatusListService implements OnApplicationBootstrap {
             return this.publishNewList(
                 options.tenantId,
                 created.id,
-                created.stack,
+                created.order,
                 "created",
             );
         })();
@@ -1636,7 +1683,7 @@ export class StatusListService implements OnApplicationBootstrap {
             if (this.listCreations.get(options.tenantId) === entry)
                 this.listCreations.delete(options.tenantId);
         }
-        if (newList.stack.length < options.count) {
+        if ((newList.freeCount ?? 0) < options.count) {
             throw new ConflictException(
                 "Status list capacity is smaller than the requested allocation",
             );
@@ -2462,7 +2509,7 @@ export class StatusListService implements OnApplicationBootstrap {
 
     /**
      * Re-apply statuses from the event register to one list and take indexes
-     * the register names off its free stack, in one versioned write. Each
+     * the register names off its free indexes, in one versioned write. Each
      * change is checked again against the stored value, so a change that is
      * no longer toward a final state, or that another instance applied
      * meanwhile, is skipped. The list is published again when an entry
@@ -2544,9 +2591,9 @@ export class StatusListService implements OnApplicationBootstrap {
             await queryRunner.connect();
             await queryRunner.startTransaction();
             const manager = queryRunner.manager;
-            // Locked like an allocation, which pops from the stack without
-            // changing the version: a stack read without the lock could put
-            // a just-allocated index back on the free stack.
+            // Locked like an allocation, which takes free indexes without
+            // changing the version: a read without the lock could put a
+            // just-allocated index back among the free ones.
             const entry = await manager.findOne(StatusListEntity, {
                 where: { id: listId, tenantId },
                 ...(this.supportsConcurrentTransactions() && {
@@ -2575,7 +2622,8 @@ export class StatusListService implements OnApplicationBootstrap {
                 ...plan.reserve,
                 ...applied.map((change) => change.index),
             ]);
-            const reserved = entry.stack.filter((index) => taken.has(index));
+            const free = freeStatusIndexes(entry);
+            const reserved = free.filter((index) => taken.has(index));
             if (applied.length === 0 && reserved.length === 0) {
                 await queryRunner.commitTransaction();
                 return { applied: [], reserved: [] };
@@ -2589,7 +2637,10 @@ export class StatusListService implements OnApplicationBootstrap {
                 { id: listId, tenantId, version: entry.version },
                 {
                     elements: updatedElements,
-                    stack: entry.stack.filter((index) => !taken.has(index)),
+                    // Positions shift, so the handed-out ones are dropped.
+                    allocationOrder: free.filter((index) => !taken.has(index)),
+                    stack: [],
+                    freeCount: free.length - reserved.length,
                     version: () => "version + 1",
                 },
             );
@@ -3211,9 +3262,9 @@ export class StatusListService implements OnApplicationBootstrap {
             }
         }
 
-        // Create the shuffled stack only after the input has been checked
+        // Create the shuffled order only after the input has been checked
         const elements = new Array(size).fill(0).map(() => 0);
-        const stack = this.shuffleArray(
+        const order = this.shuffleArray(
             new Array(size).fill(0).map((_, i) => i),
         );
 
@@ -3226,12 +3277,11 @@ export class StatusListService implements OnApplicationBootstrap {
             credentialConfigurationId: config.credentialConfigurationId ?? null,
             keyChainId: config.keyChainId ?? null,
             elements,
-            // No free index until the list's URI is final (publishNewList).
-            stack: uris.uri ? [] : stack,
+            ...this.newListFreeIndexes(uris, order),
             bits,
         });
 
-        await this.publishNewList(tenantId, config.id, stack, "imported");
+        await this.publishNewList(tenantId, config.id, order, "imported");
     }
 }
 

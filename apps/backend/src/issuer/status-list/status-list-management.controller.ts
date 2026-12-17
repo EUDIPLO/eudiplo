@@ -33,6 +33,7 @@ import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { effectiveRoles, Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
+import { freeStatusIndexes } from "./domain/free-status-indexes.js";
 import { CreateStatusListDto } from "./dto/create-status-list.dto.js";
 import {
     StatusListPublicationDto,
@@ -67,6 +68,7 @@ export class StatusListManagementController {
      * Convert a StatusListEntity to a response DTO.
      */
     private toResponseDto(entity: StatusListEntity): StatusListResponseDto {
+        const free = freeStatusIndexes(entity).length;
         return {
             id: entity.id,
             tenantId: entity.tenantId,
@@ -74,8 +76,8 @@ export class StatusListManagementController {
             keyChainId: entity.keyChainId,
             bits: entity.bits,
             capacity: entity.elements.length,
-            usedEntries: entity.elements.length - entity.stack.length,
-            availableEntries: entity.stack.length,
+            usedEntries: entity.elements.length - free,
+            availableEntries: free,
             uri: this.statusListService.listUri(entity, "jwt"),
             cwtUri: this.statusListService.listUri(entity, "cwt"),
             publication: {

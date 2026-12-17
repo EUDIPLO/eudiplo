@@ -7,6 +7,7 @@ import { DataSource } from "typeorm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ClientEntity } from "../../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../../src/auth/tenant/entities/tenant.entity.js";
+import { freeStatusIndexes } from "../../../src/issuer/status-list/domain/free-status-indexes.js";
 import { ActiveCredentialSlot } from "../../../src/issuer/status-list/entities/active-credential-slot.entity.js";
 import { StatusListEntity } from "../../../src/issuer/status-list/entities/status-list.entity.js";
 import { StatusMapping } from "../../../src/issuer/status-list/entities/status-mapping.entity.js";
@@ -65,7 +66,9 @@ describeWithContainers("PostgreSQL status entry allocation", () => {
             tenantId: "tenant-1",
             credentialConfigurationId,
             elements: new Array(CAPACITY).fill(0),
-            stack: Array.from({ length: free }, (_, index) => index),
+            stack: [],
+            allocationOrder: Array.from({ length: free }, (_, index) => index),
+            freeCount: free,
             bits: 1,
             jwt: "cached.status.jwt",
             createdAt,
@@ -142,7 +145,9 @@ describeWithContainers("PostgreSQL status entry allocation", () => {
                     .findBy({ tenantId: "tenant-1", statusListId: list.id })
             ).map((m) => m.index);
             expect(new Set(mapped).size).toBe(mapped.length);
-            expect(list.stack.filter((i) => mapped.includes(i))).toEqual([]);
+            expect(
+                freeStatusIndexes(list).filter((i) => mapped.includes(i)),
+            ).toEqual([]);
         }
     };
 
@@ -159,14 +164,178 @@ describeWithContainers("PostgreSQL status entry allocation", () => {
         const list = await db
             .getRepository(StatusListEntity)
             .findOneByOrFail({ tenantId: "tenant-1", id: "list-1" });
-        expect(list.stack).toHaveLength(CAPACITY - CONCURRENT_ISSUANCES);
-        expect(list.stack.filter((i) => indexes.includes(i))).toEqual([]);
+        expect(freeStatusIndexes(list)).toHaveLength(
+            CAPACITY - CONCURRENT_ISSUANCES,
+        );
+        expect(
+            freeStatusIndexes(list).filter((i) => indexes.includes(i)),
+        ).toEqual([]);
         const mappings = await db
             .getRepository(StatusMapping)
             .findBy({ tenantId: "tenant-1", statusListId: "list-1" });
         expect(mappings.map((m) => m.index).sort((a, b) => a - b)).toEqual(
             [...indexes].sort((a, b) => a - b),
         );
+    });
+
+    test("hands out the last free indexes and keeps the stored order", async () => {
+        const order = [5, 9, 2, 7, 0];
+        await db
+            .getRepository(StatusListEntity)
+            .update(
+                { tenantId: "tenant-1", id: "list-1" },
+                { stack: [], allocationOrder: order, freeCount: 4 },
+            );
+
+        // One after the other: the order of the indexes is checked.
+        const indexes: number[] = [];
+        for (let n = 0; n < 3; n++) {
+            const [entry] = fulfilled(await issue(1, n));
+            indexes.push(entry.status.status_list.idx);
+        }
+
+        // Position 4 (index 0) was handed out before.
+        expect(indexes).toEqual([7, 2, 9]);
+        const list = await db
+            .getRepository(StatusListEntity)
+            .findOneByOrFail({ tenantId: "tenant-1", id: "list-1" });
+        expect(list.allocationOrder).toEqual(order);
+        expect(list.freeCount).toBe(1);
+    });
+
+    test("asks the database for one entry of the order and writes only the count", async () => {
+        const statements: string[] = [];
+        const spy = vi
+            .spyOn(db.logger, "logQuery")
+            .mockImplementation((query: string) => {
+                statements.push(query);
+            });
+        try {
+            fulfilled(await issue(1));
+        } finally {
+            spy.mockRestore();
+        }
+
+        const touching = statements.filter((query) =>
+            /"stack"|"allocationOrder"/.test(query),
+        );
+        expect(touching).toHaveLength(1);
+        expect(touching[0]).toContain(`"allocationOrder"->>${CAPACITY - 1}`);
+        expect(
+            statements.filter((query) =>
+                /^\s*UPDATE "status_list_entity"/i.test(query),
+            ),
+        ).toEqual([expect.stringMatching(/SET "freeCount" = /)]);
+    });
+
+    test("takes several indexes at once, the last free one first", async () => {
+        await db
+            .getRepository(StatusListEntity)
+            .update(
+                { tenantId: "tenant-1", id: "list-1" },
+                { allocationOrder: [5, 9, 2, 7, 0], freeCount: 4 },
+            );
+
+        const entries = await (
+            service as unknown as {
+                allocateEntries(options: object): Promise<{ index: number }[]>;
+            }
+        ).allocateEntries({
+            tenantId: "tenant-1",
+            sessionId: "session-1",
+            credentialConfigurationId: "config-1",
+            count: 2,
+        });
+
+        expect(entries.map((entry) => entry.index)).toEqual([7, 2]);
+        const list = await db
+            .getRepository(StatusListEntity)
+            .findOneByOrFail({ tenantId: "tenant-1", id: "list-1" });
+        expect(list.freeCount).toBe(2);
+    });
+
+    test("refuses a count that points past the stored order", async () => {
+        await db
+            .getRepository(StatusListEntity)
+            .update(
+                { tenantId: "tenant-1", id: "list-1" },
+                { allocationOrder: [2], freeCount: 3 },
+            );
+
+        const [result] = await issue(1);
+
+        expect(result).toMatchObject({
+            status: "rejected",
+            reason: expect.objectContaining({
+                message: "Status list has no free index at position 2",
+            }),
+        });
+        expect(
+            (
+                await db
+                    .getRepository(StatusListEntity)
+                    .findOneByOrFail({ tenantId: "tenant-1", id: "list-1" })
+            ).freeCount,
+        ).toBe(3);
+    });
+
+    test("refuses an entry of the order that is not an index", async () => {
+        await db
+            .getRepository(StatusListEntity)
+            .update(
+                { tenantId: "tenant-1", id: "list-1" },
+                { allocationOrder: ["x"] as never, freeCount: 1 },
+            );
+
+        const [result] = await issue(1);
+
+        expect(result).toMatchObject({
+            status: "rejected",
+            reason: expect.objectContaining({
+                message: "Status list has no free index at position 0",
+            }),
+        });
+    });
+
+    describe("a list written by an instance of an earlier release", () => {
+        // That release keeps the free indexes in `stack`, takes one by
+        // writing the shorter array, and knows neither the order column
+        // nor the count.
+        const earlierRelease = (stack: number[]) =>
+            db
+                .getRepository(StatusListEntity)
+                .update(
+                    { tenantId: "tenant-1", id: "list-1" },
+                    { stack, allocationOrder: null, freeCount: null },
+                );
+        const list1 = () =>
+            db
+                .getRepository(StatusListEntity)
+                .findOneByOrFail({ tenantId: "tenant-1", id: "list-1" });
+
+        test("is taken over when it is chosen, so that release finds nothing left to take", async () => {
+            await earlierRelease([6, 2, 8]);
+
+            const entries = fulfilled(await issue(2));
+
+            expect(entries.map((e) => e.status.status_list.idx).sort()).toEqual(
+                [2, 8],
+            );
+            const list = await list1();
+            expect(list.stack).toEqual([]);
+            expect(list.allocationOrder).toEqual([6, 2, 8]);
+            expect(list.freeCount).toBe(1);
+        });
+
+        test("is passed over when it has no free index left", async () => {
+            await earlierRelease([]);
+            await saveList("list-2", null, CAPACITY, new Date(2_000));
+
+            const [entry] = fulfilled(await issue(1));
+
+            expect(entry.status.status_list.uri).toContain("list-2");
+            expect((await list1()).freeCount).toBe(0);
+        });
     });
 
     test("allocation leaves the version and the cached token alone", async () => {
@@ -188,7 +357,7 @@ describeWithContainers("PostgreSQL status entry allocation", () => {
             .getRepository(StatusListEntity)
             .update(
                 { tenantId: "tenant-1", id: "list-1" },
-                { stack: [0, 1, 2] },
+                { stack: [], allocationOrder: [0, 1, 2], freeCount: 3 },
             );
         await saveList("list-2", null, CAPACITY, new Date(2_000));
 
@@ -208,7 +377,7 @@ describeWithContainers("PostgreSQL status entry allocation", () => {
             .getRepository(StatusListEntity)
             .update(
                 { tenantId: "tenant-1", id: "list-1" },
-                { stack: [0, 1, 2] },
+                { stack: [], allocationOrder: [0, 1, 2], freeCount: 3 },
             );
         // New lists are created as usual; only signing their tokens is
         // left out.

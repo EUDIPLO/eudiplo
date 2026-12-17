@@ -53,7 +53,7 @@ export interface ListReconcilePlan {
     kept: KeptDifference[];
     /**
      * Free indexes the register names (an issued credential or a status
-     * change), taken off the list's free stack so they are not handed out
+     * change), taken off the list's free indexes so they are not handed out
      * again.
      */
     reserve: number[];
@@ -84,7 +84,8 @@ export function reconcileTransitionAllowed(
 export function planListReconcile(
     list: {
         elements: readonly number[];
-        stack: readonly number[];
+        /** The indexes no credential was given yet. */
+        free: readonly number[];
         bits: number;
     },
     latest: ReadonlyMap<number, RegisterEntryStatus>,
@@ -107,7 +108,7 @@ export function planListReconcile(
     for (const [index, event] of latest) {
         if (inList(index)) planEntry(plan, list, index, event);
     }
-    const free = new Set(list.stack);
+    const free = new Set(list.free);
     for (const index of named) {
         if (free.has(index)) plan.reserve.push(index);
     }
