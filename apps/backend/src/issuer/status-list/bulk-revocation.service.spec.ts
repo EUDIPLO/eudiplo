@@ -130,6 +130,8 @@ describe("BulkRevocationService", () => {
                 credentialConfigurationId: null,
                 elements: [0, 0, 0, 0],
                 stack: [],
+                allocationOrder: [],
+                freeCount: 0,
                 bits: 1,
             })),
         );

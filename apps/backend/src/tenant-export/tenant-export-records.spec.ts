@@ -176,12 +176,16 @@ describe("tenant export records", () => {
             tenantId: "t1",
             elements: [0, 1],
             stack: [5, 3],
+            allocationOrder: [4, 2],
+            freeCount: 1,
             bits: 1,
             jwt: "eyJ…",
         } as unknown as StatusListEntity);
 
         expect(record).toMatchObject({ elements: [0, 1], jwt: "eyJ…" });
         expect(record).not.toHaveProperty("stack");
+        expect(record).not.toHaveProperty("allocationOrder");
+        expect(record).not.toHaveProperty("freeCount");
     });
 
     it("exports every status entry column and no relation", () => {

@@ -16,6 +16,7 @@ import {
     EVENT_RECORDER,
     type EventRecorder,
 } from "../../event-register/ports/event-recorder.js";
+import { freeStatusIndexes } from "./domain/free-status-indexes.js";
 import {
     type KeptDifference,
     planChangesList,
@@ -74,7 +75,7 @@ export interface ListReconcileReport {
         source: ReconcileSource;
     }[];
     kept: KeptDifference[];
-    /** Free indexes taken off the list's free stack. */
+    /** Indexes taken off the list's free ones. */
     reserved: number;
     /** Indexes the register names that the list does not have. */
     outOfRange: number[];
@@ -156,7 +157,7 @@ const SYSTEM: AuditLogActor = { type: "system" };
  * part of that restore when it is backed up separately: its latest
  * `credential.status_changed` event per entry is re-applied when it moves
  * the entry toward a final state, and the indexes of credentials issued
- * after the backup (`credential.prepared`) are taken off the free stack so
+ * after the backup (`credential.prepared`) are taken off the free indexes so
  * they are not handed out twice.
  */
 @Injectable()
@@ -258,7 +259,11 @@ export class StatusListReconcileService implements OnApplicationBootstrap {
                     .filter(([, at]) => at >= since)
                     .map(([index]) => index),
             );
-            const plan = planListReconcile(list, latest, issued);
+            const plan = planListReconcile(
+                { ...list, free: freeStatusIndexes(list) },
+                latest,
+                issued,
+            );
             const uri = this.statusLists.buildStatusListUri(tenantId, list.id);
             if (
                 !planChangesList(plan) &&

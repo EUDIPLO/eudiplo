@@ -80,6 +80,13 @@ Plan upgrades with migrations in mind:
   Within one version, use the [restore procedure](#restore-procedure-postgresql).
 - **Let one process migrate.** With several replicas, scale to one replica (or
   start one new replica first), wait until it is healthy, then scale up.
+- **Replace replicas of the previous version soon.** While one still runs
+  against the migrated database, it may behave differently from the new ones.
+  After the migration that moves the free indexes of status lists, such a
+  replica reports the existing lists as full (`availableEntries: 0`) and
+  creates a new shared list for a tenant the first time it issues a credential
+  with a status entry. No index is given to two credentials, and the new
+  version uses the remaining indexes of such a list later.
 
 Developers who create migrations find the commands in the
 [backend architecture guide](../contributing/backend-architecture.md).

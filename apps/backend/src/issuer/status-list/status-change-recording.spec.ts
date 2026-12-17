@@ -113,7 +113,9 @@ describe("StatusListService status change recording", () => {
                 tenantId: "tenant-1",
                 credentialConfigurationId: null,
                 elements: [0, 0, 0, 0],
-                stack: [3],
+                stack: [],
+                allocationOrder: [3],
+                freeCount: 1,
                 bits: 2,
             },
             {
@@ -122,6 +124,8 @@ describe("StatusListService status change recording", () => {
                 credentialConfigurationId: null,
                 elements: [0, 0],
                 stack: [],
+                allocationOrder: [],
+                freeCount: 0,
                 bits: 2,
             },
         ]);
@@ -504,6 +508,8 @@ describe("StatusListService status change recording", () => {
                 {
                     elements: new Array(MAX_ENTRIES_PER_REQUEST + 1).fill(0),
                     stack: [],
+                    allocationOrder: [],
+                    freeCount: 0,
                 },
             );
             await dataSource.getRepository(StatusMapping).insert(

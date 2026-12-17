@@ -5,6 +5,7 @@ import { ClientEntity } from "../../auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { RegisterEventEntity } from "../../event-register/entities/register-event.entity.js";
 import { EventRegisterService } from "../../event-register/event-register.service.js";
+import { freeStatusIndexes } from "./domain/free-status-indexes.js";
 import type { StatusChangeContext } from "./domain/status-change.js";
 import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
@@ -44,10 +45,16 @@ describe("StatusListReconcileService", () => {
             .findOneByOrFail({ id: "list-1", tenantId: TENANT });
 
     /** What a restore of a backup taken before the revocation does. */
-    const restore = (elements: number[], stack: number[]) =>
-        dataSource
-            .getRepository(StatusListEntity)
-            .update({ id: "list-1", tenantId: TENANT }, { elements, stack });
+    const restore = (elements: number[], free: number[]) =>
+        dataSource.getRepository(StatusListEntity).update(
+            { id: "list-1", tenantId: TENANT },
+            {
+                elements,
+                stack: [],
+                allocationOrder: free,
+                freeCount: free.length,
+            },
+        );
 
     const eventsOfType = async (type: string) =>
         (await register.list(TENANT, {}, 100)).filter((e) => e.type === type);
@@ -120,7 +127,9 @@ describe("StatusListReconcileService", () => {
             tenantId: TENANT,
             credentialConfigurationId: null,
             elements: [0, 0, 0, 0],
-            stack: [3],
+            stack: [],
+            allocationOrder: [3],
+            freeCount: 1,
             bits: 2,
         });
         await dataSource.getRepository(StatusMapping).insert(
@@ -269,6 +278,78 @@ describe("StatusListReconcileService", () => {
         expect(regenerateListTokens).not.toHaveBeenCalled();
     });
 
+    test("keeps handed-out indexes out of the free entries when it reserves one", async () => {
+        // Index 3 is free in the backup; 1 was handed out and stays in the
+        // stored order behind the free ones.
+        await dataSource
+            .getRepository(StatusListEntity)
+            .update(
+                { id: "list-1", tenantId: TENANT },
+                { stack: [], allocationOrder: [2, 3, 1], freeCount: 2 },
+            );
+        await register.record({
+            tenantId: TENANT,
+            type: "credential.prepared",
+            details: {
+                credentialConfigurationId: "pid",
+                statusList: {
+                    uri: `https://issuer.example/issuers/${TENANT}/status-management/status-list/list-1`,
+                    index: 3,
+                },
+            },
+        });
+        await register.record({
+            tenantId: TENANT,
+            type: "credential.prepared",
+            details: {
+                credentialConfigurationId: "pid",
+                statusList: {
+                    uri: `https://issuer.example/issuers/${TENANT}/status-management/status-list/list-1`,
+                    index: 1,
+                },
+            },
+        });
+
+        const report = await reconcile.reconcile(TENANT, { actor: SYSTEM });
+
+        // Only index 3 was free; 1 is not reported and not offered again.
+        expect(report.lists[0]).toMatchObject({ reserved: 1 });
+        const stored = await list();
+        expect(freeStatusIndexes(stored)).toEqual([2]);
+        expect(stored.allocationOrder).toEqual([2]);
+        expect(stored.stack).toEqual([]);
+    });
+
+    test("takes over a list of an earlier release when it reserves one of its indexes", async () => {
+        // That release keeps the free indexes in `stack`; left there, one
+        // of its instances could hand out the index reserved here.
+        await dataSource
+            .getRepository(StatusListEntity)
+            .update(
+                { id: "list-1", tenantId: TENANT },
+                { stack: [2, 3], allocationOrder: null, freeCount: null },
+            );
+        await register.record({
+            tenantId: TENANT,
+            type: "credential.prepared",
+            details: {
+                credentialConfigurationId: "pid",
+                statusList: {
+                    uri: `https://issuer.example/issuers/${TENANT}/status-management/status-list/list-1`,
+                    index: 3,
+                },
+            },
+        });
+
+        const report = await reconcile.reconcile(TENANT, { actor: SYSTEM });
+
+        expect(report.lists[0]).toMatchObject({ reserved: 1 });
+        const stored = await list();
+        expect(stored.stack).toEqual([]);
+        expect(stored.allocationOrder).toEqual([2]);
+        expect(stored.freeCount).toBe(1);
+    });
+
     test("takes indexes of credentials issued after the backup off the free entries", async () => {
         await register.record({
             tenantId: TENANT,
@@ -285,7 +366,7 @@ describe("StatusListReconcileService", () => {
 
         const report = await reconcile.reconcile(TENANT, { actor: SYSTEM });
 
-        expect((await list()).stack).toEqual([]);
+        expect(freeStatusIndexes(await list())).toEqual([]);
         expect(report.lists[0]).toMatchObject({
             reserved: 1,
             published: false,
@@ -441,7 +522,7 @@ describe("StatusListReconcileService", () => {
         });
 
         expect(report.lists[0]).toMatchObject({ reserved: 1 });
-        expect((await list()).stack).toEqual([]);
+        expect(freeStatusIndexes(await list())).toEqual([]);
     });
 
     test("drops an exported reason the instance does not accept", async () => {

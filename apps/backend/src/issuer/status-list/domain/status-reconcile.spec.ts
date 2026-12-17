@@ -34,7 +34,7 @@ describe("reconcileTransitionAllowed", () => {
 describe("planListReconcile", () => {
     test("re-applies a revocation the list lost and keeps a reinstatement", () => {
         const plan = planListReconcile(
-            { elements: [0, 2, 1, 0], stack: [], bits: 2 },
+            { elements: [0, 2, 1, 0], free: [], bits: 2 },
             latest([
                 [0, 1, 7],
                 [1, 0, 8],
@@ -73,7 +73,7 @@ describe("planListReconcile", () => {
 
     test("re-applies a suspension of a valid entry", () => {
         const plan = planListReconcile(
-            { elements: [0, 0], stack: [], bits: 2 },
+            { elements: [0, 0], free: [], bits: 2 },
             latest([[1, 2, 3]]),
             new Set(),
         );
@@ -88,9 +88,9 @@ describe("planListReconcile", () => {
         ]);
     });
 
-    test("takes free indexes the register names off the stack", () => {
+    test("takes the indexes the register names off the free ones", () => {
         const plan = planListReconcile(
-            { elements: [0, 0, 0, 0], stack: [3, 2, 1], bits: 1 },
+            { elements: [0, 0, 0, 0], free: [3, 2, 1], bits: 1 },
             latest([[1, 1, 4]]),
             new Set([2, 0]),
         );
@@ -100,7 +100,7 @@ describe("planListReconcile", () => {
 
     test("keeps a status the list's bits cannot hold", () => {
         const plan = planListReconcile(
-            { elements: [0, 0], stack: [], bits: 1 },
+            { elements: [0, 0], free: [], bits: 1 },
             latest([[1, 2, 3]]),
             new Set(),
         );
@@ -118,7 +118,7 @@ describe("planListReconcile", () => {
 
     test("reports indexes the list does not have", () => {
         const plan = planListReconcile(
-            { elements: [0, 0], stack: [], bits: 1 },
+            { elements: [0, 0], free: [], bits: 1 },
             latest([[5, 1, 2]]),
             new Set([7]),
         );
@@ -129,7 +129,7 @@ describe("planListReconcile", () => {
 
     test("changes nothing when list and register agree", () => {
         const plan = planListReconcile(
-            { elements: [1, 0], stack: [], bits: 1 },
+            { elements: [1, 0], free: [], bits: 1 },
             latest([[0, 1, 2]]),
             new Set([1]),
         );

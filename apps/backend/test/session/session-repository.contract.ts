@@ -1979,6 +1979,8 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     tenantId,
                     elements: [],
                     stack: [],
+                    allocationOrder: [],
+                    freeCount: 0,
                     bits: 1,
                 });
                 await db.getRepository(StatusMapping).insert({

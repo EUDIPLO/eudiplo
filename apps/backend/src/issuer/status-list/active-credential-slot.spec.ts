@@ -108,7 +108,9 @@ describe("StatusListService active-credential limit", () => {
             tenantId: TENANT,
             credentialConfigurationId: null,
             bits: 1,
-            stack: Array.from({ length: 32 }, (_, i) => i),
+            stack: [],
+            allocationOrder: Array.from({ length: 32 }, (_, i) => i),
+            freeCount: 32,
             elements: Array.from({ length: 32 }, () => STATUS_VALID),
         });
     });
@@ -345,7 +347,10 @@ describe("StatusListService active-credential limit", () => {
         // Exhaust the list so the next allocation cannot succeed.
         await dataSource
             .getRepository(StatusListEntity)
-            .update({ id: "list-1", tenantId: TENANT }, { stack: [] });
+            .update(
+                { id: "list-1", tenantId: TENANT },
+                { stack: [], allocationOrder: [], freeCount: 0 },
+            );
         vi.spyOn(
             service as unknown as { createNewList: () => Promise<never> },
             "createNewList",

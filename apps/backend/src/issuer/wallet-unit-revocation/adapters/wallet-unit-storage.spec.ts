@@ -74,7 +74,9 @@ describe("wallet unit storage", () => {
             tenantId: TENANT,
             credentialConfigurationId: null,
             bits: 2,
-            stack: [3, 2, 1, 0],
+            stack: [],
+            allocationOrder: [3, 2, 1, 0],
+            freeCount: 4,
             elements: [0, 0, 0, 0],
         });
     });
@@ -268,12 +270,15 @@ describe("wallet unit storage", () => {
     });
 
     test("revokes valid and suspended entries and leaves revoked ones", async () => {
-        await dataSource
-            .getRepository(StatusListEntity)
-            .update(
-                { id: "list-1", tenantId: TENANT },
-                { elements: [0, 1, 2, 0], stack: [] },
-            );
+        await dataSource.getRepository(StatusListEntity).update(
+            { id: "list-1", tenantId: TENANT },
+            {
+                elements: [0, 1, 2, 0],
+                stack: [],
+                allocationOrder: [],
+                freeCount: 0,
+            },
+        );
         const entries = [0, 1, 2].map((index) => ({
             statusListId: "list-1",
             index,

@@ -51,6 +51,7 @@ describe("FollowWalletUnitIdentifierLists1789000000000", () => {
             credentialConfigurationId: null,
             bits: 1,
             stack: [],
+            freeCount: 0,
             elements: [0],
         });
         // A record written by 10.x, in the columns of the table before the

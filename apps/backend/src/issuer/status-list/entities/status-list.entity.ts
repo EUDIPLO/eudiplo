@@ -56,10 +56,33 @@ export class StatusListEntity {
     elements!: number[];
 
     /**
-     * The stack of available indexes for the status list.
+     * Where releases before `allocationOrder` kept the free indexes, taking
+     * one by writing the shorter array. Always empty for a list this release
+     * wrote, so an instance of such a release that still runs during a
+     * rolling update finds nothing to take here. A list such an instance
+     * creates has its free indexes here and no {@link freeCount} until this
+     * release takes it over.
      */
     @Column("json")
     stack!: number[];
+
+    /**
+     * The list's indexes in the random order they are handed out, written
+     * when the list opens for allocation. Only the first {@link freeCount}
+     * entries are free; the ones after them were handed out. Read the free
+     * ones with `freeStatusIndexes`. Null: see {@link stack}.
+     */
+    @Column("json", { nullable: true })
+    allocationOrder!: number[] | null;
+
+    /**
+     * How many entries at the start of {@link allocationOrder} are still
+     * free. An allocation takes the last of them and lowers this number, so
+     * issuing a credential writes one integer instead of the whole array.
+     * Null: see {@link stack}.
+     */
+    @Column("int", { nullable: true })
+    freeCount!: number | null;
 
     /**
      * The number of bits used for each status in the status list.
@@ -146,8 +169,8 @@ export class StatusListEntity {
      * Optimistic locking version for concurrency control.
      * Incremented on every modification to elements, cached tokens or
      * bindings, so tokens are never cached for values that changed while they
-     * were signed. Allocation changes only `stack` and does not increment it;
-     * it locks the row instead.
+     * were signed. Allocation changes only `freeCount` and does not increment
+     * it; it locks the row instead.
      */
     @VersionColumn()
     version!: number;

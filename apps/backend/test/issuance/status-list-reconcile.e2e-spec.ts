@@ -72,6 +72,14 @@ describe("Status list reconcile after a restore", () => {
             .get(StatusListService)
             .createEntry({ tenantId: "root", id: sessionId } as never, CONFIG);
         const index = payload.status.status_list.idx;
+        const listed = await auth(api().get(`/status-lists/${listId}`)).expect(
+            200,
+        );
+        expect(listed.body).toMatchObject({
+            capacity: 1000,
+            usedEntries: 1,
+            availableEntries: 999,
+        });
 
         // The backup: the list and its published token before the revocation.
         const backup = await lists().findOneByOrFail({
@@ -100,6 +108,8 @@ describe("Status list reconcile after a restore", () => {
             {
                 elements: backup.elements,
                 stack: backup.stack,
+                allocationOrder: backup.allocationOrder,
+                freeCount: backup.freeCount,
                 jwt: backup.jwt,
                 cwt: backup.cwt,
                 expiresAt: backup.expiresAt,

@@ -185,6 +185,8 @@ describe("Tenant export", () => {
                 tenantId,
                 elements: [],
                 stack: [],
+                allocationOrder: [],
+                freeCount: 0,
                 bits: 1,
             } as unknown as StatusListEntity);
         }
