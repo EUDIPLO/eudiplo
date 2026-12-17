@@ -44,5 +44,5 @@ export function parseBasicClientCredentials(
 
 /** `application/x-www-form-urlencoded` decoding of one component. */
 function decodeFormComponent(value: string): string {
-    return decodeURIComponent(value.replace(/\+/g, " "));
+    return decodeURIComponent(value.replaceAll("+", " "));
 }
