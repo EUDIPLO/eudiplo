@@ -118,6 +118,7 @@
           format="pem"
           hint="The certificate your CA issued for this key first, followed by any issuing certificates."
           [rows]="8"
+          [disabledReason]="'Managed by ' + managedBy() + ', read-only'"
           [formControl]="certificate"
         />
         @if (saveError()) {
@@ -135,9 +136,11 @@
             [matTooltip]="
               !certificate.value.trim()
                 ? 'Paste or load the certificate chain first'
-                : certificate.invalid
-                  ? 'Enter X.509 certificates as PEM or Base64 DER first'
-                  : ''
+                : certificate.hasError('file')
+                  ? 'Load a readable certificate file or edit the field first'
+                  : certificate.invalid
+                    ? 'Enter X.509 certificates as PEM or Base64 DER first'
+                    : ''
             "
             (click)="saveCertificate()"
             appConfigManaged

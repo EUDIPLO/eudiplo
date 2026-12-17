@@ -1679,6 +1679,32 @@ describe('TrustListEditComponent loading the trust list', () => {
       expect(saveRequests).toBe(0);
     });
 
+    it('does not send an entered certificate that is not a certificate and says why', async () => {
+      const { harness, page, snackBar } = await renderForm();
+      const fields = page.querySelectorAll<HTMLTextAreaElement>(
+        '[formcontrolname="issuerCertPem"] textarea'
+      );
+      const issuer = fields[fields.length - 1];
+      issuer.value = 'not a certificate';
+      issuer.dispatchEvent(new Event('input'));
+      harness.detectChanges();
+
+      buttons(page, 'Save Changes')[0].click();
+
+      await vi.waitFor(() => {
+        harness.detectChanges();
+        expect(errors(page)).toEqual([
+          'Enter one X.509 certificate as PEM or Base64 DER, or load a certificate file.',
+        ]);
+      });
+      expect(snackBar).toHaveBeenLastCalledWith(
+        'Check the highlighted fields in External Entity #2.',
+        'Close',
+        expect.anything()
+      );
+      expect(saveRequests).toBe(0);
+    });
+
     it('asks for the ID, the scheme and an entity on a new trust list, starting at the ID', async () => {
       const { harness, page, snackBar } = await renderForm('/trust-list/create');
 

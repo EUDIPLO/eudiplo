@@ -11,9 +11,12 @@ const DER_BIT_STRING = 0x03;
 
 /**
  * The bodies of the PEM certificate blocks in `value`, or the whole value when
- * it has none. Undefined when anything but whitespace is outside the blocks or
- * a block is not closed. Searches with indexOf, not a regular expression, so
- * the time stays linear in the length of the value.
+ * it has none. Text outside the blocks is ignored, as OpenSSL and the backend
+ * ignore it: `openssl pkcs12` writes `Bag Attributes`, `subject=` and
+ * `issuer=` lines, `openssl s_client -showcerts` a line per certificate.
+ * Undefined when a block is not closed or base64 is outside the blocks.
+ * Searches with indexOf, not a regular expression, so the time stays linear
+ * in the length of the value.
  */
 function pemBodies(value: string): string[] | undefined {
   if (!value.includes(PEM_BEGIN)) return [value];
@@ -21,13 +24,23 @@ function pemBodies(value: string): string[] | undefined {
   let offset = 0;
   while (true) {
     const begin = value.indexOf(PEM_BEGIN, offset);
-    if (value.slice(offset, begin === -1 ? undefined : begin).trim()) return undefined;
+    if (holdsBase64Line(value.slice(offset, begin === -1 ? undefined : begin))) return undefined;
     if (begin === -1) return bodies;
     const end = value.indexOf(PEM_END, begin + PEM_BEGIN.length);
     if (end === -1) return undefined;
     bodies.push(value.slice(begin + PEM_BEGIN.length, end));
     offset = end + PEM_END.length;
   }
+}
+
+/**
+ * Whether text outside the PEM blocks has a line of base64 only, such as a
+ * certificate pasted as base64 DER next to PEM blocks. That would be dropped
+ * without a word, so the value is refused instead; OpenSSL's lines have spaces,
+ * `=` or `:` in them and are short.
+ */
+function holdsBase64Line(text: string): boolean {
+  return text.split('\n').some((line) => /^[A-Za-z0-9+/]{40,}={0,2}$/.test(line.trim()));
 }
 
 /** The tag of the DER element at `offset` and where its content starts and ends. */
@@ -88,8 +101,8 @@ export function toBase64(bytes: Uint8Array): string {
 
 /**
  * Reads the X.509 certificates in a value of PEM blocks or base64 DER, each
- * as base64 DER, in their order. PEM blocks may only be separated by
- * whitespace; base64 may contain line breaks. Two base64 DER certificates
+ * as base64 DER, in their order. Text outside PEM blocks is ignored; base64
+ * may contain line breaks. Two base64 DER certificates
  * written one after the other count as two when the first has no `=` padding,
  * and are malformed otherwise. Returns undefined when the value is empty or
  * not made of certificates. Only the outer structure of each certificate is

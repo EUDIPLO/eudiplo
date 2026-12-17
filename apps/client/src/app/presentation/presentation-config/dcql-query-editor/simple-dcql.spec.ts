@@ -211,8 +211,19 @@ describe('trust list reference errors', () => {
     ['a chain', certificate + pemToBase64Der(OTHER_TEST_ROOT_CERTIFICATE_PEM)],
   ])('refuses a verification certificate that is %s', (_, verifierX509Der) => {
     expect(trustError([{ type: 'etsi_tl', values: [{ url, verifierX509Der }] }])).toBe(
-      'Enter one X.509 certificate as the verification certificate.'
+      'Fix the trust list signer certificate of the external trust list.'
     );
+  });
+
+  it('leaves the certificate alone when a verification key is set, which the backend uses', () => {
+    expect(
+      trustError([
+        {
+          type: 'etsi_tl',
+          values: [{ url, verifierX509Der: 'cert', verifierKey: { kty: 'EC', crv: 'P-256' } }],
+        },
+      ])
+    ).toBeNull();
   });
 });
 

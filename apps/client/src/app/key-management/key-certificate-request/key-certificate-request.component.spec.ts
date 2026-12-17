@@ -231,6 +231,38 @@ describe('KeyCertificateRequestComponent', () => {
     );
   });
 
+  it('says that the chosen file keeps Store Certificate disabled', async () => {
+    render();
+    component.certificate.setValue(CERTIFICATE);
+    fixture.detectChanges();
+    const input = fixture.debugElement.query(By.css('input[type="file"]')).nativeElement;
+    Object.defineProperty(input, 'files', {
+      value: [new File([new Uint8Array(1024 * 1024 + 1)], 'backup.zip')],
+    });
+
+    input.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const store = fixture.debugElement
+      .queryAll(By.css('button'))
+      .find((b) => b.nativeElement.textContent.includes('Store Certificate'))!;
+    expect(component.certificate.hasError('file')).toBe(true);
+    expect(store.nativeElement.getAttribute('aria-disabled')).toBe('true');
+    expect(store.injector.get(MatTooltip).message).toBe(
+      'Load a readable certificate file or edit the field first'
+    );
+  });
+
+  it('does not store text that is not a certificate when Store Certificate is clicked anyway', async () => {
+    render();
+    component.certificate.setValue('not a certificate');
+
+    await component.saveCertificate();
+
+    expect(keyChainService.update).not.toHaveBeenCalled();
+  });
+
   it('takes the user to the subject when the page opens the steps', async () => {
     document.body.appendChild(fixture.nativeElement);
     render();
@@ -291,6 +323,11 @@ describe('KeyCertificateRequestComponent', () => {
     expect(ownership.get).toHaveBeenCalledWith('KeyChain', 'access-key');
     expect(text()).toContain('managed by folder:key-chains');
     expect(component.certificate.disabled).toBe(true);
+    const load = fixture.debugElement
+      .queryAll(By.css('button'))
+      .find((b) => b.nativeElement.textContent.includes('Load Certificate Files'))!;
+    expect(load.nativeElement.getAttribute('aria-disabled')).toBe('true');
+    expect(load.injector.get(MatTooltip).message).toBe('Managed by folder:key-chains, read-only');
     await component.saveCertificate();
     expect(keyChainService.update).not.toHaveBeenCalled();
   });

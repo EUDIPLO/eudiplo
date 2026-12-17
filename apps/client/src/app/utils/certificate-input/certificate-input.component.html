@@ -31,8 +31,10 @@
     type="button"
     class="file-button"
     [disabled]="disabled"
+    disabledInteractive
+    [matTooltip]="disabled ? disabledReason : ''"
     [attr.aria-label]="fileButtonText + ' for ' + label"
-    (click)="fileInput.click()"
+    (click)="disabled || fileInput.click()"
   >
     <mat-icon>upload_file</mat-icon>
     {{ fileButtonText }}

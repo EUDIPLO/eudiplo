@@ -146,6 +146,57 @@ describe('KeyCreateWizardComponent', () => {
     );
     expect(keyChainImport).not.toHaveBeenCalled();
   });
+
+  it('flags a certificate chain that is not certificates at the field and sends nothing', async () => {
+    const component = await create(['keys:manage']);
+    component.usageForm.patchValue({ usage: 'access' });
+    component.accessSourceForm.patchValue({ accessSource: 'external' });
+    fixture.detectChanges();
+    component.stepper.selectedIndex = component.stepper.steps.length - 1;
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    component.configForm.patchValue({
+      externalPrivateKey: '-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----',
+    });
+    const chain = element.querySelector(
+      '[formcontrolname="externalCertificate"] textarea'
+    ) as HTMLTextAreaElement;
+
+    chain.value = 'not a certificate';
+    chain.dispatchEvent(new Event('input'));
+    chain.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+
+    // Typing re-runs the key material validators, which must keep the field's own.
+    expect(component.configForm.get('externalCertificate')!.hasError('certificate')).toBe(true);
+    await component.createKey();
+    fixture.detectChanges();
+    expect(
+      [...element.querySelectorAll('mat-error')].map((error) => error.textContent?.trim())
+    ).toContain('Enter X.509 certificates as PEM or Base64 DER, or load certificate files.');
+    expect(keyChainImport).not.toHaveBeenCalled();
+  });
+
+  it('lets a hidden certificate chain that is not certificates not block the form', async () => {
+    const component = await create(['keys:manage']);
+    component.usageForm.patchValue({ usage: 'access' });
+    component.accessSourceForm.patchValue({ accessSource: 'external' });
+    fixture.detectChanges();
+    component.stepper.selectedIndex = component.stepper.steps.length - 1;
+    fixture.detectChanges();
+    const chain = (fixture.nativeElement as HTMLElement).querySelector(
+      '[formcontrolname="externalCertificate"] textarea'
+    ) as HTMLTextAreaElement;
+    chain.value = 'not a certificate';
+    chain.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(component.configForm.valid).toBe(false);
+
+    component.accessSourceForm.patchValue({ accessSource: 'selfSigned' });
+    fixture.detectChanges();
+
+    expect(component.configForm.valid).toBe(true);
+  });
 });
 
 describe('KeyCreateWizardComponent errors', () => {
@@ -252,6 +303,8 @@ describe('KeyCreateWizardComponent imports', () => {
 
   it('counts a key read from a selected file as unsaved changes', async () => {
     const component = create();
+    component.usageForm.patchValue({ usage: 'access' });
+    component.accessSourceForm.patchValue({ accessSource: 'external' });
     const selected = (...files: File[]) => ({ target: { files } }) as unknown as Event;
 
     component.configForm.markAsPristine();

@@ -275,8 +275,8 @@ export class KeyCreateWizardComponent implements OnInit, OnDestroy, PageWithUnsa
       rotationEnabled: [true],
       rotationIntervalDays: [30, rotationDaysValidators],
       certValidityDays: [365, rotationDaysValidators],
-      externalPrivateKey: [''],
-      externalCertificate: [''],
+      externalPrivateKey: ['', requiredText],
+      externalCertificate: ['', requiredText],
       useExternalCertificate: [false],
       externalCertificateSource: ['import' as ExternalCertificateSource],
     });
@@ -323,13 +323,17 @@ export class KeyCreateWizardComponent implements OnInit, OnDestroy, PageWithUnsa
     return this.configForm.dirty;
   }
 
-  /** Requires the pasted key and certificate chain while the Configure step shows them. */
+  /**
+   * Enables the pasted key and certificate chain, which are required, only while the Configure
+   * step shows them. A disabled control does not count for the form's validity, so a hidden
+   * field keeps no error from blocking it, including the certificate input's own.
+   */
   private syncKeyMaterialValidators(): void {
-    const validators = this.importsExternalKey ? [requiredText] : [];
     for (const name of ['externalPrivateKey', 'externalCertificate']) {
       const control = this.configForm.get(name)!;
-      control.setValidators(validators);
-      control.updateValueAndValidity({ emitEvent: false });
+      if (this.importsExternalKey === control.enabled) continue;
+      if (this.importsExternalKey) control.enable({ emitEvent: false });
+      else control.disable({ emitEvent: false });
     }
   }
 

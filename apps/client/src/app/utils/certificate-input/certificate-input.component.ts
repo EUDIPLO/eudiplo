@@ -5,8 +5,6 @@ import {
   forwardRef,
   inject,
   Input,
-  type OnChanges,
-  type SimpleChanges,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -25,6 +23,7 @@ import { ErrorStateMatcher } from '@angular/material/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatTooltipModule } from '@angular/material/tooltip';
 
 import { readCertificateFiles } from '../certificate-files';
 import {
@@ -47,8 +46,9 @@ let nextId = 0;
  * entered, and while that is valid the bound control gets it in the form the
  * field sends (see `mode` and `format`), whichever form was entered; otherwise
  * the control gets the text as it is and shows why it is not accepted. A
- * `server` error on the control, as `showIssuesAtFields` sets it, is shown
- * first.
+ * file that cannot be read makes the control invalid until the text changes.
+ * A `server` error on the control, as `showIssuesAtFields` sets it, is shown
+ * first. `mode` and `format` are fixed per field.
  */
 @Component({
   selector: 'app-certificate-input',
@@ -57,6 +57,7 @@ let nextId = 0;
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
+    MatTooltipModule,
     ReactiveFormsModule,
   ],
   templateUrl: './certificate-input.component.html',
@@ -75,7 +76,7 @@ let nextId = 0;
     },
   ],
 })
-export class CertificateInputComponent implements ControlValueAccessor, Validator, OnChanges {
+export class CertificateInputComponent implements ControlValueAccessor, Validator {
   @Input({ required: true }) label!: string;
   /** One certificate, or a chain of them, such as a leaf followed by its issuers. */
   @Input() mode: CertificateMode = 'single';
@@ -88,6 +89,8 @@ export class CertificateInputComponent implements ControlValueAccessor, Validato
   @Input() rows = 4;
   /** The ID of the text area; its file input has this ID followed by `-file`. */
   @Input() inputId = `certificate-input-${nextId++}`;
+  /** Why the field cannot be changed while its control is disabled, shown on the file button. */
+  @Input() disabledReason = 'This field cannot be changed';
 
   /** The text as entered; the bound control gets it normalized. */
   readonly text = new FormControl('', { nonNullable: true });
@@ -110,10 +113,6 @@ export class CertificateInputComponent implements ControlValueAccessor, Validato
       this.fileError = '';
       this.onChange(normalizeCertificates(text, this.mode, this.format) ?? text);
     });
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['mode'] && !changes['mode'].firstChange) this.onValidatorChange();
   }
 
   get multiple(): boolean {
@@ -160,6 +159,7 @@ export class CertificateInputComponent implements ControlValueAccessor, Validato
 
   validate(control: AbstractControl): ValidationErrors | null {
     this.control = control;
+    if (this.fileError) return { file: this.fileError };
     return this.multiple ? certificateChainValidator(control) : certificateValidator(control);
   }
 
@@ -197,16 +197,31 @@ export class CertificateInputComponent implements ControlValueAccessor, Validato
     const files = Array.from(input.files ?? []);
     // The same file can be chosen again after the field was edited.
     input.value = '';
-    if (!files.length) return;
+    if (!files.length || this.disabled) return;
     const tooLarge = files.find((file) => file.size > MAX_FILE_BYTES);
     if (tooLarge) {
-      this.fileError = `${tooLarge.name} is larger than 1 MiB, which no certificate file is.`;
+      this.setFileError(
+        `${tooLarge.name} is larger than 1 MiB, which no certificate file is. Choose another file or edit the field.`
+      );
     } else {
-      this.text.setValue(await readCertificateFiles(files));
+      try {
+        this.text.setValue(await readCertificateFiles(files));
+      } catch (error) {
+        console.error('Reading certificate files failed', error);
+        this.setFileError(
+          `${files.map((file) => file.name).join(', ')} could not be read. Choose another file or edit the field.`
+        );
+      }
     }
     this.onTouched();
     // Read after the change event's check, so this page and its parents are checked again.
     this.changeDetector.markForCheck();
+  }
+
+  /** Shows why a file was not read and keeps the form from saving until the text changes. */
+  private setFileError(message: string): void {
+    this.fileError = message;
+    this.onValidatorChange();
   }
 
   private onChange: (value: string) => void = () => {};

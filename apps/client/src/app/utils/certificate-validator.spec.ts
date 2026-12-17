@@ -89,7 +89,6 @@ describe('certificateValidator', () => {
       base64([0x30, 0x85, 0, 0, 0, 1, 0x70, ...bytes(root).slice(4)]),
     ],
     ['padded base64 followed by more base64', other + root],
-    ['text around a PEM block', `subject=CN = Test Root 2\n${TEST_ROOT_CERTIFICATE_PEM}`],
     [
       'a PEM block that is not closed',
       `${TEST_ROOT_CERTIFICATE_PEM}-----BEGIN CERTIFICATE-----\n${other}`,
@@ -131,6 +130,39 @@ describe('readCertificates', () => {
 
   it('splits certificates whose DER is written one after the other', () => {
     expect(readCertificates(base64([...bytes(other), ...bytes(root)]))).toEqual([other, root]);
+  });
+
+  it('ignores the text OpenSSL writes around PEM blocks, as the backend does', () => {
+    // openssl pkcs12 -nokeys
+    const pkcs12 = [
+      'Bag Attributes',
+      '    localKeyID: 01 00 00 00',
+      'subject=CN = Test Root',
+      'issuer=CN = Test Root',
+      TEST_ROOT_CERTIFICATE_PEM,
+      'Bag Attributes: <No Attributes>',
+      'subject=CN = Test Root 2',
+      OTHER_TEST_ROOT_CERTIFICATE_PEM,
+    ].join('\n');
+    // openssl s_client -showcerts
+    const showcerts = ` 0 s:CN = Test Root\n   i:CN = Test Root\n${TEST_ROOT_CERTIFICATE_PEM}---\n`;
+
+    expect(readCertificates(pkcs12)).toEqual([root, other]);
+    expect(readCertificates(showcerts)).toEqual([root]);
+    expect(errors(showcerts)).toBeNull();
+  });
+
+  it('refuses base64 DER next to PEM blocks instead of dropping it', () => {
+    expect(
+      readCertificates(`${other.replace(/.{64}/g, '$&\n')}\n${TEST_ROOT_CERTIFICATE_PEM}`)
+    ).toBe(undefined);
+  });
+
+  it('refuses a private key pasted with the certificate', () => {
+    const key =
+      '-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg\n-----END PRIVATE KEY-----';
+
+    expect(readCertificates(`${key}\n${TEST_ROOT_CERTIFICATE_PEM}`)).toBeUndefined();
   });
 
   it('is undefined for a value that is not certificates', () => {

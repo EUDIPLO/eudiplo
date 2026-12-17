@@ -189,7 +189,28 @@ describe('CertificateInputComponent', () => {
     await choose(fixture, [new File([new Uint8Array(1024 * 1024 + 1)], 'backup.zip')]);
 
     expect(host.control.value).toBe(root);
-    expect(error(element)).toBe('backup.zip is larger than 1 MiB, which no certificate file is.');
+    expect(host.control.invalid).toBe(true);
+    expect(error(element)).toBe(
+      'backup.zip is larger than 1 MiB, which no certificate file is. Choose another file or edit the field.'
+    );
+  });
+
+  it('keeps the control invalid after a file that cannot be read, until the text changes', async () => {
+    const { fixture, host, element, textarea } = render((h) => h.control.setValue(root));
+    const unreadable = new File([TEST_ROOT_CERTIFICATE_PEM], 'gone.pem');
+    unreadable.arrayBuffer = () => Promise.reject(new Error('NotReadableError'));
+
+    await choose(fixture, [unreadable]);
+    await vi.waitFor(() => expect(host.control.hasError('file')).toBe(true));
+    fixture.detectChanges();
+
+    expect(error(element)).toBe(
+      'gone.pem could not be read. Choose another file or edit the field.'
+    );
+
+    type(fixture, textarea, TEST_ROOT_CERTIFICATE_PEM);
+
+    expect(host.control.valid).toBe(true);
   });
 
   it('shows a stored value and locks the field and its file button when disabled', () => {
@@ -200,7 +221,29 @@ describe('CertificateInputComponent', () => {
     fixture.detectChanges();
 
     expect(textarea.disabled).toBe(true);
-    expect(element.querySelector('button')?.disabled).toBe(true);
+    const button = element.querySelector('button') as HTMLButtonElement;
+    // Keeps focus, so its tooltip can say why.
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    const picker = element.querySelector('input[type="file"]') as HTMLInputElement;
+    const click = vi.spyOn(picker, 'click');
+    button.click();
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it('ignores files chosen while the field is disabled', async () => {
+    const { fixture, host, element } = render((h) => h.control.setValue(root));
+    host.control.disable();
+    fixture.detectChanges();
+    const input = element.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [derFile(other, 'other.cer')] });
+
+    input.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+
+    const field = fixture.debugElement.children[0].componentInstance as CertificateInputComponent;
+    expect(host.control.value).toBe(root);
+    expect(field.fileError).toBe('');
   });
 
   it('names its file button after the field', () => {
