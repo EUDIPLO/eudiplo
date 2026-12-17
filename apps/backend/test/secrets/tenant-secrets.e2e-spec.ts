@@ -223,6 +223,47 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             .expect(400);
     });
 
+    test("validates the body of an update and leaves the secret as it was", async () => {
+        await api().post("/secrets", stored("checked-update")).expect(201);
+        const before = await api().get("/secrets/checked-update").expect(200);
+        const valid = {
+            source: { type: "stored", value: VALUE },
+            uses: [WEBHOOK],
+            allowAnyDestination: true,
+        };
+        const invalid: [string, object][] = [
+            ["uses", { ...valid, uses: [] }],
+            [
+                "destinations",
+                { ...valid, allowAnyDestination: undefined, destinations: [] },
+            ],
+            // The schema is strict: an unknown member is refused, not dropped.
+            ["unknown", { ...valid, unknown: true }],
+        ];
+        for (const [field, body] of invalid) {
+            const response = await api().put("/secrets/checked-update", body);
+            expect(response.status, JSON.stringify(body)).toBe(400);
+            // An issue names the field in its path, or in its message for
+            // an unknown member, which has no path of its own.
+            const named = (response.body.errors ?? []).flatMap(
+                (issue: { path: string[]; message: string }) => [
+                    issue.path.join("."),
+                    issue.message,
+                ],
+            );
+            expect(
+                named.some(
+                    (text: string) =>
+                        text.startsWith(field) || text.includes(`"${field}"`),
+                ),
+                JSON.stringify(response.body),
+            ).toBe(true);
+            expect(JSON.stringify(response.body)).not.toContain(VALUE);
+        }
+        const after = await api().get("/secrets/checked-update").expect(200);
+        expect(after.body).toEqual(before.body);
+    });
+
     test("needs destinations or the explicit choice of any destination", async () => {
         const base = {
             source: { type: "stored", value: VALUE },
