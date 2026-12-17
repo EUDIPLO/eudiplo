@@ -170,7 +170,7 @@ How the fingerprints and the revocation sequence work is described in [Issuance 
 | `none` | none |
 | `allowList` | Array of relying party identifiers |
 | `rootOfTrust` | One trust anchor identifier |
-| `attestationBased` | Array of requirements, each with `credentials` (and optional `claims`, `credential_sets`) the relying party must present |
+| `attestationBased` | Array of requirements, each with `credentials` (and optional `claims`, `credential_sets`) the relying party must present. When every entry of `credentials` has a string `id`, each id in the `options` of `credential_sets` must be one of them |
 
 ```json
 {
