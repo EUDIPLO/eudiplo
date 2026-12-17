@@ -105,7 +105,7 @@ function pick(
                 source[key] !== undefined &&
                 source[key] !== null,
         )
-        .sort();
+        .sort((a, b) => a.localeCompare(b));
     if (redacted.length > 0) view.redacted = redacted;
     return view;
 }
@@ -143,7 +143,9 @@ export function text(value: unknown): string {
 export function safeJson(value: unknown, indent?: number): string {
     return JSON.stringify(value, null, indent).replace(
         /[\u007f-\u009f]/g,
-        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        (c) =>
+            String.raw`\u` +
+            (c.codePointAt(0) ?? 0).toString(16).padStart(4, "0"),
     );
 }
 
@@ -158,25 +160,7 @@ export function sessionLines(session: Json): string[] {
         ["Expires", session.expiresAt],
     ];
     if (session.consumedAt) lines.push(["Consumed", session.consumedAt]);
-    if (sessionType(session) === "presentation") {
-        lines.push(["Presentation config", session.requestId]);
-        if (session.completedPresentationConfigIds)
-            lines.push([
-                "Completed configs",
-                session.completedPresentationConfigIds,
-            ]);
-    } else {
-        lines.push(["Credential configs", session.credentialConfigurationIds]);
-        const notifications = session.notifications;
-        if (Array.isArray(notifications) && notifications.length > 0)
-            lines.push([
-                "Wallet notifications",
-                notifications.map(
-                    (n: Json) =>
-                        `${text(n.credentialConfigurationId)}=${text(n.event)}`,
-                ),
-            ]);
-    }
+    lines.push(...typeLines(session));
     if (session.useDcApi) lines.push(["DC API", session.dcApiProtocol ?? true]);
     if (session.clientId) lines.push(["Client", session.clientId]);
     if (session.createdBy) lines.push(["Created by", session.createdBy]);
@@ -189,14 +173,41 @@ export function sessionLines(session: Json): string[] {
     if (Array.isArray(session.deletionProtection))
         lines.push(["Deletion protection", session.deletionProtection]);
     const width = Math.max(...lines.map(([label]) => label.length)) + 1;
-    const out = lines.map(
-        ([label, value]) => `${`${label}:`.padEnd(width)} ${text(value)}`,
-    );
+    const label = (name: string) => `${name}:`.padEnd(width);
+    const out = lines.map(([name, value]) => `${label(name)} ${text(value)}`);
     if (Array.isArray(session.redacted))
         out.push(
-            `${"Redacted:".padEnd(width)} ${text(session.redacted)} (show with --raw)`,
+            `${label("Redacted")} ${text(session.redacted)} (show with --raw)`,
         );
     return out;
+}
+
+/** The lines only an issuance or only a presentation session has. */
+function typeLines(session: Json): [string, unknown][] {
+    if (sessionType(session) === "presentation") {
+        const lines: [string, unknown][] = [
+            ["Presentation config", session.requestId],
+        ];
+        if (session.completedPresentationConfigIds)
+            lines.push([
+                "Completed configs",
+                session.completedPresentationConfigIds,
+            ]);
+        return lines;
+    }
+    const lines: [string, unknown][] = [
+        ["Credential configs", session.credentialConfigurationIds],
+    ];
+    const notifications = session.notifications;
+    if (Array.isArray(notifications) && notifications.length > 0)
+        lines.push([
+            "Wallet notifications",
+            notifications.map(
+                (n: Json) =>
+                    `${text(n.credentialConfigurationId)}=${text(n.event)}`,
+            ),
+        ]);
+    return lines;
 }
 
 function outcomeText(outcome: Json): string {

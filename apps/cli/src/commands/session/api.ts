@@ -80,8 +80,9 @@ async function apiError(url: URL, response: Response): Promise<ApiError> {
         status === 400 || status === 409
             ? await backendMessage(response)
             : undefined;
+    const suffix = detail ? `: ${printable(detail)}` : "";
     return new ApiError(
-        `${url.pathname} returned HTTP ${status}${detail ? `: ${printable(detail)}` : ""}`,
+        `${url.pathname} returned HTTP ${status}${suffix}`,
         status,
     );
 }

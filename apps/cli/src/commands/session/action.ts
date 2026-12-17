@@ -114,9 +114,34 @@ export async function runSessionList(
     const pageSize = all
         ? MAX_PAGE_SIZE
         : positiveInteger(parsed, "page-size", MAX_PAGE_SIZE);
-    let page = all ? 1 : positiveInteger(parsed, "page");
-    const query = listQuery(parsed);
+    const page = all ? 1 : positiveInteger(parsed, "page");
+    const { items, result } = await fetchPages(api, listQuery(parsed), {
+        all,
+        page,
+        pageSize,
+    });
+    if (output.json) {
+        const shown = output.raw ? items : items.map(redactSummary);
+        writeJson(
+            all
+                ? { items: shown, total: result.total }
+                : { ...result, items: shown },
+            context,
+        );
+        return 0;
+    }
+    printList(items, result, all, context);
+    return 0;
+}
 
+/** The asked page, or every page with `all`. */
+async function fetchPages(
+    api: ManagementApi,
+    query: [string, string][],
+    paging: { all: boolean; page?: number; pageSize?: number },
+): Promise<{ items: Json[]; result: SessionPage }> {
+    const { all, pageSize } = paging;
+    let page = paging.page;
     const items: Json[] = [];
     let result: SessionPage;
     do {
@@ -134,20 +159,18 @@ export async function runSessionList(
             );
         page = result.page + 1;
     } while (all && result.page < result.totalPages);
+    return { items, result };
+}
 
-    if (output.json) {
-        const shown = output.raw ? items : items.map(redactSummary);
-        writeJson(
-            all
-                ? { items: shown, total: result.total }
-                : { ...result, items: shown },
-            context,
-        );
-        return 0;
-    }
+function printList(
+    items: Json[],
+    result: SessionPage,
+    all: boolean,
+    context: CommandContext,
+): void {
     if (items.length === 0) {
         context.stdout.write("No sessions match.\n");
-        return 0;
+        return;
     }
     context.stdout.write(
         `${table(
@@ -173,7 +196,6 @@ export async function runSessionList(
             `Page ${result.page} of ${Math.max(result.totalPages, 1)}, ${result.total} session(s)${next}\n`,
         );
     }
-    return 0;
 }
 
 interface SessionPage {
@@ -226,7 +248,9 @@ function positiveInteger(
     const number = Number(value);
     if (!Number.isInteger(number) || number < 1 || number > max)
         throw new Error(
-            `--${flag} must be a whole number from 1${max < Number.MAX_SAFE_INTEGER ? ` to ${max}` : ""}.`,
+            max < Number.MAX_SAFE_INTEGER
+                ? `--${flag} must be a whole number from 1 to ${max}.`
+                : `--${flag} must be a whole number from 1.`,
         );
     return number;
 }
@@ -396,27 +420,34 @@ async function streamEvents(
         await response.body?.cancel();
         return "The instance did not answer with an event stream";
     }
-    let terminal = false;
-    let buffer = "";
-    const decoder = new TextDecoder();
     try {
-        for await (const chunk of response.body) {
-            buffer += decoder.decode(chunk as Uint8Array, { stream: true });
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() ?? "";
-            // Leaving the loop cancels the stream.
-            if (buffer.length > MAX_EVENT_LENGTH)
-                return "The event stream sent an event that is too long";
-            for (const block of blocks) {
-                const event = parseEvent(block);
-                if (!event) continue;
-                print(event);
-                terminal ||= TERMINAL_STATUSES.has(event.status);
-            }
-        }
+        return await readEvents(response.body, print);
     } catch (error) {
         if (signal.aborted) throw error;
         return `The event stream broke off (${(error as Error).message})`;
+    }
+}
+
+/** Prints the stream's status events; says why polling has to take over. */
+async function readEvents(
+    body: ReadableStream<Uint8Array>,
+    print: (event: StatusEvent) => void,
+): Promise<string | undefined> {
+    let terminal = false;
+    let buffer = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() ?? "";
+        // Leaving the loop cancels the stream.
+        if (buffer.length > MAX_EVENT_LENGTH)
+            return "The event stream sent an event that is too long";
+        for (const event of blocks.map(parseEvent)) {
+            if (!event) continue;
+            print(event);
+            terminal ||= TERMINAL_STATUSES.has(event.status);
+        }
     }
     return terminal
         ? undefined
@@ -517,10 +548,11 @@ export async function runSessionRevoke(
         }
     };
 
+    const scope = configId ? ` of ${configId}` : "";
     const before = await readStatus();
     if (before.length === 0)
         throw new Error(
-            `Session ${id} has no issued credential with a status entry${configId ? ` of ${configId}` : ""}; there is nothing to revoke.`,
+            `Session ${id} has no issued credential with a status entry${scope}; there is nothing to revoke.`,
         );
     const open = before.filter((entry) => entry.status !== 1).length;
     if (open === 0) {
@@ -529,7 +561,7 @@ export async function runSessionRevoke(
         );
     } else if (
         !(await confirm(
-            `Revoke ${open} credential(s) issued in session ${id}${configId ? ` of ${configId}` : ""}? Revocation is final.`,
+            `Revoke ${open} credential(s) issued in session ${id}${scope}? Revocation is final.`,
             "session revoke",
             parsed,
             context,
@@ -537,21 +569,38 @@ export async function runSessionRevoke(
     ) {
         return declined(context);
     }
-    if (open > 0) {
-        const body: Json = { sessionId: id, status: 1 };
-        if (configId) body.credentialConfigurationId = configId;
-        for (const name of ["reason", "comment"]) {
-            const value = readStringFlag(parsed.flags, name);
-            if (value) body[name] = value;
-        }
-        await api.request(api.url("api/session/revoke"), {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-        });
-    }
+    if (open > 0) await sendRevoke(api, id, configId, parsed);
 
     const after = await readStatus();
+    printStatus(id, after, output, context);
+    return after.every((entry) => entry.status === 1) ? 0 : 1;
+}
+
+async function sendRevoke(
+    api: ManagementApi,
+    id: string,
+    configId: string | undefined,
+    parsed: ParsedArgs,
+): Promise<void> {
+    const body: Json = { sessionId: id, status: 1 };
+    if (configId) body.credentialConfigurationId = configId;
+    for (const name of ["reason", "comment"]) {
+        const value = readStringFlag(parsed.flags, name);
+        if (value) body[name] = value;
+    }
+    await api.request(api.url("api/session/revoke"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+    });
+}
+
+function printStatus(
+    id: string,
+    after: Json[],
+    output: Output,
+    context: CommandContext,
+): void {
     if (output.json) {
         writeJson(
             {
@@ -580,7 +629,6 @@ export async function runSessionRevoke(
             )}\n`,
         );
     }
-    return after.every((entry) => entry.status === 1) ? 0 : 1;
 }
 
 /** A credential status entry without the comment and requester. */
