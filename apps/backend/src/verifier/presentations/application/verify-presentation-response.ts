@@ -3,6 +3,7 @@ import type { SessionData } from "../../../session/domain/session-data.js";
 import type { VerificationProvenance } from "../../../session/domain/session-outcome.js";
 import type {
     RevocationCheckMode,
+    TrustListRef,
     VerifierOptions,
 } from "../../../trust/types.js";
 import type { AuthResponseData } from "../domain/auth-response.js";
@@ -28,8 +29,9 @@ import { verifyTransactionDataBinding } from "../domain/transaction-data-binding
 import { missingTrustedAuthorities } from "../domain/trusted-authority-requirement.js";
 import {
     type DcqlTrustedAuthority,
-    trustListAuthorities,
+    trustListAlternatives,
     verifierTrustOptions,
+    verifyWithTrustListAlternatives,
 } from "../domain/verifier-trust-options.js";
 import {
     InvalidTrustedAuthoritiesError,
@@ -215,21 +217,35 @@ export class VerifyPresentationResponse {
                     );
                 }
 
-                const trustLists =
-                    await this.trustLists.resolveTrustListRefsForTenant(
-                        trustListAuthorities(
-                            credentialQuery.trusted_authorities,
-                        ),
-                        session.tenantId,
-                        tenantHost,
-                    );
-                const options: VerifierOptions = verifierTrustOptions({
-                    trustLists,
-                    tenantId: session.tenantId,
-                    authorities: credentialQuery.trusted_authorities,
-                    statusCheckMode: query.statusCheckMode,
-                    skewSeconds: session.skewSeconds ?? query.skewSeconds,
-                });
+                // Each etsi_tl entry is an alternative, checked on its own.
+                const alternatives = trustListAlternatives(
+                    credentialQuery.trusted_authorities,
+                );
+                const buildOptions = async (
+                    refs: TrustListRef[],
+                ): Promise<VerifierOptions> =>
+                    verifierTrustOptions({
+                        trustLists:
+                            await this.trustLists.resolveTrustListRefsForTenant(
+                                refs,
+                                session.tenantId,
+                                tenantHost,
+                            ),
+                        tenantId: session.tenantId,
+                        authorities: credentialQuery.trusted_authorities,
+                        statusCheckMode: query.statusCheckMode,
+                        skewSeconds: session.skewSeconds ?? query.skewSeconds,
+                    });
+                // Resolved once per entry, also with several presentations.
+                const options = new Map<
+                    TrustListRef[],
+                    Promise<VerifierOptions>
+                >();
+                const optionsFor = (refs: TrustListRef[]) => {
+                    const built = options.get(refs) ?? buildOptions(refs);
+                    options.set(refs, built);
+                    return built;
+                };
 
                 const { format, meta } = requestedCredential(
                     session.requestObject!,
@@ -243,17 +259,21 @@ export class VerifyPresentationResponse {
 
                 const results = await Promise.all(
                     presented.map(async (credential, index) => {
-                        const result = await this.formats
-                            .resolve(format)
-                            .verify(credential, {
-                                credentialId,
-                                binding,
-                                options,
-                                claims: credentialQuery.claims,
-                                claimSets: hasClaimSets
-                                    ? selections
-                                    : undefined,
-                            });
+                        const result = await verifyWithTrustListAlternatives(
+                            alternatives,
+                            async (refs) =>
+                                this.formats
+                                    .resolve(format)
+                                    .verify(credential, {
+                                        credentialId,
+                                        binding,
+                                        options: await optionsFor(refs),
+                                        claims: credentialQuery.claims,
+                                        claimSets: hasClaimSets
+                                            ? selections
+                                            : undefined,
+                                    }),
+                        );
 
                         if (!result.verified) {
                             throw new CredentialVerificationFailedError(
