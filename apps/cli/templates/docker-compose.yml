@@ -148,7 +148,7 @@ services:
 
   # S3 bucket initialization using the AWS CLI
   rustfs-init:
-    image: amazon/aws-cli:2.43.2
+    image: amazon/aws-cli:2.43.6
     profiles: ['s3', 'standard', 'full']
     depends_on:
       rustfs:
