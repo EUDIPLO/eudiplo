@@ -70,14 +70,17 @@ export const OfferRequestSchema = z
             .describe("OID4VCI grant offered to the wallet."),
         tx_code: z
             .string()
+            .min(1)
             .optional()
             .describe(
-                "Transaction code the user must enter (pre-authorized code flow only).",
+                "Transaction code the user must enter. Only with flow pre_authorized_code; refused for the authorization code flow, which asks for no transaction code.",
             ),
         tx_code_description: z
             .string()
             .optional()
-            .describe("Hint shown by the wallet when asking for the tx_code."),
+            .describe(
+                "Hint shown by the wallet when asking for the tx_code. Only with flow pre_authorized_code.",
+            ),
         credentialConfigurationIds: z
             .array(z.string())
             .describe("Credential configurations offered to the wallet."),
@@ -132,6 +135,19 @@ export const OfferRequestSchema = z
     })
     .strict()
     .superRefine((data, ctx) => {
+        // Only the pre-authorized code grant carries a transaction code
+        // (OID4VCI Section 4.1.1); accepting one here would leave an offer
+        // that its sender believes to be protected by it.
+        if (data.flow !== FlowType.PRE_AUTH_CODE) {
+            for (const field of ["tx_code", "tx_code_description"] as const) {
+                if (data[field] === undefined) continue;
+                ctx.addIssue({
+                    code: "custom",
+                    path: [field],
+                    message: `${field} is only allowed with flow "${FlowType.PRE_AUTH_CODE}"`,
+                });
+            }
+        }
         const allowed = new Set(data.credentialConfigurationIds);
         for (const field of [
             "credentialClaims",

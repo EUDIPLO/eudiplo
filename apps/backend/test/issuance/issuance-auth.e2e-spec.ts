@@ -201,6 +201,25 @@ describe("Issuance - Authorization Code Flow", () => {
         expect(notificationObj.event).toBe("credential_accepted");
     });
 
+    test("an authorization code offer with a transaction code is refused", async () => {
+        // The authorization code flow never asks for a tx_code, so an offer
+        // that names one would not be protected by it.
+        const response = await request(app.getHttpServer())
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "authorization_code",
+                tx_code: "1234",
+            })
+            .expect(400);
+        expect(JSON.stringify(response.body)).toContain(
+            'tx_code is only allowed with flow \\"pre_authorized_code\\"',
+        );
+    });
+
     describe("token endpoint grant binding", () => {
         const codeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         const codeChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";

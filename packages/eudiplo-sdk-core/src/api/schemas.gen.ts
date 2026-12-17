@@ -12704,11 +12704,12 @@ export const OfferRequestDtoSchema = {
             ]
         },
         tx_code: {
-            description: 'Transaction code for pre-authorized code flow.',
-            type: 'string'
+            description: 'Transaction code the user must enter, for the pre-authorized code flow\nonly: refused with the authorization code flow, which asks for no\ntransaction code. Must not be empty.',
+            type: 'string',
+            minLength: 1
         },
         tx_code_description: {
-            description: 'Description for the transaction code (e.g., "Please enter the PIN sent to your email").',
+            description: 'Description for the transaction code (e.g., "Please enter the PIN sent to your email").\nPre-authorized code flow only.',
             type: 'string'
         },
         credentialConfigurationIds: {

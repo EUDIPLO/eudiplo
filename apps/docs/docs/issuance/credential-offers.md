@@ -49,7 +49,7 @@ EUDIPLO answers `201` with:
 
 ### Transaction code
 
-For pre-authorized offers, `tx_code` sets a code the user must type into the wallet; send it on a second channel. EUDIPLO advertises its length and `input_mode` (`numeric` if it consists of digits only, otherwise `text`) and shows `tx_code_description` as hint. A wrong code answers `invalid_grant`. After `txCodeMaxAttempts` failed attempts (issuance configuration, default 5) the pre-authorized code is invalidated, and even the correct code is rejected.
+For pre-authorized offers, `tx_code` sets a code the user must type into the wallet; send it on a second channel. The authorization code flow asks for no transaction code, so an offer with `flow: authorization_code` and `tx_code` or `tx_code_description` is refused with `400`, as is an empty `tx_code`. EUDIPLO advertises its length and `input_mode` (`numeric` if it consists of digits only, otherwise `text`) and shows `tx_code_description` as hint. A wrong code answers `invalid_grant`. After `txCodeMaxAttempts` failed attempts (issuance configuration, default 5) the pre-authorized code is invalidated, and even the correct code is rejected.
 
 ## Choose the claim source
 

@@ -58,3 +58,53 @@ describe("OfferRequestSchema credentialLifetimeSeconds", () => {
         ]);
     });
 });
+
+describe("OfferRequestSchema tx_code", () => {
+    const body = (flow: string, extra: Record<string, unknown>) => ({
+        response_type: "uri",
+        flow,
+        credentialConfigurationIds: ["pid"],
+        ...extra,
+    });
+
+    it("accepts a transaction code with the pre-authorized code flow", () => {
+        expect(
+            OfferRequestSchema.parse(
+                body("pre_authorized_code", {
+                    tx_code: "1234",
+                    tx_code_description: "PIN from the letter",
+                }),
+            ),
+        ).toMatchObject({ tx_code: "1234" });
+    });
+
+    it.each(["tx_code", "tx_code_description"])(
+        "refuses %s with the authorization code flow, naming the field",
+        (field) => {
+            const result = OfferRequestSchema.safeParse(
+                body("authorization_code", { [field]: "1234" }),
+            );
+            expect(result.error?.issues).toEqual([
+                expect.objectContaining({
+                    path: [field],
+                    message: `${field} is only allowed with flow "pre_authorized_code"`,
+                }),
+            ]);
+        },
+    );
+
+    it("refuses an empty transaction code", () => {
+        expect(
+            OfferRequestSchema.safeParse(
+                body("pre_authorized_code", { tx_code: "" }),
+            ).success,
+        ).toBe(false);
+    });
+
+    it("accepts the authorization code flow without a transaction code", () => {
+        expect(
+            OfferRequestSchema.safeParse(body("authorization_code", {}))
+                .success,
+        ).toBe(true);
+    });
+});
