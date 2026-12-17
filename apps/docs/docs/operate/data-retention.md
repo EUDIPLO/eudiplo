@@ -12,7 +12,7 @@ sessions under legal hold.
 
 ## Retention categories
 
-A maintenance job runs every `SESSION_TIDY_UP_INTERVAL` seconds (default
+A maintenance job runs every `SESSION_TIDY_UP_INTERVAL` seconds (at least `60`, default
 `3600`). It marks open sessions whose lifetime has passed as `expired`, then
 applies these periods, counted from the creation of the session (session logs:
 from the time of each entry):
