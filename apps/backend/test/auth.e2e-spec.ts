@@ -40,6 +40,8 @@ describe("Authentication (e2e)", () => {
             .expect(201);
 
         expect(response.body).toHaveProperty("access_token");
+        // RFC 6749 Section 5.1
+        expect(response.headers["cache-control"]).toBe("no-store");
         expect(response.body).toHaveProperty("token_type", "Bearer");
         expect(response.body).toHaveProperty("expires_in", 86400);
         expect(typeof response.body.access_token).toBe("string");
@@ -59,6 +61,8 @@ describe("Authentication (e2e)", () => {
             .expect(201);
 
         expect(response.body).toHaveProperty("access_token");
+        // RFC 6749 Section 5.1
+        expect(response.headers["cache-control"]).toBe("no-store");
         expect(response.body).toHaveProperty("token_type", "Bearer");
         expect(response.body).toHaveProperty("expires_in", 86400);
         expect(typeof response.body.access_token).toBe("string");
