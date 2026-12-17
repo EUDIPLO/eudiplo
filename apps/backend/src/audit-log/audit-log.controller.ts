@@ -31,7 +31,7 @@ export class AuditLogController {
     @ApiResponse({ status: 200, type: [AuditLogResponseDto] })
     getAuditLogs(
         @Token() user: TokenPayload,
-        @Query() query: AuditLogListQueryDto,
+        @Query({ schema: AuditLogListQueryDto }) query: AuditLogListQueryDto,
     ): Promise<AuditLogResponseDto[]> {
         const { limit, ...filter } = query;
         return this.auditLogService.listByTenant(
@@ -53,7 +53,8 @@ export class AuditLogController {
     @ApiResponse({ status: 200, type: AuditLogPageResponseDto })
     searchAuditLogs(
         @Token() user: TokenPayload,
-        @Query() query: AuditLogSearchQueryDto,
+        @Query({ schema: AuditLogSearchQueryDto })
+        query: AuditLogSearchQueryDto,
     ): Promise<AuditLogPageResponseDto> {
         const { page, pageSize, ...filter } = query;
         return this.auditLogService.pageByTenant(
