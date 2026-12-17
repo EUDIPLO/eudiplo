@@ -10,10 +10,10 @@ import {
 import { ZipStreamWriter } from "@eudiplo/config-format/zip64.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-    printable,
     runExportAll,
     runExportVerify,
 } from "../src/commands/export/action.js";
+import { printable } from "../src/commands/shared.js";
 import type { CliConfig, CommandContext } from "../src/types.js";
 
 const config: CliConfig = {

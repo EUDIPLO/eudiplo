@@ -55,7 +55,7 @@ const subscription = await client.subscribeToSession(sessionId, {
 
 - The first event carries the current status, so a late subscriber does not miss a result.
 - Each event has the form `{ "id": "<session id>", "status": "fetched", "updatedAt": "<ISO timestamp>" }`; every status is sent once.
-- The stream ends after `completed`, `failed` or `expired`. Changes processed by another replica arrive within a few seconds.
+- The stream ends after `completed`, `failed`, `expired` or `cancelled`. Changes processed by another replica arrive within a few seconds.
 - A missing or invalid token returns `401`, a token without a session role `403`, an unknown session, one of the other type than the client's roles cover or one of a configuration outside the [client's limits](../operate/tenants-and-access.md#api-clients-with-least-privilege) `404`.
 
 ## Polling

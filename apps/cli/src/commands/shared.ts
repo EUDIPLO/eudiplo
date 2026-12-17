@@ -28,6 +28,38 @@ export function createPrompter(context: CommandContext): Prompter {
     };
 }
 
+/**
+ * Asks before a change that cannot be undone. `--yes` skips the question;
+ * without a terminal, `--yes` is required.
+ */
+export async function confirm(
+    question: string,
+    command: string,
+    parsed: ParsedArgs,
+    context: CommandContext,
+): Promise<boolean> {
+    if (parsed.flags.yes === true) return true;
+    if (context.interactive !== true)
+        throw new Error(`${command} requires --yes in non-interactive mode.`);
+    const prompter = createPrompter(context);
+    try {
+        const answer = (await prompter.ask(`${question} [y/N]: `))
+            .trim()
+            .toLowerCase();
+        return answer === "y" || answer === "yes";
+    } finally {
+        prompter.close();
+    }
+}
+
+/**
+ * A value from a server or a file, without control characters, so crafted
+ * text cannot rewrite the terminal output with escape sequences.
+ */
+export function printable(value: unknown): string {
+    return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
 export async function loadCliState(
     context: CommandContext,
 ): Promise<{ configPath: string; config: CliConfig }> {
