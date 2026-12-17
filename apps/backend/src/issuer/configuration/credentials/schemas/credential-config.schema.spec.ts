@@ -866,3 +866,112 @@ describe("CredentialConfigCreateSchema type metadata claims", () => {
         ).toBeUndefined();
     });
 });
+
+describe("CredentialConfigCreateSchema attestationBased disclosure policy", () => {
+    const pid = { id: "pid", format: "dc+sd-jwt" };
+    const mdl = { id: "mdl", format: "mso_mdoc" };
+    const withPolicy = (value: Record<string, unknown>) =>
+        CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            embeddedDisclosurePolicy: {
+                policy: "attestationBased",
+                values: [value],
+            },
+        });
+
+    test("accepts credential_sets options that reference credential ids", () => {
+        expect(
+            withPolicy({
+                credentials: [pid, mdl],
+                credential_sets: [{ options: [["pid"], ["mdl"]] }],
+            }).success,
+        ).toBe(true);
+    });
+
+    test("refuses an unknown credential id in credential_sets options", () => {
+        const result = withPolicy({
+            credentials: [pid, mdl],
+            credential_sets: [
+                { options: [["pid"]] },
+                { options: [["mdl", "pidd"]], required: false },
+            ],
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error?.issues).toEqual([
+            expect.objectContaining({
+                path: [
+                    "embeddedDisclosurePolicy",
+                    "values",
+                    0,
+                    "credential_sets",
+                    1,
+                    "options",
+                    0,
+                    1,
+                ],
+                message: expect.stringContaining("'pidd'"),
+            }),
+        ]);
+    });
+
+    test("does not check ids while a credentials entry has no string id", () => {
+        expect(
+            withPolicy({
+                credentials: [pid, { format: "mso_mdoc" }],
+                credential_sets: [{ options: [["other"]] }],
+            }).success,
+        ).toBe(true);
+        expect(
+            withPolicy({
+                credentials: ["pid"],
+                credential_sets: [{ options: [["other"]] }],
+            }).success,
+        ).toBe(true);
+        expect(
+            withPolicy({
+                credentials: [pid, { id: 5 }],
+                credential_sets: [{ options: [["other"]] }],
+            }).success,
+        ).toBe(true);
+    });
+
+    test("checks credential_sets ids in an update", async () => {
+        const pipe = createConfigBodyPipe(CredentialConfigCreateSchema, {
+            readOnly: [],
+            partial: true,
+        });
+        const update = (id: string) => ({
+            embeddedDisclosurePolicy: {
+                policy: "attestationBased",
+                values: [
+                    {
+                        credentials: [pid],
+                        credential_sets: [{ options: [[id]] }],
+                    },
+                ],
+            },
+        });
+
+        await expect(
+            pipe.transform(update("pid"), { type: "body" }),
+        ).resolves.toEqual(update("pid"));
+        await expect(
+            pipe.transform(update("pidd"), { type: "body" }),
+        ).rejects.toThrow(BadRequestException);
+    });
+
+    test("leaves credential_sets entries of another shape alone", () => {
+        expect(
+            withPolicy({
+                credentials: [pid],
+                credential_sets: [
+                    "pid",
+                    { options: "pid" },
+                    { options: ["pidd"] },
+                    { options: [[1]] },
+                ],
+            }).success,
+        ).toBe(true);
+    });
+});

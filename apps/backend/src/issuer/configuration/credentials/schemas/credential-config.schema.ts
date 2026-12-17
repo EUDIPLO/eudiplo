@@ -202,7 +202,66 @@ const PolicyCredentialSchema = z
             .describe("Optional credential set constraints."),
     })
     .describe("Credential policy requirement entry.")
-    .strict();
+    .strict()
+    .superRefine((entry, ctx) => validatePolicyCredentialSetIds(entry, ctx));
+
+/**
+ * Refuses an id in the `options` of `credential_sets` that names no entry of
+ * `credentials`, as OpenID4VP 1.0 §6.2 requires of the DCQL it follows; such
+ * an option could never be met, so a wallet would disclose to no relying
+ * party. The entries are not validated otherwise, so the check runs only
+ * when every `credentials` entry is an object with a string `id`, and only
+ * looks at the string ids in options that are arrays.
+ */
+function validatePolicyCredentialSetIds(
+    entry: { credentials: unknown[]; credential_sets?: unknown[] },
+    ctx: z.RefinementCtx,
+): void {
+    const ids = new Set<string>();
+    for (const credential of entry.credentials) {
+        const id = isRecord(credential) ? credential["id"] : undefined;
+        if (typeof id !== "string") {
+            return;
+        }
+        ids.add(id);
+    }
+
+    entry.credential_sets?.forEach((credentialSet, setIndex) => {
+        const options = isRecord(credentialSet)
+            ? credentialSet["options"]
+            : undefined;
+        if (!Array.isArray(options)) {
+            return;
+        }
+        options.forEach((option, optionIndex) => {
+            if (!Array.isArray(option)) {
+                return;
+            }
+            option.forEach((credentialId, idIndex) => {
+                if (
+                    typeof credentialId === "string" &&
+                    !ids.has(credentialId)
+                ) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: [
+                            "credential_sets",
+                            setIndex,
+                            "options",
+                            optionIndex,
+                            idIndex,
+                        ],
+                        message: `Unknown credential id '${credentialId}': credential_sets options must reference an id in credentials`,
+                    });
+                }
+            });
+        });
+    });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 const AllowListPolicySchema = z
     .object({
