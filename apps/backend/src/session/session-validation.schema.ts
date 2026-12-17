@@ -7,8 +7,12 @@ import { MAX_RETENTION_SECONDS } from "./domain/session-retention.js";
 
 export const SESSION_VALIDATION_SCHEMA = Joi.object({
     SESSION_TIDY_UP_INTERVAL: Joi.number()
+        .integer()
+        .min(60)
         .default(60 * 60)
-        .description("Interval in seconds to run session tidy up")
+        .description(
+            "Interval in seconds to run session tidy up, at least 60. A run still in progress when the next one is due delays it to the following interval.",
+        )
         .meta({ group: "session", order: 10 }),
     SESSION_TTL: Joi.number()
         .integer()
