@@ -5830,11 +5830,14 @@ export type OfferRequestDto = {
      */
     flow: 'authorization_code' | 'pre_authorized_code';
     /**
-     * Transaction code for pre-authorized code flow.
+     * Transaction code the user must enter, for the pre-authorized code flow
+     * only: refused with the authorization code flow, which asks for no
+     * transaction code. Must not be empty.
      */
     tx_code?: string;
     /**
      * Description for the transaction code (e.g., "Please enter the PIN sent to your email").
+     * Pre-authorized code flow only.
      */
     tx_code_description?: string;
     /**
