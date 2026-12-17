@@ -57,6 +57,7 @@ describe("Status List - Token Format Negotiation", () => {
                     "application/statuslist+jwt",
                 );
                 expect(typeof response.text).toBe("string");
+                expectVaryOnFormatHeaders(response.headers.vary);
 
                 const header = decodeProtectedHeader(response.text);
                 expect(header.typ).toBe("statuslist+jwt");
@@ -79,6 +80,7 @@ describe("Status List - Token Format Negotiation", () => {
                 expect(response.body.length).toBeGreaterThan(32);
                 // COSE_Sign1 with CBOR tag 18 starts with 0xd2
                 expect(response.body[0]).toBe(0xd2);
+                expectVaryOnFormatHeaders(response.headers.vary);
             })
             .expect(200);
     });
@@ -98,6 +100,7 @@ describe("Status List - Token Format Negotiation", () => {
                 expect(response.body.length).toBeGreaterThan(32);
                 // COSE_Sign1 with CBOR tag 18 starts with 0xd2
                 expect(response.body[0]).toBe(0xd2);
+                expectVaryOnFormatHeaders(response.headers.vary);
             })
             .expect(200);
     });
@@ -180,3 +183,12 @@ describe("Status List - Token Format Negotiation", () => {
         },
     );
 });
+
+/** The format depends on Accept and Content-Type, so caches must key on both. */
+function expectVaryOnFormatHeaders(vary: string | undefined): void {
+    const names = (vary ?? "")
+        .split(",")
+        .map((name) => name.trim().toLowerCase());
+    expect(names).toContain("accept");
+    expect(names).toContain("content-type");
+}
