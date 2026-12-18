@@ -125,9 +125,9 @@ describe("HTTP logging of the session search and wallet references", () => {
             getOrThrow: (key: string) => settings[key],
             get: () => undefined,
         } as unknown as ConfigService;
-        const { transport: _transport, ...options } = (
-            createLoggerOptions(config) as { pinoHttp: Record<string, any> }
-        ).pinoHttp;
+        const [options] = createLoggerOptions(config, () => ({
+            write: () => undefined,
+        })).pinoHttp as [Record<string, any>];
         const lines: string[] = [];
         const logging = pinoHttp(
             options,
