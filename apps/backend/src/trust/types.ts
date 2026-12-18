@@ -249,10 +249,6 @@ export type VerifierOptions = {
      */
     keyBindingAudience?: string;
     /**
-     * SD-JWT required disclosed claim keys.
-     */
-    requiredClaimKeys?: string[];
-    /**
      * SD-JWT key binding nonce.
      */
     keyBindingNonce?: string;

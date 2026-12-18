@@ -54,6 +54,8 @@ describe("Presentation - SD-JWT Credential", () => {
         webhookUrl?: string;
         privateKey: CryptoKey;
         x5c: string[];
+        /** Passed to `preparePresentation` as its `extra` options. */
+        extra?: Parameters<typeof preparePresentation>[7];
     }) {
         const requestBody: PresentationRequest = {
             response_type: ResponseType.URI,
@@ -92,6 +94,9 @@ describe("Presentation - SD-JWT Credential", () => {
             x5c,
             statusListService,
             credentialConfigId,
+            undefined,
+            undefined,
+            values.extra,
         );
 
         const jwt = await encryptVpToken(
@@ -841,6 +846,95 @@ describe("Presentation - SD-JWT Credential", () => {
             source: "verifier",
             error: "credential_type_mismatch",
             message: `Credential 'pid' is not of a requested type: vct_values accepts ${host}/issuers/root/credentials-metadata/vct/pid, urn:eudi:pid:1`,
+        });
+    });
+
+    // A claim name is one claims path element, whatever it holds (OID4VP 1.0
+    // §7.1): a URI with `.` or a name with `~` must match the disclosed
+    // claim of that name (issue #1956).
+    describe("claim names with '.' and '~'", () => {
+        const uriClaim = "https://example.com/claims/membership_number";
+        const tildeClaim = "member~id";
+
+        beforeAll(async () => {
+            await request(app.getHttpServer())
+                .post("/verifier/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    id: "pid-special-claim-names",
+                    description: "PID with claim names holding '.' and '~'",
+                    dcql_query: {
+                        credentials: [
+                            {
+                                id: "pid",
+                                format: "dc+sd-jwt",
+                                meta: {
+                                    vct_values: [
+                                        "<TENANT_URL>/credentials-metadata/vct/pid",
+                                    ],
+                                },
+                                claims: [
+                                    { path: [uriClaim] },
+                                    { path: [tildeClaim] },
+                                ],
+                                trusted_authorities:
+                                    FIXTURE_TRUSTED_AUTHORITIES,
+                            },
+                        ],
+                    },
+                })
+                .expect(201);
+        });
+
+        /**
+         * Presents a credential that issues both claims as selective
+         * disclosures and discloses the given ones.
+         */
+        async function present(disclosed: string[]) {
+            const { res, submitRes } = await submitPresentation({
+                requestId: "pid-special-claim-names",
+                credentialId: "pid",
+                privateKey: privateIssuerKey,
+                x5c: issuerCertChain,
+                extra: {
+                    claims: { [uriClaim]: "M-4711", [tildeClaim]: "42" },
+                    disclosureFrame: { _sd: [uriClaim, tildeClaim] },
+                    presentationFrame: Object.fromEntries(
+                        disclosed.map((claim) => [claim, true]),
+                    ),
+                },
+            });
+            const sessionRes = await request(app.getHttpServer())
+                .get(`/session/${res.body.session}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            return {
+                status: submitRes.response.status,
+                session: sessionRes.body,
+            };
+        }
+
+        test("accepts the presentation when the claims are disclosed", async () => {
+            const { status, session } = await present([uriClaim, tildeClaim]);
+            expect(status).toBe(200);
+            expect(session.status).toBe("completed");
+            expect(session.credentials[0].values[0]).toMatchObject({
+                [uriClaim]: "M-4711",
+                [tildeClaim]: "42",
+            });
+        });
+
+        test("rejects the presentation when a claim is not disclosed", async () => {
+            const { status, session } = await present([uriClaim]);
+            expect(status).toBe(400);
+            expect(session.status).toBe("failed");
+            expect(session.outcome).toMatchObject({
+                result: "failed",
+                source: "verifier",
+                message: `Missing required claims for credential 'pid': ${tildeClaim}`,
+            });
         });
     });
 });
