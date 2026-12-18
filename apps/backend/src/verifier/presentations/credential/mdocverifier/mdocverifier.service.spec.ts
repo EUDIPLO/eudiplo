@@ -1,6 +1,7 @@
 import { cborDecode, cborEncode, DateOnly } from "@owf/cose";
 import { DeviceResponse, VerificationError, Verifier } from "@owf/mdoc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MalformedBase64UrlError } from "../../../../shared/utils/base64url.util.js";
 import { CertificatePathLimitExceeded } from "../../../../shared/utils/certificate-path.util.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
 import {
@@ -714,6 +715,73 @@ describe("MdocverifierService x5chain length limit", () => {
     });
 });
 
+describe("MdocverifierService base64url of the presentation", () => {
+    const verifyText = (vp: string) => {
+        const service = new MdocverifierService(
+            {
+                getTrustedCertificateEntries: vi.fn().mockResolvedValue([]),
+                discardedTrustListsDetail: vi.fn(),
+            } as any,
+            {} as any,
+            {
+                setContext: vi.fn(),
+                warn: vi.fn(),
+                error: vi.fn(),
+                debug: vi.fn(),
+            } as any,
+        );
+        return service.verify(
+            vp,
+            { protocol: "iso-18013-7", sessionTranscript: {} as any },
+            {
+                trustListSource: { lotes: [] },
+                policy: { revocation: { enabled: true, failClosed: true } },
+            } as any,
+        );
+    };
+
+    it.each([
+        ["characters outside the alphabet", "o2Zz*!dGF0dXMA"],
+        ["padding", "o2ZzdGF0dXM="],
+        ["whitespace", "o2Zz dGF0dXMA"],
+    ])(
+        "refuses a presentation with %s as a verification error without decoding it",
+        async (_, vp) => {
+            vi.restoreAllMocks();
+            const decode = vi.spyOn(DeviceResponse, "decode");
+
+            const result = await verifyText(vp);
+
+            expect(result).toMatchObject({
+                verified: false,
+                failureType: "verification_error",
+                failureReason:
+                    "mDOC presentation is not base64url without padding",
+            });
+            expect(decode).not.toHaveBeenCalled();
+            vi.restoreAllMocks();
+        },
+    );
+
+    it("decodes a presentation in base64url", async () => {
+        vi.restoreAllMocks();
+        const decode = vi
+            .spyOn(DeviceResponse, "decode")
+            .mockReturnValue({ documents: [] } as any);
+
+        const result = await verifyText("o2ZzdGF0dXMA");
+
+        expect([...decode.mock.calls[0][0]]).toEqual([
+            ...Buffer.from("o2ZzdGF0dXMA", "base64url"),
+        ]);
+        expect(result).toMatchObject({
+            verified: false,
+            failureReason: "mDOC document not found in device response",
+        });
+        vi.restoreAllMocks();
+    });
+});
+
 describe("MdocverifierService claims", () => {
     it("returns a data element whose value is a CBOR map as a JSON object", async () => {
         vi.restoreAllMocks();
@@ -928,6 +996,18 @@ describe("classifyVerificationError", () => {
             ).toBe(expected);
         },
     );
+
+    it("classifies text that is not base64url as verification_error by its type, not by its message", () => {
+        expect(
+            (
+                MdocverifierService.prototype as unknown as {
+                    classifyVerificationError(e: unknown): string;
+                }
+            ).classifyVerificationError(
+                new MalformedBase64UrlError("signature is not base64url"),
+            ),
+        ).toBe("verification_error");
+    });
 
     it.each([
         new CertificatePathLimitExceeded("signatureChecks").message,

@@ -20,10 +20,20 @@ This page lists every standard and feature EUDIPLO implements, grouped by area, 
 | ISO/IEC 18013-7 Annex C                                                                                                                             | mdoc presentation over the Digital Credentials API |
 | [Token Status List](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)                                                                 | Revocation and suspension                       |
 | [OAuth 2.0 PAR (RFC 9126)](https://www.rfc-editor.org/rfc/rfc9126), [PKCE (RFC 7636)](https://www.rfc-editor.org/rfc/rfc7636), [DPoP (RFC 9449)](https://www.rfc-editor.org/rfc/rfc9449) | Authorization servers hosted by EUDIPLO         |
-| [OAuth 2.0 Attestation-Based Client Authentication](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/)              | Wallet attestation                              |
+| [OAuth 2.0 Attestation-Based Client Authentication, draft 08](https://www.ietf.org/archive/id/draft-ietf-oauth-attestation-based-client-auth-08.html) | Wallet attestation ([known deviations](#attestation-based-client-authentication-draft-08)) |
 | ETSI TS 119 602 List of Trusted Entities (LoTE)                                                                                                     | Trust lists                                     |
 | ETSI TS 119 612 V2.4.1 Trusted Lists                                                                                                                | Trusted Lists for QEAAs (read only)             |
 | [OpenID Federation 1.0](https://openid.net/specs/openid-federation-1_0.html)                                                                        | Federation-based trust (partial)                |
+
+### Attestation-Based Client Authentication: draft 08
+
+EUDIPLO verifies wallet attestations as [draft-ietf-oauth-attestation-based-client-auth-08](https://www.ietf.org/archive/id/draft-ietf-oauth-attestation-based-client-auth-08.html) describes. OpenID4VCI 1.0 references [draft 07](https://www.ietf.org/archive/id/draft-ietf-oauth-attestation-based-client-auth-07.html), which requires an `iss` claim in both JWTs that draft 08 removed. Known deviations:
+
+- From draft 07: a Client Attestation JWT without `iss` is accepted, and an `iss` that is present is not checked.
+- From draft 07: a Client Attestation PoP JWT without `iss` is accepted. For wallets that follow draft 07, a PoP that carries `iss` must still name the attestation's `sub` ([Require wallet attestation](../trust/attestation.md#2-require-wallet-attestation)); draft 08 would ignore the claim.
+- From both drafts (item 13 of the verification rules): a `client_id` in the request is compared with the attestation's `sub` only at the token endpoint of the built-in authorization server, for the authorization code and refresh token grants. It is not compared at the pushed authorization request endpoints, for the pre-authorized code grant, or at the chained and OID4VP-based authorization servers.
+
+A wallet that follows draft 07 and sends `iss` is accepted, as is one that follows draft 08 and leaves it out.
 
 ## OID4VCI (issuance)
 

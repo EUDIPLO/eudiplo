@@ -279,12 +279,20 @@ describe("Presentation - Direct Post Security (Section 13.3)", () => {
     /**
      * Creates a presentation request and answers it with a PID
      * presentation. The encrypted payload holds the `vp_token` and the
-     * members `claims` returns for the request's `state`.
-     * @returns the session ID and the HTTP status of the answer
+     * members `claims` returns for the request's `state` and the
+     * presentation, which may replace the `vp_token`.
+     * @returns the session ID, the HTTP status and the body of the answer
      */
     async function answerWithPid(
-        claims: (requestState: string | undefined) => Record<string, unknown>,
-    ): Promise<{ sessionId: string; status: number }> {
+        claims: (
+            requestState: string | undefined,
+            presentation: string,
+        ) => Record<string, unknown>,
+    ): Promise<{
+        sessionId: string;
+        status: number;
+        body: Record<string, unknown>;
+    }> {
         const res = await createPresentationRequest(app, authToken, {
             response_type: ResponseType.URI,
             requestId: "pid-no-hook",
@@ -310,7 +318,7 @@ describe("Presentation - Direct Post Security (Section 13.3)", () => {
         );
         const response = await new EncryptJWT({
             vp_token: { pid: [vp_token] },
-            ...claims(payload.state),
+            ...claims(payload.state, vp_token),
         })
             .setProtectedHeader({ alg: "ECDH-ES", enc: "A128GCM" })
             .encrypt(payload.client_metadata!.jwks!.keys[0] as JWK);
@@ -320,8 +328,35 @@ describe("Presentation - Direct Post Security (Section 13.3)", () => {
             .trustLocalhost()
             .type("form")
             .send({ response });
-        return { sessionId: res.body.session, status: answer.status };
+        return {
+            sessionId: res.body.session,
+            status: answer.status,
+            body: answer.body,
+        };
     }
+
+    // OID4VP 1.0 §8.1 and §8.6: each vp_token entry is an array; a single
+    // presentation in its place, the shape of drafts before 1.0, is refused.
+    test("a vp_token entry that is no array gets 400 and keeps the session", async () => {
+        const { sessionId, status, body } = await answerWithPid(
+            (state, presentation) => ({
+                state,
+                vp_token: { pid: presentation },
+            }),
+        );
+        expect(status).toBe(400);
+        expect(body.message).toMatch(
+            /vp_token entry pid must be an array of presentations/,
+        );
+
+        const session = await request(app.getHttpServer())
+            .get(`/session/${sessionId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.status).toBe("fetched");
+        expect(session.body.credentials ?? []).toHaveLength(0);
+    });
 
     test.each([
         ["without state", undefined, /^State missing: /],
