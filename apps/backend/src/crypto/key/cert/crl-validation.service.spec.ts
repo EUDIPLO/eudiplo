@@ -1,6 +1,13 @@
 import { webcrypto } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import {
+    DistributionPoint,
+    DistributionPointName,
+    GeneralName,
+    Reason,
+    ReasonFlags,
+} from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import {
     afterAll,
@@ -801,5 +808,231 @@ describe("CrlValidationService", () => {
 
         expect(result.isValid).toBe(true);
         expect(requests).toEqual([]);
+    });
+
+    describe("distribution points limited to some reasons", () => {
+        const allReasons =
+            ReasonFlags.keyCompromise |
+            ReasonFlags.cACompromise |
+            ReasonFlags.affiliationChanged |
+            ReasonFlags.superseded |
+            ReasonFlags.cessationOfOperation |
+            ReasonFlags.certificateHold |
+            ReasonFlags.privilegeWithdrawn |
+            ReasonFlags.aACompromise;
+
+        /** Distribution point at `/<name>.crl`, limited to `reasons` if given. */
+        const point = (name: string, reasons?: number) =>
+            new DistributionPoint({
+                distributionPoint: new DistributionPointName({
+                    fullName: [
+                        new GeneralName({
+                            uniformResourceIdentifier: `http://localhost:${port}/${name}.crl`,
+                        }),
+                    ],
+                }),
+                reasons:
+                    reasons === undefined ? undefined : new Reason(reasons),
+            });
+
+        /** Leaf certificate with serial `0a` and the distribution `points`. */
+        async function leafWithPoints(
+            points: DistributionPoint[],
+        ): Promise<string> {
+            const keys = await generateKeys();
+            const cert = await x509.X509CertificateGenerator.create(
+                {
+                    serialNumber: "0a",
+                    subject: "CN=leaf.example",
+                    issuer: caName,
+                    notBefore: new Date(Date.now() - 60_000),
+                    notAfter: new Date(Date.now() + 3_600_000),
+                    publicKey: keys.publicKey,
+                    signingKey: caKeys.privateKey,
+                    signingAlgorithm: algorithm,
+                    extensions: [
+                        new x509.CRLDistributionPointsExtension(points),
+                    ],
+                },
+                crypto,
+            );
+            return cert.toString("pem");
+        }
+
+        it("does not count a certificate as not revoked when its only distribution point covers some reasons", async () => {
+            crls["/key-compromise.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+            });
+            const crlService = service(allowPrivate);
+            const leaf = await leafWithPoints([
+                point("key-compromise", ReasonFlags.keyCompromise),
+            ]);
+
+            const result = await crlService.checkCertificateRevocation(leaf, [
+                caPem,
+            ]);
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeUndefined();
+            expect(result.error).toContain(
+                "No CRL for every revocation reason could be checked",
+            );
+            expect(requests).toEqual(["/key-compromise.crl"]);
+            expect(
+                crlService.extractCrlDistributionPoints(
+                    new x509.X509Certificate(leaf),
+                ),
+            ).toEqual([]);
+        });
+
+        it("counts a certificate as revoked that the CRL of a point for some reasons lists", async () => {
+            crls["/key-compromise.crl"] = await crl(caKeys.privateKey);
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([
+                    point("key-compromise", ReasonFlags.keyCompromise),
+                ]),
+                [caPem],
+            );
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeInstanceOf(Date);
+        });
+
+        it("skips the CRL check for a self-signed certificate whose points cover some reasons", async () => {
+            const keys = await generateKeys();
+            const cert = await x509.X509CertificateGenerator.createSelfSigned(
+                {
+                    serialNumber: "0a",
+                    name: caName,
+                    notBefore: new Date(Date.now() - 60_000),
+                    notAfter: new Date(Date.now() + 3_600_000),
+                    keys,
+                    signingAlgorithm: algorithm,
+                    extensions: [
+                        new x509.CRLDistributionPointsExtension([
+                            point("key-compromise", ReasonFlags.keyCompromise),
+                        ]),
+                    ],
+                },
+                crypto,
+            );
+
+            const result = await service().checkCertificateRevocation(
+                cert.toString("pem"),
+            );
+
+            expect(result.isValid).toBe(true);
+            expect(result.error).toContain("Self-signed");
+            expect(requests).toEqual([]);
+        });
+
+        it("treats a URL that a point for every reason also names as that point's", async () => {
+            crls["/ca.crl"] = await crl(caKeys.privateKey, { serials: [] });
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([
+                    point("ca", ReasonFlags.keyCompromise),
+                    point("ca"),
+                ]),
+                [caPem],
+            );
+
+            expect(result.isValid).toBe(true);
+            expect(requests).toEqual(["/ca.crl"]);
+        });
+
+        it("counts a listing on a CRL for some reasons when the CRL for every reason cannot be fetched", async () => {
+            crls["/key-compromise.crl"] = await crl(caKeys.privateKey);
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([
+                    point("missing"),
+                    point("key-compromise", ReasonFlags.keyCompromise),
+                ]),
+                [caPem],
+            );
+
+            expect(result.revokedAt).toBeInstanceOf(Date);
+            expect(requests).toEqual(["/missing.crl", "/key-compromise.crl"]);
+        });
+
+        it("tries the points that cover every reason first", async () => {
+            crls["/key-compromise.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+            });
+            const limited = Array.from(
+                { length: CRL_MAX_URLS_PER_CERTIFICATE },
+                (_, i) => point(`limited-${i}`, ReasonFlags.superseded),
+            );
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([...limited, point("ca")]),
+                [caPem],
+            );
+
+            expect(result.revokedAt).toBeInstanceOf(Date);
+            expect(requests).toEqual(["/ca.crl"]);
+        });
+
+        it("does not count a certificate as not revoked when only a point for some reasons could be checked", async () => {
+            crls["/key-compromise.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+            });
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([
+                    point("key-compromise", ReasonFlags.keyCompromise),
+                    point("missing"),
+                ]),
+                [caPem],
+            );
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeUndefined();
+            expect(requests).toEqual(["/missing.crl", "/key-compromise.crl"]);
+        });
+
+        it("uses a distribution point whose reasons name every reason", async () => {
+            crls["/all.crl"] = await crl(caKeys.privateKey, { serials: [] });
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([point("all", allReasons)]),
+                [caPem],
+            );
+
+            expect(result.isValid).toBe(true);
+            expect(result.error).toBeUndefined();
+            expect(requests).toEqual(["/all.crl"]);
+        });
+
+        it("treats a distribution point that names every reason but one as limited", async () => {
+            crls["/most.crl"] = await crl(caKeys.privateKey, { serials: [] });
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(
+                await leafWithPoints([
+                    point("most", allReasons & ~ReasonFlags.certificateHold),
+                ]),
+                [caPem],
+            );
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeUndefined();
+            expect(requests).toEqual(["/most.crl"]);
+        });
     });
 });
