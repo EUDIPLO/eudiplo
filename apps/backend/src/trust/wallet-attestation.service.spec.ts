@@ -17,8 +17,11 @@ import {
     periodsOutside,
 } from "../../test/trust/attestation-certificate-periods.fixture.js";
 import {
+    type ConstraintBreak,
     chainBelow,
     chainCa,
+    constraintBreakingChain,
+    constraintBreaks,
     sameSubjectCertificates,
 } from "../../test/trust/certificate-chain.fixture.js";
 import type { ValidityPeriod } from "../shared/utils/certificate-validity.util.js";
@@ -463,7 +466,7 @@ async function ca(
         ...period,
         keys: ownKeys,
         signingAlgorithm: algorithm,
-        extensions: [new x509.BasicConstraintsExtension(true, 0, true)],
+        extensions: [new x509.BasicConstraintsExtension(true, undefined, true)],
     });
     return { cert, keys: ownKeys };
 }
@@ -710,7 +713,11 @@ describe("WalletAttestationService status list signer", () => {
                     keys: attestationCa.keys,
                     signingAlgorithm: algorithm,
                     extensions: [
-                        new x509.BasicConstraintsExtension(true, 0, true),
+                        new x509.BasicConstraintsExtension(
+                            true,
+                            undefined,
+                            true,
+                        ),
                     ],
                 });
             const revocationCa = {
@@ -2384,6 +2391,35 @@ describe("WalletAttestationService wallet attestation signer", () => {
         );
     });
 
+    for (const constraint of Object.keys(
+        constraintBreaks,
+    ) as ConstraintBreak[]) {
+        it(`rejects with 401 a wallet attestation whose intermediate certificate breaks an RFC 5280 constraint: ${constraint}`, async () => {
+            const attestationCa = await chainCa("CN=Wallet Provider Root CA");
+            const { x5c } = await constraintBreakingChain(
+                attestationCa,
+                constraint,
+            );
+            const header = Buffer.from(
+                JSON.stringify({ alg: "ES256", x5c }),
+            ).toString("base64url");
+
+            const rejected = validate(`${header}.e30.c2ln`, [
+                {
+                    serviceTypeIdentifier:
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    certValue: der(attestationCa.cert),
+                },
+            ]);
+            await expect(rejected).rejects.toBeInstanceOf(
+                UnauthorizedException,
+            );
+            await expect(rejected).rejects.toThrow(
+                `Wallet attestation certificate chain is not valid: Intermediate certificate breaks a certificate path constraint: ${constraintBreaks[constraint]}`,
+            );
+        });
+    }
+
     // A replayed older provider list keeps its valid signature; its passed
     // NextUpdate discards it (ETSI TS 119 602 §6.3.15), the other lists count.
     describe("with an outdated wallet-provider list", () => {
@@ -2780,6 +2816,54 @@ describe("WalletAttestationService wallet unit status", () => {
             service.readWalletUnitStatuses("tenant", ["leaf"], uri, [1], []),
         ).rejects.toThrow("No wallet provider trust lists are configured");
     });
+
+    it("reads nothing for an attestation whose certificate path breaks an RFC 5280 constraint", async () => {
+        const attestationCa = await chainCa("CN=Wallet Provider Root CA");
+        const { x5c } = await constraintBreakingChain(
+            attestationCa,
+            "not a CA",
+        );
+        const getStatusListJwt = vi.fn();
+        const service = Object.assign(
+            Object.create(WalletAttestationService.prototype),
+            {
+                logger: { warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+                trustStoreService: {
+                    getTrustStore: async () => ({
+                        entities: [
+                            {
+                                entityId: "wp",
+                                services: [
+                                    {
+                                        serviceTypeIdentifier:
+                                            ServiceTypeIdentifiers.WalletSolutionIssuance,
+                                        certValue: der(attestationCa.cert),
+                                    },
+                                ],
+                            },
+                        ],
+                        discarded: [],
+                    }),
+                },
+                x509ValidationService: new X509ValidationService(),
+                statusListVerifierService: { getStatusListJwt },
+                settings: { cryptoToleranceSeconds: 5 },
+            },
+        ) as WalletAttestationService;
+
+        await expect(
+            service.readWalletUnitStatuses(
+                "tenant",
+                x5c,
+                uri,
+                [0],
+                [{ trustListId: "providers", url: "" }],
+            ),
+        ).rejects.toThrow(
+            `Intermediate certificate breaks a certificate path constraint: ${constraintBreaks["not a CA"]}`,
+        );
+        expect(getStatusListJwt).not.toHaveBeenCalled();
+    });
 });
 
 describe("WalletAttestationService wallet unit identifier list", () => {
@@ -2809,7 +2893,7 @@ describe("WalletAttestationService wallet unit identifier list", () => {
         });
         const list = {
             token: new Uint8Array(),
-            cwt: { verifyClaims },
+            cwt: { verifyClaims, payload: { getClaim: () => undefined } },
             identifiers: new Set(["01020304"]),
         };
         const getIdentifierList = vi.fn(async () => {
