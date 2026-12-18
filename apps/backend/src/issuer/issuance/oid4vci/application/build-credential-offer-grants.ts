@@ -16,11 +16,18 @@ export interface BuildCredentialOfferGrantsInput {
     authorizationCode?: string;
     txCode?: string;
     txCodeDescription?: string;
-    authorizationServer: unknown;
+    /**
+     * Issuer identifier of the authorization server for the grant. Leave it
+     * out when the credential issuer metadata lists only one server.
+     */
+    authorizationServer?: string;
 }
 
 export class BuildCredentialOfferGrants {
     execute(input: BuildCredentialOfferGrantsInput): CredentialOfferGrants {
+        const authorizationServer = input.authorizationServer
+            ? { authorization_server: input.authorizationServer }
+            : {};
         if (input.flow === "pre_authorized_code") {
             if (!input.authorizationCode) {
                 throw new Error(
@@ -40,7 +47,7 @@ export class BuildCredentialOfferGrants {
                               description: input.txCodeDescription,
                           }
                         : undefined,
-                    authorization_server: input.authorizationServer,
+                    ...authorizationServer,
                 } as CredentialOfferPreAuthorizedCodeGrant,
             };
         }
@@ -48,7 +55,7 @@ export class BuildCredentialOfferGrants {
         return {
             [authorizationCodeGrantIdentifier]: {
                 issuer_state: input.issuerState,
-                authorization_server: input.authorizationServer,
+                ...authorizationServer,
             } as CredentialOfferAuthorizationCodeGrant,
         };
     }

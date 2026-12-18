@@ -8,7 +8,7 @@ import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
 
 describe("BuildCredentialOfferGrants", () => {
     const useCase = new BuildCredentialOfferGrants();
-    const authorizationServer = { issuer: "https://issuer.example" };
+    const authorizationServer = "https://issuer.example";
 
     it("builds an authorization-code grant with issuer state", () => {
         expect(
@@ -23,6 +23,22 @@ describe("BuildCredentialOfferGrants", () => {
                 authorization_server: authorizationServer,
             },
         });
+    });
+
+    it("leaves authorization_server out when none is given", () => {
+        expect(
+            useCase.execute({
+                flow: FlowType.AUTH_CODE,
+                issuerState: "state-1",
+            })[authorizationCodeGrantIdentifier],
+        ).toStrictEqual({ issuer_state: "state-1" });
+        expect(
+            useCase.execute({
+                flow: FlowType.PRE_AUTH_CODE,
+                issuerState: "state-1",
+                authorizationCode: "code-1",
+            })[preAuthorizedCodeGrantIdentifier],
+        ).not.toHaveProperty("authorization_server");
     });
 
     it("builds a pre-authorized grant and classifies tx-code input", () => {

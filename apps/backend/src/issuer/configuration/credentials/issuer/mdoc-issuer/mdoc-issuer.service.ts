@@ -18,7 +18,10 @@ import {
 } from "@owf/mdoc";
 import { exportJWK, importX509 } from "jose";
 import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
-import { normalizedCredentialHeaders } from "../../../../../crypto/key/domain/credential-headers.js";
+import {
+    normalizedCredentialHeaders,
+    presentedX5chain,
+} from "../../../../../crypto/key/domain/credential-headers.js";
 import { toPublicJwk } from "../../../../../crypto/key/domain/public-jwk.js";
 import { arePublicJwksEquivalent } from "../../../../../crypto/key/domain/public-jwk-match.js";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
@@ -215,9 +218,13 @@ export class MdocIssuerService {
                 ),
         );
 
-        // Convert all certificates in the chain to Uint8Array
-        // certificate.crt is an array: [leaf, intermediate..., root]
-        const certificateChain = certificate.crt.map((certPem) => {
+        // Leaf first, without the trust anchor: the x5chain carries the
+        // document signer and any intermediates, not the IACA the reader
+        // trusts.
+        const certificateChain = presentedX5chain(
+            certificate.crt,
+            certificate.keyChain?.rootCertificate,
+        ).map((certPem) => {
             const x509Cert = parseX509Certificate(certPem);
             return new Uint8Array(x509Cert.rawData.slice(0));
         });

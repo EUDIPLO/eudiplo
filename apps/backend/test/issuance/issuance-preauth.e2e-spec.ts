@@ -1753,9 +1753,10 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 "urn:ietf:params:oauth:grant-type:pre-authorized_code"
             ];
 
-        expect(preAuthGrant?.authorization_server).toBe(
-            credentialOffer.credential_issuer,
-        );
+        // The metadata lists one authorization server, so the offer must not
+        // name it (OID4VCI 1.0 section 4.1.1).
+        expect(preAuthGrant).toBeDefined();
+        expect(preAuthGrant).not.toHaveProperty("authorization_server");
     });
 
     test("pre-authorized flow accepts built-in authorization server override", async () => {
@@ -1770,6 +1771,18 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 authorization_server: "issuer-built-in",
             })
             .expect(201);
+        // The selection is still applied: an unknown server is refused.
+        await request(app.getHttpServer())
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+                authorization_server: "no-such-server",
+            })
+            .expect(400);
 
         const credentialOffer = await resolveCredentialOffer(
             offerResponse.body.uri,
@@ -1779,9 +1792,10 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 "urn:ietf:params:oauth:grant-type:pre-authorized_code"
             ];
 
-        expect(preAuthGrant?.authorization_server).toBe(
-            credentialOffer.credential_issuer,
-        );
+        // The metadata lists one authorization server, so the offer must not
+        // name it (OID4VCI 1.0 section 4.1.1).
+        expect(preAuthGrant).toBeDefined();
+        expect(preAuthGrant).not.toHaveProperty("authorization_server");
     });
 
     describe("notification webhook", () => {

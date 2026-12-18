@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import * as x509 from "@peculiar/x509";
 import { pemCertificates, type RetiredSigningKey } from "./retired-keys.js";
 
 /**
@@ -84,6 +85,31 @@ export function presentedChain(
     return pemToBase64Der(pems.at(-1)!) === pemToBase64Der(rootPem)
         ? pems.slice(0, -1)
         : pems;
+}
+
+/**
+ * The `x5chain` an mDOC or a status list CWT carries, leaf first: as
+ * {@link presentedChain}, but the key chain's root CA certificate is left
+ * out only when it is self-issued, a trust anchor the reader holds. An
+ * external CA chain may have an intermediate CA as its CA certificate;
+ * readers need that one to build the path to their trust anchor.
+ */
+export function presentedX5chain(
+    pems: string[],
+    rootPem: string | null | undefined,
+): string[] {
+    const chain = presentedChain(pems, rootPem);
+    if (chain.length === pems.length) return chain;
+    let root: x509.X509Certificate;
+    try {
+        root = new x509.X509Certificate(pems.at(-1)!);
+    } catch {
+        return pems;
+    }
+    const selfIssued = Buffer.from(root.subjectName.toArrayBuffer()).equals(
+        Buffer.from(root.issuerName.toArrayBuffer()),
+    );
+    return selfIssued ? chain : pems;
 }
 
 /** Characters of a base64url SHA-256 thumbprint. */

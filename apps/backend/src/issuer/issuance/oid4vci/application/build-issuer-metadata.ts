@@ -7,10 +7,7 @@ import {
 import type { FederationTrustSource } from "../../../../trust/types.js";
 import type { IssuanceConfiguration } from "../../../configuration/issuance/domain/issuance-configuration.js";
 import type { IssuanceConfigRepository } from "../../../configuration/issuance/ports/issuance-config.repository.js";
-import {
-    authorizationServerIssuer,
-    toAuthorizationServerEndpoint,
-} from "../domain/authorization-server-endpoint.js";
+import { advertisedAuthorizationServers } from "../domain/authorization-server-endpoint.js";
 import type {
     ExternalAuthorizationServerMetadataResolver,
     HostedAuthorizationServerMetadata,
@@ -130,17 +127,10 @@ export class BuildIssuerMetadata {
         const issuers: string[] = [];
         const metadata: AuthorizationServerMetadata[] = [];
 
-        for (const server of config.authorizationServers ?? []) {
-            if (server.enabled === false) continue;
-            const endpoint = toAuthorizationServerEndpoint(server);
-            if (!endpoint) continue;
-
-            const issuer = authorizationServerIssuer(
-                endpoint,
-                credentialIssuer,
-            );
-            if (issuers.includes(issuer)) continue;
-
+        for (const { issuer, endpoint } of advertisedAuthorizationServers(
+            config.authorizationServers ?? [],
+            credentialIssuer,
+        )) {
             const serverMetadata =
                 endpoint.kind === "external"
                     ? await this.externalServers.resolve(issuer, federation)

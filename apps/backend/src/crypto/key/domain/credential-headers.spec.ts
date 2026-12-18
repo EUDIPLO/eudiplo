@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import * as x509 from "@peculiar/x509";
 import { describe, expect, it } from "vitest";
 import {
     certificateChainUrl,
@@ -7,6 +8,7 @@ import {
     joseCredentialHeaders,
     normalizedCredentialHeaders,
     presentedChain,
+    presentedX5chain,
     servedCertificateChain,
 } from "./credential-headers.js";
 import type { RetiredSigningKey } from "./retired-keys.js";
@@ -144,5 +146,72 @@ describe("credential headers", () => {
                 ),
             ).toBeUndefined();
         });
+    });
+});
+
+describe("presentedX5chain", () => {
+    async function certificates() {
+        x509.cryptoProvider.set(crypto);
+        const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+        const keys = () =>
+            crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+        const [rootKeys, intermediateKeys, leafKeys] = await Promise.all([
+            keys(),
+            keys(),
+            keys(),
+        ]);
+        const validity = {
+            notBefore: new Date(Date.now() - 60_000),
+            notAfter: new Date(Date.now() + 86_400_000),
+            signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+        };
+        const root = await x509.X509CertificateGenerator.createSelfSigned({
+            serialNumber: "01",
+            name: "CN=Root",
+            keys: rootKeys,
+            ...validity,
+        });
+        const intermediate = await x509.X509CertificateGenerator.create({
+            serialNumber: "02",
+            subject: "CN=Intermediate",
+            issuer: root.subjectName,
+            publicKey: intermediateKeys.publicKey,
+            signingKey: rootKeys.privateKey,
+            ...validity,
+        });
+        const leaf = await x509.X509CertificateGenerator.create({
+            serialNumber: "03",
+            subject: "CN=Leaf",
+            issuer: intermediate.subjectName,
+            publicKey: leafKeys.publicKey,
+            signingKey: intermediateKeys.privateKey,
+            ...validity,
+        });
+        return {
+            root: root.toString("pem"),
+            intermediate: intermediate.toString("pem"),
+            leaf: leaf.toString("pem"),
+        };
+    }
+
+    it("leaves out the key chain's CA certificate when it is self-issued", async () => {
+        const { root, leaf } = await certificates();
+        expect(presentedX5chain([leaf, root], root)).toEqual([leaf]);
+    });
+
+    it("keeps the key chain's CA certificate when it is an intermediate CA", async () => {
+        const { intermediate, leaf } = await certificates();
+        expect(presentedX5chain([leaf, intermediate], intermediate)).toEqual([
+            leaf,
+            intermediate,
+        ]);
+    });
+
+    it("keeps a chain whose last certificate is not the key chain's CA", async () => {
+        const { root, intermediate, leaf } = await certificates();
+        expect(presentedX5chain([leaf, intermediate], root)).toEqual([
+            leaf,
+            intermediate,
+        ]);
     });
 });
