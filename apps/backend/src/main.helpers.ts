@@ -14,6 +14,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { type OpenAPIObject, SwaggerModule } from "@nestjs/swagger";
 import { cleanupOpenApiDoc } from "nestjs-zod";
 import type { AuthSettings } from "./auth/auth-settings.js";
+import { oid4vciBodyParseErrorHandler } from "./oid4vci-body-parse-error.middleware.js";
 import { StandardSchemaOpenApi } from "./shared/common/zod/standard-schema-openapi.js";
 
 /**
@@ -40,15 +41,19 @@ const ENCRYPTED_REQUEST_MEDIA_TYPES = [
  * Register the body parsers with explicit size limits. Encrypted credential
  * requests (JWE compact serialization) are read as text; this parser is
  * registered before the JSON parser so it takes precedence for these types.
+ * A JSON body that does not parse at the wallet-facing OID4VCI endpoints is
+ * answered with the endpoint's OID4VCI error code
+ * (`oid4vciBodyParseErrorHandler`), right after the JSON parser refuses it.
  */
 export function configureBodyParsers(
-    app: Pick<NestExpressApplication, "useBodyParser">,
+    app: Pick<NestExpressApplication, "useBodyParser" | "use">,
 ): void {
     app.useBodyParser("text", {
         type: ENCRYPTED_REQUEST_MEDIA_TYPES,
         limit: "10mb",
     });
     app.useBodyParser("json", { limit: "10mb" });
+    app.use(oid4vciBodyParseErrorHandler);
 }
 
 /**

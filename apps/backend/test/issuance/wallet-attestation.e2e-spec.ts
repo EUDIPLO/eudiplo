@@ -3415,9 +3415,31 @@ describe("Issuance - Wallet Attestation", () => {
         30000,
     );
 
-    test("should fail when wallet attestation PoP JWT has wrong audience", async () => {
+    // EUDIPLO follows draft 08 of Attestation-Based Client Authentication,
+    // which removed `iss` from the PoP: a PoP without it is accepted, and an
+    // `iss` that is present must equal the `sub` of the attestation.
+    test.each([
+        {
+            name: "should fail when wallet attestation PoP JWT has wrong audience",
+            path: "wrong-aud",
+            claims: () => ({ aud: ["https://wrong-audience.example.com"] }),
+            accepted: false,
+        },
+        {
+            name: "should fail when wallet attestation PoP JWT has an iss other than the attestation sub",
+            path: "wrong-iss",
+            claims: (aud: string) => ({ iss: "other-wallet-unit", aud }),
+            accepted: false,
+        },
+        {
+            name: "should accept a wallet attestation PoP JWT without iss",
+            path: "no-iss",
+            claims: (aud: string) => ({ aud }),
+            accepted: true,
+        },
+    ])("$name", async ({ path, claims, accepted }) => {
         // Configure issuance with wallet attestation required
-        const trustListUrl = "http://localhost:8787/wallet-providers-wrong-aud";
+        const trustListUrl = `http://localhost:8787/wallet-providers-pop-${path}`;
 
         // First get current config to preserve other settings
         const currentConfig = await request(app.getHttpServer())
@@ -3440,6 +3462,26 @@ describe("Issuance - Wallet Attestation", () => {
                             trustListSigningCert.certificate.toString("base64"),
                     },
                 ],
+                authorizationServers:
+                    currentConfig.body.authorizationServers.map(
+                        (server: { type: string }) => ({
+                            ...server,
+                            ...(server.type === "built-in"
+                                ? {
+                                      walletAttestationRequired: true,
+                                      walletProviderTrustLists: [
+                                          {
+                                              url: trustListUrl,
+                                              verifierX509Der:
+                                                  trustListSigningCert.certificate.toString(
+                                                      "base64",
+                                                  ),
+                                          },
+                                      ],
+                                  }
+                                : {}),
+                        }),
+                    ),
             } as IssuanceDto)
             .expect(201);
 
@@ -3451,7 +3493,7 @@ describe("Issuance - Wallet Attestation", () => {
         );
 
         nock("http://localhost:8787")
-            .get("/wallet-providers-wrong-aud")
+            .get(`/wallet-providers-pop-${path}`)
             .reply(200, trustListJwt, {
                 "Content-Type": "application/jwt",
             });
@@ -3504,9 +3546,8 @@ describe("Issuance - Wallet Attestation", () => {
             authorizationServer: authServerUrl,
         });
 
-        // Create client with attestation that will generate PoP with WRONG audience
         // The PoP is built here, as the library signs the claims it chose.
-        const clientWithWrongAudAttestation = new Openid4vciClient({
+        const clientWithPop = new Openid4vciClient({
             callbacks: {
                 ...callbacks,
                 clientAuthentication: async ({
@@ -3514,8 +3555,7 @@ describe("Issuance - Wallet Attestation", () => {
                     attestationChallenge,
                 }) => {
                     const pop = await new SignJWT({
-                        iss: "wallet-instance-id",
-                        aud: ["https://wrong-audience.example.com"],
+                        ...claims(authServerUrl),
                         jti: crypto.randomUUID(),
                         ...(attestationChallenge && {
                             challenge: attestationChallenge,
@@ -3542,15 +3582,20 @@ describe("Issuance - Wallet Attestation", () => {
             },
         });
 
-        // Should fail - PoP JWT audience doesn't match
-        await expect(
-            clientWithWrongAudAttestation.retrievePreAuthorizedCodeAccessTokenFromOffer(
-                {
-                    credentialOffer,
-                    issuerMetadata,
-                },
-            ),
-        ).rejects.toMatchObject({
+        const tokenRequest =
+            clientWithPop.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+            });
+
+        if (accepted) {
+            await expect(tokenRequest).resolves.toMatchObject({
+                accessTokenResponse: { access_token: expect.any(String) },
+            });
+            return;
+        }
+
+        await expect(tokenRequest).rejects.toMatchObject({
             response: { status: 401 },
             errorResponse: {
                 error: "invalid_client",
