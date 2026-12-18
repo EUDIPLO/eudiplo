@@ -517,10 +517,6 @@ describe("StatusListVerifierService.getStatusFromStatusListJwt", () => {
             jwt: () => token({ exp: now() }),
             idx: 0,
         },
-        { name: 'a ttl of "300"', jwt: () => token({ ttl: "300" }), idx: 0 },
-        { name: "a ttl of -300", jwt: () => token({ ttl: -300 }), idx: 0 },
-        { name: "a ttl of 0", jwt: () => token({ ttl: 0 }), idx: 0 },
-        { name: "a ttl of null", jwt: () => token({ ttl: null }), idx: 0 },
         {
             name: "no lst",
             jwt: () => token({ status_list: { bits: 1 } }),
@@ -541,6 +537,21 @@ describe("StatusListVerifierService.getStatusFromStatusListJwt", () => {
         expect(() =>
             statusLists.getStatusFromStatusListJwt(jwt(), { uri, idx }),
         ).toThrow(InvalidStatusListTokenError);
+    });
+
+    it.each([
+        { name: 'a ttl of "300"', ttl: "300" },
+        { name: "a ttl of -300", ttl: -300 },
+        { name: "a ttl of 0", ttl: 0 },
+        { name: "a ttl of null", ttl: null },
+    ])("rejects a token with $name for its ttl", ({ ttl }) => {
+        const read = () =>
+            statusLists.getStatusFromStatusListJwt(token({ ttl }), {
+                uri,
+                idx: 0,
+            });
+        expect(read).toThrow(InvalidStatusListTokenError);
+        expect(read).toThrow(/has a ttl that is not a positive number$/);
     });
 
     it("accepts a positive ttl", () => {
@@ -797,7 +808,7 @@ describe("StatusListVerifierService identifier lists", () => {
     /** Identifier list token for `uri`, listing `revokedId`. */
     async function identifierList(
         uri: string,
-        claims: { exp?: number; ttl?: number } = {},
+        claims: { exp?: number; ttl?: unknown } = {},
         identifiers: Uint8Array[] = [revokedId],
     ): Promise<Uint8Array> {
         const now = Math.floor(Date.now() / 1000);
@@ -1006,6 +1017,39 @@ describe("StatusListVerifierService identifier lists", () => {
         expect(() =>
             verifier.getStatusFromIdentifierList(list, { uri, id: validId }),
         ).toThrow(InvalidStatusListTokenError);
+    });
+
+    it.each([
+        { case: 'a ttl of "300"', ttl: "300" },
+        { case: "a ttl of -300", ttl: -300 },
+        { case: "a ttl of 0", ttl: 0 },
+        { case: "a ttl of null", ttl: null },
+    ])("rejects a list with $case for its ttl", async ({ ttl }) => {
+        const uri = await serve(
+            "/ids",
+            await identifierList(`${origin}/ids`, { ttl }),
+        );
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "t");
+
+        const read = () =>
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId });
+        expect(read).toThrow(InvalidStatusListTokenError);
+        expect(read).toThrow(/has a ttl that is not a positive number$/);
+    });
+
+    it("accepts a list with a positive ttl", async () => {
+        const uri = await serve(
+            "/ids",
+            await identifierList(`${origin}/ids`, { ttl: 300 }),
+        );
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "t");
+
+        expect(
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId })
+                .isValid,
+        ).toBe(true);
     });
 
     it("rejects an expired list, outside the clock tolerance only", async () => {
