@@ -206,12 +206,71 @@ describe("OID4VP presentation verification", () => {
         expect(sdJwt.verify).toHaveBeenCalledWith(
             "vp",
             expect.objectContaining({
-                requiredClaimKeys: ["address.locality"],
                 keyBindingNonce: "nonce",
                 keyBindingAudience: "x509_hash:client",
                 skewSeconds: expect.any(Number),
             }),
         );
+        // The requested claims are checked on the disclosed payload, not by
+        // the library's dotted claim keys.
+        expect(sdJwt.verify.mock.calls[0][1]).not.toHaveProperty(
+            "requiredClaimKeys",
+        );
+    });
+
+    // A claim name is one path element, whatever it contains: the library's
+    // dotted keys escape `.` as `~1` and `~` as `~0` (issue #1956).
+    describe.each<[string, string[], Record<string, unknown>]>([
+        [
+            "a dot (URI)",
+            ["https://example.com/claims/x"],
+            { "https://example.com/claims/x": "M-4711" },
+        ],
+        ["a tilde", ["member~id"], { "member~id": "M-4711" }],
+        [
+            "a dot below the top level",
+            ["claims", "https://example.com/x"],
+            { claims: { "https://example.com/x": "M-4711" } },
+        ],
+    ])("SD-JWT VC claim names with %s", (_name, path, disclosed) => {
+        it("accepts the claim when it is disclosed", async () => {
+            const { service, config, session } = setup(
+                [{ id: "pid", format: "dc+sd-jwt", claims: [{ path }] }],
+                { sdJwtPayload: { ...disclosed, cnf: { jwk: {} } } },
+            );
+            await expect(
+                service.parseResponse(
+                    { vp_token: { pid: ["vp"] } } as any,
+                    config,
+                    session,
+                ),
+            ).resolves.toEqual([
+                {
+                    id: "pid",
+                    values: [
+                        { ...disclosed, cnf: undefined, status: undefined },
+                    ],
+                },
+            ]);
+        });
+
+        it("rejects the presentation when the claim is not disclosed", async () => {
+            const { service, config, session } = setup(
+                [{ id: "pid", format: "dc+sd-jwt", claims: [{ path }] }],
+                { sdJwtPayload: { given_name: "Erika", cnf: { jwk: {} } } },
+            );
+            const error = await service
+                .parseResponse(
+                    { vp_token: { pid: ["vp"] } } as any,
+                    config,
+                    session,
+                )
+                .catch((e) => e);
+            expect(error).toBeInstanceOf(IncompletePresentationException);
+            expect(error.message).toBe(
+                `Missing required claims for credential 'pid': ${path.join(".")}`,
+            );
+        });
     });
 
     it("checks the KB-JWT transaction data hashes and answers a mismatch with 400", async () => {
