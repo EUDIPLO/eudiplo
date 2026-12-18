@@ -116,6 +116,14 @@ export class InvalidStatusListTokenError extends Error {}
 export class StatusListIndexOutOfRange extends InvalidStatusListTokenError {}
 
 /**
+ * Whether a `ttl` claim is a positive number, as draft-ietf-oauth-status-list
+ * Section 5.1 requires.
+ */
+function isPositiveTtl(ttl: unknown): ttl is number {
+    return typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0;
+}
+
+/**
  * The decompressed `lst` of a status list token. Decompression stops once the
  * output exceeds `maxBytes`, so a list that decompresses to more never takes
  * more memory than that.
@@ -349,9 +357,10 @@ export class StatusListVerifierService {
      *
      * The token is checked as in draft-ietf-oauth-status-list Section 8.3
      * step 4: `typ` is `statuslist+jwt`, `sub` is the URI the referenced
-     * token names, `iat` is present and `exp`, if present, has not passed.
-     * Without the `sub` check, the host of the URI could serve another list
-     * signed by the same key, in which the index is valid.
+     * token names, `iat` is present, `exp`, if present, has not passed, and
+     * `ttl`, if present, is a positive number (Section 5.1). Without the
+     * `sub` check, the host of the URI could serve another list signed by
+     * the same key, in which the index is valid.
      *
      * @param statusListJwt The status list JWT
      * @param entry The `status_list` claim of the referenced token
@@ -401,6 +410,12 @@ export class StatusListVerifierService {
                 "Status list token has expired",
             );
         }
+        const ttl = payload.ttl;
+        if (ttl !== undefined && !isPositiveTtl(ttl)) {
+            throw new InvalidStatusListTokenError(
+                "Status list token has a ttl that is not a positive number",
+            );
+        }
 
         const claim = payload.status_list as
             | { bits?: unknown; lst?: unknown }
@@ -421,7 +436,7 @@ export class StatusListVerifierService {
             statusListJwt,
             entry.uri,
             claim.lst,
-            typeof payload.ttl === "number" ? payload.ttl : undefined,
+            ttl,
             payload.exp,
         );
         const status = readStatus(bytes, bits, entry.idx);
@@ -507,10 +522,12 @@ export class StatusListVerifierService {
     /**
      * When a status list token fetched now leaves the cache: after its ttl
      * (in seconds, capped at {@link MAX_CACHE_TTL_MS}) or the default cache
-     * time, and at its exp (epoch seconds) at the latest.
+     * time, and at its exp (epoch seconds) at the latest. A ttl that is not
+     * a positive number counts as none, so it cannot end the cache time
+     * before the token was fetched.
      */
-    private cacheExpiresAt(ttl?: number, exp?: number): number {
-        const ttlMs = ttl
+    private cacheExpiresAt(ttl: unknown, exp?: number): number {
+        const ttlMs = isPositiveTtl(ttl)
             ? Math.min(ttl * 1000, MAX_CACHE_TTL_MS)
             : DEFAULT_CACHE_TTL_MS;
         const expiresAt = Date.now() + ttlMs;
@@ -665,14 +682,15 @@ export class StatusListVerifierService {
 
         // Extract TTL and exp from the JWT payload
         const payload = decodeJwt(jwt);
-        const ttl = typeof payload.ttl === "number" ? payload.ttl : undefined;
+        // Read before the signature is verified: cacheExpiresAt ignores a ttl
+        // that is not a positive number; getStatusFromStatusListJwt refuses it.
         const exp = typeof payload.exp === "number" ? payload.exp : undefined;
 
         this.cachedJwts.set(
             uri,
             jwt,
             tokenBytes(jwt),
-            this.cacheExpiresAt(ttl, exp),
+            this.cacheExpiresAt(payload.ttl, exp),
         );
         // Once cached, so pruning the uses cannot drop the URI.
         this.recordUse(uri, tenantId);
@@ -838,7 +856,7 @@ export class StatusListVerifierService {
             list,
             bytes,
             this.cacheExpiresAt(
-                typeof ttl === "number" ? ttl : undefined,
+                ttl,
                 exp ? Math.floor(exp.getTime() / 1000) : undefined,
             ),
         );
