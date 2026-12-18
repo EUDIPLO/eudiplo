@@ -79,6 +79,8 @@ function withRepeatedAlg(token: Uint8Array): Uint8Array {
         ]),
     );
 }
+const negativeTtlIdentifierListPath = "/revocation/negative-ttl";
+const undecodableIdentifierListPath = "/revocation/undecodable";
 const revokedId = new Uint8Array([0xde, 0xad]);
 
 /**
@@ -196,6 +198,17 @@ describe("MdocverifierService status list fetch", () => {
                 ),
             ),
         });
+        published.set(undecodableIdentifierListPath, {
+            contentType: "application/identifierlist+cwt",
+            token: new Uint8Array([1, 2, 3]),
+        });
+        published.set(negativeTtlIdentifierListPath, {
+            contentType: "application/identifierlist+cwt",
+            token: await signIdentifierListCwt(
+                `${loopbackIp}${negativeTtlIdentifierListPath}`,
+                -300,
+            ),
+        });
         published.set(identifierListPath, {
             contentType: "application/identifierlist+cwt",
             token: await signIdentifierListCwt(
@@ -264,7 +277,10 @@ describe("MdocverifierService status list fetch", () => {
     }
 
     /** Identifier list for `uri` that revokes {@link revokedId}. */
-    async function signIdentifierListCwt(uri: string): Promise<Uint8Array> {
+    async function signIdentifierListCwt(
+        uri: string,
+        ttl?: number,
+    ): Promise<Uint8Array> {
         const now = Math.floor(Date.now() / 1000);
         const cwt = new IdentifierListCwt({
             payload: {
@@ -274,6 +290,9 @@ describe("MdocverifierService status list fetch", () => {
                 identifierList: IdentifierList.create({
                     identifiers: [revokedId],
                 }),
+                ...(ttl === undefined
+                    ? {}
+                    : { additionalClaims: new Map([[65534, ttl]]) }),
             },
             protectedHeaders: new Map<number, unknown>([
                 [1, SignatureAlgorithm.ES256],
@@ -1161,6 +1180,38 @@ describe("MdocverifierService status list fetch", () => {
                 verify(service, identifierListAt(uri(), revokedId)),
             ).resolves.toMatchObject({ verified: false });
             expect(requests).toEqual([identifierListPath, identifierListPath]);
+        });
+
+        it("rejects an identifier list that cannot be decoded, also in best-effort mode", async () => {
+            const service = verifier(policy(), loopbackIp);
+            const listUri = `${loopbackIp}${undecodableIdentifierListPath}`;
+
+            for (const failClosed of [true, false]) {
+                const result = await verify(
+                    service,
+                    identifierListAt(listUri),
+                    failClosed,
+                );
+                expect(result.verified).toBe(false);
+                expect(result.failureReason).not.toContain("ttl");
+            }
+        });
+
+        it("rejects an identifier list whose ttl is not a positive number, also in best-effort mode", async () => {
+            const service = verifier(policy(), loopbackIp);
+            const listUri = `${loopbackIp}${negativeTtlIdentifierListPath}`;
+
+            for (const failClosed of [true, false]) {
+                await expect(
+                    verify(service, identifierListAt(listUri), failClosed),
+                ).resolves.toMatchObject({
+                    verified: false,
+                    failureType: "verification_error",
+                    failureReason: expect.stringContaining(
+                        "ttl that is not a positive number",
+                    ),
+                });
+            }
         });
     });
 

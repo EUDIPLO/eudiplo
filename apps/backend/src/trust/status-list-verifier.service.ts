@@ -151,6 +151,34 @@ function isPositiveTtl(ttl: unknown): ttl is number {
 }
 
 /**
+ * Refuses a `ttl` claim that is present but not a positive number, as
+ * draft-ietf-oauth-status-list Section 5.1 and 5.2 require. Identifier lists
+ * carry the same claim (key 65534), and ISO/IEC 18013-5 section 12.3.6.1
+ * makes the Token Status List checks binding on them; @owf/mdoc does not
+ * check it there.
+ * @param token Names the token in the message, e.g. "Status list token"
+ * @throws InvalidStatusListTokenError if the ttl is not a positive number
+ */
+function assertPositiveTtl(
+    ttl: unknown,
+    token: string,
+): asserts ttl is number | undefined {
+    if (ttl !== undefined && !isPositiveTtl(ttl)) {
+        throw new InvalidStatusListTokenError(
+            `${token} has a ttl that is not a positive number`,
+        );
+    }
+}
+
+/** {@link assertPositiveTtl} for the `ttl` of an identifier list. */
+function assertIdentifierListTtl(cwt: IdentifierListCwt): void {
+    assertPositiveTtl(
+        cwt.payload.getClaim(StatusListCwtClaimKey.TimeToLive),
+        "Identifier list token",
+    );
+}
+
+/**
  * The decompressed `lst` of a status list token. Decompression stops once the
  * output exceeds `maxBytes`, so a list that decompresses to more never takes
  * more memory than that.
@@ -342,7 +370,8 @@ export class StatusListVerifierService {
      * (draft-ietf-oauth-status-list Section 8.3, made binding on identifier
      * lists by ISO/IEC 18013-5 section 12.3.6.1): `sub` is the URI the
      * referenced token names, `iat` and `exp` (EAA-6.2.10.1-08) are present,
-     * and the token is within its validity period.
+     * the token is within its validity period, and `ttl`, if present, is a
+     * positive number (Section 5.1).
      *
      * @param list The identifier list
      * @param entry The `identifier_list` claim of the referenced token
@@ -365,6 +394,7 @@ export class StatusListVerifierService {
                 `Identifier list token rejected: ${error?.message ?? error}`,
             );
         }
+        assertIdentifierListTtl(list.cwt);
         const status = list.identifiers.has(
             Buffer.from(entry.id).toString("hex"),
         )
@@ -438,11 +468,7 @@ export class StatusListVerifierService {
             );
         }
         const ttl = payload.ttl;
-        if (ttl !== undefined && !isPositiveTtl(ttl)) {
-            throw new InvalidStatusListTokenError(
-                "Status list token has a ttl that is not a positive number",
-            );
-        }
+        assertPositiveTtl(ttl, "Status list token");
 
         const claim = payload.status_list as
             | { bits?: unknown; lst?: unknown }
@@ -912,7 +938,8 @@ export class StatusListVerifierService {
      * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}, and a status list or
      * identifier list token in which a map repeats a key (RFC 9052 section
      * 3), is thrown as {@link InvalidStatusListTokenError}, which rejects the
-     * credential in every mode.
+     * credential in every mode, and so is an identifier list whose `ttl` is
+     * not a positive number.
      *
      * @param tenantId The tenant whose presentation is verified, see
      * {@link getStatusListJwt}
@@ -953,6 +980,22 @@ export class StatusListVerifierService {
             new Uint8Array(response.bytes),
             `Identifier list token at ${uri}`,
         );
+        // @owf/mdoc checks the identifier list but not its ttl. A COSE
+        // message it cannot decode as an identifier list is left to it to
+        // refuse. This runs before the library checks the content type and
+        // signature; it can only refuse, so an unsigned list with a bad ttl is
+        // refused for its ttl.
+        let identifierList: IdentifierListCwt | undefined;
+        try {
+            identifierList = IdentifierListCwt.fromToken(
+                new Uint8Array(response.bytes),
+            );
+        } catch {
+            // Refused by @owf/mdoc below.
+        }
+        if (identifierList) {
+            assertIdentifierListTtl(identifierList);
+        }
         return new Response(toBuffer(response.bytes), {
             headers: response.contentType
                 ? { "content-type": response.contentType }
