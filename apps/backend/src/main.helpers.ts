@@ -116,6 +116,11 @@ export const GLOBAL_PREFIX_EXCLUSIONS: {
         path: "issuers/:tenantId/key-chains/:keyChainId/certificates/{*path}",
         method: RequestMethod.GET,
     },
+    // CRLs that document signer certificates name as distribution point
+    {
+        path: "issuers/:tenantId/key-chains/:keyChainId/crl",
+        method: RequestMethod.GET,
+    },
     // Public Storage (credential images, logos)
     { path: "storage/:key", method: RequestMethod.GET },
 ];

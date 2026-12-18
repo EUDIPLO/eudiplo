@@ -23,6 +23,10 @@ import {
 } from "./cert/certificate-builder.service.js";
 import { signingCertificateNotAfter } from "./domain/certificate-validity.js";
 import { normalizedCredentialHeaders } from "./domain/credential-headers.js";
+import {
+    eudiploPublishesCrl,
+    keyChainCrlUrl,
+} from "./domain/crl-distribution-point.js";
 import { importedKeyChainType } from "./domain/key-chain-import-type.js";
 import { privateJwkProblem } from "./domain/private-jwk.js";
 import { certificateHoldsKey } from "./domain/public-jwk-match.js";
@@ -374,6 +378,11 @@ export class KeyChainImportService {
             notBefore: certificateNotBefore(now),
             notAfter,
             profile: signingCertificateProfile(dto.usageType),
+            // Only for a CA that names EUDIPLO as issuing authority: a CA
+            // created here, or one its operator gave EUDIPLO's URL.
+            crlUrl: eudiploPublishesCrl(rootCertificate, publicUrl)
+                ? keyChainCrlUrl(publicUrl, tenantId, id)
+                : undefined,
         });
 
         await this.keyChainRepository.save({

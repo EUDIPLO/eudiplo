@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
+import * as x509 from "@peculiar/x509";
 import { describe, expect, it, vi } from "vitest";
 import type { CertificateInfo } from "./cert.service.js";
 import { CertService } from "./cert.service.js";
@@ -60,6 +61,78 @@ describe("CertService.validateCertificate", () => {
             ["intermediate", "root"],
         );
     });
+});
+
+describe("CertService.validateCertificate with EUDIPLO's own CRL", () => {
+    async function leafNaming(urls: string[]): Promise<string> {
+        x509.cryptoProvider.set(crypto);
+        const keys = await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" },
+            true,
+            ["sign", "verify"],
+        );
+        const cert = await x509.X509CertificateGenerator.createSelfSigned({
+            serialNumber: "01",
+            name: "CN=Leaf",
+            keys,
+            notBefore: new Date(Date.now() - 60_000),
+            notAfter: new Date(Date.now() + 86_400_000),
+            signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+            extensions: [new x509.CRLDistributionPointsExtension(urls)],
+        });
+        return cert.toString("pem");
+    }
+
+    const OWN = "https://issuer.example/issuers/t/key-chains/k/crl";
+
+    function serviceWith(publishesCrl: boolean) {
+        const checkCertificateRevocation = vi
+            .fn()
+            .mockResolvedValue({ isValid: true });
+        const service = new CertService(
+            { publishesCrl: () => publishesCrl } as never,
+            { getOrThrow: () => "https://issuer.example" } as never,
+            { checkCertificateRevocation } as never,
+        );
+        return { service, checkCertificateRevocation };
+    }
+
+    it("does not fetch the CRL EUDIPLO publishes for the key chain itself", async () => {
+        const { service, checkCertificateRevocation } = serviceWith(true);
+        const result = await service.validateCertificate({
+            tenantId: "t",
+            crt: [await leafNaming([OWN])],
+            keyChain: { id: "k" },
+        } as CertificateInfo);
+        expect(result.isValid).toBe(true);
+        expect(checkCertificateRevocation).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["another CRL as well", [OWN, "http://ca.example/ca.crl"], true],
+        [
+            "the URL of another key chain",
+            ["https://issuer.example/issuers/t/key-chains/x/crl"],
+            true,
+        ],
+        [
+            "its own URL while EUDIPLO no longer publishes that CRL",
+            [OWN],
+            false,
+        ],
+    ])(
+        "checks the CRL when the leaf names %s",
+        async (_label, urls, publishes) => {
+            const { service, checkCertificateRevocation } =
+                serviceWith(publishes);
+            await service.validateCertificate({
+                tenantId: "t",
+                crt: [await leafNaming(urls)],
+                keyChain: { id: "k" },
+            } as CertificateInfo);
+            expect(checkCertificateRevocation).toHaveBeenCalledOnce();
+        },
+    );
 });
 
 describe("CertService.addCertificate", () => {

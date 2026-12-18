@@ -1,6 +1,6 @@
 import { HttpModule } from "@nestjs/axios";
 import { DynamicModule, Global } from "@nestjs/common";
-import { ConfigModule } from "@nestjs/config";
+import { ConfigModule, ConfigService } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
@@ -10,13 +10,18 @@ import { KeyChainReferences } from "./application/key-chain-references.js";
 import { KeyChainSignedLifetimes } from "./application/key-chain-signed-lifetimes.js";
 import { CertService } from "./cert/cert.service.js";
 import { CertificateBuilderService } from "./cert/certificate-builder.service.js";
-import { CrlValidationService } from "./cert/crl-validation.service.js";
+import {
+    CRL_OWN_ORIGINS,
+    CrlValidationService,
+} from "./cert/crl-validation.service.js";
+import { KeyChainCrlService } from "./cert/key-chain-crl.service.js";
 import { CertificateChainPublicController } from "./certificate-chain-public.controller.js";
 import { CryptoImplementationModule } from "./crypto-implementation/crypto-implementation.module.js";
 import { KeyChainEntity } from "./entities/key-chain.entity.js";
 import { TenantKmsConfigEntity } from "./entities/tenant-kms-config.entity.js";
 import { KeyChainController } from "./key-chain.controller.js";
 import { KeyChainService } from "./key-chain.service.js";
+import { KeyChainCrlPublicController } from "./key-chain-crl-public.controller.js";
 import { KeyChainImportService } from "./key-chain-import.service.js";
 import { KeyChainSigningService } from "./key-chain-signing.service.js";
 import { KeyRotationService } from "./key-rotation.service.js";
@@ -52,6 +57,7 @@ export class KeyModule {
             controllers: [
                 KeyChainController,
                 CertificateChainPublicController,
+                KeyChainCrlPublicController,
                 KmsProviderMoveController,
             ],
             providers: [
@@ -64,12 +70,22 @@ export class KeyModule {
                 KmsTenantProviderStore,
                 KmsTenantImportGate,
                 CertificateBuilderService,
+                KeyChainCrlService,
                 KeyChainSigningService,
                 KeyChainImportService,
                 KeyChainService,
                 KeyRotationService,
                 CertService,
                 CrlValidationService,
+                {
+                    provide: CRL_OWN_ORIGINS,
+                    inject: [ConfigService],
+                    useFactory: (config: ConfigService) =>
+                        [
+                            config.getOrThrow<string>("PUBLIC_URL"),
+                            config.get<string>("INTERNAL_URL"),
+                        ].filter((url): url is string => Boolean(url)),
+                },
                 KeyChainReferences,
                 KeyChainSignedLifetimes,
             ],

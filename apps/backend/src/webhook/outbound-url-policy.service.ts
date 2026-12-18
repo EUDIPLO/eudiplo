@@ -308,21 +308,7 @@ export class OutboundUrlPolicyService {
     }
 
     private isTrustedOrigin(url: string, trustedOrigins: string[] = []) {
-        const origin = this.originOf(url);
-        return (
-            origin !== undefined &&
-            trustedOrigins.some((trusted) => this.originOf(trusted) === origin)
-        );
-    }
-
-    private originOf(url: string): string | undefined {
-        try {
-            const { origin } = new URL(url);
-            // Opaque origins ("null"), e.g. of data: URLs, never match.
-            return origin === "null" ? undefined : origin;
-        } catch {
-            return undefined;
-        }
+        return isOnOrigin(url, trustedOrigins);
     }
 
     /** Whether `OUTBOUND_URL_ALLOW_HTTP` allows `http:` URLs. */
@@ -362,5 +348,26 @@ export class OutboundUrlPolicyService {
 
     private isReservedHost(hostname: string): boolean {
         return hostname === "localhost" || hostname.endsWith(".localhost");
+    }
+}
+
+/**
+ * Whether `url` has the origin of one of `origins`. Opaque origins ("null"),
+ * e.g. of data: URLs, and URLs that do not parse never match.
+ */
+export function isOnOrigin(url: string, origins: readonly string[]): boolean {
+    const origin = originOf(url);
+    return (
+        origin !== undefined &&
+        origins.some((candidate) => originOf(candidate) === origin)
+    );
+}
+
+function originOf(url: string): string | undefined {
+    try {
+        const { origin } = new URL(url);
+        return origin === "null" ? undefined : origin;
+    } catch {
+        return undefined;
     }
 }
