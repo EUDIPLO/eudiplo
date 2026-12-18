@@ -310,15 +310,17 @@ describe("Issuance - revocation with the wallet unit", () => {
             /**
              * What the key attestation's status names (default the status
              * list entry {@link WALLET_UNIT_IDX}; the identifier list entry
-             * is {@link KEY_STORAGE_ID}).
+             * is {@link KEY_STORAGE_ID}); `none` leaves out both
+             * `key_storage_status` and `status`.
              */
-            keyStatus?: StatusMechanisms;
+            keyStatus?: StatusMechanisms | "none";
             /**
              * What the wallet attestation's `client_status.status` names
              * (default the status list entry {@link WALLET_INSTANCE_IDX}; the
-             * identifier list entry is {@link WALLET_INSTANCE_ID}).
+             * identifier list entry is {@link WALLET_INSTANCE_ID}); `none`
+             * leaves out `client_status`.
              */
-            walletStatus?: StatusMechanisms;
+            walletStatus?: StatusMechanisms | "none";
         } = {},
     ): Promise<{ sessionId: string; credential: string }> {
         const offer = await request(app.getHttpServer())
@@ -364,14 +366,16 @@ describe("Issuance - revocation with the wallet unit", () => {
                 iat: now,
                 exp: now + 300,
                 cnf: { jwk: holderPublicJwk },
-                client_status: {
-                    status: statusClaim(
-                        options.walletStatus ?? "statusList",
-                        WALLET_INSTANCE_IDX,
-                        WALLET_INSTANCE_ID,
-                    ),
-                    exp: now + (options.walletMaintainedFor ?? 31 * 86400),
-                },
+                ...(options.walletStatus !== "none" && {
+                    client_status: {
+                        status: statusClaim(
+                            options.walletStatus ?? "statusList",
+                            WALLET_INSTANCE_IDX,
+                            WALLET_INSTANCE_ID,
+                        ),
+                        exp: now + (options.walletMaintainedFor ?? 31 * 86400),
+                    },
+                }),
             })
                 .setProtectedHeader({
                     alg: "ES256",
@@ -423,23 +427,24 @@ describe("Issuance - revocation with the wallet unit", () => {
         });
         // The wallet unit attestation: the key attestation with a status
         // list or identifier list entry and the provider's certificate.
-        const walletUnitStatus = statusClaim(
-            options.keyStatus ?? "statusList",
-            WALLET_UNIT_IDX,
-            KEY_STORAGE_ID,
-        );
+        const keyStatus = options.keyStatus ?? "statusList";
+        const walletUnitStatus =
+            keyStatus !== "none" &&
+            statusClaim(keyStatus, WALLET_UNIT_IDX, KEY_STORAGE_ID);
         const walletUnitAttestation = await new SignJWT({
             ...decodeJwt(attestation),
-            ...(options.ts3
-                ? {
-                      key_storage_status: {
-                          status: walletUnitStatus,
-                          exp:
-                              Math.floor(Date.now() / 1000) +
-                              (options.keyMaintainedFor ?? 31 * 86400),
-                      },
-                  }
-                : { status: walletUnitStatus }),
+            ...(!walletUnitStatus
+                ? {}
+                : options.ts3
+                  ? {
+                        key_storage_status: {
+                            status: walletUnitStatus,
+                            exp:
+                                Math.floor(Date.now() / 1000) +
+                                (options.keyMaintainedFor ?? 31 * 86400),
+                        },
+                    }
+                  : { status: walletUnitStatus }),
         })
             .setProtectedHeader({
                 ...decodeProtectedHeader(attestation),
@@ -750,6 +755,126 @@ describe("Issuance - revocation with the wallet unit", () => {
                 error_description:
                     "Key attestation is not valid: Invalid/Revoked",
             });
+        });
+    });
+
+    /**
+     * TS3 2.4.1 requires `client_status` in the WIA and `key_storage_status`
+     * in the KA; OpenID4VCI 1.0 makes the status optional. strict refuses an
+     * attestation that names no status entry, best_effort accepts it.
+     */
+    describe("an attestation without status entry", () => {
+        async function setStatusCheckMode(mode: "strict" | "best_effort") {
+            const current = await request(app.getHttpServer())
+                .get("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            await request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    ...current.body,
+                    walletAttestationStatusCheckMode: mode,
+                })
+                .expect(201);
+        }
+        const records = () =>
+            app.get(DataSource).getRepository(CredentialWalletUnit);
+
+        test.each(["attestation", "jwt"] as const)(
+            "strict refuses a key attestation without key_storage_status or status with invalid_proof (%s)",
+            async (proofType) => {
+                await useTrustedProvider();
+                await setStatusCheckMode("strict");
+
+                const error = await issue(proofType, configId, {
+                    keyStatus: "none",
+                }).then(
+                    () => {
+                        throw new Error(
+                            "Expected the credential request to fail",
+                        );
+                    },
+                    (e: Openid4vciRetrieveCredentialsError) =>
+                        e.response.credentialErrorResponseResult?.data,
+                );
+                expect(error).toEqual({
+                    error: "invalid_proof",
+                    error_description:
+                        "Key attestation names no status entry: a status_list or identifier_list in key_storage_status.status or status is required",
+                });
+            },
+        );
+
+        test("strict accepts a key attestation whose entry is only in the top-level status", async () => {
+            await useTrustedProvider();
+            await setStatusCheckMode("strict");
+            serveStatusList(await walletUnitStatusList(provider, false));
+
+            const { sessionId } = await issue("attestation", configId);
+
+            expect(await records().findBy({ sessionId })).toEqual([
+                expect.objectContaining({
+                    attestationKind: "key",
+                    walletUnitStatusUri: STATUS_URI,
+                    walletUnitStatusIdx: WALLET_UNIT_IDX,
+                }),
+            ]);
+        });
+
+        test("best_effort issues for a key attestation without status and follows nothing", async () => {
+            await useTrustedProvider();
+            await setStatusCheckMode("best_effort");
+
+            const { sessionId, credential } = await issue(
+                "attestation",
+                configId,
+                { keyStatus: "none" },
+            );
+
+            expect(credential).toEqual(expect.any(String));
+            expect(await records().findBy({ sessionId })).toEqual([]);
+        });
+
+        test("strict refuses a wallet attestation without client_status or status with invalid_client", async () => {
+            await useTrustedProvider();
+            await setStatusCheckMode("strict");
+
+            await expect(
+                issue("attestation", configId, {
+                    ts3: true,
+                    walletAttestation: true,
+                    walletStatus: "none",
+                }),
+            ).rejects.toMatchObject({
+                errorResponse: {
+                    error: "invalid_client",
+                    error_description:
+                        "Wallet attestation names no status entry: a status_list or identifier_list in client_status.status or status is required",
+                },
+            });
+        });
+
+        test("best_effort accepts a wallet attestation without client_status and follows only the key attestation", async () => {
+            await useTrustedProvider();
+            await setStatusCheckMode("best_effort");
+            serveStatusList(await walletUnitStatusList(provider, false));
+
+            const { sessionId } = await issue("attestation", configId, {
+                ts3: true,
+                walletAttestation: true,
+                walletStatus: "none",
+            });
+
+            expect(await records().findBy({ sessionId })).toEqual([
+                expect.objectContaining({
+                    attestationKind: "key",
+                    walletUnitStatusUri: STATUS_URI,
+                    walletUnitStatusIdx: WALLET_UNIT_IDX,
+                }),
+            ]);
         });
     });
 

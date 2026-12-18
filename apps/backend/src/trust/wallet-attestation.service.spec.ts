@@ -183,11 +183,25 @@ describe("WalletAttestationService trust requirements", () => {
             });
         });
 
-        it("returns nothing for an attestation without status entry", async () => {
+        it.each([RevocationCheckMode.BestEffort, RevocationCheckMode.Disabled])(
+            "%s returns nothing for an attestation without status entry",
+            async (mode) => {
+                const withoutStatus = `${attestationJwt.split(".")[0]}.e30.c2ln`;
+                await expect(
+                    verify(accepting(), mode, withoutStatus),
+                ).resolves.toBeUndefined();
+            },
+        );
+
+        it("strict rejects an attestation without status entry", async () => {
             const withoutStatus = `${attestationJwt.split(".")[0]}.e30.c2ln`;
             await expect(
                 verify(accepting(), RevocationCheckMode.Strict, withoutStatus),
-            ).resolves.toBeUndefined();
+            ).rejects.toThrow(
+                new UnauthorizedException(
+                    "Wallet attestation names no status entry: a status_list or identifier_list in client_status.status or status is required",
+                ),
+            );
         });
     });
 });
@@ -1396,6 +1410,59 @@ describe("WalletAttestationService status check mode", () => {
         },
     );
 
+    describe("of a wallet attestation without status entry", () => {
+        const withoutEntry =
+            "Wallet attestation names no status entry: a status_list or identifier_list in client_status.status or status is required";
+
+        it.each([
+            ["no status claim", {}],
+            [
+                "client_status without status",
+                { client_status: { exp: 2_000_000_000 } },
+            ],
+            [
+                "only key_storage_status",
+                {
+                    key_storage_status: {
+                        status: { status_list: statusEntry },
+                    },
+                },
+            ],
+            [
+                "a status of another mechanism",
+                { status: { other_mechanism: { uri: "https://wp.example" } } },
+            ],
+        ])("strict rejects one with %s", async (_case, payload) => {
+            const { service, statusListVerifierService } = createService({});
+
+            await expect(
+                check(service, RevocationCheckMode.Strict, payload),
+            ).rejects.toThrow(new UnauthorizedException(withoutEntry));
+            expect(
+                statusListVerifierService.getStatusListJwt,
+            ).not.toHaveBeenCalled();
+        });
+
+        it.each([RevocationCheckMode.BestEffort, RevocationCheckMode.Disabled])(
+            "%s accepts one and returns nothing to follow",
+            async (mode) => {
+                const { service } = createService({});
+
+                await expect(check(service, mode, {})).resolves.toBeUndefined();
+            },
+        );
+
+        it("strict accepts a top-level status alone (before TS3 1.5)", async () => {
+            const { service } = createService({});
+
+            await expect(
+                check(service, RevocationCheckMode.Strict, {
+                    status: { status_list: statusEntry },
+                }),
+            ).resolves.toEqual({ statusList: statusEntry });
+        });
+    });
+
     it("disabled does not read a malformed status claim", async () => {
         const { service } = createService({});
 
@@ -1833,7 +1900,7 @@ describe("WalletAttestationService status check mode", () => {
             const { service, statusListVerifierService } = createService({});
 
             await expect(
-                checkKey(service, RevocationCheckMode.Strict, {
+                checkKey(service, RevocationCheckMode.BestEffort, {
                     client_status: { status: { status_list: ts3Entry } },
                 }),
             ).resolves.toBeUndefined();
@@ -1841,6 +1908,68 @@ describe("WalletAttestationService status check mode", () => {
                 statusListVerifierService.getStatusListJwt,
             ).not.toHaveBeenCalled();
         });
+
+        const keyWithoutEntry = new AttestationStatusRejected(
+            "Key attestation names no status entry: a status_list or identifier_list in key_storage_status.status or status is required",
+        );
+
+        it.each([
+            ["no status claim", {}],
+            [
+                "only client_status",
+                { client_status: { status: { status_list: ts3Entry } } },
+            ],
+            [
+                "key_storage_status without status",
+                { key_storage_status: { exp: 2_000_000_000 } },
+            ],
+        ])(
+            "strict rejects a key attestation with %s",
+            async (_case, payload) => {
+                const { service, statusListVerifierService } = createService(
+                    {},
+                );
+
+                await expect(
+                    checkKey(service, RevocationCheckMode.Strict, payload),
+                ).rejects.toThrow(keyWithoutEntry);
+                expect(
+                    statusListVerifierService.getStatusListJwt,
+                ).not.toHaveBeenCalled();
+            },
+        );
+
+        it.each([RevocationCheckMode.BestEffort, RevocationCheckMode.Disabled])(
+            "%s accepts a key attestation without status entry",
+            async (mode) => {
+                const { service } = createService({});
+
+                await expect(
+                    checkKey(service, mode, {}),
+                ).resolves.toBeUndefined();
+            },
+        );
+
+        it.each([
+            ["key_storage_status.status", "key_storage_status"],
+            ["a top-level status", "status"],
+        ])(
+            "strict accepts a key attestation whose only entry is in %s",
+            async (_case, claim) => {
+                const { service } = createService({});
+                const status = { status_list: statusEntry };
+
+                await expect(
+                    checkKey(
+                        service,
+                        RevocationCheckMode.Strict,
+                        claim === "status"
+                            ? { status }
+                            : { [claim]: { status } },
+                    ),
+                ).resolves.toEqual({ statusList: statusEntry });
+            },
+        );
     });
 
     describe("of TS3 1.5 wallet attestations", () => {
