@@ -9,8 +9,11 @@ import {
     periodsOutside,
 } from "../../../../test/trust/attestation-certificate-periods.fixture.js";
 import {
+    type ConstraintBreak,
     chainBelow,
     chainCa,
+    constraintBreakingChain,
+    constraintBreaks,
     sameSubjectCertificates,
 } from "../../../../test/trust/certificate-chain.fixture.js";
 import type { ValidityPeriod } from "../../../shared/utils/certificate-validity.util.js";
@@ -381,6 +384,31 @@ describe("credential proof attestation trust with real certificates", () => {
             },
         });
     });
+
+    for (const constraint of Object.keys(
+        constraintBreaks,
+    ) as ConstraintBreak[]) {
+        it(`rejects with invalid_proof a key attestation whose intermediate certificate breaks an RFC 5280 constraint: ${constraint}`, async () => {
+            const providerCa = await chainCa("CN=Wallet Provider CA");
+            const { x5c } = await constraintBreakingChain(
+                providerCa,
+                constraint,
+            );
+
+            await expect(
+                validate(
+                    jwt({ x5c }),
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    der(providerCa.cert),
+                ),
+            ).rejects.toMatchObject({
+                response: {
+                    error: "invalid_proof",
+                    error_description: `Attestation proof certificate chain is not valid: Intermediate certificate breaks a certificate path constraint: ${constraintBreaks[constraint]}`,
+                },
+            });
+        });
+    }
 
     describe("with a certificate outside its validity period", () => {
         const positions = { leaf: "Signing", ca: "Trust list" } as const;
