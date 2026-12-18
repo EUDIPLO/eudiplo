@@ -10,6 +10,7 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllExceptionsFilter } from "./all-exceptions.filter.js";
+import { oid4vciBodyParseErrorHandler } from "./issuer/issuance/oid4vci/body-parse-error.middleware.js";
 import {
     configureBodyParsers,
     configureCors,
@@ -184,11 +185,17 @@ describe("configureCors", () => {
 });
 
 describe("configureBodyParsers", () => {
-    it("reads both encrypted request media types as text before JSON, with a 10 MB limit", () => {
-        const useBodyParser = vi.fn();
-        configureBodyParsers({ useBodyParser } as never);
-        expect(useBodyParser.mock.calls).toEqual([
+    it("reads both encrypted request media types as text before JSON, with a 10 MB limit, then maps OID4VCI parse failures", () => {
+        // One log, so that the order of parsers and error handler is checked.
+        const calls: unknown[][] = [];
+        configureBodyParsers({
+            useBodyParser: (...args: unknown[]) =>
+                calls.push(["useBodyParser", ...args]),
+            use: (...args: unknown[]) => calls.push(["use", ...args]),
+        } as never);
+        expect(calls).toEqual([
             [
+                "useBodyParser",
                 "text",
                 {
                     type: [
@@ -198,7 +205,8 @@ describe("configureBodyParsers", () => {
                     limit: "10mb",
                 },
             ],
-            ["json", { limit: "10mb" }],
+            ["useBodyParser", "json", { limit: "10mb" }],
+            ["use", oid4vciBodyParseErrorHandler],
         ]);
     });
 });

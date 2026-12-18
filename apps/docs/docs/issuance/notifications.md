@@ -57,7 +57,7 @@ You can also read the recorded events from `notifications` of `GET /api/session/
 ## Endpoint behavior
 
 - The request must carry the access token of the issuance, with DPoP when the issuance configuration sets `dPopRequired`. The endpoint works with tokens of every authorization server type: built-in, external, chained and OID4VP.
-- The body must contain `notification_id` and `event`. The wallet may add `event_description`, a text of printable ASCII characters without `"` and `\` (OID4VCI `%x20-21 / %x23-5B / %x5D-7E`); EUDIPLO stores it with the event as `eventDescription` and forwards it in the webhook. Other parameters are ignored. A body that breaks these rules answers `400`.
+- The body must contain `notification_id` and `event`. The wallet may add `event_description`, a text of printable ASCII characters without `"` and `\` (OID4VCI `%x20-21 / %x23-5B / %x5D-7E`); EUDIPLO stores it with the event as `eventDescription` and forwards it in the webhook. Other parameters are ignored. A body that breaks these rules answers `400`. A body that is not a JSON object or array answers `400` with `{"error": "invalid_notification_request"}` and the parser's message in `error_description` (OID4VCI 1.0 Section 11.3).
 - A successful request answers `201` with an empty body.
 - Since 9.0, a `notification_id` that was not issued for the token's session answers `400` with `{"error": "invalid_notification_id"}`. A missing or invalid access token answers `401` with `invalid_token`.
 
