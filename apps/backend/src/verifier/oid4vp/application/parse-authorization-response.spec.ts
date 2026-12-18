@@ -30,11 +30,25 @@ describe("ParseAuthorizationResponse", () => {
             }),
         ).toEqual({ vp_token: { credential: ["vp"] }, state: undefined });
     });
-    it("wraps a single presentation in an array", () => {
-        expect(useCase.execute({ vp_token: { credential: "vp" } })).toEqual({
-            vp_token: { credential: ["vp"] },
-            state: undefined,
-        });
+    // OID4VP 1.0 Section 8.1: each entry is an array of presentations;
+    // Section 8.6: a vp_token of another format MUST be rejected.
+    it.each([
+        ["a single presentation", { credential: "vp" }, "credential"],
+        ["a single presentation next to an array", { a: ["vp"], b: "vp" }, "b"],
+        [
+            "a single presentation in a JSON string",
+            '{"credential":"vp"}',
+            "credential",
+        ],
+        [
+            "a single object presentation",
+            { credential: { proof: {} } },
+            "credential",
+        ],
+    ])("rejects a vp_token entry that is %s", (_, vp_token, credentialId) => {
+        expect(() => useCase.execute({ vp_token })).toThrow(
+            `the vp_token entry ${credentialId} must be an array of presentations`,
+        );
     });
     it("accepts a vp_token encoded as a JSON string", () => {
         expect(
