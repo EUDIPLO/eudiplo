@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { AsnConvert } from "@peculiar/asn1-schema";
-import { CertificateList } from "@peculiar/asn1-x509";
+import { CertificateList, ReasonFlags } from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -35,6 +35,20 @@ const PROCESSED_CRL_EXTENSIONS = new Set([
     "2.5.29.35", // authorityKeyIdentifier
     "2.5.29.20", // cRLNumber
 ]);
+
+/**
+ * Every revocation reason a distribution point can name (RFC 5280, section
+ * 4.2.1.13): keyCompromise to aACompromise, without the `unused` bit.
+ */
+const ALL_REASONS =
+    ReasonFlags.keyCompromise |
+    ReasonFlags.cACompromise |
+    ReasonFlags.affiliationChanged |
+    ReasonFlags.superseded |
+    ReasonFlags.cessationOfOperation |
+    ReasonFlags.certificateHold |
+    ReasonFlags.privilegeWithdrawn |
+    ReasonFlags.aACompromise;
 
 /**
  * Critical CRL entry extensions the service can process: the reason code
@@ -147,7 +161,8 @@ export interface CrlValidationResult {
  * with the issuing CA's key. Only complete CRLs count: not a delta CRL, a
  * CRL with an issuing distribution point or one with a critical extension
  * the service cannot process. A CRL that fails these checks is treated
- * like an unreachable one.
+ * like an unreachable one. The CRL of a distribution point that covers
+ * only some revocation reasons counts only when it lists the certificate.
  */
 @Injectable()
 export class CrlValidationService {
@@ -210,7 +225,11 @@ export class CrlValidationService {
      * inconclusive (`isValid: false` without `revokedAt`).
      *
      * A self-signed certificate is not checked: no CA could have revoked it.
-     * Of the certificate's CRL distribution points, the first
+     * Distribution points that cover every revocation reason are tried
+     * first, then those limited to some reasons. The CRL of a limited point
+     * decides only if it lists the certificate: one that does not list it
+     * leaves the result inconclusive (RFC 5280, section 6.3.3). Of these
+     * URLs, the first
      * {@link CRL_MAX_URLS_PER_CERTIFICATE} are tried in turn.
      *
      * @param certPem - PEM-encoded certificate to check
@@ -244,7 +263,9 @@ export class CrlValidationService {
                 this.certValidationCache.delete(cacheKey);
             }
 
-            const crlUrls = this.extractCrlDistributionPoints(cert);
+            const { urls: fullUrls, partialUrls } =
+                this.readCrlDistributionPoints(cert);
+            const crlUrls = [...fullUrls, ...partialUrls];
 
             if (crlUrls.length === 0) {
                 this.logger.debug(
@@ -286,7 +307,10 @@ export class CrlValidationService {
             }
             const tried = crlUrls.slice(0, CRL_MAX_URLS_PER_CERTIFICATE);
 
-            // Try each CRL URL until we get a successful check
+            // Try each CRL URL until we get a successful check. A CRL of a
+            // point limited to some reasons decides only when it lists the
+            // certificate (RFC 5280, section 6.3.3).
+            let partialNotListed = false;
             for (const url of tried) {
                 try {
                     const result = await this.checkAgainstCrl(
@@ -294,9 +318,11 @@ export class CrlValidationService {
                         issuer,
                         url,
                     );
-                    // Cache the result
-                    this.rememberResult(cacheKey, result);
-                    return result;
+                    if (!partialUrls.includes(url) || result.revokedAt) {
+                        this.rememberResult(cacheKey, result);
+                        return result;
+                    }
+                    partialNotListed = true;
                 } catch (error: any) {
                     this.logger.warn(
                         `Failed to check CRL at ${url}: ${error.message}`,
@@ -305,11 +331,19 @@ export class CrlValidationService {
                 }
             }
 
-            // All CRL URLs failed
-            const failResult: CrlValidationResult = {
-                isValid: false,
-                error: `Failed to validate against any CRL: ${tried.join(", ")}`,
-            };
+            // No CRL covering every reason could be checked
+            const failResult: CrlValidationResult = partialNotListed
+                ? {
+                      isValid: false,
+                      error: `No CRL for every revocation reason could be checked for ${cert.subject}; the CRLs of its distribution points limited to some reasons do not list it`,
+                  }
+                : {
+                      isValid: false,
+                      error: `Failed to validate against any CRL: ${tried.join(", ")}`,
+                  };
+            if (partialNotListed) {
+                this.logger.warn(`Cannot check CRL: ${failResult.error}`);
+            }
             this.rememberResult(cacheKey, failResult);
             return failResult;
         } catch (error: any) {
@@ -334,128 +368,55 @@ export class CrlValidationService {
     }
 
     /**
-     * Extract CRL Distribution Point URLs from a certificate.
+     * Extract CRL Distribution Point URLs from a certificate: the http(s)
+     * URIs of the distribution points that cover every revocation reason.
      *
      * @param cert - The X.509 certificate
      * @returns Array of CRL URLs
      */
     extractCrlDistributionPoints(cert: x509.X509Certificate): string[] {
-        const urls: string[] = [];
-
-        // CRL Distribution Points OID: 2.5.29.31
-        const cdpExtension = cert.getExtension("2.5.29.31");
-        if (!cdpExtension) {
-            return urls;
-        }
-
-        try {
-            // Parsed by @peculiar/x509: the URIs of every distribution point.
-            // No fallback here that could pick up a cRLIssuer URI.
-            if (cdpExtension instanceof x509.CRLDistributionPointsExtension) {
-                return this.extractHttpUrlsFromParsedCdp(cdpExtension);
-            }
-
-            // The extension value is ASN.1 encoded
-            // CRLDistributionPoints ::= SEQUENCE SIZE (1..MAX) OF DistributionPoint
-            // We need to parse the raw value to extract URLs
-            const extValue = (cdpExtension as any).value;
-
-            if (extValue && typeof extValue === "object") {
-                // @peculiar/x509 may provide parsed data
-                this.extractUrlsFromParsedCdp(extValue, urls);
-            }
-
-            // If we couldn't extract from parsed data, try raw ASN.1
-            if (urls.length === 0 && cdpExtension.rawData) {
-                this.extractUrlsFromRawCdp(cdpExtension.rawData, urls);
-            }
-        } catch (error: any) {
-            this.logger.warn(
-                `Failed to parse CRL Distribution Points: ${error.message}`,
-            );
-        }
-
-        return urls;
+        return this.readCrlDistributionPoints(cert).urls;
     }
 
     /**
-     * Collect the http(s) URIs of every distribution point of a CDP extension
-     * parsed by @peculiar/x509.
+     * Read the CRL distribution points extension (RFC 5280, section
+     * 4.2.1.13) of a certificate: the http(s) URIs of the full names of its
+     * points, not a cRLIssuer name.
+     *
+     * A point with a `reasons` field that leaves out a revocation reason
+     * goes to `partialUrls`: its CRL lists the certificate only if it was
+     * revoked for one of those reasons, so not finding it there does not
+     * mean it is unrevoked (section 6.3.3). Combining such CRLs until every
+     * reason is covered is not supported.
      */
-    private extractHttpUrlsFromParsedCdp(
-        cdpExtension: x509.CRLDistributionPointsExtension,
-    ): string[] {
+    private readCrlDistributionPoints(cert: x509.X509Certificate): {
+        urls: string[];
+        partialUrls: string[];
+    } {
         const urls: string[] = [];
-        for (const point of cdpExtension.distributionPoints) {
+        const partialUrls: string[] = [];
+
+        // Parsed by @peculiar/x509 together with the certificate, so a
+        // malformed extension fails before this point.
+        const cdpExtension = cert.getExtension(
+            x509.CRLDistributionPointsExtension,
+        );
+        for (const point of cdpExtension?.distributionPoints ?? []) {
+            const partial =
+                point.reasons !== undefined &&
+                (point.reasons.toNumber() & ALL_REASONS) !== ALL_REASONS;
             for (const name of point.distributionPoint?.fullName ?? []) {
                 const uri = name.uniformResourceIdentifier;
                 if (uri?.startsWith("http://") || uri?.startsWith("https://")) {
-                    urls.push(uri);
+                    (partial ? partialUrls : urls).push(uri);
                 }
             }
         }
-        return urls;
-    }
-
-    /**
-     * Extract URLs from parsed CDP extension data.
-     */
-    private extractUrlsFromParsedCdp(value: any, urls: string[]): void {
-        if (Array.isArray(value)) {
-            for (const item of value) {
-                this.extractUrlsFromParsedCdp(item, urls);
-            }
-        } else if (typeof value === "object" && value !== null) {
-            // Look for fullName or uniformResourceIdentifier
-            if (value.type === "url" && typeof value.value === "string") {
-                urls.push(value.value);
-            } else if (
-                value.uniformResourceIdentifier &&
-                typeof value.uniformResourceIdentifier === "string"
-            ) {
-                urls.push(value.uniformResourceIdentifier);
-            } else if (value.fullName) {
-                this.extractUrlsFromParsedCdp(value.fullName, urls);
-            } else if (value.distributionPoint) {
-                this.extractUrlsFromParsedCdp(value.distributionPoint, urls);
-            } else {
-                // Recursively check all properties
-                for (const key of Object.keys(value)) {
-                    this.extractUrlsFromParsedCdp(value[key], urls);
-                }
-            }
-        } else if (
-            typeof value === "string" &&
-            (value.startsWith("http://") || value.startsWith("https://"))
-        ) {
-            urls.push(value);
-        }
-    }
-
-    /**
-     * Extract URLs from raw ASN.1 CDP extension data.
-     * This is a fallback when the library doesn't parse it for us.
-     */
-    private extractUrlsFromRawCdp(rawData: ArrayBuffer, urls: string[]): void {
-        const bytes = new Uint8Array(rawData);
-        const str = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-
-        // Simple regex to find HTTP URLs in the raw data
-        // Match only printable ASCII characters (space 0x20 to tilde 0x7E)
-        const urlRegex = /https?:\/\/[\u0020-\u007E]+/g;
-        const matches = str.match(urlRegex);
-        if (matches) {
-            for (const match of matches) {
-                // Clean up any trailing non-printable characters
-                const cleanUrl = match.replace(/[^\u0020-\u007E]/g, "");
-                if (
-                    cleanUrl.startsWith("http://") ||
-                    cleanUrl.startsWith("https://")
-                ) {
-                    urls.push(cleanUrl);
-                }
-            }
-        }
+        // A URL that a point for every reason names counts as that point's.
+        return {
+            urls,
+            partialUrls: partialUrls.filter((url) => !urls.includes(url)),
+        };
     }
 
     /**
