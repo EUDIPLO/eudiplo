@@ -191,7 +191,7 @@ describe("StatusListVerifierService cache", () => {
 
     /** Status list JWT; the service does not verify its signature. */
     function jwt(
-        claims: { ttl?: number; exp?: number; sub?: string },
+        claims: { ttl?: unknown; exp?: number; sub?: string },
         lst = deflateSync(new Uint8Array(1)),
     ): string {
         const encode = (value: unknown) =>
@@ -307,6 +307,31 @@ describe("StatusListVerifierService cache", () => {
             ]);
         });
     });
+
+    it.each([
+        { case: 'a ttl of "300"', ttl: "300" },
+        { case: "a ttl of -300", ttl: -300 },
+        { case: "a ttl of 0", ttl: 0 },
+    ])(
+        "caches a status list JWT with $case for five minutes",
+        async ({ ttl }) => {
+            const statusLists = service();
+            const fetchedAt = Date.now();
+            tokens.set("/list", jwt({ ttl }));
+
+            await statusLists.getStatusListJwt(`${origin}/list`, "tenant-a");
+            vi.setSystemTime(fetchedAt + 5 * minute - 1);
+            await statusLists.getStatusListJwt(`${origin}/list`, "tenant-a");
+            expect(requests).toEqual(["/list"]);
+            expect(statusLists.getCacheStats().uris).toEqual([
+                `${origin}/list`,
+            ]);
+
+            vi.setSystemTime(fetchedAt + 5 * minute);
+            await statusLists.getStatusListJwt(`${origin}/list`, "tenant-a");
+            expect(requests).toEqual(["/list", "/list"]);
+        },
+    );
 
     describe("status list CWT size", () => {
         // @owf/mdoc reads these lists itself and turns every status into a
@@ -604,6 +629,10 @@ describe("StatusListVerifierService.getStatusFromStatusListJwt", () => {
             jwt: () => token({ exp: now() }),
             idx: 0,
         },
+        { name: 'a ttl of "300"', jwt: () => token({ ttl: "300" }), idx: 0 },
+        { name: "a ttl of -300", jwt: () => token({ ttl: -300 }), idx: 0 },
+        { name: "a ttl of 0", jwt: () => token({ ttl: 0 }), idx: 0 },
+        { name: "a ttl of null", jwt: () => token({ ttl: null }), idx: 0 },
         {
             name: "no lst",
             jwt: () => token({ status_list: { bits: 1 } }),
@@ -624,6 +653,15 @@ describe("StatusListVerifierService.getStatusFromStatusListJwt", () => {
         expect(() =>
             statusLists.getStatusFromStatusListJwt(jwt(), { uri, idx }),
         ).toThrow(InvalidStatusListTokenError);
+    });
+
+    it("accepts a positive ttl", () => {
+        expect(
+            statusLists.getStatusFromStatusListJwt(token({ ttl: 300 }), {
+                uri,
+                idx: 0,
+            }).isValid,
+        ).toBe(true);
     });
 
     it("accepts an exp within the clock tolerance", () => {
@@ -980,6 +1018,11 @@ describe("StatusListVerifierService identifier lists", () => {
         { case: "for its ttl", claims: { ttl: 120 }, cachedFor: 120 },
         { case: "until its exp", claims: { exp: 90 }, cachedFor: 90 },
         { case: "for five minutes without a ttl", claims: {}, cachedFor: 300 },
+        {
+            case: "for five minutes with a ttl of -300",
+            claims: { ttl: -300 },
+            cachedFor: 300,
+        },
         {
             case: "for at most one hour, whatever its ttl",
             claims: { ttl: 86_400, exp: 7200 },
