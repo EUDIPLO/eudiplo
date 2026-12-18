@@ -46,6 +46,11 @@ import {
     periodsOutside,
 } from "../trust/attestation-certificate-periods.fixture.js";
 import {
+    chainCa,
+    constraintBreakingChain,
+    constraintBreaks,
+} from "../trust/certificate-chain.fixture.js";
+import {
     callbacks,
     getSignJwsCallback,
     IssuanceTestContext,
@@ -303,6 +308,8 @@ async function createWalletAttestationJwt(options: {
     status?: unknown;
     /** Further claims, such as the TS3 1.5 `client_status`. */
     claims?: Record<string, unknown>;
+    /** The `x5c` chain, signing certificate first; default: `walletProviderCert` alone. */
+    chain?: X509Certificate[];
 }): Promise<string> {
     // Export the private key for jose signing
     const privateKeyArrayBuffer = await globalThis.crypto.subtle.exportKey(
@@ -315,7 +322,9 @@ async function createWalletAttestationJwt(options: {
         "\n-----END PRIVATE KEY-----";
     const signingKey = await importPKCS8(privateKeyPem, "ES256");
 
-    const x5c = options.walletProviderCert.toString("base64");
+    const x5c = (options.chain ?? [options.walletProviderCert]).map((cert) =>
+        cert.toString("base64"),
+    );
 
     const payload: Record<string, unknown> = {
         iss: "https://wallet-provider.example.com",
@@ -338,7 +347,7 @@ async function createWalletAttestationJwt(options: {
         .setProtectedHeader({
             alg: "ES256",
             typ: "oauth-client-attestation+jwt",
-            x5c: [x5c],
+            x5c,
         })
         .sign(signingKey);
 
@@ -894,6 +903,28 @@ describe("Issuance - Wallet Attestation", () => {
                 generateSelfSignedCertificate(periodsOutside.expired()),
             answer: `Wallet attestation certificate chain is not valid: ${certificateFailure("Signing", "expired")}`,
         },
+        {
+            // The listed CA issued a certificate with basicConstraints
+            // CA:FALSE, which issued the signing certificate (RFC 5280
+            // section 6.1.4 (k)).
+            case: "is listed above an intermediate certificate that is no CA",
+            path: "/wallet-providers-intermediate-not-ca",
+            serviceType:
+                "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance",
+            provider: async () => {
+                const root = await chainCa("CN=Wallet Provider Root CA");
+                const { chain, signingKeys } = await constraintBreakingChain(
+                    root,
+                    "not a CA",
+                );
+                return {
+                    certificate: root.cert,
+                    privateKey: signingKeys.privateKey,
+                    chain,
+                };
+            },
+            answer: `Wallet attestation certificate chain is not valid: Intermediate certificate breaks a certificate path constraint: ${constraintBreaks["not a CA"]}`,
+        },
     ])(
         "should fail when the wallet provider certificate $case",
         async ({ path, serviceType, provider: providerFor, answer }) => {
@@ -990,6 +1021,7 @@ describe("Issuance - Wallet Attestation", () => {
                 walletProviderKey: provider.privateKey,
                 holderPublicKey: holderPublicKeyJwk as Jwk,
                 authorizationServer: authServer,
+                chain: "chain" in provider ? provider.chain : undefined,
             });
             const clientWithAttestation = new Openid4vciClient({
                 callbacks: {

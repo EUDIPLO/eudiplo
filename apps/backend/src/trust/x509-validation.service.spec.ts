@@ -9,6 +9,8 @@ import {
 import {
     chainBelow,
     chainCa,
+    constraintBreakingChain,
+    constraintBreaks,
     sameSubjectCertificates,
 } from "../../test/trust/certificate-chain.fixture.js";
 import { CertificateChainTooLong } from "../shared/utils/certificate-chain-length.util.js";
@@ -19,6 +21,10 @@ import {
     MAX_PATH_SIGNATURE_CHECKS,
 } from "../shared/utils/certificate-path.util.js";
 import type { ValidityPeriod } from "../shared/utils/certificate-validity.util.js";
+import {
+    AttestationCertificatePathConstraintViolation,
+    isAttestationChainRejection,
+} from "./domain/attestation-certificate-validity.js";
 import {
     credentialIssuerServiceTypes,
     ServiceTypeIdentifiers,
@@ -370,7 +376,9 @@ describe("X509ValidationService.matchAttestationSigner validity periods", () => 
             ...period,
             keys: caKeys,
             signingAlgorithm: algorithm,
-            extensions: [new x509.BasicConstraintsExtension(true, 0, true)],
+            extensions: [
+                new x509.BasicConstraintsExtension(true, undefined, true),
+            ],
         });
     }
 
@@ -758,7 +766,7 @@ describe("X509ValidationService.matchAttestationStatusListSigner", () => {
             extensions: [
                 new x509.BasicConstraintsExtension(
                     options.isCa ?? false,
-                    0,
+                    undefined,
                     true,
                 ),
             ],
@@ -1353,6 +1361,242 @@ describe("X509ValidationService path limits with trust-list certificates", () =>
             ).rejects.toThrow(
                 `Certificate path is longer than ${MAX_CERTIFICATE_PATH_LENGTH} certificates`,
             );
+        });
+    });
+});
+
+describe("X509ValidationService attestation path constraints", () => {
+    const service = new X509ValidationService();
+
+    const listedAs = (
+        serviceTypeIdentifier: string,
+        ...certs: x509.X509Certificate[]
+    ) => [
+        entity(
+            "provider",
+            certs.map((cert): [string, string] => [
+                serviceTypeIdentifier,
+                der(cert),
+            ]),
+        ),
+    ];
+    const listed = (...certs: x509.X509Certificate[]) =>
+        listedAs(ServiceTypeIdentifiers.WalletSolutionIssuance, ...certs);
+
+    async function caWithPathLength(name: string, pathLength?: number) {
+        const keys = (await crypto.subtle.generateKey(algorithm, true, [
+            "sign",
+            "verify",
+        ])) as CryptoKeyPair;
+        const cert = await x509.X509CertificateGenerator.createSelfSigned({
+            serialNumber: "01",
+            name,
+            ...currentPeriod(),
+            keys,
+            signingAlgorithm: algorithm,
+            extensions: [
+                new x509.BasicConstraintsExtension(true, pathLength, true),
+            ],
+        });
+        return { cert, keys };
+    }
+
+    describe("matchAttestationSigner", () => {
+        for (const constraint of Object.keys(
+            constraintBreaks,
+        ) as (keyof typeof constraintBreaks)[]) {
+            it(`rejects a path whose intermediate certificate breaks a constraint: ${constraint}`, async () => {
+                const root = await chainCa("CN=Wallet Provider CA");
+                const { x5c } = await constraintBreakingChain(root, constraint);
+
+                const rejected = service.matchAttestationSigner(
+                    x5c,
+                    listed(root.cert),
+                );
+                await expect(rejected).rejects.toBeInstanceOf(
+                    AttestationCertificatePathConstraintViolation,
+                );
+                await expect(rejected).rejects.toThrow(
+                    `Intermediate certificate breaks a certificate path constraint: ${constraintBreaks[constraint]}`,
+                );
+            });
+
+            it(`checks the constraints also when validity periods are ignored: ${constraint}`, async () => {
+                const root = await chainCa("CN=Wallet Provider CA");
+                const { x5c } = await constraintBreakingChain(root, constraint);
+
+                await expect(
+                    service.matchAttestationSigner(x5c, listed(root.cert), {
+                        ignoreValidityPeriods: true,
+                    }),
+                ).rejects.toThrow(constraintBreaks[constraint]);
+            });
+        }
+
+        it("does not name a subject in the message, which reaches the wallet", async () => {
+            const root = await chainCa("CN=Wallet Provider CA");
+            const { x5c } = await constraintBreakingChain(root, "not a CA");
+
+            const error = await service
+                .matchAttestationSigner(x5c, listed(root.cert))
+                .catch((e: unknown) => e);
+            expect(isAttestationChainRejection(error)).toBe(true);
+            expect((error as Error).message).not.toContain("CN=");
+        });
+
+        it("accepts an intermediate CA within the pathLenConstraint of the listed CA", async () => {
+            const root = await caWithPathLength("CN=Wallet Provider CA", 1);
+            const { x5c } = await chainBelow(root, 2);
+
+            await expect(
+                service.matchAttestationSigner(x5c, listed(root.cert)),
+            ).resolves.toMatchObject({ matchMode: "ca" });
+        });
+
+        it("rejects an intermediate CA below a listed CA whose pathLenConstraint is 0", async () => {
+            const root = await caWithPathLength("CN=Wallet Provider CA", 0);
+            const { x5c } = await chainBelow(root, 2);
+
+            await expect(
+                service.matchAttestationSigner(x5c, listed(root.cert)),
+            ).rejects.toThrow(
+                "Trust list certificate breaks a certificate path constraint: pathLenConstraint 0",
+            );
+        });
+
+        it("does not check the issuer of a pinned signing certificate", async () => {
+            const root = await chainCa("CN=Wallet Provider CA");
+            const { chain, x5c } = await constraintBreakingChain(
+                root,
+                "not a CA",
+            );
+
+            await expect(
+                service.matchAttestationSigner(x5c, listed(chain[0])),
+            ).resolves.toMatchObject({ matchMode: "leaf-pinned" });
+        });
+
+        it("rejects a pinned signing certificate with an unprocessed critical extension", async () => {
+            const keys = (await crypto.subtle.generateKey(algorithm, true, [
+                "sign",
+                "verify",
+            ])) as CryptoKeyPair;
+            const pinned = await x509.X509CertificateGenerator.createSelfSigned(
+                {
+                    serialNumber: "01",
+                    name: "CN=Pinned Wallet Attestation Signer",
+                    ...currentPeriod(),
+                    keys,
+                    signingAlgorithm: algorithm,
+                    extensions: [
+                        new x509.BasicConstraintsExtension(
+                            false,
+                            undefined,
+                            true,
+                        ),
+                        // inhibitAnyPolicy, which EUDIPLO does not process
+                        new x509.Extension(
+                            "2.5.29.54",
+                            true,
+                            new Uint8Array([0x02, 0x01, 0x00]),
+                        ),
+                    ],
+                },
+            );
+
+            await expect(
+                service.matchAttestationSigner([der(pinned)], listed(pinned)),
+            ).rejects.toThrow(
+                "Signing certificate breaks a certificate path constraint: unsupported critical extension 2.5.29.54",
+            );
+        });
+    });
+
+    describe("matchAttestationStatusListSigner", () => {
+        async function providerWithRevocationCa(
+            revocationCa: x509.X509Certificate,
+        ) {
+            const attestationCa = await chainCa("CN=Wallet Provider CA");
+            const entities = [
+                entity("provider", [
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(attestationCa.cert),
+                    ],
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionRevocation,
+                        der(revocationCa),
+                    ],
+                ]),
+            ];
+            const matched = await service.pathMatchesTrustedEntities(
+                [attestationCa.cert],
+                entities,
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            );
+            expect(matched).not.toBeNull();
+            return { matched: matched!, entities };
+        }
+
+        for (const constraint of Object.keys(
+            constraintBreaks,
+        ) as (keyof typeof constraintBreaks)[]) {
+            it(`rejects a status list path whose intermediate certificate breaks a constraint: ${constraint}`, async () => {
+                const revocationCa = await chainCa("CN=Status List CA");
+                const { x5c } = await constraintBreakingChain(
+                    revocationCa,
+                    constraint,
+                );
+                const { matched, entities } = await providerWithRevocationCa(
+                    revocationCa.cert,
+                );
+
+                await expect(
+                    service.matchAttestationStatusListSigner(
+                        x5c,
+                        matched,
+                        entities,
+                    ),
+                ).rejects.toThrow(
+                    `Intermediate certificate breaks a certificate path constraint: ${constraintBreaks[constraint]}`,
+                );
+            });
+        }
+
+        it("does not check the issuer of a pinned status list signer", async () => {
+            const revocationCa = await chainCa("CN=Status List CA");
+            const { chain, x5c } = await constraintBreakingChain(
+                revocationCa,
+                "not a CA",
+            );
+            const { matched, entities } = await providerWithRevocationCa(
+                chain[0],
+            );
+
+            await expect(
+                service.matchAttestationStatusListSigner(
+                    x5c,
+                    matched,
+                    entities,
+                ),
+            ).resolves.toMatchObject({ matched: true });
+        });
+
+        it("accepts a status list path whose certificates keep the constraints", async () => {
+            const revocationCa = await chainCa("CN=Status List CA");
+            const { x5c } = await chainBelow(revocationCa, 2);
+            const { matched, entities } = await providerWithRevocationCa(
+                revocationCa.cert,
+            );
+
+            await expect(
+                service.matchAttestationStatusListSigner(
+                    x5c,
+                    matched,
+                    entities,
+                ),
+            ).resolves.toMatchObject({ matched: true });
         });
     });
 });

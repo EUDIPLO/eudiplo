@@ -4,7 +4,10 @@ import { assertCertificateChainLength } from "../shared/utils/certificate-chain-
 import { CertificatePathBuilder } from "../shared/utils/certificate-path.util.js";
 import { certificateValidityAt } from "../shared/utils/certificate-validity.util.js";
 import { parseX509Certificate } from "../shared/utils/x509-certificate-cache.js";
-import { assertAttestationPathValidAt } from "./domain/attestation-certificate-validity.js";
+import {
+    assertAttestationPathConstraints,
+    assertAttestationPathValidAt,
+} from "./domain/attestation-certificate-validity.js";
 import {
     getRevocationCert,
     getStatusListSigners,
@@ -16,6 +19,17 @@ import {
 } from "./types.js";
 
 type X5cInput = string[]; // base64 DER entries
+
+/**
+ * Index in `path` of the listed certificate a match in `matchMode` rests on:
+ * the signing certificate when it is pinned, else the path end.
+ */
+function listedIndex(
+    path: readonly x509.X509Certificate[],
+    matchMode: MatchedTrustedEntity["matchMode"],
+): number {
+    return matchMode === "leaf-pinned" ? 0 : path.length - 1;
+}
 
 /**
  * Service type filter of {@link X509ValidationService.pathMatchesTrustedEntities}:
@@ -241,10 +255,19 @@ export class X509ValidationService {
      * be valid at `now`, both ends of its period included
      * ({@link assertAttestationPathValidAt}). Neither the chain builder nor
      * `jose` checks validity periods.
+     *
+     * Every certificate above the signing certificate, up to and including
+     * the listed one, must be a CA that may sign certificates, within the
+     * pathLenConstraint of those above it, and no certificate up to the
+     * listed one may carry a critical extension EUDIPLO does not process
+     * ({@link assertAttestationPathConstraints}, RFC 5280 section 6.1.4).
+     * The chain builder does not check these either. For a pinned signing
+     * certificate only its own critical extensions are checked.
      * @param options.now The time to check at; default: the current time
      * @param options.ignoreValidityPeriods Leave the periods unchecked, for
      * an attestation that was checked when it was presented and whose
-     * provider is matched again later
+     * provider is matched again later. The path constraints, which do not
+     * change over time, are still checked.
      * @throws CertificateChainTooLong if `x5c` holds more certificates than
      * `MAX_CERTIFICATE_CHAIN_LENGTH`
      * @throws CertificatePathLimitExceeded if the path is longer than
@@ -253,6 +276,8 @@ export class X509ValidationService {
      * @throws if no certificate path to a listed certificate can be built
      * @throws AttestationCertificateNotValid if a certificate of the matched
      * path is outside its validity period
+     * @throws AttestationCertificatePathConstraintViolation if a certificate
+     * of the matched path breaks an RFC 5280 path constraint
      */
     async matchAttestationSigner(
         x5c: X5cInput,
@@ -276,8 +301,11 @@ export class X509ValidationService {
             "leaf",
             walletAttestationSignerServiceTypes,
         );
-        if (matched && !options.ignoreValidityPeriods) {
-            this.assertMatchedPathValidAt(path, matched.matchMode, now);
+        if (matched) {
+            this.assertMatchedPath(path, matched.matchMode, {
+                now,
+                checkValidityPeriods: !options.ignoreValidityPeriods,
+            });
         }
         return matched;
     }
@@ -310,21 +338,23 @@ export class X509ValidationService {
     }
 
     /**
-     * Check the validity periods of a path that matched a listed certificate
-     * in `matchMode`: from the signing certificate up to the listed one, the
-     * signing certificate itself when it is pinned
-     * ({@link assertAttestationPathValidAt}).
+     * Check the part of a path that a match in `matchMode` rests on: from
+     * the signing certificate up to the listed one, the signing certificate
+     * itself when it is pinned. Its RFC 5280 path constraints
+     * ({@link assertAttestationPathConstraints}) are always checked, as they
+     * do not change over time; its validity periods
+     * ({@link assertAttestationPathValidAt}) when `checkValidityPeriods`.
      */
-    private assertMatchedPathValidAt(
+    private assertMatchedPath(
         path: x509.X509Certificate[],
         matchMode: MatchedTrustedEntity["matchMode"],
-        now: Date,
+        options: { now: Date; checkValidityPeriods: boolean },
     ): void {
-        assertAttestationPathValidAt(
-            path,
-            matchMode === "leaf-pinned" ? 0 : path.length - 1,
-            now,
-        );
+        const listed = listedIndex(path, matchMode);
+        assertAttestationPathConstraints(path, listed);
+        if (options.checkValidityPeriods) {
+            assertAttestationPathValidAt(path, listed, options.now);
+        }
     }
 
     /**
@@ -452,7 +482,8 @@ export class X509ValidationService {
      * included ({@link assertAttestationPathValidAt}). Certificates above a
      * pinned signer are not part of the trust decision and are not checked,
      * also when a signer CA above it is listed as well, whatever the order
-     * of the list.
+     * of the list. The same part of the path must keep the RFC 5280 path
+     * constraints ({@link assertAttestationPathConstraints}).
      * @param x5c The status list's `x5c`, signing certificate first
      * @param matched The provider the attestation matched
      * @param entities All entities of the trust store, for path building
@@ -467,6 +498,8 @@ export class X509ValidationService {
      * @throws if no certificate path can be built
      * @throws AttestationCertificateNotValid if the path matched and a
      * certificate of it is outside its validity period
+     * @throws AttestationCertificatePathConstraintViolation if the path
+     * matched and a certificate of it breaks an RFC 5280 path constraint
      */
     async matchAttestationStatusListSigner(
         x5c: X5cInput,
@@ -487,7 +520,10 @@ export class X509ValidationService {
         );
         const signer = await this.statusListSignerMatch(path, matched, "leaf");
         if (signer) {
-            this.assertMatchedPathValidAt(path, signer.matchMode, now);
+            this.assertMatchedPath(path, signer.matchMode, {
+                now,
+                checkValidityPeriods: true,
+            });
         }
         return { path, matched: signer !== null };
     }
