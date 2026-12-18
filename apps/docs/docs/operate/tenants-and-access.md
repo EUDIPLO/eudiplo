@@ -73,7 +73,8 @@ curl -X POST https://eudiplo.example.com/api/oauth2/token \
   -d client_secret="$CLIENT_SECRET"
 ```
 
-The client can also send its credentials with HTTP Basic authentication. Tokens
+The client can also send its credentials with HTTP Basic authentication, its ID
+and secret form-encoded first as RFC 6749, Section 2.3.1, requires. Tokens
 are signed with `MASTER_SECRET` and expire after 24 hours. The response has no
 refresh token; request a new token with the client credentials. Use tokens as
 `Authorization: Bearer <token>`. The Swagger UI of the
