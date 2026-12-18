@@ -2764,7 +2764,7 @@ describe("WalletAttestationService wallet unit identifier list", () => {
         });
         const list = {
             token: new Uint8Array(),
-            cwt: { verifyClaims },
+            cwt: { verifyClaims, payload: { getClaim: () => undefined } },
             identifiers: new Set(["01020304"]),
         };
         const getIdentifierList = vi.fn(async () => {

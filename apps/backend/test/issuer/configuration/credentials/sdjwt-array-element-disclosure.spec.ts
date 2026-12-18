@@ -265,7 +265,7 @@ describe("SD-JWT VC array element disclosures", () => {
             });
         });
 
-        it("rejects a requested element that is not presented", async () => {
+        it("reports a requested element that is not presented as missing", async () => {
             const credential = await issue(
                 [
                     {
@@ -280,7 +280,59 @@ describe("SD-JWT VC array element disclosures", () => {
 
             await expect(
                 verify(presentation, [{ path: ["nationalities", 0] }]),
-            ).rejects.toThrow("Missing required claim keys: nationalities.0");
+            ).resolves.toMatchObject({
+                verified: true,
+                missingClaims: ["nationalities.0"],
+            });
+        });
+
+        // A claim name is one path element, whatever it holds: the library's
+        // dotted claim keys escape `.` and `~` and never matched such a name
+        // (issue #1956).
+        describe.each([
+            ["a dot (URI)", "https://example.com/claims/x"],
+            ["a tilde", "member~id"],
+        ])("disclosed claim names with %s", (_name, claimName) => {
+            const field: ClaimFieldDefinition = {
+                path: [claimName],
+                type: "string",
+                disclosable: true,
+            };
+
+            it("accepts the claim when it is disclosed", async () => {
+                const credential = await issue([field], {
+                    [claimName]: "M-4711",
+                });
+                const presentation = await present(credential, {
+                    [claimName]: true,
+                });
+
+                const result = await verify(presentation, [
+                    { path: [claimName] },
+                ]);
+
+                expect(result).toMatchObject({
+                    verified: true,
+                    claims: { [claimName]: "M-4711" },
+                    missingClaims: [],
+                });
+            });
+
+            it("reports the claim missing when it is not disclosed", async () => {
+                const credential = await issue([field], {
+                    [claimName]: "M-4711",
+                });
+                const presentation = await present(credential, {});
+
+                const result = await verify(presentation, [
+                    { path: [claimName] },
+                ]);
+
+                expect(result).toMatchObject({
+                    verified: true,
+                    missingClaims: [claimName],
+                });
+            });
         });
     });
 });

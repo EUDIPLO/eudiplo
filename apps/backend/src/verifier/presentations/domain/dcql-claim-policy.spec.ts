@@ -11,7 +11,6 @@ import {
     findMissingCredentials,
     isClaimSelectionSatisfied,
     missingClaimsViolation,
-    sdJwtRequiredClaimKeys,
     selectClaimValues,
     UnknownClaimSetReferenceError,
 } from "./dcql-claim-policy.js";
@@ -160,21 +159,6 @@ describe("findMissingCredentials", () => {
             message: "Credential sets not satisfied: set[0], set[2]",
             details: { unsatisfiedCredentialSets: [0, 2] },
         });
-    });
-});
-
-describe("sdJwtRequiredClaimKeys", () => {
-    it("joins SD-JWT VC paths with dots", () => {
-        expect(
-            sdJwtRequiredClaimKeys([
-                { path: ["address", "locality"] },
-                { path: ["age"] },
-            ]),
-        ).toEqual(["address.locality", "age"]);
-    });
-
-    it("returns no keys without claims", () => {
-        expect(sdJwtRequiredClaimKeys(undefined)).toEqual([]);
     });
 });
 
