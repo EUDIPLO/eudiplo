@@ -5,17 +5,23 @@
   },
   "spec": {
     "id": "7a9e31d4-5c28-4f0b-9e61-2bd4c7a91f35",
-    "description": "HAIP-compliant for mdoc",
+    "description": "HAIP-compliant for mdoc: document signer issued by the Root Tenant CA, like the status list signer",
     "usageType": "attestation",
+    "crt": [
+      "MIIBvjCCAWWgAwIBAgIQRco2azI6HGVWIaqycKDHXTAKBggqhkjOPQQDAjAjMQswCQYDVQQGEwJERTEUMBIGA1UEAwwLUm9vdCBUZW5hbnQwHhcNMjYwODA5MTAyNDUxWhcNMzYwODA2MTAyNDUxWjAjMQswCQYDVQQGEwJERTEUMBIGA1UEAwwLUm9vdCBUZW5hbnQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQceSRtSApKSSpeYvy62X5MtYiDwJhBLhY8nyP+c7jhjNTSWNC095hLrnC0AmSVjawO31VvMqUeGX+XLrvOTY0so3sweTASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQUb0F+A3zaJY/8REbKujJ59CydS2QwNAYDVR0SBC0wK4YpaHR0cHM6Ly9ob3N0LnRlc3Rjb250YWluZXJzLmludGVybmFsOjMwMDAwCgYIKoZIzj0EAwIDRwAwRAIgSrWhIPcHYW0eyslX/9AP1mAojhxNgm/HXwX4AZ/1F3ECIDNRyqDtKusnp9XMWPvIkgb/6ttU2A641mLwmXgI8GR3"
+    ],
+    "rotationPolicy": {
+      "certValidityDays": 30,
+      "enabled": true
+    },
     "keySource": {
       "type": "private-jwk",
       "jwk": {
-        "kty": "EC",
-        "d": "y2NSNIvlRAEBMFk2bjQcSKbjS1y_NBJQ6jRzIfuIxS0",
         "crv": "P-256",
-        "kid": "5H1WLeSx55tMW6JNlvqMfg3O_E0eQPqB8jDSoUn6oiI",
-        "x": "0_3S7HedSywaxlekdt6Or8pkcR13hQaCPMqt9cuZBVc",
-        "y": "ZVXSCL3HlnMQWKrwMyIAe5wsAIWd3Eu1misKFr3POdA",
+        "d": "oXPLTk02Mq9n8GfOTQ8hdoe3ENkNoN_Y2ymLnUmnbV0",
+        "kty": "EC",
+        "x": "HHkkbUgKSkkqXmL8utl-TLWIg8CYQS4WPJ8j_nO44Yw",
+        "y": "1NJY0LT3mEuucLQCZJWNrA7fVW8ypR4Zf5cuu85NjSw",
         "alg": "ES256"
       }
     }

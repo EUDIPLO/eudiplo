@@ -14,6 +14,7 @@
  */
 
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import {
     GenericContainer,
@@ -67,7 +68,14 @@ export const BACKEND_TEST_CA_PATH = resolve(__dirname, "../cert.pem");
  */
 export const OIDF_HTTPD_CA_PATH = OIDF_HTTPD_CA_HOST_PATH;
 
-const TAG = "release-v5.2.2";
+/**
+ * Host port of the suite's nginx front end. The suite's base URL must use the
+ * same port, so it cannot be a random mapped port. Set OIDF_HTTPD_PORT when
+ * 8443 is taken on the Docker host.
+ */
+export const OIDF_HTTPD_PORT = Number(process.env.OIDF_HTTPD_PORT ?? 8443);
+
+const TAG = "release-v5.3.5";
 
 const FAPI_IMAGE = `registry.gitlab.com/openid/conformance-suite:${TAG}`;
 const HTTP_IMAGE = `registry.gitlab.com/openid/conformance-suite/nginx:${TAG}`;
@@ -133,13 +141,25 @@ export function shouldExportOidfLogs(): boolean {
     return raw !== "0" && raw !== "false";
 }
 
+/** A TCP port that is free on this host right now. */
+function freePort(): Promise<number> {
+    return new Promise((resolvePort, reject) => {
+        const server = createServer();
+        server.once("error", reject);
+        server.listen(0, () => {
+            const { port } = server.address() as AddressInfo;
+            server.close(() => resolvePort(port));
+        });
+    });
+}
+
 /**
  * Setup OIDF containers - starts MongoDB, server, and httpd containers
  */
 async function setupOidfContainers(): Promise<void> {
     try {
         await TestContainers.exposeHostPorts(3000);
-        await TestContainers.exposeHostPorts(8443);
+        await TestContainers.exposeHostPorts(OIDF_HTTPD_PORT);
 
         // Create a custom network for container communication
         network = await new Network().start();
@@ -159,17 +179,24 @@ async function setupOidfContainers(): Promise<void> {
 
         // Start the FAPI test suite server (depends on MongoDB)
         console.log("Starting FAPI test suite server container...");
+        // The suite's mDOC document signers name the CRL of its IACA over
+        // plain http (`/mdoc-iaca.crl` under base_http_url); nginx only
+        // speaks https, so the server's own http port is published, as in
+        // the suite's docker-compose.yml.
+        const serverHttpPort = await freePort();
         containerServer = await new GenericContainer(FAPI_IMAGE)
             .withNetwork(network)
             .withNetworkAliases("server")
             .withName("fapi-test-suite-server")
             .withLabels(projectLabels)
+            .withExposedPorts({ container: 8080, host: serverHttpPort })
             .withEntrypoint([
                 "java",
                 "-jar",
                 "/server/fapi-test-suite.jar",
                 "-Djdk.tls.maxHandshakeMessageSize=65536",
-                "--fintechlabs.base_url=https://host.testcontainers.internal:8443",
+                `--fintechlabs.base_url=https://host.testcontainers.internal:${OIDF_HTTPD_PORT}`,
+                `--fintechlabs.base_http_url=http://host.testcontainers.internal:${serverHttpPort}`,
                 "--fintechlabs.devmode=true",
             ])
             .withWaitStrategy(Wait.forLogMessage(/.*Started Application in.*/))
@@ -187,7 +214,7 @@ async function setupOidfContainers(): Promise<void> {
             })
             .withExposedPorts({
                 container: 8443,
-                host: 8443,
+                host: OIDF_HTTPD_PORT,
             })
             .withWaitStrategy(Wait.forListeningPorts())
             .start();

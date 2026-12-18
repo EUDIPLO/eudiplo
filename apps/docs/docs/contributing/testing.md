@@ -85,11 +85,11 @@ docker build --target eudiplo -t eudiplo:local . && apps/backend/test/docker/ima
 
 ## OIDF conformance testing
 
-The conformance tests run the [OpenID Foundation conformance suite](https://openid.net/certification/about-conformance-suite/) locally and execute its OID4VCI issuer and OID4VP verifier test plans against EUDIPLO. Testcontainers starts the suite (MongoDB, the suite server and its nginx front end on port 8443); the tests start the backend at `https://host.testcontainers.internal:3000`. No public deployment and no hosted suite are needed.
+The conformance tests run the [OpenID Foundation conformance suite](https://openid.net/certification/about-conformance-suite/) locally and execute its OID4VCI issuer and OID4VP verifier test plans against EUDIPLO. Testcontainers starts the suite (MongoDB, the suite server and its nginx front end on port 8443, or `OIDF_HTTPD_PORT`); the tests start the backend at `https://host.testcontainers.internal:3000`. No public deployment and no hosted suite are needed.
 
 Prerequisites:
 
-- Docker, and free ports 3000 and 8443.
+- Docker, and free ports 3000 and 8443 (or the port in `OIDF_HTTPD_PORT`).
 - A hosts entry so the suite containers and your machine resolve the backend the same way:
 
     ```bash
@@ -115,7 +115,8 @@ pnpm --filter @eudiplo/backend test:oidf   # builds @eudiplo/config-format first
 | `VITE_OIDF_MODULES` | all | Comma-separated module filter |
 | `VITE_OIDF_MODULE_PATTERN` | — | Regular expression module filter |
 | `VITE_OIDF_ENFORCE_MODULE_COVERAGE` | `false` | Fail instead of warn when scenarios are not covered |
-| `VITE_OIDF_URL` | `https://localhost:8443` | Suite URL |
+| `OIDF_HTTPD_PORT` | `8443` | Host port of the suite's nginx front end; the suite's base URL uses it too |
+| `VITE_OIDF_URL` | `https://localhost:<OIDF_HTTPD_PORT>` | Suite URL |
 | `VITE_OIDF_DEMO_TOKEN` | — | API token for the suite |
 | `VITE_DOMAIN` | `host.testcontainers.internal:3000` | Host of the backend's `PUBLIC_URL` |
 | `OIDF_EXPORT_LOGS` (or `VITE_OIDF_EXPORT_LOGS`) | on | Export suite logs; `false` speeds up local runs |
