@@ -1,12 +1,18 @@
 import { webcrypto } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Logger } from "@nestjs/common";
+import { AsnConvert } from "@peculiar/asn1-schema";
 import {
+    AttributeTypeAndValue,
+    AttributeValue,
     DistributionPoint,
     DistributionPointName,
     GeneralName,
+    IssuingDistributionPoint,
     Reason,
     ReasonFlags,
+    RelativeDistinguishedName,
 } from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import {
@@ -255,6 +261,308 @@ describe("CrlValidationService", () => {
         });
     });
 
+    describe("CRLs with an issuing distribution point", () => {
+        /** Critical issuingDistributionPoint extension with `params`. */
+        const idp = (
+            params: Partial<IssuingDistributionPoint> & { uri?: string },
+        ) => {
+            const { uri, ...rest } = params;
+            return new x509.Extension(
+                "2.5.29.28",
+                true,
+                AsnConvert.serialize(
+                    new IssuingDistributionPoint({
+                        ...(uri && {
+                            distributionPoint: new DistributionPointName({
+                                fullName: [
+                                    new GeneralName({
+                                        uniformResourceIdentifier: uri,
+                                    }),
+                                ],
+                            }),
+                        }),
+                        ...rest,
+                    }),
+                ),
+            );
+        };
+        const url = (name: string) => `http://localhost:${port}/${name}.crl`;
+
+        /** Intermediate CA certificate with serial `0a` and a CRL distribution point `crlUrl`. */
+        async function caWithCrl(crlUrl: string): Promise<string> {
+            const keys = await generateKeys();
+            const cert = await x509.X509CertificateGenerator.create(
+                {
+                    serialNumber: "0a",
+                    subject: "CN=intermediate.example",
+                    issuer: caName,
+                    notBefore: new Date(Date.now() - 60_000),
+                    notAfter: new Date(Date.now() + 3_600_000),
+                    publicKey: keys.publicKey,
+                    signingKey: caKeys.privateKey,
+                    signingAlgorithm: algorithm,
+                    extensions: [
+                        new x509.BasicConstraintsExtension(
+                            true,
+                            undefined,
+                            true,
+                        ),
+                        new x509.CRLDistributionPointsExtension([crlUrl]),
+                    ],
+                },
+                crypto,
+            );
+            return cert.toString("pem");
+        }
+
+        it("counts a CRL for the leaf's distribution point and end-entity certificates", async () => {
+            crls["/scoped.crl"] = await crl(caKeys.privateKey, {
+                serials: ["0b"],
+                extensions: [
+                    idp({ uri: url("scoped"), onlyContainsUserCerts: true }),
+                ],
+            });
+
+            const result = await check(service(allowPrivate), "scoped");
+
+            expect(result).toMatchObject({ isValid: true });
+        });
+
+        it("finds a revoked leaf in such a CRL", async () => {
+            crls["/scoped.crl"] = await crl(caKeys.privateKey, {
+                extensions: [
+                    idp({ uri: url("scoped"), onlyContainsUserCerts: true }),
+                ],
+            });
+
+            const result = await check(service(allowPrivate), "scoped");
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeInstanceOf(Date);
+        });
+
+        it("counts a CRL for the CA certificate's distribution point and CA certificates", async () => {
+            crls["/ca-only.crl"] = await crl(caKeys.privateKey, {
+                extensions: [
+                    idp({ uri: url("ca-only"), onlyContainsCACerts: true }),
+                ],
+            });
+
+            const result = await service(
+                allowPrivate,
+            ).checkCertificateRevocation(await caWithCrl(url("ca-only")), [
+                caPem,
+            ]);
+
+            expect(result.revokedAt).toBeInstanceOf(Date);
+        });
+
+        it.each([
+            [
+                "another distribution point",
+                () => idp({ uri: "http://other.example/ca.crl" }),
+            ],
+            [
+                "CA certificates only",
+                () => idp({ uri: url("out"), onlyContainsCACerts: true }),
+            ],
+            [
+                "attribute certificates only",
+                () =>
+                    idp({ uri: url("out"), onlyContainsAttributeCerts: true }),
+            ],
+            [
+                "some reasons only",
+                () =>
+                    idp({
+                        uri: url("out"),
+                        onlySomeReasons: new Reason(ReasonFlags.keyCompromise),
+                    }),
+            ],
+            [
+                "an indirect CRL",
+                () => idp({ uri: url("out"), indirectCRL: true }),
+            ],
+        ])(
+            "does not count a CRL for %s for the leaf, even one listing it",
+            async (_, extension) => {
+                crls["/out.crl"] = await crl(caKeys.privateKey, {
+                    extensions: [extension()],
+                });
+
+                const result = await check(service(allowPrivate), "out");
+
+                expect(result.isValid).toBe(false);
+                expect(result.revokedAt).toBeUndefined();
+                expect(result.error).toContain(
+                    "Failed to validate against any CRL",
+                );
+            },
+        );
+
+        it("compares the scheme and host of the distribution point ignoring case", async () => {
+            crls["/case.crl"] = await crl(caKeys.privateKey, {
+                extensions: [idp({ uri: `HTTP://LOCALHOST:${port}/case.crl` })],
+            });
+
+            const result = await check(service(allowPrivate), "case");
+
+            expect(result.revokedAt).toBeInstanceOf(Date);
+        });
+
+        it.each([
+            [
+                "an issuing distribution point that cannot be parsed",
+                () =>
+                    new x509.Extension(
+                        "2.5.29.28",
+                        true,
+                        new Uint8Array([0x30, 0x03, 0x81, 0x01]),
+                    ),
+                "that cannot be parsed",
+            ],
+            [
+                "a distribution point named relative to the CRL issuer",
+                () =>
+                    idp({
+                        distributionPoint: new DistributionPointName({
+                            nameRelativeToCRLIssuer:
+                                new RelativeDistinguishedName([
+                                    new AttributeTypeAndValue({
+                                        type: "2.5.4.3",
+                                        value: new AttributeValue({
+                                            utf8String: "crl",
+                                        }),
+                                    }),
+                                ]),
+                        }),
+                    }),
+                "named relative to the CRL issuer",
+            ],
+            [
+                "a distribution point without a URI",
+                () =>
+                    idp({
+                        distributionPoint: new DistributionPointName({
+                            fullName: [
+                                new GeneralName({
+                                    dNSName: "crl.example",
+                                }),
+                            ],
+                        }),
+                    }),
+                "is for the distribution point (no URI), not for",
+            ],
+            [
+                "an issuing distribution point that names no distribution point",
+                () => idp({ onlyContainsUserCerts: true }),
+                "is for the distribution point (no URI), not for",
+            ],
+            [
+                "a distribution point that is not the URL it was fetched from",
+                () => idp({ uri: "http://other.example/ca.crl" }),
+                "is for the distribution point http://other.example/ca.crl, not for",
+            ],
+        ])(
+            "neither counts nor caches a CRL with %s",
+            async (_, extension, reason) => {
+                crls["/bad.crl"] = await crl(caKeys.privateKey, {
+                    extensions: [extension()],
+                });
+                const crlService = service(allowPrivate);
+                const warn = vi.spyOn(Logger.prototype, "warn");
+
+                const result = await check(crlService, "bad");
+
+                expect(result.isValid).toBe(false);
+                expect(result.revokedAt).toBeUndefined();
+                expect(crlService.getCacheStats().size).toBe(0);
+                expect(warn).toHaveBeenCalledWith(
+                    expect.stringContaining(reason),
+                );
+                warn.mockRestore();
+            },
+        );
+
+        it("does not count a CRL for another of the certificate's distribution points served at the first", async () => {
+            crls["/first.crl"] = await crl(caKeys.privateKey, {
+                extensions: [idp({ uri: url("second") })],
+            });
+            const crlService = service(allowPrivate);
+
+            const result = await crlService.checkCertificateRevocation(
+                await leafWithCrl([url("first"), url("second")]),
+                [caPem],
+            );
+
+            expect(result.revokedAt).toBeUndefined();
+            expect(crlService.getCacheStats().size).toBe(0);
+        });
+
+        it("compares the path of the distribution point exactly", async () => {
+            crls["/path.crl"] = await crl(caKeys.privateKey, {
+                extensions: [idp({ uri: url("PATH") })],
+            });
+
+            const result = await check(service(allowPrivate), "path");
+
+            expect(result.revokedAt).toBeUndefined();
+            expect(result.error).toContain(
+                "Failed to validate against any CRL",
+            );
+        });
+
+        it("does not let a CRL for another scope displace the one covering the certificate", async () => {
+            const crlService = service(allowPrivate);
+            // A CA-signed CRL for CA certificates, newer than the CRL that
+            // covers the leaf, served at the leaf's URL.
+            crls["/swap.crl"] = await crl(caKeys.privateKey, {
+                thisUpdate: new Date(Date.now() + 60_000),
+                extensions: [
+                    idp({ uri: url("swap"), onlyContainsCACerts: true }),
+                ],
+            });
+            const swapped = await check(crlService, "swap");
+            expect(swapped.revokedAt).toBeUndefined();
+            expect(crlService.getCacheStats().size).toBe(0);
+
+            // Lists nothing, so it counts only if the CRL for CA
+            // certificates did not move the URL's newest thisUpdate.
+            crls["/swap.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+                extensions: [
+                    idp({ uri: url("swap"), onlyContainsUserCerts: true }),
+                ],
+            });
+            const result = await check(crlService, "swap");
+
+            expect(result).toMatchObject({ isValid: true });
+        });
+
+        it("does not count a cached end-entity CRL for a CA certificate naming the same URL", async () => {
+            crls["/shared.crl"] = await crl(caKeys.privateKey, {
+                serials: ["0b"],
+                extensions: [
+                    idp({ uri: url("shared"), onlyContainsUserCerts: true }),
+                ],
+            });
+            const crlService = service(allowPrivate);
+            expect(await check(crlService, "shared")).toMatchObject({
+                isValid: true,
+            });
+            expect(crlService.getCacheStats().size).toBe(1);
+
+            const result = await crlService.checkCertificateRevocation(
+                await caWithCrl(url("shared")),
+                [caPem],
+            );
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeUndefined();
+            expect(requests.filter((r) => r === "/shared.crl")).toHaveLength(1);
+        });
+    });
+
     describe("CRLs that are not complete", () => {
         /** DER INTEGER 1, a CRL number. */
         const crlNumberOne = new Uint8Array([0x02, 0x01, 0x01]);
@@ -281,16 +589,6 @@ describe("CrlValidationService", () => {
                 "a delta CRL",
                 "delta",
                 new x509.Extension("2.5.29.27", true, crlNumberOne),
-            ],
-            [
-                "a CRL with an issuing distribution point",
-                "idp",
-                // IssuingDistributionPoint { onlyContainsUserCerts TRUE }
-                new x509.Extension(
-                    "2.5.29.28",
-                    true,
-                    new Uint8Array([0x30, 0x03, 0x81, 0x01, 0xff]),
-                ),
             ],
             [
                 "a CRL with an unknown critical extension",
