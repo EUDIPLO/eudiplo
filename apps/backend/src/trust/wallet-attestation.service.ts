@@ -183,8 +183,10 @@ export class WalletAttestationService {
      * @returns The status list and identifier list entries of the
      * attestation (`client_status.status`, else `status`) with its `x5c`,
      * also when the check is disabled or a list could not be fetched in
-     * best_effort; undefined without attestation or without entry
-     * @throws UnauthorizedException if attestation is required but not provided, or if provided but invalid;
+     * best_effort; undefined without attestation or, outside strict,
+     * without entry
+     * @throws UnauthorizedException if attestation is required but not provided, or if provided but invalid
+     * (in strict mode also when it names no status entry);
      * message and cause as the `ClientAttestationVerifier` port describes
      */
     @Span("walletAttestation.verify")
@@ -385,12 +387,13 @@ export class WalletAttestationService {
      * @returns The attestation's `status_list` and `identifier_list`
      * entries to follow (`key_storage_status.status` if it has one, else
      * `status`), also when the check is disabled or a list could not be
-     * fetched in best_effort; undefined when the attestation has neither.
-     * When the check is disabled, a malformed claim is left out and the
-     * other claim, if valid, is used.
+     * fetched in best_effort; undefined when the attestation has neither
+     * (best_effort and disabled only). When the check is disabled, a
+     * malformed claim is left out and the other claim, if valid, is used.
      * @throws AttestationStatusRejected if the attestation is revoked or
-     * suspended, or if the status check failed and the mode does not
-     * tolerate it; the message starts with "Key attestation" or names the
+     * suspended, if the status check failed and the mode does not
+     * tolerate it, or if the mode is strict and the attestation names no
+     * status entry; the message starts with "Key attestation" or names the
      * status list signature
      */
     async checkKeyAttestationStatus(
@@ -599,7 +602,9 @@ export class WalletAttestationService {
      * for a wallet attestation, `key_storage_status.status` for a key
      * attestation), in its top-level `status` claim (OpenID4VCI 1.0 Appendix
      * D.1 and E), or in both, in which case every entry is checked. Both
-     * claims are optional, so without either, validation passes.
+     * claims are optional in OpenID4VCI, so without an entry, validation
+     * passes in best_effort; strict rejects such an attestation, since the
+     * EUDI profile (TS3 2.4.1) requires the status.
      * Also verifies that the status list JWT or identifier list CWT is
      * signed by a revocation certificate from the same trusted entity that
      * issued the attestation, or by its wallet attestation certificate if it
@@ -617,8 +622,10 @@ export class WalletAttestationService {
      * maintenance period (`client_status.exp` or `key_storage_status.exp`)
      * when the attestation has one
      * @throws UnauthorizedException if the attestation has been revoked or
-     * suspended, or if the status check failed and the mode does not
-     * tolerate it, including a TS3 `exp` that is not a NumericDate
+     * suspended, if the status check failed and the mode does not
+     * tolerate it, including a TS3 `exp` that is not a NumericDate, or if
+     * the mode is strict and the attestation names no status list or
+     * identifier list entry
      */
     private async validateAttestationStatus(
         tenantId: string,
@@ -691,8 +698,20 @@ export class WalletAttestationService {
             return undefined;
         }
 
-        // No status claim in JWT - this is allowed per spec
+        // No status entry: OpenID4VCI 1.0 makes the status claim optional,
+        // but the EUDI profile requires one (TS3 2.4.1: the WIA SHALL carry
+        // `client_status`, the KA `key_storage_status`), and without it the
+        // issuer has no status to check or follow. strict refuses it,
+        // best_effort accepts it.
         if (statusEntries.length === 0 && identifierListEntries.length === 0) {
+            if (policy.failClosed) {
+                this.logger.warn(
+                    `${label} names no status list or identifier list entry - rejecting (strict)`,
+                );
+                throw new UnauthorizedException(
+                    `${label} names no status entry: a status_list or identifier_list in ${kind === "key" ? "key_storage_status.status" : "client_status.status"} or status is required`,
+                );
+            }
             this.logger.debug(
                 `${label} does not contain status claim - skipping status check`,
             );
