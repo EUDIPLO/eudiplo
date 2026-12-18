@@ -12,7 +12,9 @@ To change this list, open a pull request as described in [GOVERNANCE.md](GOVERNA
 
 ## Committers
 
-None yet.
+| Name | GitHub | Area |
+| --- | --- | --- |
+| Daniel Ntege | [@danielmarv](https://github.com/danielmarv) | All areas, except the Maintainer-only paths in [CODEOWNERS](CODEOWNERS) |
 
 ## Triagers
 

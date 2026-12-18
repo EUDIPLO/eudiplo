@@ -7,7 +7,7 @@
 #   /apps/client/ @EUDIPLO/eudiplo-maintainers @their-handle
 # Add area lines here, above the Maintainer-only block.
 
-* @EUDIPLO/eudiplo-maintainers
+* @EUDIPLO/eudiplo-maintainers @danielmarv
 
 # Maintainer-only. Keep this block last, so no area line overrides it.
 # Governance and ownership files, CI, release configuration and the scripts
