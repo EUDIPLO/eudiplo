@@ -1,7 +1,6 @@
 import { HttpException } from "@nestjs/common";
-import type { Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
-import { oid4vciBodyParseErrorHandler } from "./body-parse-error.middleware.js";
+import { oid4vciBodyParseErrorHandler } from "./oid4vci-body-parse-error.middleware.js";
 
 /** A JSON parse failure as body-parser reports it. */
 function parseFailure(message = "Unterminated string in JSON at position 5") {
@@ -15,12 +14,7 @@ function parseFailure(message = "Unterminated string in JSON at position 5") {
 
 function handle(err: unknown, path: string) {
     const next = vi.fn();
-    oid4vciBodyParseErrorHandler(
-        err,
-        { path } as Request,
-        {} as Response,
-        next,
-    );
+    oid4vciBodyParseErrorHandler(err, { path }, {}, next);
     expect(next).toHaveBeenCalledTimes(1);
     return next.mock.calls[0][0];
 }

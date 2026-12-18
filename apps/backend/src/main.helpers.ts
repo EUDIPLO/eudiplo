@@ -14,7 +14,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { type OpenAPIObject, SwaggerModule } from "@nestjs/swagger";
 import { cleanupOpenApiDoc } from "nestjs-zod";
 import type { AuthSettings } from "./auth/auth-settings.js";
-import { oid4vciBodyParseErrorHandler } from "./issuer/issuance/oid4vci/body-parse-error.middleware.js";
+import { oid4vciBodyParseErrorHandler } from "./oid4vci-body-parse-error.middleware.js";
 import { StandardSchemaOpenApi } from "./shared/common/zod/standard-schema-openapi.js";
 
 /**

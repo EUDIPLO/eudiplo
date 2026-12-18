@@ -10,7 +10,6 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllExceptionsFilter } from "./all-exceptions.filter.js";
-import { oid4vciBodyParseErrorHandler } from "./issuer/issuance/oid4vci/body-parse-error.middleware.js";
 import {
     configureBodyParsers,
     configureCors,
@@ -22,6 +21,7 @@ import {
     securityHeadersOptions,
     withConnectSources,
 } from "./main.helpers.js";
+import { oid4vciBodyParseErrorHandler } from "./oid4vci-body-parse-error.middleware.js";
 
 @Controller("tenants")
 class ManagementController {

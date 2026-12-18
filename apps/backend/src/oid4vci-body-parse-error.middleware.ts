@@ -1,5 +1,4 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
-import type { NextFunction, Request, Response } from "express";
 
 /**
  * The wallet-facing OID4VCI endpoints whose JSON body a wallet sends, and the
@@ -39,9 +38,9 @@ function isBodyParseFailure(err: unknown): err is SyntaxError {
  */
 export function oid4vciBodyParseErrorHandler(
     err: unknown,
-    req: Request,
-    _res: Response,
-    next: NextFunction,
+    req: { path: string },
+    _res: unknown,
+    next: (err?: unknown) => void,
 ): void {
     if (!isBodyParseFailure(err)) {
         next(err);
