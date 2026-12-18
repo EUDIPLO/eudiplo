@@ -135,16 +135,6 @@ export function findMissingCredentials(
 }
 
 /**
- * Converts DCQL claim queries to the claim keys the SD-JWT VC verifier checks:
- * paths joined with dots (`["address", "locality"]` → `"address.locality"`).
- */
-export function sdJwtRequiredClaimKeys(
-    claims: DcqlClaimQuery[] | undefined,
-): string[] {
-    return (claims ?? []).map((claim) => claim.path.join("."));
-}
-
-/**
  * The element name of an mdoc claim path: `[namespace, element]` or `[element]`.
  * The mdoc verifier flattens claims from all namespaces.
  */

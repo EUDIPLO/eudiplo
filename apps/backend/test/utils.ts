@@ -261,6 +261,8 @@ async function createCredential(options: {
     alg: KmsSigningAlg;
     /** Added to the JWT header; without `x5c`, no x5c header is set. */
     header?: Record<string, unknown>;
+    /** Claims issued as selective disclosures; without it, none are. */
+    disclosureFrame?: Record<string, unknown>;
 }) {
     //create keypair for holder
     const { privateKeyHolder, publicKeyHolder } = await OWF_ALGS[options.alg]
@@ -297,7 +299,7 @@ async function createCredential(options: {
                 ...options.claims,
                 cnf: { jwk: publicKeyHolder },
             },
-            undefined,
+            options.disclosureFrame as any,
             {
                 header: {
                     ...(options.x5c.length > 0 ? { x5c: options.x5c } : {}),
@@ -323,12 +325,16 @@ export async function preparePresentation(
     /**
      * Extra issuer JWT header parameters and claims, for example `kid` and
      * `iss` of a federation issuer. `withStatus: false` issues the
-     * credential without a status list entry.
+     * credential without a status list entry. `disclosureFrame` issues
+     * claims as selective disclosures, and `presentationFrame` names the
+     * ones the wallet discloses besides `birthdate` and `address.locality`.
      */
     extra: {
         header?: Record<string, unknown>;
         claims?: Record<string, unknown>;
         withStatus?: boolean;
+        disclosureFrame?: Record<string, unknown>;
+        presentationFrame?: Record<string, unknown>;
     } = {},
 ) {
     // createEntry returns `{ status: { status_list } }`, so it is spread into
@@ -357,6 +363,7 @@ export async function preparePresentation(
         x5c,
         alg,
         header: extra.header,
+        disclosureFrame: extra.disclosureFrame,
     });
 
     const sdjwt = new SdJwtVcInstance({
@@ -371,7 +378,8 @@ export async function preparePresentation(
             address: {
                 locality: true,
             },
-        },
+            ...extra.presentationFrame,
+        } as any,
         {
             kb: {
                 payload: kb,

@@ -15,17 +15,18 @@ import {
     type ClaimSelectionResult,
     evaluateClaimSelection,
     isClaimSelectionSatisfied,
-    sdJwtRequiredClaimKeys,
 } from "../domain/dcql-claim-policy.js";
 import type { TransactionDataKeyBinding } from "../domain/transaction-data-binding.js";
 
 /**
- * SD-JWT VC verifier format. The verifier enforces the requested claims and
- * throws `SdJwtVerificationError` (or a library error) on failure; the
- * classified signature/trust failures are reported as a `verified: false`
- * result, like mdoc, so callers can attribute them to the credential. With
- * `claim_sets` the credential is verified once and the options are matched
- * against the disclosed claims.
+ * SD-JWT VC verifier format. The verifier throws `SdJwtVerificationError`
+ * (or a library error) on failure; the classified signature/trust failures
+ * are reported as a `verified: false` result, like mdoc, so callers can
+ * attribute them to the credential. The requested claims, with or without
+ * `claim_sets`, are matched against the disclosed claims here, by claims
+ * path pointer (OID4VP 1.0 §7), not by the library's `requiredClaimKeys`:
+ * those are dotted keys with `.` and `~` escaped, which a claim name such as
+ * a URI would not match.
  */
 @Injectable()
 export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
@@ -49,13 +50,9 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
             );
         }
 
-        const checkedClaimKeys = context.claimSets
-            ? []
-            : sdJwtRequiredClaimKeys(context.claims);
         let result: Awaited<ReturnType<SdjwtvcverifierService["verify"]>>;
         try {
             result = await this.verifier.verify(credential, {
-                requiredClaimKeys: checkedClaimKeys,
                 keyBindingNonce: binding.sessionNonce!,
                 keyBindingAudience: this.keyBindingAudience(binding),
                 ...context.options,
@@ -75,8 +72,8 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
         }
         const payload = (result.payload ?? {}) as Record<string, unknown>;
 
-        // The SD-JWT VC verifier only checks that claim keys are disclosed;
-        // claim sets and `values` are checked on the disclosed payload.
+        // The requested claims, claim sets and `values` are checked on the
+        // disclosed payload.
         const selections = context.claimSets ?? [context.claims ?? []];
         const results = selections.map((selectedClaims) =>
             evaluateClaimSelection(payload, selectedClaims),
@@ -88,7 +85,6 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
             this.logger.debug(
                 {
                     credentialId: context.credentialId,
-                    requiredClaimKeys: checkedClaimKeys,
                     disclosedClaimKeys: Object.keys(result.payload ?? {}),
                 },
                 "SD-JWT-VC disclosed claims after verification",
@@ -96,7 +92,6 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
             this.logger.trace(
                 {
                     credentialId: context.credentialId,
-                    requiredClaimKeys: checkedClaimKeys,
                     disclosedClaims: result.payload,
                 },
                 "[TRACE] SD-JWT-VC full disclosed claims payload",
