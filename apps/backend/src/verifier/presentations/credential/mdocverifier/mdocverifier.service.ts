@@ -16,6 +16,10 @@ import { PinoLogger } from "nestjs-pino";
 import { VerificationProvenance } from "../../../../session/domain/session-outcome.js";
 import { MalformedCborError } from "../../../../shared/utils/cbor-map-keys.js";
 import {
+    decodeBase64UrlStrict,
+    MalformedBase64UrlError,
+} from "../../../../shared/utils/base64url.util.js";
+import {
     assertCertificateChainLength,
     CERTIFICATE_CHAIN_LENGTH_FAILURE,
 } from "../../../../shared/utils/certificate-chain-length.util.js";
@@ -113,6 +117,9 @@ interface MdocErrorDetails {
     trustedCertsSummary: string;
 }
 
+/** What a refused `vp_token` entry is called in its failure reason. */
+const PRESENTATION = "mDOC presentation";
+
 /**
  * Failure types of the issuer chain that replace `signature_invalid` after
  * the chain probe in {@link MdocverifierService.handleVerificationError}: the
@@ -155,8 +162,9 @@ export class MdocverifierService {
         try {
             const revocationPolicy = resolveRevocationPolicy(options);
 
-            // 1) Decode the device response
-            const uint8Array = Buffer.from(vp, "base64url");
+            // 1) Decode the device response. Buffer.from would skip
+            // characters outside the base64url alphabet (RFC 4648 Section 3.3).
+            const uint8Array = decodeBase64UrlStrict(vp, PRESENTATION);
             const deviceResponse = DeviceResponse.decode(uint8Array);
             // The decoder keeps the last entry of a map that repeats a key,
             // so a repeated COSE header label is checked on the bytes.
@@ -607,7 +615,7 @@ export class MdocverifierService {
         // SIGNATURE_PROBE_FAILURE_TYPES.
         if (failureType === "signature_invalid") {
             try {
-                const uint8Array = Buffer.from(vp, "base64url");
+                const uint8Array = decodeBase64UrlStrict(vp, PRESENTATION);
                 const deviceResponse = DeviceResponse.decode(uint8Array);
                 const mdocDocument = deviceResponse.documents?.[0];
 
@@ -680,7 +688,10 @@ export class MdocverifierService {
     private classifyVerificationError(error: any): VerificationFailureType {
         // Not by its message, which names the structure ("DeviceSignature")
         // and a map key the wallet chose.
-        if (error instanceof MalformedCborError) {
+        if (
+            error instanceof MalformedCborError ||
+            error instanceof MalformedBase64UrlError
+        ) {
             return "verification_error";
         }
 
@@ -762,7 +773,7 @@ export class MdocverifierService {
         };
 
         try {
-            const uint8Array = Buffer.from(vp, "base64url");
+            const uint8Array = decodeBase64UrlStrict(vp, PRESENTATION);
             const deviceResponse = DeviceResponse.decode(uint8Array);
             const mdocDoc = deviceResponse.documents?.[0];
 
