@@ -14,6 +14,7 @@ import * as x509 from "@peculiar/x509";
 import { Span } from "nestjs-otel";
 import { PinoLogger } from "nestjs-pino";
 import { VerificationProvenance } from "../../../../session/domain/session-outcome.js";
+import { MalformedCborError } from "../../../../shared/utils/cbor-map-keys.js";
 import {
     assertCertificateChainLength,
     CERTIFICATE_CHAIN_LENGTH_FAILURE,
@@ -46,10 +47,7 @@ import {
     type VerificationFailureType,
 } from "../verification-failure.js";
 import { toProvenance } from "../verification-provenance.js";
-import {
-    assertUniqueDeviceResponseMapKeys,
-    MalformedCborError,
-} from "./cbor-map-keys.js";
+import { assertUniqueDeviceResponseMapKeys } from "./cbor-map-keys.js";
 import { toJsonClaims } from "./mdoc-claim-json.js";
 
 /**

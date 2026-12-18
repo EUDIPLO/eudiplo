@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { cborDecode, cborEncode, type Sign1 } from "@owf/cose";
 import {
     CoseKey,
     DeviceKey,
@@ -51,6 +52,33 @@ const namespace = "eu.europa.ec.eudi.pid.1";
 
 /** Words that read as "unavailable" when matched in an error message. */
 const identifierListPath = "/revocation/network/timeout";
+
+/**
+ * The COSE_Sign1 `token` with `alg` (1) once more at the end of its
+ * protected header, without signing it again: EUDIPLO refuses the repeated
+ * label before the library verifies the signature.
+ */
+function withRepeatedAlg(token: Uint8Array): Uint8Array {
+    const message = cborDecode<Sign1>(token);
+    const header = message.protectedHeaders.encodedStructure;
+    // A map of fewer than 23 entries, whose head stays one byte.
+    expect(header[0] >> 5).toBe(5);
+    const repeated = Buffer.concat([
+        Buffer.from([header[0] + 1]),
+        header.subarray(1),
+        Buffer.from([0x01, 0x26]),
+    ]);
+    expect(message.unprotectedHeaders.headers.size).toBe(0);
+    return new Uint8Array(
+        Buffer.concat([
+            Buffer.from([0xd2, 0x84]),
+            cborEncode(new Uint8Array(repeated)),
+            Buffer.from([0xa0]),
+            cborEncode(message.payload),
+            cborEncode(message.signature),
+        ]),
+    );
+}
 const revokedId = new Uint8Array([0xde, 0xad]);
 
 /**
@@ -152,6 +180,20 @@ describe("MdocverifierService status list fetch", () => {
             token: await signStatusListCwt(
                 `${loopbackIp}/status/unprotected-x5chain`,
                 { unprotectedX5Chain: true },
+            ),
+        });
+        published.set("/status/repeated-label", {
+            contentType: "application/statuslist+cwt",
+            token: withRepeatedAlg(
+                await signStatusListCwt(`${loopbackIp}/status/repeated-label`),
+            ),
+        });
+        published.set("/identifiers/repeated-label", {
+            contentType: "application/identifierlist+cwt",
+            token: withRepeatedAlg(
+                await signIdentifierListCwt(
+                    `${loopbackIp}/identifiers/repeated-label`,
+                ),
             ),
         });
         published.set(identifierListPath, {
@@ -595,6 +637,32 @@ describe("MdocverifierService status list fetch", () => {
             libraryDecompress.mockRestore();
         }
     });
+
+    // RP_PP_SM_Revocation_023b_UF of the RP conformance suite (#1953).
+    it.each([
+        ["status list", "/status/repeated-label", statusListAt],
+        ["identifier list", "/identifiers/repeated-label", identifierListAt],
+    ] as const)(
+        "rejects an mDOC whose %s repeats a protected header label, also in best-effort mode",
+        async (_list, path, at) => {
+            const service = verifier(policy(), loopbackIp);
+
+            for (const failClosed of [true, false]) {
+                const result = await verify(
+                    service,
+                    at(`${loopbackIp}${path}`),
+                    failClosed,
+                );
+                expect(result).toMatchObject({
+                    verified: false,
+                    failureType: "verification_error",
+                    failureReason: expect.stringContaining(
+                        "protected header repeats the map key 1",
+                    ),
+                });
+            }
+        },
+    );
 
     it("rejects a status list whose x5chain is only in the unprotected header", async () => {
         const result = await verify(

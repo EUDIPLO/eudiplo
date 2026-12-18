@@ -11,6 +11,10 @@ import { base64url, decodeJwt, decodeProtectedHeader } from "jose";
 import { BoundedTtlCache } from "../shared/utils/bounded-ttl-cache.js";
 import { toBuffer } from "../shared/utils/buffer.util.js";
 import {
+    assertUniqueCoseTokenMapKeys,
+    MalformedCborError,
+} from "../shared/utils/cbor-map-keys.js";
+import {
     type AttestationKind,
     attestationIdentifierListReferences,
     attestationStatusReferences,
@@ -114,6 +118,29 @@ export class InvalidStatusListTokenError extends Error {}
 
 /** The index a referenced token names is outside its status list. */
 export class StatusListIndexOutOfRange extends InvalidStatusListTokenError {}
+
+/**
+ * Refuses a status list or identifier list token in CWT form in which a map
+ * repeats a key. The decoder keeps the last entry of such a map, and RFC 9052
+ * section 3 requires a COSE message whose header map repeats a label to be
+ * rejected as malformed.
+ *
+ * @param token The decoded token's bytes as received
+ * @param where Name of the token for the error message
+ * @throws InvalidStatusListTokenError if a map repeats a key
+ */
+function assertUniqueCwtMapKeys(token: Uint8Array, where: string): void {
+    try {
+        assertUniqueCoseTokenMapKeys(token, where);
+    } catch (error) {
+        if (error instanceof MalformedCborError) {
+            throw new InvalidStatusListTokenError(error.message, {
+                cause: error,
+            });
+        }
+        throw error;
+    }
+}
 
 /**
  * The decompressed `lst` of a status list token. Decompression stops once the
@@ -688,8 +715,9 @@ export class StatusListVerifierService {
      * @param tenantId The tenant whose check needs the list, see
      * {@link getStatusListJwt}
      * @returns The raw CWT bytes
-     * @throws InvalidStatusListTokenError if its list cannot be decompressed
-     * or decompresses to more than {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}
+     * @throws InvalidStatusListTokenError if a map in the token repeats a key,
+     * or its list cannot be decompressed or decompresses to more than
+     * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}
      */
     async getStatusListCwt(
         uri: string,
@@ -715,6 +743,7 @@ export class StatusListVerifierService {
         }
 
         const { payload } = StatusListCwt.fromToken(token);
+        assertUniqueCwtMapKeys(token, `Status list token at ${uri}`);
         // @owf/mdoc decompresses the list without a limit once it has
         // verified the token, so an oversized list is refused before it gets
         // there. The token is not verified yet, but decompressing it here
@@ -752,7 +781,7 @@ export class StatusListVerifierService {
      * {@link getStatusListJwt}
      * @throws RevocationListUnavailableError if the list cannot be fetched
      * @throws InvalidStatusListTokenError if the response is not an
-     * identifier list token or holds more than
+     * identifier list token, a map in it repeats a key, or it holds more than
      * {@link IDENTIFIER_LIST_MAX_ENTRIES} identifiers
      */
     async getIdentifierList(
@@ -816,6 +845,7 @@ export class StatusListVerifierService {
                 `Identifier list token cannot be decoded: ${error?.message ?? error}`,
             );
         }
+        assertUniqueCwtMapKeys(token, `Identifier list token at ${uri}`);
         const listed = cwt.payload.identifierList.identifiers;
         if (listed.size > IDENTIFIER_LIST_MAX_ENTRIES) {
             throw new InvalidStatusListTokenError(
@@ -861,9 +891,10 @@ export class StatusListVerifierService {
      * absolute URI is thrown as {@link MalformedStatusReferenceError} and
      * not fetched, so best-effort mode does not take it for an unavailable
      * list. A status list CWT whose list decompresses to more than
-     * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES} is thrown as
-     * {@link InvalidStatusListTokenError}, which rejects the credential in
-     * every mode.
+     * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}, and a status list or
+     * identifier list token in which a map repeats a key (RFC 9052 section
+     * 3), is thrown as {@link InvalidStatusListTokenError}, which rejects the
+     * credential in every mode.
      *
      * @param tenantId The tenant whose presentation is verified, see
      * {@link getStatusListJwt}
@@ -900,6 +931,10 @@ export class StatusListVerifierService {
                     `Failed to fetch identifier list from ${uri}: ${error?.message || error}`,
                 );
             });
+        assertUniqueCwtMapKeys(
+            new Uint8Array(response.bytes),
+            `Identifier list token at ${uri}`,
+        );
         return new Response(toBuffer(response.bytes), {
             headers: response.contentType
                 ? { "content-type": response.contentType }
