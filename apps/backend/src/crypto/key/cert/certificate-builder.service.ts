@@ -45,10 +45,11 @@ export function certificateNotBefore(now: Date = new Date()): Date {
  *
  * Generated root CAs follow the ISO/IEC 18013-5 Annex B.1.2 IACA profile
  * for every usage type, and signing certificates the B.1.4 document signer
- * profile where {@link signingCertificateProfile} says so. Neither carries
- * a CRLDistributionPoints extension: EUDIPLO publishes no CRL for the CAs
- * it creates, and a distribution point that serves none would make
- * verifiers that fetch it fail.
+ * profile where {@link signingCertificateProfile} says so. A document signer
+ * issued by a CA whose CRL EUDIPLO publishes (`eudiploPublishesCrl`) names
+ * that CRL (`crlUrl`, see {@link createCrl}); Table B.3 requires the
+ * CRLDistributionPoints extension. Self-signed certificates and the other
+ * profiles carry none: no CRL covers them.
  *
  * `publicUrl` is EUDIPLO's `PUBLIC_URL`: its host becomes the dNSName of
  * the SubjectAlternativeName, the URL itself the IssuerAlternativeName.
@@ -120,7 +121,10 @@ export class CertificateBuilderService {
             signingKey,
             extensions: [
                 subjectAltName(publicUrl),
-                new x509.BasicConstraintsExtension(false, undefined, true),
+                // Non-critical: ISO/IEC 18013-5 Tables B.3 and B.9 allow
+                // extensions besides those they list only as non-critical,
+                // and RFC 5280 4.2.1.9 leaves it open for end entities.
+                new x509.BasicConstraintsExtension(false, undefined, false),
                 new x509.KeyUsagesExtension(
                     x509.KeyUsageFlags.digitalSignature,
                     true,
@@ -146,6 +150,12 @@ export class CertificateBuilderService {
         profile: SigningCertificateProfile;
         /** Defaults to the algorithm of the subject key's curve. */
         subjectAlg?: KmsSigningAlg;
+        /**
+         * Where the CA's CRL is published. Named in the CRLDistributionPoints
+         * extension of a document signer certificate; ignored for the other
+         * profiles.
+         */
+        crlUrl?: string;
     }): Promise<{ cert: string; chain: string[] }> {
         const {
             caAdapter,
@@ -158,6 +168,7 @@ export class CertificateBuilderService {
             notAfter,
             profile,
             subjectAlg = signingAlgForJwk(opts.subjectPublicJwk),
+            crlUrl,
         } = opts;
         const caCert = new x509.X509Certificate(caCertPem);
         // The parsed Name, not the `subject` string: re-encoding the string
@@ -200,7 +211,10 @@ export class CertificateBuilderService {
             signingKey,
             extensions: [
                 subjectAltName(publicUrl),
-                new x509.BasicConstraintsExtension(false, undefined, true),
+                // Non-critical: ISO/IEC 18013-5 Tables B.3 and B.9 allow
+                // extensions besides those they list only as non-critical,
+                // and RFC 5280 4.2.1.9 leaves it open for end entities.
+                new x509.BasicConstraintsExtension(false, undefined, false),
                 new x509.KeyUsagesExtension(
                     x509.KeyUsageFlags.digitalSignature,
                     true,
@@ -214,11 +228,62 @@ export class CertificateBuilderService {
                           caIssuerAltName(caCert) ?? issuerAltName(publicUrl),
                       )
                     : []),
+                // ISO/IEC 18013-5 Table B.3: non-critical, one URI, without
+                // the reasons and cRLIssuer fields.
+                ...(profile === "documentSigner" && crlUrl
+                    ? [new x509.CRLDistributionPointsExtension([crlUrl])]
+                    : []),
             ],
         });
 
         const certPem = cert.toString("pem");
         return { cert: certPem, chain: [certPem, caCertPem] };
+    }
+
+    /**
+     * A complete CRL of the CA in the ISO/IEC 18013-5 Annex B CRL profile:
+     * version 2, issued under the CA's subject name exactly as encoded in its
+     * certificate, signed with ECDSA by the CA key, with nextUpdate, a
+     * non-critical authority key identifier equal to the CA's subject key
+     * identifier, a non-critical CRL number and no other extension. EUDIPLO
+     * revokes no certificate, so the list has no entries.
+     * @returns The DER encoding.
+     */
+    async createCrl(opts: {
+        caAdapter: KmsAdapter;
+        caRef: KmsKeyRef;
+        caCertPem: string;
+        thisUpdate: Date;
+        nextUpdate: Date;
+        /** Monotonically increasing, at most 20 octets (RFC 5280 5.2.3). */
+        crlNumber: bigint;
+    }): Promise<ArrayBuffer> {
+        const { caAdapter, caRef, caCertPem, thisUpdate, nextUpdate } = opts;
+        const caCert = new x509.X509Certificate(caCertPem);
+        const caKeyId = caCert.getExtension(
+            x509.SubjectKeyIdentifierExtension,
+        )?.keyId;
+        const authorityKeyIdentifier = caKeyId
+            ? new x509.AuthorityKeyIdentifierExtension(caKeyId)
+            : await x509.AuthorityKeyIdentifierExtension.create(
+                  await importPublicCryptoKey(caRef.publicJwk, caRef.alg),
+              );
+        const crl = await x509.X509CrlGenerator.create({
+            issuer: caCert.subjectName,
+            thisUpdate,
+            nextUpdate,
+            signingAlgorithm: signatureAlgFor(caRef.alg),
+            signingKey: makeKmsSigningKey(caAdapter, caRef, caRef.alg),
+            extensions: [
+                authorityKeyIdentifier,
+                new x509.Extension(
+                    ID_CE_CRL_NUMBER,
+                    false,
+                    derInteger(opts.crlNumber),
+                ),
+            ],
+        });
+        return crl.rawData;
     }
 
     splitPemChain(pem: string): string[] {
@@ -238,6 +303,21 @@ export class CertificateBuilderService {
         globalThis.crypto.getRandomValues(bytes);
         return Buffer.from(bytes).toString("hex");
     }
+}
+
+/** cRLNumber (RFC 5280 5.2.3). */
+const ID_CE_CRL_NUMBER = "2.5.29.20";
+
+/** DER encoding of a non-negative INTEGER. */
+function derInteger(value: bigint): Uint8Array<ArrayBuffer> {
+    if (value < 0n) throw new RangeError("CRL number must not be negative");
+    let hex = value.toString(16);
+    if (hex.length % 2) hex = `0${hex}`;
+    const bytes = [...Buffer.from(hex, "hex")];
+    // A leading one bit would make the INTEGER negative.
+    if (bytes[0] & 0x80) bytes.unshift(0);
+    if (bytes.length > 20) throw new RangeError("CRL number too long");
+    return new Uint8Array([0x02, bytes.length, ...bytes]);
 }
 
 /** X.509 signature algorithm (ecdsa-with-SHAxxx) for a signing key's algorithm. */

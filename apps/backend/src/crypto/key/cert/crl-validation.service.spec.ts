@@ -178,20 +178,24 @@ describe("CrlValidationService", () => {
     });
 
     const service = (
-        config: Record<string, boolean> = {
+        config: Record<string, boolean | string> = {
             OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: true,
         },
         limits?: Partial<CrlCacheLimits>,
-    ) =>
-        new CrlValidationService(
-            new OutboundUrlPolicyService({
-                get: vi.fn(
-                    (key: string, fallback?: unknown) =>
-                        config[key] ?? fallback,
-                ),
-            } as never),
+    ) => {
+        const configService = {
+            get: vi.fn(
+                (key: string, fallback?: unknown) => config[key] ?? fallback,
+            ),
+        } as never;
+        return new CrlValidationService(
+            new OutboundUrlPolicyService(configService),
             limits,
+            [config.PUBLIC_URL, config.INTERNAL_URL].filter(
+                (url): url is string => typeof url === "string",
+            ),
         );
+    };
 
     const allowPrivate = { OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: true };
 
@@ -208,6 +212,72 @@ describe("CrlValidationService", () => {
             [caPem],
         );
     }
+
+    describe("EUDIPLO's own origins", () => {
+        it("fetches a CRL on a private address only when it is EUDIPLO's PUBLIC_URL or INTERNAL_URL", async () => {
+            // A CRL that does not list the leaf.
+            crls["/own.crl"] = await crl(caKeys.privateKey, { serials: [] });
+
+            const blocked = await check(service({}), "own");
+            expect(blocked.error).toBeDefined();
+            expect(requests).toEqual([]);
+
+            for (const key of ["PUBLIC_URL", "INTERNAL_URL"]) {
+                const result = await check(
+                    service({ [key]: `http://localhost:${port}` }),
+                    "own",
+                );
+                expect(result).toMatchObject({ isValid: true });
+                expect(result.error).toBeUndefined();
+            }
+            expect(requests).toEqual(["/own.crl", "/own.crl"]);
+        });
+    });
+
+    it("skips TLS verification only for CRLs on EUDIPLO's own origins outside production", async () => {
+        const getFollowingRedirects = vi.fn(async () => ({
+            status: 404,
+            headers: {},
+            body: Buffer.alloc(0),
+        }));
+        const crlService = new CrlValidationService(
+            { getFollowingRedirects } as never,
+            undefined,
+            ["https://own.example"],
+        );
+        const optionsFor = async (url: string) => {
+            getFollowingRedirects.mockClear();
+            await crlService.checkCertificateRevocation(
+                await leafWithCrl(url),
+                [caPem],
+            );
+            return (
+                getFollowingRedirects.mock.calls[0] as unknown as [
+                    string,
+                    { rejectUnauthorized?: boolean },
+                ]
+            )[1];
+        };
+
+        expect(
+            (await optionsFor("https://own.example/own.crl"))
+                .rejectUnauthorized,
+        ).toBe(false);
+        expect(
+            (await optionsFor("https://other.example/other.crl"))
+                .rejectUnauthorized,
+        ).toBe(true);
+
+        vi.stubEnv("NODE_ENV", "production");
+        try {
+            expect(
+                (await optionsFor("https://own.example/prod.crl"))
+                    .rejectUnauthorized,
+            ).toBe(true);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
 
     describe("freshness", () => {
         it("does not count a CRL whose nextUpdate has passed as good", async () => {

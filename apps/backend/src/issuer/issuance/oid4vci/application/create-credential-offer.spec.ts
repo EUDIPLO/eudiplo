@@ -17,6 +17,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
         execute: vi.fn().mockResolvedValue({
             issuer: "https://as.example",
             sessionServerId: "selected",
+            nameInOffer: true,
         }),
     };
     const protocol = {
@@ -66,6 +67,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
         issuanceConfigs,
         credentialLifetimes,
         credentialConfigVersions,
+        selectAuthorizationServer,
         useCase: new CreateCredentialOffer(
             { execute },
             { updateForTenant: update },
@@ -187,6 +189,24 @@ describe("CreateCredentialOffer", () => {
             },
         });
     });
+    it("leaves authorization_server out when the metadata lists one server", async () => {
+        const f = fixture();
+        f.selectAuthorizationServer.execute.mockResolvedValueOnce({
+            issuer: "https://as.example",
+            sessionServerId: "selected",
+            nameInOffer: false,
+        });
+        await f.useCase.execute("tenant", {
+            ...request,
+            flow: "authorization_code",
+        });
+        expect(f.protocol.encode.mock.calls[0][2]).toEqual({
+            authorization_code: { issuer_state: "wallet-nonce" },
+        });
+        expect(f.execute).toHaveBeenCalledWith(
+            expect.objectContaining({ authorizationServerId: "selected" }),
+        );
+    });
     it("does not persist after claim validation fails", async () => {
         const f = fixture();
         f.protocol.validateClaims.mockRejectedValue(
@@ -259,6 +279,7 @@ describe("CreateCredentialOffer", () => {
                 execute: vi.fn().mockResolvedValue({
                     issuer: "https://as.example",
                     sessionServerId: "selected",
+                    nameInOffer: true,
                 }),
             },
             f.protocol,
@@ -304,6 +325,7 @@ describe("CreateCredentialOffer", () => {
                 execute: vi.fn().mockResolvedValue({
                     issuer: "https://as.example",
                     sessionServerId: "selected",
+                    nameInOffer: true,
                 }),
             },
             f.protocol,
@@ -331,6 +353,7 @@ describe("CreateCredentialOffer", () => {
                 execute: vi.fn().mockResolvedValue({
                     issuer: "https://as.example",
                     sessionServerId: "selected",
+                    nameInOffer: true,
                 }),
             },
             without.protocol,
@@ -360,6 +383,7 @@ describe("CreateCredentialOffer", () => {
                 execute: vi.fn().mockResolvedValue({
                     issuer: "https://as.example",
                     sessionServerId: "selected",
+                    nameInOffer: true,
                 }),
             },
             f.protocol,

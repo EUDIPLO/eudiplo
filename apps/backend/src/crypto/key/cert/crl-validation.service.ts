@@ -8,7 +8,10 @@ import {
 } from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
-import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
+import {
+    isOnOrigin,
+    OutboundUrlPolicyService,
+} from "../../../webhook/outbound-url-policy.service.js";
 
 /** Upper bound for a CRL download. */
 const CRL_MAX_BYTES = 20 * 1024 * 1024;
@@ -115,6 +118,15 @@ const DEFAULT_CRL_CACHE_LIMITS: CrlCacheLimits = {
 
 /** Overrides {@link DEFAULT_CRL_CACHE_LIMITS}, for tests. */
 const CRL_CACHE_LIMITS = Symbol("CRL_CACHE_LIMITS");
+
+/**
+ * EUDIPLO's own `PUBLIC_URL` and `INTERNAL_URL`, read once at startup. CRLs
+ * on these origins skip the outbound URL policy: the document signers of
+ * key chains whose CA EUDIPLO is the issuing authority of name the CRL
+ * EUDIPLO publishes there, as status lists and trust lists on these
+ * origins do.
+ */
+export const CRL_OWN_ORIGINS = Symbol("CRL_OWN_ORIGINS");
 
 /** Puts `key` last, the most recently used, and drops the oldest past `max`. */
 function remember<T>(
@@ -228,13 +240,19 @@ export class CrlValidationService {
 
     private readonly limits: CrlCacheLimits;
 
+    /** See {@link CRL_OWN_ORIGINS}. */
+    private readonly ownOrigins: readonly string[];
+
     constructor(
         private readonly outboundUrlPolicy: OutboundUrlPolicyService,
         @Optional()
         @Inject(CRL_CACHE_LIMITS)
         limits?: Partial<CrlCacheLimits>,
+        // Bound in the key module; unit tests may leave it out.
+        @Inject(CRL_OWN_ORIGINS) ownOrigins: readonly string[] = [],
     ) {
         this.limits = { ...DEFAULT_CRL_CACHE_LIMITS, ...limits };
+        this.ownOrigins = ownOrigins;
     }
 
     /**
@@ -805,8 +823,17 @@ export class CrlValidationService {
                     // CRL distribution points are plain HTTP by convention
                     // (RFC 5280, section 4.2.1.13), so HTTP is allowed
                     // regardless of OUTBOUND_URL_ALLOW_HTTP. Private addresses
-                    // stay blocked unless OUTBOUND_URL_ALLOW_PRIVATE_NETWORK.
+                    // stay blocked unless OUTBOUND_URL_ALLOW_PRIVATE_NETWORK,
+                    // except on EUDIPLO's own origins.
                     allowHttp: true,
+                    trustedOrigins: [...this.ownOrigins],
+                    // As for trust lists and status lists on these origins:
+                    // a development instance often serves PUBLIC_URL with a
+                    // self-signed TLS certificate. The CRL's signature is
+                    // checked either way.
+                    rejectUnauthorized:
+                        process.env.NODE_ENV === "production" ||
+                        !isOnOrigin(url, this.ownOrigins),
                 },
             );
             if (response.status < 200 || response.status >= 300) {

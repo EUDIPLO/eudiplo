@@ -41,6 +41,7 @@ import {
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { statusListKeyPrefix } from "../../auth/tenant/status-list-publication-target.js";
 import { CertService } from "../../crypto/key/cert/cert.service.js";
+import { presentedX5chain } from "../../crypto/key/domain/credential-headers.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import {
@@ -566,7 +567,8 @@ export class StatusListService implements OnApplicationBootstrap {
         const cwt = await this.signStatusListCwt(
             entry.tenantId,
             cert.keyId,
-            cert.crt,
+            // Without the trust anchor, as the mDOC IssuerAuth carries it.
+            presentedX5chain(cert.crt, cert.keyChain?.rootCertificate),
             {
                 subject: cwtSubject,
                 issuedAt,
@@ -808,7 +810,9 @@ export class StatusListService implements OnApplicationBootstrap {
                 [1, algorithm],
                 [4, new TextEncoder().encode(keyId)],
                 // mDOC status verification expects x5chain in protected headers.
-                [33, x5chain],
+                // RFC 9360 section 2: one certificate as a byte string, more
+                // as an array of byte strings.
+                [33, x5chain.length === 1 ? x5chain[0] : x5chain],
             ]),
         });
 

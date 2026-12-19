@@ -70,7 +70,9 @@ export class CreateCredentialOffer {
             authorizationCode,
             txCode: request.tx_code,
             txCodeDescription: request.tx_code_description,
-            authorizationServer: selection.issuer,
+            authorizationServer: selection.nameInOffer
+                ? selection.issuer
+                : undefined,
         });
         await Promise.all(
             Object.entries(request.credentialClaims ?? {}).map(

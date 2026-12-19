@@ -36,7 +36,7 @@ Typical choices: `built-in` when your backend already knows the user and creates
 - Every entry needs a unique `id`; `built-in` and `chained-as` are reserved. `label` is shown in the web client; `enabled: false` disables an entry.
 - At least one entry is required, at most one `built-in`. Only the first enabled `chained` entry is used. A new tenant starts with `{ "type": "built-in", "id": "issuer-built-in" }`.
 - EUDIPLO publishes the issuer URLs of all enabled entries, in order, as `authorization_servers` in the credential issuer metadata.
-- An offer selects an entry with `authorization_server`; without it, the first enabled entry is used. The offer tells the wallet which server to use, also for pre-authorized codes. Only the built-in server redeems pre-authorized codes, so pre-authorized offers must select it (explicitly or as the first enabled entry).
+- An offer selects an entry with `authorization_server`; without it, the first enabled entry is used. When the metadata lists more than one server, the offer tells the wallet which one to use, also for pre-authorized codes; with a single server the offer leaves `authorization_server` out, as OpenID4VCI 1.0 requires. Only the built-in server redeems pre-authorized codes, so pre-authorized offers must select it (explicitly or as the first enabled entry).
 
 Entries of the types `built-in`, `chained` and `oid4vp` accept:
 

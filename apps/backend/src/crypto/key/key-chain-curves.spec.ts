@@ -253,4 +253,57 @@ describe("KeyChainService certificate profile", () => {
             expect(leafEku(rows.get(id)!.activeCertificate)).toBeNull();
         },
     );
+
+    function leafCrlUrls(pem: string): string[] {
+        const extension = new x509.X509Certificate(
+            pem.split(/(?<=-----END CERTIFICATE-----)/)[0],
+        ).getExtension(x509.CRLDistributionPointsExtension);
+        return (extension?.distributionPoints ?? []).flatMap(
+            (point) =>
+                point.distributionPoint?.fullName?.map(
+                    (name) => name.uniformResourceIdentifier ?? "",
+                ) ?? [],
+        );
+    }
+
+    it("names the key chain's own CRL in the document signer of an internal chain, on creation and rotation", async () => {
+        const { service, rows } = serviceWith(new DbKmsAdapter("db"));
+        const id = await service.create("tenant", {
+            usageType: KeyUsageType.Attestation,
+            type: KeyChainType.InternalChain,
+        });
+        const crlUrl = `https://issuer.example/issuers/tenant/key-chains/${id}/crl`;
+
+        expect(leafCrlUrls(rows.get(id)!.activeCertificate)).toEqual([crlUrl]);
+        expect(service.publishesCrl(rows.get(id)!)).toBe(true);
+
+        await service.rotate("tenant", id);
+        expect(leafCrlUrls(rows.get(id)!.activeCertificate)).toEqual([crlUrl]);
+    });
+
+    it("names no CRL at rotation when the CA does not name PUBLIC_URL as issuing authority", async () => {
+        const { service, rows } = serviceWith(new DbKmsAdapter("db"));
+        const id = await service.create("tenant", {
+            usageType: KeyUsageType.Attestation,
+            type: KeyChainType.InternalChain,
+        });
+        // As for an imported CA, or after PUBLIC_URL changed.
+        (service as any).configService = {
+            getOrThrow: () => "https://other.example",
+        };
+
+        await service.rotate("tenant", id);
+        expect(leafCrlUrls(rows.get(id)!.activeCertificate)).toEqual([]);
+        expect(service.publishesCrl(rows.get(id)!)).toBe(false);
+    });
+
+    it("names no CRL in a standalone attestation certificate", async () => {
+        const { service, rows } = serviceWith(new DbKmsAdapter("db"));
+        const id = await service.create("tenant", {
+            usageType: KeyUsageType.Attestation,
+            type: KeyChainType.Standalone,
+        });
+        expect(leafCrlUrls(rows.get(id)!.activeCertificate)).toEqual([]);
+        expect(service.publishesCrl(rows.get(id)!)).toBe(false);
+    });
 });

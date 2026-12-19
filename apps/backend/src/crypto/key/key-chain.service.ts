@@ -35,6 +35,10 @@ import {
 } from "./domain/certificate-validity.js";
 import { normalizedCredentialHeaders } from "./domain/credential-headers.js";
 import {
+    eudiploPublishesCrl,
+    keyChainCrlUrl,
+} from "./domain/crl-distribution-point.js";
+import {
     defaultKeyChainUsageRefusal,
     pickDefaultAccessKeyChain,
 } from "./domain/default-access-key-chain.js";
@@ -249,6 +253,7 @@ export class KeyChainService {
                 certificateNotBefore(now),
                 notAfter,
                 signingCertificateProfile(dto.usageType),
+                keyChainCrlUrl(publicUrl, tenantId, id),
             );
         } else {
             keyChain = await this.createStandaloneKey(
@@ -370,6 +375,7 @@ export class KeyChainService {
         notBefore: Date,
         notAfter: Date,
         profile: SigningCertificateProfile,
+        crlUrl: string,
     ): Promise<Partial<KeyChainEntity>> {
         const rootMat = await adapter.generateKey({ kid: `${id}-root`, alg });
         const rootNotAfter = new Date(
@@ -399,6 +405,9 @@ export class KeyChainService {
             // A leaf that outlives its CA fails path validation.
             notAfter: notAfter < rootNotAfter ? notAfter : rootNotAfter,
             profile,
+            // EUDIPLO created this CA (its IssuerAlternativeName is
+            // PUBLIC_URL), so it publishes the CA's CRL.
+            crlUrl,
         });
 
         return {
@@ -548,6 +557,43 @@ export class KeyChainService {
         }
 
         return keyChain;
+    }
+
+    /**
+     * Whether EUDIPLO publishes the CRL of the key chain's CA: an attestation
+     * key chain whose CA key EUDIPLO holds and whose CA certificate names
+     * `PUBLIC_URL` as issuing authority (see {@link eudiploPublishesCrl}).
+     */
+    publishesCrl(keyChain: KeyChainEntity): boolean {
+        return (
+            keyChain.usageType === KeyUsageType.Attestation &&
+            keyChain.hasInternalCa() &&
+            eudiploPublishesCrl(keyChain.rootCertificate!, this.getPublicUrl())
+        );
+    }
+
+    /**
+     * A complete, empty CRL of the key chain's internal CA, signed by the CA
+     * key (see {@link CertificateBuilderService.createCrl}). Undefined for a
+     * key chain whose CRL EUDIPLO does not publish ({@link publishesCrl}).
+     * @returns The DER encoding.
+     */
+    async createCrl(
+        keyChain: KeyChainEntity,
+        crl: { thisUpdate: Date; nextUpdate: Date; crlNumber: bigint },
+    ): Promise<ArrayBuffer | undefined> {
+        if (!this.publishesCrl(keyChain)) return undefined;
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+        return this.certBuilder.createCrl({
+            caAdapter: adapter,
+            caRef: this.refForStoredKey(
+                adapter,
+                keyChain.rootJwk!,
+                keyChain.rootExternalKeyId ?? undefined,
+            ),
+            caCertPem: keyChain.rootCertificate!,
+            ...crl,
+        });
     }
 
     /**
@@ -1213,6 +1259,12 @@ export class KeyChainService {
                 notBefore: certificateNotBefore(now),
                 notAfter,
                 profile,
+                crlUrl: eudiploPublishesCrl(
+                    keyChain.rootCertificate!,
+                    publicUrl,
+                )
+                    ? keyChainCrlUrl(publicUrl, tenantId, id)
+                    : undefined,
             });
             newCertificate = chain.join("\n");
         } else {
