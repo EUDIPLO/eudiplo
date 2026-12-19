@@ -407,6 +407,22 @@ export class CredentialChainValidationService {
     }
 
     /**
+     * The listed CAs that may end a path in {@link validateChainPreferring}:
+     * the preferred anchors, or else the certificates of the requested
+     * service types.
+     */
+    private pathEndCandidates(
+        preferredAnchors: Array<{ certValue: string }>,
+        entities: TrustedEntity[],
+        serviceTypeFilter: ServiceTypeFilter,
+    ): x509.X509Certificate[] {
+        if (preferredAnchors.length > 0) {
+            return this.x509v.parseTrustAnchors(preferredAnchors);
+        }
+        return this.x509v.listedCertificates(entities, serviceTypeFilter);
+    }
+
+    /**
      * {@link validateChain} against the services of `serviceTypeFilter`,
      * trying `preferredAnchors` as path anchors before all other trust-list
      * certificates. The status list check uses it with the status list
@@ -502,12 +518,11 @@ export class CredentialChainValidationService {
         }
         path = this.x509v.trimPathToListedCa(
             path,
-            preferredAnchors.length > 0
-                ? this.x509v.parseTrustAnchors(preferredAnchors)
-                : this.x509v.listedCertificates(
-                      store.entities,
-                      serviceTypeFilter,
-                  ),
+            this.pathEndCandidates(
+                preferredAnchors,
+                store.entities,
+                serviceTypeFilter,
+            ),
         );
 
         await this.logChainKeyIdentifiers(path, anchors);
