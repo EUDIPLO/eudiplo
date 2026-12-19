@@ -1057,6 +1057,177 @@ describe("X509ValidationService.matchAttestationStatusListSigner", () => {
             "CN=Status List CA",
         ]);
     });
+
+    it("accepts the revocation CA of a second provider that lists the attestation CA with the same service type", async () => {
+        const attestationCa = await certificate(
+            "CN=Shared Wallet Provider CA",
+            await keys(),
+            { isCa: true },
+        );
+        const firstRevocation = await certificate(
+            "CN=First Status List CA",
+            await keys(),
+            { isCa: true },
+        );
+        const secondRevocation = await certificate(
+            "CN=Second Status List CA",
+            await keys(),
+            { isCa: true },
+        );
+        const entities = [firstRevocation, secondRevocation].map(
+            (revocation, index) =>
+                entity(`provider-${index + 1}`, [
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(attestationCa.cert),
+                    ],
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionRevocation,
+                        der(revocation.cert),
+                    ],
+                ]),
+        );
+        const matched = await service.pathMatchesTrustedEntities(
+            [attestationCa.cert],
+            entities,
+            "leaf",
+            walletAttestationSignerServiceTypes,
+        );
+        expect(matched?.entity.entityId).toBe("provider-1");
+        expect(matched?.alsoListedBy?.map((e) => e.entityId)).toEqual([
+            "provider-2",
+        ]);
+        const signer = await certificate(
+            "CN=Status List Signer",
+            await keys(),
+            {
+                issuer: secondRevocation,
+            },
+        );
+
+        await expect(
+            service.matchAttestationStatusListSigner(
+                [der(signer.cert)],
+                matched!,
+                entities,
+            ),
+        ).resolves.toMatchObject({ matched: true });
+    });
+    it("skips a later provider whose certificate of the same service type does not parse", async () => {
+        const attestationCa = await certificate(
+            "CN=Shared Wallet Provider CA",
+            await keys(),
+            { isCa: true },
+        );
+        const entities = [
+            entity("provider-1", [
+                [
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    der(attestationCa.cert),
+                ],
+            ]),
+            entity("broken", [
+                [
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    "not-a-certificate",
+                ],
+            ]),
+            entity("provider-3", [
+                [
+                    ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    der(attestationCa.cert),
+                ],
+            ]),
+        ];
+
+        const matched = await service.pathMatchesTrustedEntities(
+            [attestationCa.cert],
+            entities,
+            "leaf",
+            walletAttestationSignerServiceTypes,
+        );
+
+        expect(matched?.entity.entityId).toBe("provider-1");
+        expect(matched?.alsoListedBy?.map((e) => e.entityId)).toEqual([
+            "provider-3",
+        ]);
+        expect(
+            await service.pathMatchesTrustedEntities(
+                [attestationCa.cert],
+                entities.slice(0, 2),
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            ),
+        ).not.toHaveProperty("alsoListedBy");
+    });
+
+    it("leaves out the attestation CA as a status list signer once another provider listing it names a revocation CA", async () => {
+        const attestationCa = await certificate(
+            "CN=Shared Wallet Provider CA",
+            await keys(),
+            { isCa: true },
+        );
+        const revocationCa = await certificate(
+            "CN=Second Provider Status List CA",
+            await keys(),
+            { isCa: true },
+        );
+        const issuerOnly = entity("issuer-only", [
+            [
+                ServiceTypeIdentifiers.WalletSolutionIssuance,
+                der(attestationCa.cert),
+            ],
+        ]);
+        const withRevocation = entity("with-revocation", [
+            [
+                ServiceTypeIdentifiers.WalletSolutionIssuance,
+                der(attestationCa.cert),
+            ],
+            [
+                ServiceTypeIdentifiers.WalletSolutionRevocation,
+                der(revocationCa.cert),
+            ],
+        ]);
+        const underAttestationCa = await certificate(
+            "CN=Status List Signer",
+            await keys(),
+            { issuer: attestationCa },
+        );
+        const underRevocationCa = await certificate(
+            "CN=Status List Signer",
+            await keys(),
+            { issuer: revocationCa },
+        );
+
+        // Either provider may come first in the trust list.
+        for (const entities of [
+            [issuerOnly, withRevocation],
+            [withRevocation, issuerOnly],
+        ]) {
+            const matched = await service.pathMatchesTrustedEntities(
+                [attestationCa.cert],
+                entities,
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            );
+            expect(matched?.alsoListedBy).toHaveLength(1);
+
+            await expect(
+                service.matchAttestationStatusListSigner(
+                    [der(underAttestationCa.cert)],
+                    matched!,
+                    entities,
+                ),
+            ).resolves.toMatchObject({ matched: false });
+            await expect(
+                service.matchAttestationStatusListSigner(
+                    [der(underRevocationCa.cert)],
+                    matched!,
+                    entities,
+                ),
+            ).resolves.toMatchObject({ matched: true });
+        }
+    });
 });
 
 // The chain builder's work grows with the square of the chain's length (a
