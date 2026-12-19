@@ -1181,6 +1181,67 @@ describe("MdocverifierService status list fetch", () => {
             expect(merged).toMatchObject({ verified: true });
         });
 
+        it("takes the status list signers of the entity listing the root above a listed intermediate, whatever the list order", async () => {
+            // As for SD-JWT VC, the topmost listed CA ends the path: one
+            // entity lists the intermediate, another the root above it.
+            const keys = await keyPair();
+            const intermediate = await issued(
+                await x509.X509CertificateGenerator.create({
+                    serialNumber: String(serial++),
+                    subject: "C=DE, CN=PID Provider Intermediate CA",
+                    issuer: issuerCa.cert.subject,
+                    notBefore: new Date(Date.now() - 60_000),
+                    notAfter: new Date(Date.now() + 3_600_000),
+                    signingAlgorithm,
+                    publicKey: keys.publicKey,
+                    signingKey: issuerCa.keys.privateKey,
+                    extensions: [
+                        new x509.BasicConstraintsExtension(
+                            true,
+                            undefined,
+                            true,
+                        ),
+                    ],
+                }),
+                keys,
+            );
+            const signer = await issuedBy(
+                intermediate,
+                "Intermediate Document Signer",
+            );
+            const listsIntermediate = {
+                issuance: [intermediate.certificate],
+                status: [otherRevocationCa.certificate],
+            };
+            const listsRoot = {
+                issuance: [issuerCa.certificate],
+                status: [revocationCa.certificate],
+            };
+
+            for (const order of [
+                [listsIntermediate, listsRoot],
+                [listsRoot, listsIntermediate],
+            ]) {
+                const service = verifier(policy(), loopbackIp, order);
+                await expect(
+                    verify(
+                        service,
+                        statusListAt(`${loopbackIp}/status/paired`),
+                        true,
+                        signer,
+                    ),
+                ).resolves.toMatchObject({ verified: true });
+                await expect(
+                    verify(
+                        service,
+                        statusListAt(`${loopbackIp}/status/other-issuer`),
+                        true,
+                        signer,
+                    ),
+                ).resolves.toMatchObject({ verified: false });
+            }
+        });
+
         it("rejects a status list under the issuer CA once another entity listing it names a revocation CA", async () => {
             const PID = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
             // The first entity lists no revocation service, so its entry
