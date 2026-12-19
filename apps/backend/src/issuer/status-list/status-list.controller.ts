@@ -38,6 +38,10 @@ export class StatusListController {
         @Headers("accept") acceptHeader?: string,
         @Headers("content-type") contentTypeHeader?: string,
     ) {
+        // The format depends on these request headers; a cache in front of
+        // EUDIPLO must not hand one format to a client asking for the other.
+        res.vary("Accept");
+        res.vary("Content-Type");
         const wantsCwt = this.prefersCwt(acceptHeader, contentTypeHeader);
 
         if (wantsCwt) {

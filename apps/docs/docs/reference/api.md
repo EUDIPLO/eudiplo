@@ -53,7 +53,7 @@ curl -X POST https://eudiplo.example.com/api/oauth2/token \
   -d client_secret="$CLIENT_SECRET"
 ```
 
-The endpoint accepts the credentials in the form or JSON body or as HTTP Basic authentication. The response contains an `access_token` that is valid for 24 hours (`expires_in: 86400`) and no refresh token; send it as `Authorization: Bearer <token>`, and request a new one when it expires. `GET /.well-known/oauth-authorization-server` advertises the token endpoint for OAuth client libraries.
+The endpoint accepts the credentials in the form or JSON body or as HTTP Basic authentication, with the ID and secret form-encoded first as RFC 6749, Section 2.3.1, requires (`curl -u` does not encode them). The response contains an `access_token` that is valid for 24 hours (`expires_in: 86400`) and no refresh token; send it as `Authorization: Bearer <token>`, and request a new one when it expires. `GET /.well-known/oauth-authorization-server` advertises the token endpoint for OAuth client libraries.
 
 When `OIDC` is set, for example to use [Keycloak](../operate/keycloak.md), `/api/oauth2/token` is disabled and tokens come from the external provider.
 
@@ -131,7 +131,7 @@ const { data: session } = await sessionControllerGetSession({
 });
 ```
 
-`EudiploClient` authenticates only against the built-in OAuth 2.0 server. With an external OIDC provider, obtain the token yourself and use the generated functions as shown above.
+Each `EudiploClient` uses an API client of its own, so several instances (for other tenants or servers) can run in one process; it does not change the shared `client` above. `EudiploClient` authenticates only against the built-in OAuth 2.0 server. With an external OIDC provider, obtain the token yourself and use the generated functions as shown above.
 
 ## Related pages
 

@@ -331,9 +331,9 @@ export class SdjwtvcverifierService {
      * Checks the status a `status_list` reference names (Token Status List
      * Section 8.3). The status list JWT must be signed by the credential's
      * issuer; its `alg` and time claims are checked with the signature.
-     * {@link StatusListVerifierService} then checks `typ`, `sub`, `iat` and
-     * `exp` and reads the status: it decompresses the list up to a size
-     * limit and reads the status bits in place. @sd-jwt/sd-jwt-vc
+     * {@link StatusListVerifierService} then checks `typ`, `sub`, `iat`,
+     * `exp` and `ttl` and reads the status: it decompresses the list up to
+     * a size limit and reads the status bits in place. @sd-jwt/sd-jwt-vc
      * decompresses it without a limit and turns every status into a number,
      * so a signed list of about a megabyte could take gigabytes.
      *

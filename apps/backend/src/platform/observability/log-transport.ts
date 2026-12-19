@@ -1,10 +1,21 @@
 import { PinoLogger } from "nestjs-pino";
-import { symbols } from "pino";
+import {
+    type DestinationStream,
+    type Level,
+    multistream,
+    symbols,
+    type TransportTargetOptions,
+    transport,
+} from "pino";
 
 /** The parts of pino's worker-thread transport (thread-stream) used here. */
 interface TransportStream {
     on?: (event: "error", listener: (error: unknown) => void) => unknown;
+    once?: (event: "close", listener: () => void) => unknown;
     flush?: (callback: (error?: Error) => void) => void;
+    end?: () => void;
+    /** Set once the worker exited. */
+    closed?: boolean;
     worker?: { terminate: () => Promise<number> };
     /** Set on a pino multistream, which @opentelemetry/instrumentation-pino adds. */
     streams?: { stream?: TransportStream }[];
@@ -14,7 +25,57 @@ interface TransportStream {
  * How long a worker may take to write what it was given before it is
  * terminated anyway; below the shutdown's budget for stopping the logs.
  */
-const FLUSH_DEADLINE_MS = 300;
+const STOP_DEADLINE_MS = 300;
+
+/**
+ * Transports whose targets may take long to close, such as an exporter to a
+ * collector that does not answer: a stop does not wait for them to close.
+ */
+const transportsNotWaitedFor = new WeakSet<object>();
+
+/** Let a stop terminate this transport instead of waiting for it to close. */
+export function terminateOnStop<T extends object>(transport: T): T {
+    transportsNotWaitedFor.add(transport);
+    return transport;
+}
+
+/** Where the logs go, by how a shutdown stops them. */
+export interface LogTargets {
+    /** Console and file: written completely before the backend exits. */
+    local: TransportTargetOptions[];
+    /** OpenTelemetry: the last batch may be lost when the backend exits. */
+    remote: TransportTargetOptions[];
+    /** The logger's level; each target filters by its own level too. */
+    level: Level;
+}
+
+/**
+ * The logger's destination: the local targets in one worker transport and the
+ * remote ones in another, so that a shutdown can wait until the local targets
+ * wrote everything without waiting for a remote one to close.
+ */
+export function createLogDestination(targets: LogTargets): DestinationStream {
+    const local = transport({ targets: targets.local });
+    if (targets.remote.length === 0) return local;
+    const remote = terminateOnStop(transport({ targets: targets.remote }));
+    return multistream([
+        { level: targets.level, stream: local },
+        { level: targets.level, stream: remote },
+    ]);
+}
+
+let processDestination: DestinationStream | undefined;
+
+/**
+ * The destination of the process's logger, built on the first call. nestjs-pino
+ * builds one logger per process, on first use, and keeps it; workers built for
+ * a later application in the same process (as E2E tests create them) would
+ * never be written to or stopped.
+ */
+export function logDestinationOnce(targets: LogTargets): DestinationStream {
+    processDestination ??= createLogDestination(targets);
+    return processDestination;
+}
 
 /** The worker-thread transports behind the logger's stream. */
 function transportsOf(stream: TransportStream | undefined): TransportStream[] {
@@ -25,18 +86,39 @@ function transportsOf(stream: TransportStream | undefined): TransportStream[] {
     );
 }
 
+/** Wait until `start` reports done or `deadlineMs` passed. */
+async function within(
+    deadlineMs: number,
+    start: (done: () => void) => void,
+): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, deadlineMs);
+        start(resolve);
+    });
+    clearTimeout(timer);
+}
+
 /**
- * Stop pino's transport worker once its buffered records were handed to it.
+ * Stop pino's transport workers once they wrote their records.
  *
- * On exit, pino ends the transport synchronously and waits up to 10 s for the
- * worker to close. The OpenTelemetry log target closes by exporting its last
+ * Without this, pino ends each transport on exit and waits up to 10 s for its
+ * worker to close. The OpenTelemetry target closes by exporting its last
  * batch, which an unreachable collector holds for the exporter's full
- * timeout, so without this a stop would not fit Docker's 10 s before SIGKILL.
- * The last OpenTelemetry log batch may be lost; console and file targets have
- * written what they were given.
+ * timeout, so a stop would not fit Docker's 10 s before SIGKILL.
+ *
+ * So a transport marked with `terminateOnStop` is flushed, which only waits
+ * until its worker read the records, and then terminated: its last batch may
+ * be lost. Any other transport is ended: its worker closes once its targets
+ * wrote everything they were given, also an asynchronous target such as
+ * `pino/file` or `pino-pretty`, whose writes a flush does not wait for.
+ * Ending blocks the main thread while the targets close (thread-stream caps
+ * that at 10 s), which for console and file takes milliseconds, so they stay
+ * apart from the OpenTelemetry target. A worker that does not finish in time
+ * is terminated anyway, so that pino's exit hook finds nothing to wait for.
  */
 export async function stopLogTransport(
-    flushDeadlineMs = FLUSH_DEADLINE_MS,
+    deadlineMs = STOP_DEADLINE_MS,
 ): Promise<void> {
     const root = PinoLogger.root;
     if (!root) return;
@@ -45,20 +127,28 @@ export async function stopLogTransport(
     ] as TransportStream | undefined;
     await Promise.all(
         transportsOf(stream).map(async (transport) => {
-            // The terminated worker makes the stream emit an error; nothing
-            // logs anymore.
+            // An ended transport refuses later records with an error, a
+            // terminated worker makes the stream emit one; nothing logs
+            // anymore.
             transport.on?.("error", () => undefined);
-            // A multistream does not pass flush() on: flush each transport,
-            // which waits until its worker has written what it was given.
-            // A worker that does not answer in time is terminated anyway, so
-            // that pino's exit hook finds nothing to wait for.
-            let timer: NodeJS.Timeout | undefined;
-            await new Promise<void>((resolve) => {
-                timer = setTimeout(resolve, flushDeadlineMs);
-                if (transport.flush) transport.flush(() => resolve());
-                else resolve();
-            });
-            clearTimeout(timer);
+            if (transportsNotWaitedFor.has(transport)) {
+                // A multistream does not pass flush() on: flush each
+                // transport.
+                await within(deadlineMs, (done) => {
+                    if (transport.flush) transport.flush(() => done());
+                    else done();
+                });
+            } else {
+                // end() hands over what is buffered; the transport emits
+                // close once its worker exited after closing the targets.
+                // A second stop waits for the same close.
+                await within(deadlineMs, (done) => {
+                    if (transport.closed) return done();
+                    transport.once?.("close", done);
+                    transport.end?.();
+                });
+                if (transport.closed) return;
+            }
             await transport.worker?.terminate();
         }),
     );

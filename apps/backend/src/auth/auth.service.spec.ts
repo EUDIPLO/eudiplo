@@ -202,3 +202,76 @@ describe("AuthService failed client authentication", () => {
         }
     });
 });
+
+describe("AuthService Basic client authentication", () => {
+    const basic = (value: string) =>
+        `Basic ${Buffer.from(value).toString("base64")}`;
+
+    function builtinService() {
+        const config = {
+            get: (key: string) => ({ PUBLIC_URL })[key],
+            getOrThrow: (key: string) => ({ PUBLIC_URL })[key],
+        } as unknown as ConfigService;
+        const validateClientCredentials = vi.fn().mockResolvedValue(null);
+        const service = new AuthService(
+            {} as never,
+            {
+                validateClientCredentials,
+                getClientById: vi.fn().mockResolvedValue(null),
+            } as never,
+            config,
+            readAuthSettings(config),
+            null,
+        );
+        return { service, validateClientCredentials };
+    }
+
+    it.each([
+        // RFC 7617: only the first colon separates ID and secret.
+        ["a secret with colons", "reader:a:b:c", "reader", "a:b:c"],
+        // RFC 6749 Section 2.3.1: both are form-encoded before base64.
+        [
+            "form-encoded values",
+            "my%20client:p%2Fss+w%3Ard",
+            "my client",
+            "p/ss w:rd",
+        ],
+    ])("reads %s", async (_, credentials, clientId, clientSecret) => {
+        const { service, validateClientCredentials } = builtinService();
+        await expect(
+            service.getOAuth2Token(
+                { grant_type: "client_credentials" },
+                { authorization: basic(credentials) },
+            ),
+        ).rejects.toThrow("Invalid client credentials");
+        expect(validateClientCredentials).toHaveBeenCalledWith(
+            clientId,
+            clientSecret,
+        );
+    });
+
+    it("accepts the scheme name in any letter case", async () => {
+        const { service, validateClientCredentials } = builtinService();
+        await expect(
+            service.getOAuth2Token(
+                {},
+                {
+                    authorization: `basic ${Buffer.from("reader:s").toString("base64")}`,
+                },
+            ),
+        ).rejects.toThrow("Invalid client credentials");
+        expect(validateClientCredentials).toHaveBeenCalledWith("reader", "s");
+    });
+
+    it.each([
+        ["no colon", basic("reader")],
+        ["an invalid percent-encoding", basic("reader:100%")],
+        ["no credentials", "Basic   "],
+    ])("refuses Basic credentials with %s", async (_, authorization) => {
+        const { service, validateClientCredentials } = builtinService();
+        await expect(
+            service.getOAuth2Token({}, { authorization }),
+        ).rejects.toThrow("Invalid Authorization header format");
+        expect(validateClientCredentials).not.toHaveBeenCalled();
+    });
+});

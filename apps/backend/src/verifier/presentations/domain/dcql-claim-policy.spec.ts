@@ -11,7 +11,6 @@ import {
     findMissingCredentials,
     isClaimSelectionSatisfied,
     missingClaimsViolation,
-    sdJwtRequiredClaimKeys,
     selectClaimValues,
     UnknownClaimSetReferenceError,
 } from "./dcql-claim-policy.js";
@@ -117,6 +116,39 @@ describe("findMissingCredentials", () => {
         );
     });
 
+    it("needs every credential of one option when options share a credential", () => {
+        const pidOrPidWithDiploma = [
+            {
+                options: [
+                    ["pid-sd-jwt", "diploma"],
+                    ["pid-mso-mdoc", "diploma"],
+                ],
+            },
+        ];
+        const query = [
+            { id: "pid-sd-jwt" },
+            { id: "pid-mso-mdoc" },
+            { id: "diploma" },
+        ];
+        const check = (received: string[]) =>
+            findMissingCredentials(received, query, pidOrPidWithDiploma);
+
+        expect(check(["pid-sd-jwt", "diploma"])).toBeUndefined();
+        expect(check(["pid-mso-mdoc", "diploma"])).toBeUndefined();
+        expect(
+            check(["pid-sd-jwt", "pid-mso-mdoc", "diploma"]),
+        ).toBeUndefined();
+        for (const received of [
+            ["diploma"],
+            ["pid-sd-jwt"],
+            ["pid-sd-jwt", "pid-mso-mdoc"],
+        ]) {
+            expect(check(received)?.details).toEqual({
+                unsatisfiedCredentialSets: [0],
+            });
+        }
+    });
+
     it("reports unsatisfied required sets by index and skips optional sets", () => {
         const sets = [
             { options: [["pid", "mdl"]] },
@@ -127,21 +159,6 @@ describe("findMissingCredentials", () => {
             message: "Credential sets not satisfied: set[0], set[2]",
             details: { unsatisfiedCredentialSets: [0, 2] },
         });
-    });
-});
-
-describe("sdJwtRequiredClaimKeys", () => {
-    it("joins SD-JWT VC paths with dots", () => {
-        expect(
-            sdJwtRequiredClaimKeys([
-                { path: ["address", "locality"] },
-                { path: ["age"] },
-            ]),
-        ).toEqual(["address.locality", "age"]);
-    });
-
-    it("returns no keys without claims", () => {
-        expect(sdJwtRequiredClaimKeys(undefined)).toEqual([]);
     });
 });
 

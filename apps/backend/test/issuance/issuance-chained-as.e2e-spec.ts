@@ -511,6 +511,8 @@ describe("Issuance - Chained AS Flow", () => {
             .send(tokenRequest)
             .expect(200);
         expect(tokenResponse.body.token_type).toBe("DPoP");
+        // RFC 6749 Section 5.1
+        expect(tokenResponse.headers["cache-control"]).toBe("no-store");
         expect(decodeJwt(tokenResponse.body.access_token).cnf).toEqual({
             jkt: await calculateJwkThumbprint(key.publicJwk, "sha256"),
         });
@@ -833,6 +835,8 @@ describe("Issuance - Chained AS Flow", () => {
             .expect(200);
 
         expect(initialTokenResponse.body.refresh_token).toBeDefined();
+        // RFC 6749 Section 5.1
+        expect(initialTokenResponse.headers["cache-control"]).toBe("no-store");
         expect(typeof initialTokenResponse.body.refresh_token).toBe("string");
 
         const refreshToken = initialTokenResponse.body.refresh_token;

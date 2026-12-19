@@ -2,6 +2,7 @@ import {
     Body,
     Controller,
     Get,
+    Header,
     Headers,
     Post,
     UseGuards,
@@ -43,6 +44,8 @@ export class AuthController {
      * @returns
      */
     @Post("api/oauth2/token")
+    // RFC 6749 Section 5.1: responses with tokens are not cached.
+    @Header("Cache-Control", "no-store")
     @ApiConsumes("application/x-www-form-urlencoded")
     @ApiBody({
         type: ClientCredentialsDto,

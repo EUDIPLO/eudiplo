@@ -354,7 +354,11 @@
                                     <mat-option value="best_effort">Best effort</mat-option>
                                     <mat-option value="disabled">Disabled</mat-option>
                                   </mat-select>
-                                  <mat-hint>Disabled accepts revoked wallet attestations.</mat-hint>
+                                  <mat-hint
+                                    >Strict rejects wallet attestations whose status list cannot be
+                                    fetched or read, or that name no status entry. Disabled accepts
+                                    revoked wallet attestations.</mat-hint
+                                  >
                                 </mat-form-field>
                               </div>
 
@@ -930,8 +934,9 @@
                           >How the status list of a presented attestation is checked: of key
                           attestations at the credential endpoint, and of wallet attestations at
                           authorization servers that do not override it. Strict rejects the
-                          attestation when the list cannot be fetched or read. Best effort accepts
-                          it when the list cannot be fetched, but not when the list is unreadable.
+                          attestation when the list cannot be fetched or read, or when the
+                          attestation names no status entry. Best effort accepts it when the list
+                          cannot be fetched or it names none, but not when the list is unreadable.
                           Disabled skips the check, so revoked attestations are accepted. Default
                           follows EUDIPLO's default, which is best effort. Revoke with Wallet Unit
                           checks wallet units in the background regardless of this mode.</mat-hint

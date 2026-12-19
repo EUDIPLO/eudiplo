@@ -2,6 +2,7 @@ import {
     Body,
     Controller,
     Get,
+    Header,
     Headers,
     HttpCode,
     HttpStatus,
@@ -205,6 +206,8 @@ export class ChainedAsController {
     @Public()
     @Post("token")
     @HttpCode(HttpStatus.OK)
+    // RFC 6749 Section 5.1: responses with tokens are not cached.
+    @Header("Cache-Control", "no-store")
     @ApiOperation({
         summary: "Token endpoint",
         description:

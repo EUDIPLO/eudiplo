@@ -38,6 +38,85 @@ import { TrustFetchService } from "./trust-fetch.service.js";
 const minute = 60_000;
 const hour = 60 * minute;
 
+/** The maps of a COSE_Sign1 that {@link withRepeatedKey} can change. */
+type Sign1Map = "protected header" | "unprotected header" | "payload";
+
+/**
+ * Repeats every entry of one map of an encoded COSE_Sign1, without signing
+ * it again: the service checks the map keys before the signature is
+ * verified, and the decoder keeps the last entry, which has the same value.
+ * The unprotected header is empty and gets kid (4) twice. Reads only the
+ * shapes the tokens of these tests have.
+ */
+function withRepeatedKey(token: Uint8Array, part: Sign1Map): Uint8Array {
+    expect([...token.subarray(0, 2)]).toEqual([0xd2, 0x84]);
+    let offset = 2;
+    const byteString = () => {
+        const head = token[offset];
+        const [length, headLength] =
+            head < 0x58
+                ? [head - 0x40, 1]
+                : head === 0x58
+                  ? [token[offset + 1], 2]
+                  : [(token[offset + 1] << 8) | token[offset + 2], 3];
+        const content = token.subarray(
+            offset + headLength,
+            offset + headLength + length,
+        );
+        offset += headLength + length;
+        return content;
+    };
+    const encodeByteString = (content: Uint8Array) =>
+        Buffer.concat([
+            content.length < 24
+                ? Buffer.from([0x40 + content.length])
+                : content.length < 256
+                  ? Buffer.from([0x58, content.length])
+                  : Buffer.from([
+                        0x59,
+                        content.length >> 8,
+                        content.length & 0xff,
+                    ]),
+            content,
+        ]);
+    const extend = (map: Uint8Array) => {
+        const count = map[0] - 0xa0;
+        // A map of fewer than 12 entries, whose head stays one byte.
+        expect(count).toBeGreaterThanOrEqual(0);
+        expect(count).toBeLessThan(12);
+        return count === 0
+            ? Buffer.from("a2044101044101", "hex")
+            : Buffer.concat([
+                  Buffer.from([0xa0 + 2 * count]),
+                  map.subarray(1),
+                  map.subarray(1),
+              ]);
+    };
+
+    const protectedHeader = byteString();
+    const unprotectedHeader = token.subarray(offset, offset + 1);
+    expect(unprotectedHeader[0]).toBe(0xa0);
+    offset += 1;
+    const payload = byteString();
+    const rest = token.subarray(offset);
+
+    return new Uint8Array(
+        Buffer.concat([
+            token.subarray(0, 2),
+            encodeByteString(
+                part === "protected header"
+                    ? extend(protectedHeader)
+                    : protectedHeader,
+            ),
+            part === "unprotected header"
+                ? extend(unprotectedHeader)
+                : unprotectedHeader,
+            encodeByteString(part === "payload" ? extend(payload) : payload),
+            rest,
+        ]),
+    );
+}
+
 /**
  * The status list URIs come from presented credentials, so the caches are
  * bounded and a token's own ttl cannot keep it cached for longer than an
@@ -112,7 +191,7 @@ describe("StatusListVerifierService cache", () => {
 
     /** Status list JWT; the service does not verify its signature. */
     function jwt(
-        claims: { ttl?: number; exp?: number; sub?: string },
+        claims: { ttl?: unknown; exp?: number; sub?: string },
         lst = deflateSync(new Uint8Array(1)),
     ): string {
         const encode = (value: unknown) =>
@@ -229,6 +308,31 @@ describe("StatusListVerifierService cache", () => {
         });
     });
 
+    it.each([
+        { case: 'a ttl of "300"', ttl: "300" },
+        { case: "a ttl of -300", ttl: -300 },
+        { case: "a ttl of 0", ttl: 0 },
+    ])(
+        "caches a status list JWT with $case for five minutes",
+        async ({ ttl }) => {
+            const statusLists = service();
+            const fetchedAt = Date.now();
+            tokens.set("/list", jwt({ ttl }));
+
+            await statusLists.getStatusListJwt(`${origin}/list`, "tenant-a");
+            vi.setSystemTime(fetchedAt + 5 * minute - 1);
+            await statusLists.getStatusListJwt(`${origin}/list`, "tenant-a");
+            expect(requests).toEqual(["/list"]);
+            expect(statusLists.getCacheStats().uris).toEqual([
+                `${origin}/list`,
+            ]);
+
+            vi.setSystemTime(fetchedAt + 5 * minute);
+            await statusLists.getStatusListJwt(`${origin}/list`, "tenant-a");
+            expect(requests).toEqual(["/list", "/list"]);
+        },
+    );
+
     describe("status list CWT size", () => {
         // @owf/mdoc reads these lists itself and turns every status into a
         // number, so they are refused above 1 MiB decompressed.
@@ -295,6 +399,39 @@ describe("StatusListVerifierService cache", () => {
             expect(libraryDecompress).not.toHaveBeenCalled();
             expect(statusLists.getCacheStats().uris).toEqual([]);
         });
+    });
+
+    describe("status list CWT map keys", () => {
+        it("accepts a token whose maps do not repeat a key", async () => {
+            const statusLists = service();
+            tokens.set("/unique", await cwt({}));
+
+            await expect(
+                statusLists.getStatusListCwt(`${origin}/unique`, "t"),
+            ).resolves.toBeInstanceOf(Uint8Array);
+        });
+
+        it.each([
+            ["protected header", "protected header repeats the map key 1"],
+            ["unprotected header", "repeats the map key 4"],
+            ["payload", "payload repeats the map key 2"],
+        ] as const)(
+            "rejects a token whose %s repeats a key and does not cache it",
+            async (part, message) => {
+                const statusLists = service();
+                tokens.set("/repeated", withRepeatedKey(await cwt({}), part));
+
+                const error = await statusLists
+                    .getStatusListCwt(`${origin}/repeated`, "t")
+                    .catch((e: unknown) => e);
+
+                expect(error).toBeInstanceOf(InvalidStatusListTokenError);
+                expect((error as Error).message).toBe(
+                    `Status list token at ${origin}/repeated ${message}`,
+                );
+                expect(statusLists.getCacheStats().uris).toEqual([]);
+            },
+        );
     });
 
     it("evicts the least recently used status list beyond 1000 entries", async () => {
@@ -512,6 +649,30 @@ describe("StatusListVerifierService.getStatusFromStatusListJwt", () => {
         expect(() =>
             statusLists.getStatusFromStatusListJwt(jwt(), { uri, idx }),
         ).toThrow(InvalidStatusListTokenError);
+    });
+
+    it.each([
+        { name: 'a ttl of "300"', ttl: "300" },
+        { name: "a ttl of -300", ttl: -300 },
+        { name: "a ttl of 0", ttl: 0 },
+        { name: "a ttl of null", ttl: null },
+    ])("rejects a token with $name for its ttl", ({ ttl }) => {
+        const read = () =>
+            statusLists.getStatusFromStatusListJwt(token({ ttl }), {
+                uri,
+                idx: 0,
+            });
+        expect(read).toThrow(InvalidStatusListTokenError);
+        expect(read).toThrow(/has a ttl that is not a positive number$/);
+    });
+
+    it("accepts a positive ttl", () => {
+        expect(
+            statusLists.getStatusFromStatusListJwt(token({ ttl: 300 }), {
+                uri,
+                idx: 0,
+            }).isValid,
+        ).toBe(true);
     });
 
     it("accepts an exp within the clock tolerance", () => {
@@ -759,7 +920,7 @@ describe("StatusListVerifierService identifier lists", () => {
     /** Identifier list token for `uri`, listing `revokedId`. */
     async function identifierList(
         uri: string,
-        claims: { exp?: number; ttl?: number } = {},
+        claims: { exp?: number; ttl?: unknown } = {},
         identifiers: Uint8Array[] = [revokedId],
     ): Promise<Uint8Array> {
         const now = Math.floor(Date.now() / 1000);
@@ -869,6 +1030,11 @@ describe("StatusListVerifierService identifier lists", () => {
         { case: "until its exp", claims: { exp: 90 }, cachedFor: 90 },
         { case: "for five minutes without a ttl", claims: {}, cachedFor: 300 },
         {
+            case: "for five minutes with a ttl of -300",
+            claims: { ttl: -300 },
+            cachedFor: 300,
+        },
+        {
             case: "for at most one hour, whatever its ttl",
             claims: { ttl: 86_400, exp: 7200 },
             cachedFor: 3600,
@@ -952,6 +1118,82 @@ describe("StatusListVerifierService identifier lists", () => {
         );
     });
 
+    it.each([
+        ["protected header", "protected header repeats the map key 16"],
+        ["unprotected header", "repeats the map key 4"],
+        ["payload", "payload repeats the map key 2"],
+    ] as const)(
+        "rejects a token whose %s repeats a key and does not cache it",
+        async (part, message) => {
+            const uri = `${origin}/repeated`;
+            await serve(
+                "/repeated",
+                withRepeatedKey(await identifierList(uri), part),
+            );
+            const verifier = service();
+
+            await expect(verifier.getIdentifierList(uri, "t")).rejects.toThrow(
+                new InvalidStatusListTokenError(
+                    `Identifier list token at ${uri} ${message}`,
+                ),
+            );
+            expect(verifier.getCacheStats().uris).toEqual([]);
+        },
+    );
+
+    describe("fetched for an mDOC", () => {
+        const fetchForMdoc = (uri: string) =>
+            service().mdocFetch(
+                uri,
+                { headers: { accept: "application/identifierlist+cwt" } },
+                "t",
+            );
+
+        it("hands over a token whose maps do not repeat a key", async () => {
+            const uri = await serve("/ids");
+
+            const response = await fetchForMdoc(uri);
+
+            expect(response.status).toBe(200);
+        });
+
+        it.each([
+            ["protected header", "protected header repeats the map key 16"],
+            ["unprotected header", "repeats the map key 4"],
+            ["payload", "payload repeats the map key 2"],
+        ] as const)(
+            "rejects a token whose %s repeats a key",
+            async (part, message) => {
+                const uri = `${origin}/repeated`;
+                await serve(
+                    "/repeated",
+                    withRepeatedKey(await identifierList(uri), part),
+                );
+
+                await expect(fetchForMdoc(uri)).rejects.toThrow(
+                    new InvalidStatusListTokenError(
+                        `Identifier list token at ${uri} ${message}`,
+                    ),
+                );
+            },
+        );
+
+        // Refused here, before @owf/mdoc reads it.
+        it("rejects a response that is not a COSE message", async () => {
+            const uri = `${origin}/page`;
+            responses.set("/page", {
+                type: "text/html",
+                body: "<html></html>",
+            });
+
+            await expect(fetchForMdoc(uri)).rejects.toThrow(
+                new InvalidStatusListTokenError(
+                    `Identifier list token at ${uri} is not well-formed CBOR`,
+                ),
+            );
+        });
+    });
+
     it("rejects a list published for another URI", async () => {
         const uri = await serve(
             "/ids",
@@ -963,6 +1205,39 @@ describe("StatusListVerifierService identifier lists", () => {
         expect(() =>
             verifier.getStatusFromIdentifierList(list, { uri, id: validId }),
         ).toThrow(InvalidStatusListTokenError);
+    });
+
+    it.each([
+        { case: 'a ttl of "300"', ttl: "300" },
+        { case: "a ttl of -300", ttl: -300 },
+        { case: "a ttl of 0", ttl: 0 },
+        { case: "a ttl of null", ttl: null },
+    ])("rejects a list with $case for its ttl", async ({ ttl }) => {
+        const uri = await serve(
+            "/ids",
+            await identifierList(`${origin}/ids`, { ttl }),
+        );
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "t");
+
+        const read = () =>
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId });
+        expect(read).toThrow(InvalidStatusListTokenError);
+        expect(read).toThrow(/has a ttl that is not a positive number$/);
+    });
+
+    it("accepts a list with a positive ttl", async () => {
+        const uri = await serve(
+            "/ids",
+            await identifierList(`${origin}/ids`, { ttl: 300 }),
+        );
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "t");
+
+        expect(
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId })
+                .isValid,
+        ).toBe(true);
     });
 
     it("rejects an expired list, outside the clock tolerance only", async () => {

@@ -1,4 +1,4 @@
-import { client } from './api/client.gen';
+import { type Client, createClient, createConfig } from './api/client';
 import {
   credentialOfferControllerGetOffer,
   sessionControllerGetSession,
@@ -6,6 +6,7 @@ import {
   verifierOfferControllerGetOffer,
 } from './api/sdk.gen';
 import type {
+  ClientOptions,
   OfferRequestDto,
   PresentationRequest,
   Session,
@@ -284,6 +285,12 @@ export class EudiploClient {
   private accessToken?: string;
   private tokenExpiresAt?: number;
   private refreshPromise?: Promise<void>;
+  /**
+   * This instance's API client. Not the shared `client` of the generated
+   * API: instances for other tenants or servers, and code that configures
+   * that `client` itself, must not overwrite each other's URL and token.
+   */
+  private readonly api: Client;
 
   constructor(config: EudiploClientConfig) {
     this.config = {
@@ -293,11 +300,13 @@ export class EudiploClient {
       baseUrl: withoutTrailingSlashes(config.baseUrl),
     };
 
-    // Configure the underlying API client
-    client.setConfig({
-      baseUrl: this.config.baseUrl,
-      fetch: config.fetch,
-    });
+    this.api = createClient(
+      createConfig<ClientOptions>({
+        throwOnError: true,
+        baseUrl: this.config.baseUrl,
+        fetch: config.fetch,
+      })
+    );
   }
 
   /**
@@ -339,8 +348,8 @@ export class EudiploClient {
     this.accessToken = data.access_token;
     this.tokenExpiresAt = Date.now() + data.expires_in * 1000;    
 
-    // Update client with auth header
-    client.setConfig({
+    // Update this instance's API client with the auth header
+    this.api.setConfig({
       baseUrl: this.config.baseUrl,
       fetch: this.config.fetch,
       headers: {
@@ -405,6 +414,7 @@ export class EudiploClient {
     }
 
     const response = await credentialOfferControllerGetOffer({
+      client: this.api,
       body,
     });
 
@@ -464,6 +474,7 @@ export class EudiploClient {
     };
 
     const response = await verifierOfferControllerGetOffer({
+      client: this.api,
       body,
     });
 
@@ -502,6 +513,7 @@ export class EudiploClient {
     await this.ensureAuthenticated();
 
     const response = await sessionControllerGetSession({
+      client: this.api,
       path: { id: sessionId },
     });
 
@@ -685,6 +697,7 @@ export class EudiploClient {
   ): Promise<AsyncGenerator<SessionStatusEvent>> {
     await this.ensureAuthenticated();
     const { stream } = await sessionEventsControllerSubscribeToSessionEvents({
+      client: this.api,
       path: { id: sessionId },
       signal,
       // The stream starts with the current status, so a reconnect misses
@@ -747,6 +760,7 @@ export class EudiploClient {
     };
 
     const response = await verifierOfferControllerGetOffer({
+      client: this.api,
       body,
     });
 

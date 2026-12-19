@@ -11,6 +11,10 @@ import { base64url, decodeJwt, decodeProtectedHeader } from "jose";
 import { BoundedTtlCache } from "../shared/utils/bounded-ttl-cache.js";
 import { toBuffer } from "../shared/utils/buffer.util.js";
 import {
+    assertUniqueCoseTokenMapKeys,
+    MalformedCborError,
+} from "../shared/utils/cbor-map-keys.js";
+import {
     type AttestationKind,
     attestationIdentifierListReferences,
     attestationStatusReferences,
@@ -114,6 +118,65 @@ export class InvalidStatusListTokenError extends Error {}
 
 /** The index a referenced token names is outside its status list. */
 export class StatusListIndexOutOfRange extends InvalidStatusListTokenError {}
+
+/**
+ * Refuses a status list or identifier list token in CWT form in which a map
+ * repeats a key. The decoder keeps the last entry of such a map, and RFC 9052
+ * section 3 requires a COSE message whose header map repeats a label to be
+ * rejected as malformed.
+ *
+ * @param token The decoded token's bytes as received
+ * @param where Name of the token for the error message
+ * @throws InvalidStatusListTokenError if a map repeats a key
+ */
+function assertUniqueCwtMapKeys(token: Uint8Array, where: string): void {
+    try {
+        assertUniqueCoseTokenMapKeys(token, where);
+    } catch (error) {
+        if (error instanceof MalformedCborError) {
+            throw new InvalidStatusListTokenError(error.message, {
+                cause: error,
+            });
+        }
+        throw error;
+    }
+}
+
+/**
+ * Whether a `ttl` claim is a positive number, as draft-ietf-oauth-status-list
+ * Section 5.1 requires.
+ */
+function isPositiveTtl(ttl: unknown): ttl is number {
+    return typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0;
+}
+
+/**
+ * Refuses a `ttl` claim that is present but not a positive number, as
+ * draft-ietf-oauth-status-list Section 5.1 and 5.2 require. Identifier lists
+ * carry the same claim (key 65534), and ISO/IEC 18013-5 section 12.3.6.1
+ * makes the Token Status List checks binding on them; @owf/mdoc does not
+ * check it there.
+ * @param token Names the token in the message, e.g. "Status list token"
+ * @throws InvalidStatusListTokenError if the ttl is not a positive number
+ */
+function assertPositiveTtl(
+    ttl: unknown,
+    token: string,
+): asserts ttl is number | undefined {
+    if (ttl !== undefined && !isPositiveTtl(ttl)) {
+        throw new InvalidStatusListTokenError(
+            `${token} has a ttl that is not a positive number`,
+        );
+    }
+}
+
+/** {@link assertPositiveTtl} for the `ttl` of an identifier list. */
+function assertIdentifierListTtl(cwt: IdentifierListCwt): void {
+    assertPositiveTtl(
+        cwt.payload.getClaim(StatusListCwtClaimKey.TimeToLive),
+        "Identifier list token",
+    );
+}
 
 /**
  * The decompressed `lst` of a status list token. Decompression stops once the
@@ -307,7 +370,8 @@ export class StatusListVerifierService {
      * (draft-ietf-oauth-status-list Section 8.3, made binding on identifier
      * lists by ISO/IEC 18013-5 section 12.3.6.1): `sub` is the URI the
      * referenced token names, `iat` and `exp` (EAA-6.2.10.1-08) are present,
-     * and the token is within its validity period.
+     * the token is within its validity period, and `ttl`, if present, is a
+     * positive number (Section 5.1).
      *
      * @param list The identifier list
      * @param entry The `identifier_list` claim of the referenced token
@@ -330,6 +394,7 @@ export class StatusListVerifierService {
                 `Identifier list token rejected: ${error?.message ?? error}`,
             );
         }
+        assertIdentifierListTtl(list.cwt);
         const status = list.identifiers.has(
             Buffer.from(entry.id).toString("hex"),
         )
@@ -349,9 +414,10 @@ export class StatusListVerifierService {
      *
      * The token is checked as in draft-ietf-oauth-status-list Section 8.3
      * step 4: `typ` is `statuslist+jwt`, `sub` is the URI the referenced
-     * token names, `iat` is present and `exp`, if present, has not passed.
-     * Without the `sub` check, the host of the URI could serve another list
-     * signed by the same key, in which the index is valid.
+     * token names, `iat` is present, `exp`, if present, has not passed, and
+     * `ttl`, if present, is a positive number (Section 5.1). Without the
+     * `sub` check, the host of the URI could serve another list signed by
+     * the same key, in which the index is valid.
      *
      * @param statusListJwt The status list JWT
      * @param entry The `status_list` claim of the referenced token
@@ -401,6 +467,8 @@ export class StatusListVerifierService {
                 "Status list token has expired",
             );
         }
+        const ttl = payload.ttl;
+        assertPositiveTtl(ttl, "Status list token");
 
         const claim = payload.status_list as
             | { bits?: unknown; lst?: unknown }
@@ -421,7 +489,7 @@ export class StatusListVerifierService {
             statusListJwt,
             entry.uri,
             claim.lst,
-            typeof payload.ttl === "number" ? payload.ttl : undefined,
+            ttl,
             payload.exp,
         );
         const status = readStatus(bytes, bits, entry.idx);
@@ -507,10 +575,12 @@ export class StatusListVerifierService {
     /**
      * When a status list token fetched now leaves the cache: after its ttl
      * (in seconds, capped at {@link MAX_CACHE_TTL_MS}) or the default cache
-     * time, and at its exp (epoch seconds) at the latest.
+     * time, and at its exp (epoch seconds) at the latest. A ttl that is not
+     * a positive number counts as none, so it cannot end the cache time
+     * before the token was fetched.
      */
-    private cacheExpiresAt(ttl?: number, exp?: number): number {
-        const ttlMs = ttl
+    private cacheExpiresAt(ttl: unknown, exp?: number): number {
+        const ttlMs = isPositiveTtl(ttl)
             ? Math.min(ttl * 1000, MAX_CACHE_TTL_MS)
             : DEFAULT_CACHE_TTL_MS;
         const expiresAt = Date.now() + ttlMs;
@@ -665,14 +735,15 @@ export class StatusListVerifierService {
 
         // Extract TTL and exp from the JWT payload
         const payload = decodeJwt(jwt);
-        const ttl = typeof payload.ttl === "number" ? payload.ttl : undefined;
+        // Read before the signature is verified: cacheExpiresAt ignores a ttl
+        // that is not a positive number; getStatusFromStatusListJwt refuses it.
         const exp = typeof payload.exp === "number" ? payload.exp : undefined;
 
         this.cachedJwts.set(
             uri,
             jwt,
             tokenBytes(jwt),
-            this.cacheExpiresAt(ttl, exp),
+            this.cacheExpiresAt(payload.ttl, exp),
         );
         // Once cached, so pruning the uses cannot drop the URI.
         this.recordUse(uri, tenantId);
@@ -688,8 +759,9 @@ export class StatusListVerifierService {
      * @param tenantId The tenant whose check needs the list, see
      * {@link getStatusListJwt}
      * @returns The raw CWT bytes
-     * @throws InvalidStatusListTokenError if its list cannot be decompressed
-     * or decompresses to more than {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}
+     * @throws InvalidStatusListTokenError if a map in the token repeats a key,
+     * or its list cannot be decompressed or decompresses to more than
+     * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}
      */
     async getStatusListCwt(
         uri: string,
@@ -715,6 +787,7 @@ export class StatusListVerifierService {
         }
 
         const { payload } = StatusListCwt.fromToken(token);
+        assertUniqueCwtMapKeys(token, `Status list token at ${uri}`);
         // @owf/mdoc decompresses the list without a limit once it has
         // verified the token, so an oversized list is refused before it gets
         // there. The token is not verified yet, but decompressing it here
@@ -752,7 +825,7 @@ export class StatusListVerifierService {
      * {@link getStatusListJwt}
      * @throws RevocationListUnavailableError if the list cannot be fetched
      * @throws InvalidStatusListTokenError if the response is not an
-     * identifier list token or holds more than
+     * identifier list token, a map in it repeats a key, or it holds more than
      * {@link IDENTIFIER_LIST_MAX_ENTRIES} identifiers
      */
     async getIdentifierList(
@@ -816,6 +889,7 @@ export class StatusListVerifierService {
                 `Identifier list token cannot be decoded: ${error?.message ?? error}`,
             );
         }
+        assertUniqueCwtMapKeys(token, `Identifier list token at ${uri}`);
         const listed = cwt.payload.identifierList.identifiers;
         if (listed.size > IDENTIFIER_LIST_MAX_ENTRIES) {
             throw new InvalidStatusListTokenError(
@@ -838,7 +912,7 @@ export class StatusListVerifierService {
             list,
             bytes,
             this.cacheExpiresAt(
-                typeof ttl === "number" ? ttl : undefined,
+                ttl,
                 exp ? Math.floor(exp.getTime() / 1000) : undefined,
             ),
         );
@@ -861,9 +935,11 @@ export class StatusListVerifierService {
      * absolute URI is thrown as {@link MalformedStatusReferenceError} and
      * not fetched, so best-effort mode does not take it for an unavailable
      * list. A status list CWT whose list decompresses to more than
-     * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES} is thrown as
-     * {@link InvalidStatusListTokenError}, which rejects the credential in
-     * every mode.
+     * {@link STATUS_LIST_CWT_MAX_INFLATED_BYTES}, and a status list or
+     * identifier list token in which a map repeats a key (RFC 9052 section
+     * 3), is thrown as {@link InvalidStatusListTokenError}, which rejects the
+     * credential in every mode, and so is an identifier list whose `ttl` is
+     * not a positive number.
      *
      * @param tenantId The tenant whose presentation is verified, see
      * {@link getStatusListJwt}
@@ -900,6 +976,26 @@ export class StatusListVerifierService {
                     `Failed to fetch identifier list from ${uri}: ${error?.message || error}`,
                 );
             });
+        assertUniqueCwtMapKeys(
+            new Uint8Array(response.bytes),
+            `Identifier list token at ${uri}`,
+        );
+        // @owf/mdoc checks the identifier list but not its ttl. A COSE
+        // message it cannot decode as an identifier list is left to it to
+        // refuse. This runs before the library checks the content type and
+        // signature; it can only refuse, so an unsigned list with a bad ttl is
+        // refused for its ttl.
+        let identifierList: IdentifierListCwt | undefined;
+        try {
+            identifierList = IdentifierListCwt.fromToken(
+                new Uint8Array(response.bytes),
+            );
+        } catch {
+            // Refused by @owf/mdoc below.
+        }
+        if (identifierList) {
+            assertIdentifierListTtl(identifierList);
+        }
         return new Response(toBuffer(response.bytes), {
             headers: response.contentType
                 ? { "content-type": response.contentType }

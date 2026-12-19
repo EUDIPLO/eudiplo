@@ -1,8 +1,15 @@
 import { IncomingMessage } from "node:http";
 import { ConfigService } from "@nestjs/config";
 import { Params } from "nestjs-pino";
-import { SerializedRequest, SerializedResponse } from "pino";
+import {
+    DestinationStream,
+    Level,
+    SerializedRequest,
+    SerializedResponse,
+    TransportTargetOptions,
+} from "pino";
 import { logContextMixin } from "./log-context.js";
+import { LogTargets, logDestinationOnce } from "./log-transport.js";
 import { redactUrl } from "./redact-url.js";
 
 /**
@@ -174,10 +181,20 @@ function pathIdentifiers(url: string | undefined): Record<string, string> {
  * - once a request resolved its session, every following log line of that
  *   request carries `sessionId` and `tenantId` (see `log-context.ts`)
  *
+ * Console and file run in one worker transport, OpenTelemetry in another, so
+ * that a shutdown waits until console and file wrote everything without
+ * waiting for the collector (see `stopLogTransport`).
+ *
  * @param configService The config service instance
+ * @param createDestination Builds the logger's destination from the targets
  * @returns The logger configuration object
  */
-export const createLoggerOptions = (configService: ConfigService) => {
+export const createLoggerOptions = (
+    configService: ConfigService,
+    createDestination: (
+        targets: LogTargets,
+    ) => DestinationStream = logDestinationOnce,
+) => {
     // Disable pino-http's autoLogging - we handle HTTP logging explicitly
     const enableHttpLogger = configService.getOrThrow<boolean>(
         "LOG_ENABLE_HTTP_LOGGER",
@@ -205,10 +222,10 @@ export const createLoggerOptions = (configService: ConfigService) => {
 
     // Check if OTel is disabled
     const otelDisabled = configService.getOrThrow<boolean>("OTEL_SDK_DISABLED");
-    const logLevel = configService.getOrThrow("LOG_LEVEL");
+    const logLevel = configService.getOrThrow<Level>("LOG_LEVEL");
 
-    // Build transport targets array
-    const targets: any[] = [
+    // Console and file targets
+    const targets: TransportTargetOptions[] = [
         // Console pretty logging (always enabled)
         {
             target: "pino-pretty",
@@ -238,8 +255,9 @@ export const createLoggerOptions = (configService: ConfigService) => {
 
     // Optional: OpenTelemetry transport (sends logs to OTel Collector → Loki)
     // This is how pino logs get trace correlation and appear in Grafana/Loki
+    const remoteTargets: TransportTargetOptions[] = [];
     if (!otelDisabled) {
-        targets.push({
+        remoteTargets.push({
             target: "pino-opentelemetry-transport",
             level: logLevel,
             options: {
@@ -277,7 +295,7 @@ export const createLoggerOptions = (configService: ConfigService) => {
           }
         : undefined;
 
-    return {
+    const options: Params = {
         pinoHttp: {
             level: logLevel,
             autoLogging: {
@@ -298,9 +316,6 @@ export const createLoggerOptions = (configService: ConfigService) => {
             },
             // Redact sensitive request/response fields unless explicitly disabled.
             redact,
-            transport: {
-                targets,
-            },
             // Put request/response essentials directly into `msg` so they
             // remain visible after pino-pretty ignores nested req/res fields.
             customReceivedMessage: (req: IncomingMessage) =>
@@ -358,5 +373,16 @@ export const createLoggerOptions = (configService: ConfigService) => {
             },
         },
         forRoutes: ["*splat"],
+    };
+    return {
+        ...options,
+        pinoHttp: [
+            options.pinoHttp,
+            createDestination({
+                local: targets,
+                remote: remoteTargets,
+                level: logLevel,
+            }),
+        ],
     } as Params;
 };

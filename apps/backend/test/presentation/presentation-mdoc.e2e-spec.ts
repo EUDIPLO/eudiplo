@@ -89,6 +89,8 @@ describe("Presentation - mDOC Credential", () => {
         issuerCert: string;
         disclosedElements?: string[];
         protectedX5chain?: boolean;
+        /** Changes the base64url text of the DeviceResponse before it is sent. */
+        alterVpToken?: (vpToken: string) => string;
     }) {
         const requestBody: PresentationRequest = {
             response_type: ResponseType.URI,
@@ -134,7 +136,7 @@ describe("Presentation - mDOC Credential", () => {
         );
 
         const jwt = await encryptVpToken(
-            vp_token,
+            values.alterVpToken?.(vp_token) ?? vp_token,
             values.credentialId,
             resolved,
         );
@@ -251,6 +253,33 @@ describe("Presentation - mDOC Credential", () => {
             .set("Authorization", `Bearer ${authToken}`)
             .expect(200);
         expect(session.body.status).toBe("completed");
+    });
+
+    // RP_WS_SH_Encoding_011_UF of the RP conformance suite (#1955).
+    test("rejects an mso mdoc whose base64url text holds characters outside the alphabet", async () => {
+        const { res, submitRes } = await submitMdocPresentation({
+            requestId: "pid-de",
+            privateKey: privateIssuerKey,
+            issuerCert,
+            credentialId: "pid-mso-mdoc",
+            alterVpToken: (vpToken) => {
+                const middle = Math.floor(vpToken.length / 2);
+                return `${vpToken.slice(0, middle)}*!${vpToken.slice(middle)}`;
+            },
+        });
+        expect(submitRes.response.status).toBe(400);
+
+        const session = await request(app.getHttpServer())
+            .get(`/session/${res.body.session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.status).toBe("failed");
+        expect(session.body.failureCode).toBe("verification_error");
+        // Before the fix the inserted characters were skipped and the
+        // presentation succeeded. The session keeps only the short message;
+        // the unit tests of MdocverifierService pin the exact reason.
+        expect(session.body.credentials).toBeNull();
     });
 
     test("rejects a trusted mso mdoc whose docType is not doctype_value", async () => {

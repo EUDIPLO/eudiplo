@@ -14,116 +14,21 @@ on:
         type: boolean
         default: false
 
-  push:
-    branches: [main]
-
 permissions: {}
 
+# Shared with image-rebuild.yml, so the two never move the release image tags
+# at the same time. The npm pre-releases of main run in npm-prerelease.yml.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'versioned-release' || 'npm-prerelease-main' }}
+  group: versioned-release
   cancel-in-progress: false
 
 jobs:
-  # =============================================================================
-  # NPM Pre-release (successful main-branch CI runs only)
-  # Publishes @eudiplo/sdk-core and @eudiplo/cli with the "main" dist-tag.
-  # =============================================================================
-  npm-prerelease:
-    name: Publish npm Pre-release
-    if: >-
-      github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Wait for successful CI
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            // CI / Docker on main takes 10 to 16 minutes; poll every 10 s for up to 20 minutes.
-            for (let attempt = 0; attempt < 120; attempt += 1) {
-              const response = await github.rest.actions.listWorkflowRunsForRepo({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                event: 'push',
-                head_sha: context.sha,
-                per_page: 100,
-              });
-              const ciRun = response.data.workflow_runs.find(
-                (run) => run.name === 'CI / Docker' && run.id !== context.runId
-              );
-
-              if (ciRun?.conclusion === 'success') {
-                core.info(`Using successful CI run ${ciRun.html_url}`);
-                return;
-              }
-
-              if (ciRun?.conclusion && ciRun.conclusion !== 'success') {
-                core.setFailed(`CI / Docker did not succeed: ${ciRun.conclusion}`);
-                return;
-              }
-
-              await new Promise((resolve) => setTimeout(resolve, 10000));
-            }
-
-            core.setFailed(`Timed out after 20 minutes waiting for CI / Docker for ${context.sha}.`);
-
-      - name: Checkout CI commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        name: Install pnpm
-        with:
-          run_install: false
-
-      - name: Install Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build SDK
-        run: pnpm --filter @eudiplo/sdk-core build
-
-      - name: Build config format
-        run: pnpm --filter @eudiplo/config-format build
-
-      - name: Build CLI
-        run: pnpm --filter @eudiplo/cli build
-
-      - name: Set pre-release version
-        working-directory: packages/eudiplo-sdk-core
-        env:
-          SOURCE_SHA: ${{ github.sha }}
-        run: |
-          # Same version string as the main Docker images (e.g. 5.1.0-main.abc1234).
-          PRE_VERSION=$(../../scripts/ci-version.sh "$SOURCE_SHA")
-          echo "Publishing version: ${PRE_VERSION}"
-          npm version "${PRE_VERSION}" --no-git-tag-version
-          node ../../apps/cli/scripts/sync-cli-version.cjs "${PRE_VERSION}"
-
-      - name: Publish SDK to npm with main tag
-        working-directory: packages/eudiplo-sdk-core
-        run: npm publish --tag main --access public --provenance
-
-      - name: Publish CLI to npm with main tag
-        run: node apps/cli/scripts/publish-cli.cjs main
-
   prepare-release:
     name: Prepare versioned release
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
-      id-token: write
     outputs:
       has_release: ${{ steps.version_check.outputs.has_release }}
       is_major: ${{ steps.version_check.outputs.is_major }}
@@ -186,6 +91,10 @@ jobs:
         id: version_check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Only the commit analyzer and the release notes generator: the npm
+          # plugin would verify publishing rights, and npm grants them only
+          # to jobs in the `release` environment (publish-release).
+          EUDIPLO_RELEASE_VERSION_ONLY: 'true'
         run: |
           echo "Running semantic-release dry-run to detect version bump..."
           DRY_EXIT=0
@@ -330,11 +239,20 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Only Maintainers start releases (GOVERNANCE.md). Anyone with write access
+  # can dispatch this workflow, so this job waits until a reviewer of the
+  # `release` environment (the eudiplo-maintainers team) approves it, and only
+  # main may use that environment. npm's trusted publisher for this file
+  # requires the environment, so a branch copy of this file cannot publish to
+  # npm. The release tag and the GHCR release tags still use GITHUB_TOKEN,
+  # which is not bound to the environment; see
+  # apps/docs/docs/contributing/releases.md#release-credentials.
   publish-release:
     name: Publish GitHub Release
     needs: [prepare-release, build-cli-release]
     if: needs.prepare-release.outputs.has_release == 'true'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
       packages: write

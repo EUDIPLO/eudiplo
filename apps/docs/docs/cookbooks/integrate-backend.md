@@ -37,7 +37,7 @@ ADMIN_TOKEN=$(curl -s -X POST "$EUDIPLO/api/oauth2/token" \
   --data-urlencode client_secret="$ADMIN_SECRET" | jq -r .access_token)
 ```
 
-The token endpoint accepts the client credentials in the form body or as HTTP Basic authentication. Tokens are valid for 24 hours (`expires_in: 86400`); request a new one before then.
+The token endpoint accepts the client credentials in the form body or as HTTP Basic authentication, with the ID and secret form-encoded first as RFC 6749, Section 2.3.1, requires (`curl -u` does not encode them). Tokens are valid for 24 hours (`expires_in: 86400`); request a new one before then.
 
 ## Step 1: Create a least-privilege API client
 

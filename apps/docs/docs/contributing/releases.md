@@ -23,7 +23,7 @@ Every commit must carry a DCO sign-off (`git commit -s`) and be cryptographicall
 
 ## Builds from `main`
 
-Every push to `main` that passes CI publishes development artifacts. Their version is `<last release>-main.<short sha>` (`scripts/ci-version.sh`), for example `8.1.0-main.ed0bbe9`.
+Every push to `main` that passes CI publishes development artifacts: *CI / Docker* (`.github/workflows/ci-and-release.yml`) pushes the images, **npm Pre-release** (`.github/workflows/npm-prerelease.yml`) waits for that run and publishes the npm packages. When several pushes arrive while a pre-release runs, only the newest of them is published to npm. Their version is `<last release>-main.<short sha>` (`scripts/ci-version.sh`), for example `8.1.0-main.ed0bbe9`.
 
 | Artifact | Published as |
 | --- | --- |
@@ -35,7 +35,7 @@ There is no alpha or beta channel. The `:main` images carry unreleased database 
 ## Cut a release
 
 1. Check that the *CI / Docker* run for the `main` commit you want to release succeeded. The release workflow refuses commits without one.
-2. In GitHub Actions, run **Versioned Release** (`.github/workflows/release.yml`) on `main`.
+2. In GitHub Actions, run **Versioned Release** (`.github/workflows/release.yml`) on `main`. Before it publishes, the run waits in the *Publish GitHub Release* job until a Maintainer approves the `release` environment; only Maintainers start releases (see [GOVERNANCE.md](https://github.com/EUDIPLO/eudiplo/blob/main/GOVERNANCE.md#reviews-and-merging)). npm only accepts the release from that environment (see [Release credentials](#release-credentials)).
 3. For a major version, enter `CONFIRM` in `confirm_major`. Without it the workflow stops after detecting the major bump. It also stops when there are no releasable commits. To deploy documentation-only changes without a release, check `deploy_site_only` instead (see [Documentation](./documentation.md#deployment-and-versions)).
 
 The workflow then:
@@ -47,6 +47,42 @@ The workflow then:
 - builds and deploys the documentation and the website to production (see [Documentation](./documentation.md#deployment-and-versions)).
 
 Images are never rebuilt from source for a release: the tested CI image is promoted. The one exception is a security rebuild of the latest release, below.
+
+## Release credentials
+
+The `release` environment is what makes a release a Maintainer decision. A run of `release.yml` from another branch, or a copy of it with the approval removed, must not be able to publish. Each publishing credential therefore has to be bound to the environment, not only to the workflow:
+
+| Publishes | Credential | Bound to `release`? |
+| --- | --- | --- |
+| `@eudiplo/sdk-core`, `@eudiplo/cli` (`latest`) | npm trusted publisher for `release.yml`, environment `release` | yes |
+| `@eudiplo/sdk-core`, `@eudiplo/cli` (`main`) | npm trusted publisher for `npm-prerelease.yml`, environment `npm-prerelease` | no, but only `main` may use that environment |
+| tag `vX.Y.Z`, GitHub release | `GITHUB_TOKEN` | no |
+| `ghcr.io/eudiplo/*:X.Y.Z`, `:latest` | `GITHUB_TOKEN` | no |
+
+npm accepts up to ten trusted publishers per package and checks the workflow file and the environment of the run, not its branch. That is why the pre-releases have their own workflow file: npm can then require the `release` environment for `release.yml` without breaking them. The `npm-prerelease` environment adds the branch check npm lacks. The version check of `release.yml` (*Prepare versioned release*) runs outside the environment, so it runs semantic-release with `EUDIPLO_RELEASE_VERSION_ONLY=true`, which skips the npm plugin's check of publishing rights (`.releaserc.js`).
+
+### Settings a Maintainer changes by hand
+
+These settings are not in the repository. Check them after any change to the release workflows.
+
+GitHub, repository settings, *Environments*:
+
+- [ ] `release`: required reviewers are the `eudiplo-maintainers` team, *Allow administrators to bypass configured protection rules* is off, and *Deployment branches and tags* allows only the branch `main`.
+- [ ] `npm-prerelease`: *Deployment branches and tags* allows only the branch `main`. No reviewers, so pre-releases stay automatic.
+
+npm, for `@eudiplo/sdk-core` and for `@eudiplo/cli`, *Settings* → *Trusted publishing*:
+
+- [ ] Add a GitHub Actions publisher: organization `EUDIPLO`, repository `eudiplo`, workflow `npm-prerelease.yml`, environment `npm-prerelease`, publishing allowed. Do this before the workflow reaches `main`, or the first pre-release fails.
+- [ ] Replace the publisher for `release.yml` (npm cannot edit one; delete and add it again) with environment `release`. Do this right before the next release: a new publisher expires if it has not published within two days.
+- [ ] No publisher without an environment is left.
+- [ ] *Publishing access*: *Require two-factor authentication and disallow tokens*, and no `NPM_TOKEN` secret in the repository or organization.
+
+GitHub, repository settings:
+
+- [ ] *General* → *Releases* → *Enable release immutability*, so a published release and its tag cannot be changed afterwards.
+- [ ] *Rules* for `main`: pull requests need an approving review from a code owner, without bypass. `CODEOWNERS` makes the workflows and release scripts Maintainer-owned, and `npm-prerelease.yml` publishes from `main` without approval.
+
+`GITHUB_TOKEN` cannot be bound to an environment. Any workflow of this repository with `contents: write` or `packages: write`, including a branch copy of `release.yml`, can still push a `v*` tag or a GHCR release tag such as `:latest`.
 
 ## Security rebuilds of the latest release
 

@@ -17,8 +17,11 @@ import {
     periodsOutside,
 } from "../../test/trust/attestation-certificate-periods.fixture.js";
 import {
+    type ConstraintBreak,
     chainBelow,
     chainCa,
+    constraintBreakingChain,
+    constraintBreaks,
     sameSubjectCertificates,
 } from "../../test/trust/certificate-chain.fixture.js";
 import type { ValidityPeriod } from "../shared/utils/certificate-validity.util.js";
@@ -180,11 +183,25 @@ describe("WalletAttestationService trust requirements", () => {
             });
         });
 
-        it("returns nothing for an attestation without status entry", async () => {
+        it.each([RevocationCheckMode.BestEffort, RevocationCheckMode.Disabled])(
+            "%s returns nothing for an attestation without status entry",
+            async (mode) => {
+                const withoutStatus = `${attestationJwt.split(".")[0]}.e30.c2ln`;
+                await expect(
+                    verify(accepting(), mode, withoutStatus),
+                ).resolves.toBeUndefined();
+            },
+        );
+
+        it("strict rejects an attestation without status entry", async () => {
             const withoutStatus = `${attestationJwt.split(".")[0]}.e30.c2ln`;
             await expect(
                 verify(accepting(), RevocationCheckMode.Strict, withoutStatus),
-            ).resolves.toBeUndefined();
+            ).rejects.toThrow(
+                new UnauthorizedException(
+                    "Wallet attestation names no status entry: a status_list or identifier_list in client_status.status or status is required",
+                ),
+            );
         });
     });
 });
@@ -449,7 +466,7 @@ async function ca(
         ...period,
         keys: ownKeys,
         signingAlgorithm: algorithm,
-        extensions: [new x509.BasicConstraintsExtension(true, 0, true)],
+        extensions: [new x509.BasicConstraintsExtension(true, undefined, true)],
     });
     return { cert, keys: ownKeys };
 }
@@ -696,7 +713,11 @@ describe("WalletAttestationService status list signer", () => {
                     keys: attestationCa.keys,
                     signingAlgorithm: algorithm,
                     extensions: [
-                        new x509.BasicConstraintsExtension(true, 0, true),
+                        new x509.BasicConstraintsExtension(
+                            true,
+                            undefined,
+                            true,
+                        ),
                     ],
                 });
             const revocationCa = {
@@ -1389,6 +1410,59 @@ describe("WalletAttestationService status check mode", () => {
         },
     );
 
+    describe("of a wallet attestation without status entry", () => {
+        const withoutEntry =
+            "Wallet attestation names no status entry: a status_list or identifier_list in client_status.status or status is required";
+
+        it.each([
+            ["no status claim", {}],
+            [
+                "client_status without status",
+                { client_status: { exp: 2_000_000_000 } },
+            ],
+            [
+                "only key_storage_status",
+                {
+                    key_storage_status: {
+                        status: { status_list: statusEntry },
+                    },
+                },
+            ],
+            [
+                "a status of another mechanism",
+                { status: { other_mechanism: { uri: "https://wp.example" } } },
+            ],
+        ])("strict rejects one with %s", async (_case, payload) => {
+            const { service, statusListVerifierService } = createService({});
+
+            await expect(
+                check(service, RevocationCheckMode.Strict, payload),
+            ).rejects.toThrow(new UnauthorizedException(withoutEntry));
+            expect(
+                statusListVerifierService.getStatusListJwt,
+            ).not.toHaveBeenCalled();
+        });
+
+        it.each([RevocationCheckMode.BestEffort, RevocationCheckMode.Disabled])(
+            "%s accepts one and returns nothing to follow",
+            async (mode) => {
+                const { service } = createService({});
+
+                await expect(check(service, mode, {})).resolves.toBeUndefined();
+            },
+        );
+
+        it("strict accepts a top-level status alone (before TS3 1.5)", async () => {
+            const { service } = createService({});
+
+            await expect(
+                check(service, RevocationCheckMode.Strict, {
+                    status: { status_list: statusEntry },
+                }),
+            ).resolves.toEqual({ statusList: statusEntry });
+        });
+    });
+
     it("disabled does not read a malformed status claim", async () => {
         const { service } = createService({});
 
@@ -1826,7 +1900,7 @@ describe("WalletAttestationService status check mode", () => {
             const { service, statusListVerifierService } = createService({});
 
             await expect(
-                checkKey(service, RevocationCheckMode.Strict, {
+                checkKey(service, RevocationCheckMode.BestEffort, {
                     client_status: { status: { status_list: ts3Entry } },
                 }),
             ).resolves.toBeUndefined();
@@ -1834,6 +1908,68 @@ describe("WalletAttestationService status check mode", () => {
                 statusListVerifierService.getStatusListJwt,
             ).not.toHaveBeenCalled();
         });
+
+        const keyWithoutEntry = new AttestationStatusRejected(
+            "Key attestation names no status entry: a status_list or identifier_list in key_storage_status.status or status is required",
+        );
+
+        it.each([
+            ["no status claim", {}],
+            [
+                "only client_status",
+                { client_status: { status: { status_list: ts3Entry } } },
+            ],
+            [
+                "key_storage_status without status",
+                { key_storage_status: { exp: 2_000_000_000 } },
+            ],
+        ])(
+            "strict rejects a key attestation with %s",
+            async (_case, payload) => {
+                const { service, statusListVerifierService } = createService(
+                    {},
+                );
+
+                await expect(
+                    checkKey(service, RevocationCheckMode.Strict, payload),
+                ).rejects.toThrow(keyWithoutEntry);
+                expect(
+                    statusListVerifierService.getStatusListJwt,
+                ).not.toHaveBeenCalled();
+            },
+        );
+
+        it.each([RevocationCheckMode.BestEffort, RevocationCheckMode.Disabled])(
+            "%s accepts a key attestation without status entry",
+            async (mode) => {
+                const { service } = createService({});
+
+                await expect(
+                    checkKey(service, mode, {}),
+                ).resolves.toBeUndefined();
+            },
+        );
+
+        it.each([
+            ["key_storage_status.status", "key_storage_status"],
+            ["a top-level status", "status"],
+        ])(
+            "strict accepts a key attestation whose only entry is in %s",
+            async (_case, claim) => {
+                const { service } = createService({});
+                const status = { status_list: statusEntry };
+
+                await expect(
+                    checkKey(
+                        service,
+                        RevocationCheckMode.Strict,
+                        claim === "status"
+                            ? { status }
+                            : { [claim]: { status } },
+                    ),
+                ).resolves.toEqual({ statusList: statusEntry });
+            },
+        );
     });
 
     describe("of TS3 1.5 wallet attestations", () => {
@@ -2255,6 +2391,35 @@ describe("WalletAttestationService wallet attestation signer", () => {
         );
     });
 
+    for (const constraint of Object.keys(
+        constraintBreaks,
+    ) as ConstraintBreak[]) {
+        it(`rejects with 401 a wallet attestation whose intermediate certificate breaks an RFC 5280 constraint: ${constraint}`, async () => {
+            const attestationCa = await chainCa("CN=Wallet Provider Root CA");
+            const { x5c } = await constraintBreakingChain(
+                attestationCa,
+                constraint,
+            );
+            const header = Buffer.from(
+                JSON.stringify({ alg: "ES256", x5c }),
+            ).toString("base64url");
+
+            const rejected = validate(`${header}.e30.c2ln`, [
+                {
+                    serviceTypeIdentifier:
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                    certValue: der(attestationCa.cert),
+                },
+            ]);
+            await expect(rejected).rejects.toBeInstanceOf(
+                UnauthorizedException,
+            );
+            await expect(rejected).rejects.toThrow(
+                `Wallet attestation certificate chain is not valid: Intermediate certificate breaks a certificate path constraint: ${constraintBreaks[constraint]}`,
+            );
+        });
+    }
+
     // A replayed older provider list keeps its valid signature; its passed
     // NextUpdate discards it (ETSI TS 119 602 §6.3.15), the other lists count.
     describe("with an outdated wallet-provider list", () => {
@@ -2651,6 +2816,54 @@ describe("WalletAttestationService wallet unit status", () => {
             service.readWalletUnitStatuses("tenant", ["leaf"], uri, [1], []),
         ).rejects.toThrow("No wallet provider trust lists are configured");
     });
+
+    it("reads nothing for an attestation whose certificate path breaks an RFC 5280 constraint", async () => {
+        const attestationCa = await chainCa("CN=Wallet Provider Root CA");
+        const { x5c } = await constraintBreakingChain(
+            attestationCa,
+            "not a CA",
+        );
+        const getStatusListJwt = vi.fn();
+        const service = Object.assign(
+            Object.create(WalletAttestationService.prototype),
+            {
+                logger: { warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+                trustStoreService: {
+                    getTrustStore: async () => ({
+                        entities: [
+                            {
+                                entityId: "wp",
+                                services: [
+                                    {
+                                        serviceTypeIdentifier:
+                                            ServiceTypeIdentifiers.WalletSolutionIssuance,
+                                        certValue: der(attestationCa.cert),
+                                    },
+                                ],
+                            },
+                        ],
+                        discarded: [],
+                    }),
+                },
+                x509ValidationService: new X509ValidationService(),
+                statusListVerifierService: { getStatusListJwt },
+                settings: { cryptoToleranceSeconds: 5 },
+            },
+        ) as WalletAttestationService;
+
+        await expect(
+            service.readWalletUnitStatuses(
+                "tenant",
+                x5c,
+                uri,
+                [0],
+                [{ trustListId: "providers", url: "" }],
+            ),
+        ).rejects.toThrow(
+            `Intermediate certificate breaks a certificate path constraint: ${constraintBreaks["not a CA"]}`,
+        );
+        expect(getStatusListJwt).not.toHaveBeenCalled();
+    });
 });
 
 describe("WalletAttestationService wallet unit identifier list", () => {
@@ -2680,7 +2893,7 @@ describe("WalletAttestationService wallet unit identifier list", () => {
         });
         const list = {
             token: new Uint8Array(),
-            cwt: { verifyClaims },
+            cwt: { verifyClaims, payload: { getClaim: () => undefined } },
             identifiers: new Set(["01020304"]),
         };
         const getIdentifierList = vi.fn(async () => {

@@ -46,6 +46,11 @@ import {
     periodsOutside,
 } from "../trust/attestation-certificate-periods.fixture.js";
 import {
+    chainCa,
+    constraintBreakingChain,
+    constraintBreaks,
+} from "../trust/certificate-chain.fixture.js";
+import {
     callbacks,
     getSignJwsCallback,
     IssuanceTestContext,
@@ -303,6 +308,8 @@ async function createWalletAttestationJwt(options: {
     status?: unknown;
     /** Further claims, such as the TS3 1.5 `client_status`. */
     claims?: Record<string, unknown>;
+    /** The `x5c` chain, signing certificate first; default: `walletProviderCert` alone. */
+    chain?: X509Certificate[];
 }): Promise<string> {
     // Export the private key for jose signing
     const privateKeyArrayBuffer = await globalThis.crypto.subtle.exportKey(
@@ -315,7 +322,9 @@ async function createWalletAttestationJwt(options: {
         "\n-----END PRIVATE KEY-----";
     const signingKey = await importPKCS8(privateKeyPem, "ES256");
 
-    const x5c = options.walletProviderCert.toString("base64");
+    const x5c = (options.chain ?? [options.walletProviderCert]).map((cert) =>
+        cert.toString("base64"),
+    );
 
     const payload: Record<string, unknown> = {
         iss: "https://wallet-provider.example.com",
@@ -338,7 +347,7 @@ async function createWalletAttestationJwt(options: {
         .setProtectedHeader({
             alg: "ES256",
             typ: "oauth-client-attestation+jwt",
-            x5c: [x5c],
+            x5c,
         })
         .sign(signingKey);
 
@@ -894,6 +903,28 @@ describe("Issuance - Wallet Attestation", () => {
                 generateSelfSignedCertificate(periodsOutside.expired()),
             answer: `Wallet attestation certificate chain is not valid: ${certificateFailure("Signing", "expired")}`,
         },
+        {
+            // The listed CA issued a certificate with basicConstraints
+            // CA:FALSE, which issued the signing certificate (RFC 5280
+            // section 6.1.4 (k)).
+            case: "is listed above an intermediate certificate that is no CA",
+            path: "/wallet-providers-intermediate-not-ca",
+            serviceType:
+                "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance",
+            provider: async () => {
+                const root = await chainCa("CN=Wallet Provider Root CA");
+                const { chain, signingKeys } = await constraintBreakingChain(
+                    root,
+                    "not a CA",
+                );
+                return {
+                    certificate: root.cert,
+                    privateKey: signingKeys.privateKey,
+                    chain,
+                };
+            },
+            answer: `Wallet attestation certificate chain is not valid: Intermediate certificate breaks a certificate path constraint: ${constraintBreaks["not a CA"]}`,
+        },
     ])(
         "should fail when the wallet provider certificate $case",
         async ({ path, serviceType, provider: providerFor, answer }) => {
@@ -990,6 +1021,7 @@ describe("Issuance - Wallet Attestation", () => {
                 walletProviderKey: provider.privateKey,
                 holderPublicKey: holderPublicKeyJwk as Jwk,
                 authorizationServer: authServer,
+                chain: "chain" in provider ? provider.chain : undefined,
             });
             const clientWithAttestation = new Openid4vciClient({
                 callbacks: {
@@ -3383,9 +3415,31 @@ describe("Issuance - Wallet Attestation", () => {
         30000,
     );
 
-    test("should fail when wallet attestation PoP JWT has wrong audience", async () => {
+    // EUDIPLO follows draft 08 of Attestation-Based Client Authentication,
+    // which removed `iss` from the PoP: a PoP without it is accepted, and an
+    // `iss` that is present must equal the `sub` of the attestation.
+    test.each([
+        {
+            name: "should fail when wallet attestation PoP JWT has wrong audience",
+            path: "wrong-aud",
+            claims: () => ({ aud: ["https://wrong-audience.example.com"] }),
+            accepted: false,
+        },
+        {
+            name: "should fail when wallet attestation PoP JWT has an iss other than the attestation sub",
+            path: "wrong-iss",
+            claims: (aud: string) => ({ iss: "other-wallet-unit", aud }),
+            accepted: false,
+        },
+        {
+            name: "should accept a wallet attestation PoP JWT without iss",
+            path: "no-iss",
+            claims: (aud: string) => ({ aud }),
+            accepted: true,
+        },
+    ])("$name", async ({ path, claims, accepted }) => {
         // Configure issuance with wallet attestation required
-        const trustListUrl = "http://localhost:8787/wallet-providers-wrong-aud";
+        const trustListUrl = `http://localhost:8787/wallet-providers-pop-${path}`;
 
         // First get current config to preserve other settings
         const currentConfig = await request(app.getHttpServer())
@@ -3408,6 +3462,26 @@ describe("Issuance - Wallet Attestation", () => {
                             trustListSigningCert.certificate.toString("base64"),
                     },
                 ],
+                authorizationServers:
+                    currentConfig.body.authorizationServers.map(
+                        (server: { type: string }) => ({
+                            ...server,
+                            ...(server.type === "built-in"
+                                ? {
+                                      walletAttestationRequired: true,
+                                      walletProviderTrustLists: [
+                                          {
+                                              url: trustListUrl,
+                                              verifierX509Der:
+                                                  trustListSigningCert.certificate.toString(
+                                                      "base64",
+                                                  ),
+                                          },
+                                      ],
+                                  }
+                                : {}),
+                        }),
+                    ),
             } as IssuanceDto)
             .expect(201);
 
@@ -3419,7 +3493,7 @@ describe("Issuance - Wallet Attestation", () => {
         );
 
         nock("http://localhost:8787")
-            .get("/wallet-providers-wrong-aud")
+            .get(`/wallet-providers-pop-${path}`)
             .reply(200, trustListJwt, {
                 "Content-Type": "application/jwt",
             });
@@ -3472,9 +3546,8 @@ describe("Issuance - Wallet Attestation", () => {
             authorizationServer: authServerUrl,
         });
 
-        // Create client with attestation that will generate PoP with WRONG audience
         // The PoP is built here, as the library signs the claims it chose.
-        const clientWithWrongAudAttestation = new Openid4vciClient({
+        const clientWithPop = new Openid4vciClient({
             callbacks: {
                 ...callbacks,
                 clientAuthentication: async ({
@@ -3482,8 +3555,7 @@ describe("Issuance - Wallet Attestation", () => {
                     attestationChallenge,
                 }) => {
                     const pop = await new SignJWT({
-                        iss: "wallet-instance-id",
-                        aud: ["https://wrong-audience.example.com"],
+                        ...claims(authServerUrl),
                         jti: crypto.randomUUID(),
                         ...(attestationChallenge && {
                             challenge: attestationChallenge,
@@ -3510,15 +3582,20 @@ describe("Issuance - Wallet Attestation", () => {
             },
         });
 
-        // Should fail - PoP JWT audience doesn't match
-        await expect(
-            clientWithWrongAudAttestation.retrievePreAuthorizedCodeAccessTokenFromOffer(
-                {
-                    credentialOffer,
-                    issuerMetadata,
-                },
-            ),
-        ).rejects.toMatchObject({
+        const tokenRequest =
+            clientWithPop.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+            });
+
+        if (accepted) {
+            await expect(tokenRequest).resolves.toMatchObject({
+                accessTokenResponse: { access_token: expect.any(String) },
+            });
+            return;
+        }
+
+        await expect(tokenRequest).rejects.toMatchObject({
             response: { status: 401 },
             errorResponse: {
                 error: "invalid_client",
