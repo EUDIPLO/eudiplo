@@ -46,7 +46,7 @@ Entries of the types `built-in`, `chained` and `oid4vp` accept:
 | `token.signingKeyId` | The tenant's [authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain) | Key chain with usage type `authorizationServer` that signs the entry's access tokens and is published in its JWKS. Saving a configuration that names a key chain of another usage type answers `400`. |
 | `token.refreshTokenEnabled` | `true` | See [Refresh tokens](#refresh-tokens). |
 | `token.refreshTokenExpiresInSeconds` | `2592000` (30 days) | Minimum 60. |
-| `token.refreshTokenClaims` | `session` | Where a refresh gets the claims: `session` from the issuance session, `token` from the refresh token. `token` needs refresh tokens: saving it with `refreshTokenEnabled: false` answers `400`. See [Refresh tokens that carry the claims](#refresh-tokens-that-carry-the-claims). |
+| `token.refreshTokenClaims` | `session` | Where a refresh gets the claims: `session` from the issuance session, `token` from the refresh token. `token` needs refresh tokens: saving it with `refreshTokenEnabled: false` answers `400`. See [Refresh tokens that carry the claims](#refresh-tokens-that-carry-the-claims); to choose a mode, see [Claims of a refreshed batch](claims.md#claims-of-a-refreshed-batch). |
 | `requireDPoP` | `false` | See [DPoP](#dpop). |
 | `walletAttestationRequired`, `walletProviderTrustLists`, `walletAttestationStatusCheckMode` | Issuance configuration values | Wallet attestation at PAR and token endpoints; see [Wallet and key attestation](../trust/attestation.md). |
 
@@ -125,14 +125,14 @@ The VP-backed chained server (`chained-as-vp`) was removed in 9.0; use the `oid4
 
 ## Refresh tokens
 
-The built-in, chained and OID4VP servers share one policy (9.0):
+The built-in, chained and OID4VP servers share one policy (9.0). Which `refreshTokenClaims` mode fits your credentials is explained in [Claims of a refreshed batch](claims.md#claims-of-a-refreshed-batch).
 
 - Refresh tokens are enabled by default and valid for 30 days (`token.refreshTokenEnabled`, `token.refreshTokenExpiresInSeconds`).
 - A refresh token never lives unbounded. Tokens stored without an expiry by older versions expire 30 days (or the configured lifetime) after their session was created.
 - Refreshing keeps the original expiry. Chained and OID4VP servers rotate the refresh token; the built-in server keeps the original one.
 - With `refreshTokenEnabled: false`, the token endpoint answers `unsupported_grant_type` and the metadata omits the `refresh_token` grant.
 
-With `refreshTokenClaims: "session"` (the default), refresh only helps within the session retention time (`SESSION_TTL`, 24 hours by default, or the tenant's session settings): after it, the session is deleted or, when it is kept as an issuance record or under legal hold, its claims and refresh token are cleared ([Data Retention](../operate/data-retention.md)). A refresh asks the claim sources of the session again, so it issues current values. Expired chained and OID4VP authorization sessions are removed every `SESSION_TIDY_UP_INTERVAL`.
+With `refreshTokenClaims: "session"` (the default), refresh only helps within the session retention time (`SESSION_TTL`, 24 hours by default, or the tenant's session settings): after it, the session is deleted or, when it is kept as an issuance record or with `cleanupMode: "anonymize"`, its claims are cleared, on the built-in server with its refresh token ([Data Retention](../operate/data-retention.md)). A refresh asks the claim sources of the session again, so it issues current values. Expired chained and OID4VP authorization sessions are removed every `SESSION_TIDY_UP_INTERVAL`.
 
 ### Refresh tokens that carry the claims
 
