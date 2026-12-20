@@ -6,6 +6,11 @@ import { StatusListEntity } from "./status-list.entity.js";
 @Entity()
 // Revocation by reference and bulk revocation by references.
 @Index("IDX_status_mapping_tenant_reference", ["tenantId", "reference"])
+// The status check of a sealed refresh grant.
+@Index("IDX_status_mapping_tenant_refresh_grant", [
+    "tenantId",
+    "refreshGrantId",
+])
 @Unique("UQ_status_mapping_tenant_list_index", [
     "tenantId",
     "statusListId",
@@ -85,6 +90,25 @@ export class StatusMapping {
      */
     @Column({ type: "varchar", nullable: true })
     reference?: string | null;
+
+    /**
+     * The sealed refresh grant (`refreshTokenClaims: "token"`) the credential
+     * was issued under, copied from the session at issuance, so that a
+     * refresh is refused once a credential of the grant is revoked or
+     * suspended, also after the session is deleted. Null otherwise.
+     */
+    @Column({ type: "varchar", nullable: true })
+    refreshGrantId?: string | null;
+
+    /**
+     * Whether the last status change other than a renewal
+     * (`RENEWAL_STATUS_CHANGE_CAUSES`) left the credential revoked or
+     * suspended. A sealed refresh grant refuses to refresh while one of its
+     * entries holds it, also when EUDIPLO later revokes a suspended
+     * credential for a renewal. Null until such a change.
+     */
+    @Column({ type: "boolean", nullable: true })
+    holdsRefreshGrant?: boolean | null;
 
     /** The key chain that signed the credential. Null for entries issued before it was recorded. */
     @Column({ type: "varchar", nullable: true })

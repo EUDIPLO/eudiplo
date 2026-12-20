@@ -56,9 +56,12 @@ curl -X POST "$EUDIPLO_URL/api/session/revoke" \
 - The call answers `204 No Content`. It updates every credential of the session and type, including all credentials of a batch; without `credentialConfigurationId` it updates all credentials of the session. If the session has no status entry for the type, it answers `409`, as it does when the client is [limited to some credential configurations](../operate/tenants-and-access.md#api-clients-with-least-privilege) and the change covers a credential of another one. A value that does not fit a list's bits per entry (for example `2` on a 1-bit list) is rejected with `400` before anything is changed.
 - Allowed roles: `credentials:status` or `issuance:manage`. `issuance:offer` creates offers but cannot change the status.
 - Revocation is final: setting `0` or `2` on a revoked credential is rejected with `409`, and nothing is changed. A suspension can be lifted (`0`) or turned into a revocation (`1`).
+- A wallet holding a [refresh token that carries the claims](authorization-servers.md#refresh-tokens-that-carry-the-claims) can no longer refresh once a credential of its grant is revoked, and cannot while one is suspended.
 - To revoke every credential of a credential configuration when you change its embedded disclosure policy, update the configuration with `revokeOnDisclosurePolicyChange=true` ([details](credential-configuration.md#revoke-credentials-when-the-policy-changes)).
 
 In the web client, open the session under **All Sessions**. The **Credential Status** card lists the credentials of the session per credential type and offers **Revoke**, **Suspend** and **Reinstate** where the change is allowed; the confirmation asks for a reason (from the configured codes) and an optional comment, keeps both when the change fails, and the card shows the cause, reason and requester of the last change. Suspend only appears when every list of that type has at least 2 bits per entry. Opening the session needs `issuance:offer`, `presentation:request` or `sessions:read`, and changing the status on the card needs `credentials:status` or `issuance:manage`: `issuance:offer` alone shows the status without the buttons.
+
+When the session belongs to a refresh grant that carries the claims, the session page shows its ID under **Refresh grant**, and the confirmation of **Revoke** and **Suspend** says that the wallet's refresh token stops working for the whole grant.
 
 ### Reasons and requester
 

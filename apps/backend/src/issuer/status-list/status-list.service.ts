@@ -64,6 +64,7 @@ import {
     automaticStatusChange,
     type ChangedEntryMapping,
     MAX_ENTRIES_PER_REQUEST,
+    RENEWAL_STATUS_CHANGE_CAUSES,
     type StatusChangeContext,
     statusChangedEvents,
 } from "./domain/status-change.js";
@@ -90,6 +91,7 @@ import {
     findOutOfRangeStatusIndexes,
     RevokedStatusIsFinal,
     STATUS_REVOKED,
+    STATUS_VALID,
     StatusListValuesOutOfRange,
     StatusValueOutOfRange,
     statusValueFits,
@@ -130,6 +132,8 @@ interface EntryAllocationOptions {
     issuanceSetId?: string;
     /** Recorded with the entry for revocation by reference. */
     reference?: string | null;
+    /** Recorded with the entry for the status check of a sealed refresh grant. */
+    refreshGrantId?: string | null;
     /** Recorded with the entry for bulk revocation by key chain. */
     keyChainId?: string;
     /** The token format the credential references; picks the URI recorded. */
@@ -1017,6 +1021,7 @@ export class StatusListService implements OnApplicationBootstrap {
                     issuanceSetId: activeIssuanceSetId,
                     subjectScopedKey,
                     reference: session.reference,
+                    refreshGrantId: session.refreshGrantId,
                     keyChainId,
                     format,
                 }),
@@ -1133,6 +1138,7 @@ export class StatusListService implements OnApplicationBootstrap {
         issuanceSetId?: string;
         subjectScopedKey?: string;
         reference?: string | null;
+        refreshGrantId?: string | null;
         keyChainId?: string;
         format?: StatusListTokenFormat;
     }): Promise<AllocatedStatusEntry> {
@@ -1560,6 +1566,7 @@ export class StatusListService implements OnApplicationBootstrap {
                 credentialConfigurationId: options.credentialConfigurationId,
                 issuanceSetId: options.issuanceSetId ?? null,
                 reference: options.reference ?? null,
+                refreshGrantId: options.refreshGrantId ?? null,
                 keyChainId: options.keyChainId ?? null,
                 issuedAt,
             })),
@@ -2018,7 +2025,7 @@ export class StatusListService implements OnApplicationBootstrap {
                 await manager.update(
                     StatusMapping,
                     { tenantId, statusListId: listId, index },
-                    statusChangeColumns(context, new Date()),
+                    statusChangeColumns(context, new Date(), value),
                 );
                 changes = await this.statusChangeEvidence(
                     manager,
@@ -2276,6 +2283,32 @@ export class StatusListService implements OnApplicationBootstrap {
     }
 
     /**
+     * The current non-zero values of the status entries issued under a
+     * sealed refresh grant (`refreshTokenClaims: "token"`) that a change
+     * other than a renewal left revoked or suspended (`holdsRefreshGrant`),
+     * for the check a refresh makes. Entries of lists that no longer exist
+     * are left out.
+     */
+    async refreshGrantStatuses(
+        tenantId: string,
+        refreshGrantId: string,
+    ): Promise<number[]> {
+        // Only entries a change other than a renewal left revoked or
+        // suspended, so a refresh does not read every batch of the grant.
+        const entries = await this.statusMappingRepository.find({
+            select: { statusListId: true, index: true },
+            where: { tenantId, refreshGrantId, holdsRefreshGrant: true },
+        });
+        const values = await this.currentValues(tenantId, entries);
+        return entries.flatMap((entry) => {
+            const status = values.get(`${entry.statusListId}:${entry.index}`);
+            return status === undefined || status === STATUS_VALID
+                ? []
+                : [status];
+        });
+    }
+
+    /**
      * The current values of the given entries of a tenant's status lists,
      * keyed by `<statusListId>:<index>`. Entries of lists that no longer
      * exist are left out.
@@ -2483,7 +2516,7 @@ export class StatusListService implements OnApplicationBootstrap {
                             ),
                         ),
                     },
-                    statusChangeColumns(context, updatedAt),
+                    statusChangeColumns(context, updatedAt, STATUS_REVOKED),
                 );
             }
             const changes = await this.statusChangeEvidence(
@@ -2682,7 +2715,7 @@ export class StatusListService implements OnApplicationBootstrap {
                                 ),
                             ),
                         },
-                        statusChangeColumns(context, updatedAt),
+                        statusChangeColumns(context, updatedAt, status),
                     );
                 }
                 const previous = new Map(
@@ -3297,12 +3330,17 @@ function reconcileContext(
     return { cause: "reconcile", actor, ...(reason && { reason }) };
 }
 
-/** The status mapping columns a status change writes. */
+/** The status mapping columns a status change to `status` writes. */
 function statusChangeColumns(
     context: StatusChangeContext,
     updatedAt: Date,
+    status: number,
 ): Partial<StatusMapping> {
     return {
+        // A renewal keeps what the last other change decided for the grant.
+        ...(RENEWAL_STATUS_CHANGE_CAUSES.has(context.cause)
+            ? {}
+            : { holdsRefreshGrant: status !== STATUS_VALID }),
         statusUpdatedAt: updatedAt,
         statusReason: context.reason ?? null,
         statusComment: context.comment ?? null,

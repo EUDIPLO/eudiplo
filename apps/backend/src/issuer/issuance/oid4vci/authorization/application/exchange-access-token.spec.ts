@@ -621,6 +621,9 @@ function sealedPorts(
         findActive: vi.fn(),
     };
     const resolve = { execute: vi.fn(async () => claims) };
+    const statuses = {
+        statuses: vi.fn(async (): Promise<number[]> => []),
+    };
     const createSession = {
         execute: vi.fn(async (session: Partial<SessionData>) => ({
             createdAt: NOW,
@@ -634,11 +637,13 @@ function sealedPorts(
         grants,
         resolve,
         createSession,
+        statuses,
         ports: {
             sealer,
             grants,
             claims: resolve,
             sessions: createSession,
+            statuses,
         } as unknown as SealedRefreshTokens,
     };
 }
@@ -721,6 +726,8 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         expect(update.credentialPayload.credentialClaims).toEqual({
             pid: { type: "inline", claims: { given_name: "Erika" } },
         });
+        // Its credentials are checked before the grant refreshes.
+        expect(update.refreshGrantId).toBe(grant.gid);
         expect(server.createAccessTokenResponse).toHaveBeenCalledTimes(1);
     });
 
@@ -904,10 +911,15 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             hashTokenId("token-1"),
             NOW,
         );
+        expect(sealed.statuses.statuses).toHaveBeenCalledWith(
+            "tenant-1",
+            "6c1b2f2e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
+        );
         const renewal = sealed.createSession.execute.mock.calls[0][0];
         expect(renewal).toMatchObject({
             tenantId: "tenant-1",
             reference: "order-7",
+            refreshGrantId: "6c1b2f2e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
             consumed: true,
             credentialConfigurationIds: ["pid"],
             dpop_jkt: "jkt-1",
@@ -953,6 +965,25 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             code: "invalid_grant",
         });
         expect(sealed.createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("refuses a sealed token once a credential of the grant is revoked or suspended", async () => {
+        for (const status of [1, 2]) {
+            const sealed = sealedPorts(undefined);
+            const { token } = await sealedToken(sealed);
+            sealed.statuses.statuses.mockResolvedValue([status]);
+            const { execute } = exchange(
+                SEALED_CONFIG,
+                sealedRefreshRequest(token),
+                issuanceSession(),
+                { sealed: sealed.ports },
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+            expect(sealed.createSession.execute).not.toHaveBeenCalled();
+        }
     });
 
     it("refuses sealed tokens once the server no longer seals them", async () => {

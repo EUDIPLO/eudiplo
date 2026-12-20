@@ -1852,10 +1852,24 @@ describe("Issuance - Chained AS Flow", () => {
             grant_type: "refresh_token",
             refresh_token: refreshToken,
         }).expect(400);
-        await token({
+        const again = await token({
             grant_type: "refresh_token",
             refresh_token: refreshed.body.refresh_token,
         }).expect(200);
+
+        // The renewal belongs to the grant: stopping it through the renewal
+        // session refuses the latest refresh token.
+        expect(renewal.refreshGrantId).toBe(chained?.id);
+        await request(app.getHttpServer())
+            .post(`/session/${renewalId}/revoke-refresh`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(204);
+        const stopped = await token({
+            grant_type: "refresh_token",
+            refresh_token: again.body.refresh_token,
+        }).expect(400);
+        expect(stopped.body.error).toBe("invalid_grant");
     });
 
     test("token endpoint validates PKCE code verifier", async () => {

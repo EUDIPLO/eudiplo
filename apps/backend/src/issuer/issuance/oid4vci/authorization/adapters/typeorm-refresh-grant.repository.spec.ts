@@ -59,6 +59,26 @@ describe("TypeOrmRefreshGrantRepository", () => {
         ).resolves.toBeNull();
     });
 
+    it("deletes a grant of the tenant on revocation", async () => {
+        const other = "7d2c3f3e-2b4c-4d6e-9f0a-1b2c3d4e5f60";
+        await repository.create({
+            id: other,
+            tenantId: "tenant-1",
+            tokenIdHash: "hash",
+            expiresAt: new Date(now.getTime() + 60_000),
+        });
+
+        await expect(repository.delete("tenant-2", other)).resolves.toBe(false);
+        await expect(repository.delete("tenant-1", "not-a-uuid")).resolves.toBe(
+            false,
+        );
+        await expect(repository.delete("tenant-1", other)).resolves.toBe(true);
+        await expect(repository.delete("tenant-1", other)).resolves.toBe(false);
+        await expect(
+            repository.findActive("tenant-1", other, "hash", now),
+        ).resolves.toBeNull();
+    });
+
     it("deletes expired grants", async () => {
         await expect(repository.deleteExpired(now)).resolves.toBe(0);
         await expect(

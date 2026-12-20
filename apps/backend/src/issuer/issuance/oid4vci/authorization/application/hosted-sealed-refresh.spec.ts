@@ -28,7 +28,11 @@ const grant: SealedRefreshGrant = {
 };
 
 function helper(
-    options: { opened?: SealedRefreshGrant; issuance?: unknown } = {},
+    options: {
+        opened?: SealedRefreshGrant;
+        issuance?: unknown;
+        statuses?: number[];
+    } = {},
 ) {
     const sealer = {
         seal: vi.fn(async (g: SealedRefreshGrant) => `sealed:${g.jti}`),
@@ -47,16 +51,21 @@ function helper(
     const createSession = {
         execute: vi.fn(async (s: any) => s as SessionData),
     };
+    const statuses = {
+        statuses: vi.fn(async () => options.statuses ?? []),
+    };
     return {
         sealer,
         claims,
         sessions,
         createSession,
+        statuses,
         hosted: new HostedSealedRefresh(
             sealer,
             claims,
             sessions as any,
             createSession,
+            statuses,
         ),
     };
 }
@@ -94,6 +103,42 @@ describe("HostedSealedRefresh", () => {
         }
     });
 
+    it("opens a sealed token of the session whose credentials are valid", async () => {
+        const { hosted, statuses } = helper({
+            opened: grant,
+            statuses: [0],
+        });
+
+        await expect(
+            hosted.openForRefresh({
+                tenantId: "tenant-1",
+                server: "chained",
+                session: chained,
+                refreshToken: "a.b.c.d.e",
+                sealedClaims: true,
+            }),
+        ).resolves.toBe(grant);
+        expect(statuses.statuses).toHaveBeenCalledWith("tenant-1", "chained-1");
+    });
+
+    it("refuses a sealed token once a credential of the grant is revoked or suspended", async () => {
+        for (const status of [1, 2]) {
+            const { hosted } = helper({
+                opened: grant,
+                statuses: [status],
+            });
+            await expect(
+                hosted.openForRefresh({
+                    tenantId: "tenant-1",
+                    server: "chained",
+                    session: chained,
+                    refreshToken: "a.b.c.d.e",
+                    sealedClaims: true,
+                }),
+            ).rejects.toMatchObject({ code: "invalid_grant" });
+        }
+    });
+
     it("points the session at a new issuance session on renewal", async () => {
         const { hosted, createSession } = helper();
         const session = { ...chained };
@@ -106,6 +151,8 @@ describe("HostedSealedRefresh", () => {
             tenantId: "tenant-1",
             dpop_jkt: "jkt",
             consumed: true,
+            // Its credentials are checked at the next refresh.
+            refreshGrantId: "chained-1",
         });
     });
 
@@ -165,6 +212,50 @@ describe("HostedSealedRefresh", () => {
                 }),
             }),
         );
+    });
+
+    it("links the issuance session to the grant once the token fits", async () => {
+        const issuance = { id: "issuance-1", tenantId: "tenant-1" };
+        const { hosted, sessions } = helper({ issuance });
+
+        await hosted.sealFor({
+            tenantId: "tenant-1",
+            server: "chained",
+            session: chained,
+            grantType: "authorization_code",
+            sealedClaims: true,
+            grant: undefined,
+            identity: () => ({ iss: "", sub: "", token_claims: {} }),
+        })!(new Date());
+
+        expect(sessions.updateForTenant).toHaveBeenLastCalledWith(
+            "tenant-1",
+            "issuance-1",
+            { refreshGrantId: "chained-1" },
+        );
+    });
+
+    it("links no grant when the sealed token would be too long", async () => {
+        const issuance = { id: "issuance-1", tenantId: "tenant-1" };
+        const { hosted, sealer, sessions } = helper({ issuance });
+        sealer.seal.mockResolvedValue("x".repeat(64 * 1024 + 1));
+
+        const token = await hosted.sealFor({
+            tenantId: "tenant-1",
+            server: "chained",
+            session: chained,
+            grantType: "authorization_code",
+            sealedClaims: true,
+            grant: undefined,
+            identity: () => ({ iss: "", sub: "", token_claims: {} }),
+        })!(new Date());
+
+        expect(token).toBeUndefined();
+        // Only the claims are stored inline.
+        expect(sessions.updateForTenant).toHaveBeenCalledTimes(1);
+        expect(
+            (sessions.updateForTenant.mock.calls[0] as unknown[])[2],
+        ).not.toHaveProperty("refreshGrantId");
     });
 
     it("seals nothing without an issuance session, and leaves refreshes of opaque tokens alone", async () => {

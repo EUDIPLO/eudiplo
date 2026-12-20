@@ -113,3 +113,4 @@ export { AddOidcClientRequireSameDevice1789400000000 } from "./1789400000000-Add
 export { AddStatusListAllocationOrder1789500000000 } from "./1789500000000-AddStatusListAllocationOrder.js";
 export { AddSessionTokenLookupIndexes1789600000000 } from "./1789600000000-AddSessionTokenLookupIndexes.js";
 export { AddRefreshGrant1789700000000 } from "./1789700000000-AddRefreshGrant.js";
+export { AddRefreshGrantLinks1789800000000 } from "./1789800000000-AddRefreshGrantLinks.js";

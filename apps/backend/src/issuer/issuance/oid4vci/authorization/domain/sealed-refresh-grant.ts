@@ -1,4 +1,8 @@
 import { randomBytes } from "node:crypto";
+import {
+    STATUS_REVOKED,
+    STATUS_VALID,
+} from "../../../../status-list/domain/status-value.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 
 /**
@@ -88,6 +92,21 @@ export const MAX_SEALED_REFRESH_TOKEN_LENGTH = 64 * 1024;
 /** Whether a sealed refresh token fits a token request. */
 export function fitsTokenRequest(token: string): boolean {
     return token.length <= MAX_SEALED_REFRESH_TOKEN_LENGTH;
+}
+
+/**
+ * Why a refresh of a sealed grant is refused, given the current status of
+ * the credentials of the grant that a change other than a renewal left
+ * revoked or suspended (`StatusMapping.holdsRefreshGrant`): `revoked` once
+ * any of them is revoked, `suspended` while any is suspended (or carries
+ * another non-zero status), `undefined` when the grant may refresh.
+ */
+export function refreshGrantStop(
+    statuses: readonly number[],
+): "revoked" | "suspended" | undefined {
+    const stopping = statuses.filter((status) => status !== STATUS_VALID);
+    if (stopping.includes(STATUS_REVOKED)) return "revoked";
+    return stopping.length > 0 ? "suspended" : undefined;
 }
 
 /** Whether a sealed grant has expired at `now`. */

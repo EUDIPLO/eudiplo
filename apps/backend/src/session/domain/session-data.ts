@@ -152,6 +152,8 @@ export interface SessionData {
     walletInstanceStatus?: WalletInstanceStatus | null;
     /** SHA-256 hash of the refresh token; the token itself is not stored. */
     refresh_token?: string;
+    /** Sealed refresh grant the session belongs to, see the session entity. */
+    refreshGrantId?: string | null;
     refresh_token_expires_at?: Date;
     request_uri?: string;
     request_uri_expires_at?: Date;

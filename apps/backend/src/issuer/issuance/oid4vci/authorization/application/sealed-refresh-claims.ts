@@ -168,6 +168,8 @@ export function renewalSession(
         ...(bindings.walletInstanceStatus
             ? { walletInstanceStatus: bindings.walletInstanceStatus }
             : {}),
+        // Its credentials are checked before the grant refreshes again.
+        refreshGrantId: grant.gid,
         consumed: true,
         consumedAt: new Date(),
     };

@@ -94,3 +94,59 @@ describe("SQLite chained AS session cleanup", () => {
         await expect(repository.deleteExpired(now)).resolves.toBe(0);
     });
 });
+
+describe("SQLite chained AS refresh token revocation", () => {
+    let db: DataSource;
+
+    beforeAll(async () => {
+        db = await new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities: [ChainedAsSessionEntity],
+            synchronize: true,
+        }).initialize();
+    });
+
+    afterAll(async () => {
+        if (db?.isInitialized) await db.destroy();
+    });
+
+    it("drops the refresh token of the tenant's session only", async () => {
+        const id = randomUUID();
+        await db.getRepository(ChainedAsSessionEntity).save({
+            id,
+            tenantId: "tenant-1",
+            status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            issuerState: "issuance-1",
+            clientId: "wallet",
+            redirectUri: "https://wallet.example/cb",
+            expiresAt: new Date(Date.now() + 60_000),
+            refreshToken: "hash",
+            refreshTokenExpiresAt: new Date(Date.now() + 60_000),
+        });
+        const repository = new TypeOrmChainedAsSessionRepository(
+            db.getRepository(ChainedAsSessionEntity),
+        );
+
+        await expect(
+            repository.revokeRefreshToken("tenant-2", id),
+        ).resolves.toBe(false);
+        await expect(
+            repository.revokeRefreshToken("tenant-1", "not-a-uuid"),
+        ).resolves.toBe(false);
+        await expect(
+            repository.revokeRefreshToken("tenant-1", id),
+        ).resolves.toBe(true);
+        await expect(
+            repository.findByRefreshToken("tenant-1", "hash"),
+        ).resolves.toBeNull();
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id });
+        expect(stored.refreshTokenExpiresAt).toBeNull();
+        // Repeating it changes nothing.
+        await expect(
+            repository.revokeRefreshToken("tenant-1", id),
+        ).resolves.toBe(false);
+    });
+});

@@ -365,6 +365,7 @@
         [sessionId]="session.id"
         [sessionStatus]="getSessionStatusValue(session)"
         [canChange]="canChangeCredentialStatus()"
+        [refreshGrantId]="session.refreshGrantId"
       />
     }
 
@@ -453,6 +454,30 @@
             <div class="info-item">
               <dt>Reference</dt>
               <dd>{{ session.reference }}</dd>
+            </div>
+          }
+
+          @if (session.refreshGrantId) {
+            <div class="info-item">
+              <dt>Refresh grant</dt>
+              <dd class="value-with-copy">
+                <span>{{ session.refreshGrantId }}</span>
+                <button
+                  matIconButton
+                  (click)="copyValue(session.refreshGrantId)"
+                  matTooltip="Copy refresh grant ID"
+                  aria-label="Copy refresh grant ID"
+                >
+                  <mat-icon>content_copy</mat-icon>
+                </button>
+              </dd>
+              <dd>
+                Revoking or suspending any credential of the grant stops the wallet's refresh token.
+                @if (canChangeCredentialStatus()) {
+                  To stop it without changing a status, call
+                  <code>POST /api/session/{{ session.id }}/revoke-refresh</code>.
+                }
+              </dd>
             </div>
           }
 

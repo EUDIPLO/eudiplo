@@ -133,6 +133,16 @@ export class Session {
     reference?: string | null;
 
     /**
+     * The sealed refresh grant (`refreshTokenClaims: "token"`) this issuance
+     * session belongs to: the session of the first batch and every session a
+     * refresh created. A `refresh_grant` ID for the built-in authorization
+     * server, the authorization session ID for the chained and OID4VP ones.
+     * Holds no personal data.
+     */
+    @Column("varchar", { nullable: true })
+    refreshGrantId?: string | null;
+
+    /**
      * Status of the session.
      */
     @ApiProperty({ enum: SessionStatus })

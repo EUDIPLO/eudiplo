@@ -1,3 +1,4 @@
+import { automaticStatusChange } from "./domain/status-change.js";
 import "reflect-metadata";
 import { Sign1 } from "@owf/cose";
 import { StatusList } from "@owf/token-status-list";
@@ -1884,6 +1885,118 @@ describe("StatusListService SQLite concurrency", () => {
             expect((await listOf("tenant-1", "list-1")).elements).toEqual([
                 0, 0, 0, 1,
             ]);
+        });
+    });
+
+    describe("the status of a sealed refresh grant's credentials", () => {
+        const change = (status: number) =>
+            service.updateStatus(
+                { sessionId: "renewal-1", status } as never,
+                "tenant-1",
+                undefined,
+                API_CHANGE,
+            );
+
+        beforeEach(async () => {
+            Object.assign(service as object, {
+                statusListConfigService: {
+                    getEffectiveConfig: vi
+                        .fn()
+                        .mockResolvedValue({ immediateUpdate: true }),
+                },
+                regenerateListTokens: vi.fn().mockResolvedValue(undefined),
+            });
+            await service.createEntry(
+                {
+                    id: "renewal-1",
+                    tenantId: "tenant-1",
+                    refreshGrantId: "grant-1",
+                } as never,
+                "config-1",
+            );
+            await service.createEntry(
+                { id: "other-1", tenantId: "tenant-1" } as never,
+                "config-1",
+            );
+            // Room for suspensions.
+            await dataSource
+                .getRepository(StatusListEntity)
+                .update({ id: "list-1", tenantId: "tenant-1" }, { bits: 2 });
+        });
+
+        test("records the grant at issuance and reads the entries a change left revoked or suspended", async () => {
+            expect(
+                (
+                    await dataSource
+                        .getRepository(StatusMapping)
+                        .findOneByOrFail({
+                            tenantId: "tenant-1",
+                            sessionId: "renewal-1",
+                        })
+                ).refreshGrantId,
+            ).toBe("grant-1");
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+
+            await change(2);
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([2]);
+
+            await change(0);
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+
+            await change(1);
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([1]);
+            // Another tenant's grant of the same ID has nothing.
+            await expect(
+                service.refreshGrantStatuses("tenant-2", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a revocation for a renewal does not hold the grant", async () => {
+            await service.revokeCredentialConfigurationEntries(
+                "tenant-1",
+                "config-1",
+            );
+
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a credential a newer one replaced (activeCredentials) does not hold the grant", async () => {
+            const [entry] = await dataSource
+                .getRepository(StatusMapping)
+                .findBy({ tenantId: "tenant-1", sessionId: "renewal-1" });
+
+            await service.revokeEntries(
+                "tenant-1",
+                [entry],
+                automaticStatusChange("active_credentials"),
+            );
+
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a suspended credential that a renewal revokes keeps holding the grant", async () => {
+            await change(2);
+
+            await service.revokeCredentialConfigurationEntries(
+                "tenant-1",
+                "config-1",
+            );
+
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([1]);
         });
     });
 });

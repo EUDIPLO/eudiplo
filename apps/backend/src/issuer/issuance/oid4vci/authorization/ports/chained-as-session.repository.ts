@@ -43,6 +43,11 @@ export interface ChainedAsSessionRepository {
         issuerState: string,
     ): Promise<ChainedAsSession | null>;
     /**
+     * Drop the refresh token of the tenant's session with this ID, so that
+     * it can no longer refresh; `true` when the session held one.
+     */
+    revokeRefreshToken(tenantId: string, id: string): Promise<boolean>;
+    /**
      * Delete sessions that expired before `now` and hold no refresh token
      * that is still valid; returns the number deleted.
      */
