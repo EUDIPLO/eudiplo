@@ -43,8 +43,7 @@ function helper(
     };
     const sessions = {
         getForTenant: vi.fn(async () => {
-            if (options.issuance === undefined)
-                throw new SessionNotFound("gone");
+            if (options.issuance === undefined) throw new SessionNotFound();
             return options.issuance as SessionData;
         }),
         updateForTenant: vi.fn(async () => undefined),

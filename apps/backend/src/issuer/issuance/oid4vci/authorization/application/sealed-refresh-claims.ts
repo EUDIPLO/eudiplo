@@ -100,7 +100,7 @@ export function inlineSealedClaims(
 ): SessionData["credentialPayload"] | undefined {
     if (Object.keys(claims).length === 0) return session.credentialPayload;
     const payload = session.credentialPayload;
-    const sources = { ...(payload?.credentialClaims ?? {}) };
+    const sources = { ...payload?.credentialClaims };
     for (const [id, values] of Object.entries(claims))
         sources[id] = { type: "inline", claims: values };
     return {
@@ -117,7 +117,7 @@ export function inlineSealedClaims(
 export interface RenewalBindings {
     dpopJkt?: string;
     clientKeyJkt?: string;
-    walletInstanceStatus?: SessionData["walletInstanceStatus"];
+    walletInstanceStatus?: NonNullable<SessionData["walletInstanceStatus"]>;
 }
 
 /**
