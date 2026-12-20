@@ -222,6 +222,7 @@ export const builtInAuthorizationServerProviders = [
             new ResolveSealedClaims(
                 claims,
                 new CheckSubjectBinding(configurations, sessions, events),
+                configurations,
             ),
     },
     {

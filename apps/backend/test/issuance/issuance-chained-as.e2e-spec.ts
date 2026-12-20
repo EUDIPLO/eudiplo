@@ -1857,6 +1857,30 @@ describe("Issuance - Chained AS Flow", () => {
             refresh_token: refreshed.body.refresh_token,
         }).expect(200);
 
+        // Once the configuration requires approval, the grant is refused
+        // without spending the token; it renews again once approval is gone.
+        const setApproval = (approval: object | null) =>
+            request(app.getHttpServer())
+                .patch("/issuer/credentials/pid-no-key")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ approval })
+                .expect(200);
+        await setApproval({});
+        try {
+            const refused = await token({
+                grant_type: "refresh_token",
+                refresh_token: again.body.refresh_token,
+            }).expect(400);
+            expect(refused.body).toMatchObject({
+                error: "invalid_grant",
+                error_description:
+                    "A credential configuration of this refresh_token requires approval",
+            });
+        } finally {
+            await setApproval(null);
+        }
+
         // The renewal belongs to the grant: stopping it through the renewal
         // session refuses the latest refresh token.
         expect(renewal.refreshGrantId).toBe(chained?.id);

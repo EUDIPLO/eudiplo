@@ -14,6 +14,7 @@ const session = {
     credentials: [{ vct: "presented" }],
 } as unknown as SessionData;
 const identity = { iss: "https://as", sub: "session-1", token_claims: {} };
+const withoutApproval = { findForTenant: vi.fn(async () => null) };
 
 describe("ResolveSealedClaims", () => {
     it("resolves every granted configuration and checks the subject binding", async () => {
@@ -34,6 +35,7 @@ describe("ResolveSealedClaims", () => {
         const result = await new ResolveSealedClaims(
             claims,
             subjectBinding,
+            withoutApproval,
         ).execute({
             session,
             credentialConfigurationIds: ["pid", "static"],
@@ -67,6 +69,7 @@ describe("ResolveSealedClaims", () => {
                 })),
             },
             { execute: vi.fn() },
+            withoutApproval,
         );
         await expect(
             deferring.execute({
@@ -84,6 +87,7 @@ describe("ResolveSealedClaims", () => {
                 })),
             },
             { execute: vi.fn(async () => ({ action: "defer" }) as any) },
+            withoutApproval,
         );
         await expect(
             held.execute({
@@ -92,6 +96,37 @@ describe("ResolveSealedClaims", () => {
                 identity,
             }),
         ).resolves.toBeUndefined();
+    });
+});
+
+describe("ResolveSealedClaims with approval", () => {
+    it("seals nothing and resolves no claims when a granted configuration requires approval", async () => {
+        const claims = { resolveClaims: vi.fn() };
+        const subjectBinding = { execute: vi.fn() };
+        const configurations = {
+            findForTenant: vi.fn(async (_tenantId: string, id: string) =>
+                id === "reviewed" ? ({ approval: {} } as any) : null,
+            ),
+        };
+
+        await expect(
+            new ResolveSealedClaims(
+                claims,
+                subjectBinding,
+                configurations,
+            ).execute({
+                session,
+                credentialConfigurationIds: ["pid", "reviewed"],
+                identity,
+            }),
+        ).resolves.toBeUndefined();
+        expect(configurations.findForTenant).toHaveBeenCalledWith(
+            "tenant-1",
+            "reviewed",
+        );
+        // The attribute provider is not asked for claims that are not sealed.
+        expect(claims.resolveClaims).not.toHaveBeenCalled();
+        expect(subjectBinding.execute).not.toHaveBeenCalled();
     });
 });
 

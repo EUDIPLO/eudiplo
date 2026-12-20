@@ -110,6 +110,8 @@ The four-eyes rule tells people apart by their user or API client. Someone who m
 
 The wallet's credential request is then answered with a `transaction_id` as in step 1, without asking your attribute provider to defer. The claims EUDIPLO resolved for the credential (from the offer, the attribute provider or the configuration's defaults) wait with the transaction as its dataset. A configuration whose attribute provider defers (`"deferred": true`) waits for `complete` first; with `approval`, `complete` checks the claims against the configuration's `fields`, stores them as the dataset and leaves the transaction `pending` instead of issuing (`"message": "Claims stored; …"`); claims that do not match answer `409` and nothing is stored. Claims resolved at the credential request are checked the same way before they wait; for claims that do not match, the wallet receives `credential_request_denied`. Calling `complete` again replaces the dataset and drops the approvals given so far. As for every deferred request, the wallet sends exactly one key proof.
 
+A wallet that renews with a refresh token goes through approval again for every new batch. An authorization server with [`refreshTokenClaims: "token"`](authorization-servers.md#refresh-tokens-that-carry-the-claims) therefore issues no refresh token when a granted configuration has `approval`.
+
 Approving and rejecting needs the `issuance:approve` role, which `issuance:offer` and `issuance:manage` do not include ([Roles](../reference/roles.md#how-roles-include-each-other)). In the web client, **Credential Issuance → Deferred Issuance** lists the transactions that wait and shows the data, the checks and the approvals of each, with **Approve** and **Reject**.
 
 ### Review the dataset
