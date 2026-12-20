@@ -22,6 +22,7 @@ import { ChangeSessionState } from "./application/change-session-state.js";
 import { CleanupSessions } from "./application/cleanup-sessions.js";
 import { CreateSession } from "./application/create-session.js";
 import { LegalHolds } from "./application/legal-holds.js";
+import { OfferClaimsRemoved } from "./application/offer-claims-removed.js";
 import { RecordFailedTxCodeAttempt } from "./application/record-failed-tx-code-attempt.js";
 import { ResolveExternalAuthorizationSession } from "./application/resolve-external-authorization-session.js";
 import { SessionClaimsHolders } from "./application/session-claims-holders.js";
@@ -117,6 +118,14 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
                 sessions: SessionRepository,
                 context: SessionContext,
             ) => new SessionStore(sessions, context),
+        },
+        {
+            provide: OfferClaimsRemoved,
+            inject: [SESSION_REPOSITORY, SessionConfigService],
+            useFactory: (
+                sessions: SessionRepository,
+                retention: SessionConfigService,
+            ) => new OfferClaimsRemoved(sessions, retention),
         },
         {
             provide: ResolveExternalAuthorizationSession,
@@ -290,6 +299,7 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
     ],
     exports: [
         SessionStore,
+        OfferClaimsRemoved,
         CreateSession,
         ChangeSessionState,
         ResolveExternalAuthorizationSession,

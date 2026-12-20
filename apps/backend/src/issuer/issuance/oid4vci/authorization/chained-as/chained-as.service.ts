@@ -21,6 +21,7 @@ import {
     SECRET_FIELD_VALUES,
     type SecretFieldValues,
 } from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import { FederationTrustService } from "../../../../../trust/federation-trust.service.js";
@@ -70,6 +71,7 @@ import {
 } from "../ports/chained-as-session.repository.js";
 import {
     assertPkceCodeChallenge,
+    assertRefreshKeepsIssuanceClaims,
     assertTokenRequestSessionValid,
     buildAccessTokenPayload,
     buildAuthorizationCodeRedirect,
@@ -168,6 +170,7 @@ export class ChainedAsService {
         @Inject(UNKNOWN_CREDENTIAL_CONFIGURATIONS)
         private readonly unknownConfigurations: UnknownCredentialConfigurations,
         private readonly hostedSealedRefresh: HostedSealedRefresh,
+        private readonly offerClaimsRemoved: OfferClaimsRemoved,
         @Optional() private readonly metricService?: MetricService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
@@ -913,6 +916,13 @@ export class ChainedAsService {
                           throw toOAuthHttpError(error, this.logger);
                       })
                 : undefined;
+        await assertRefreshKeepsIssuanceClaims(
+            this.offerClaimsRemoved,
+            this.sessionRepository,
+            session,
+            request,
+            Boolean(sealedGrant),
+        );
 
         // After the grant is checked, so that a code alone does not tell
         // which configurations are disabled.

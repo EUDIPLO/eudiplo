@@ -1,4 +1,5 @@
 import {
+    claimsCutoff,
     retentionForTenant,
     SessionCleanupMode,
     type SessionRetentionDefaults,
@@ -80,13 +81,15 @@ export class CleanupSessions {
         policy: SessionRetentionSettings,
     ): Promise<void> {
         const now = Date.now();
-        const claimsCutoff = new Date(now - policy.ttlSeconds * 1000);
+        const claimsDueBefore = claimsCutoff(policy, now);
         const evidenceCutoff = new Date(
             now - policy.evidenceRetentionSeconds * 1000,
         );
         if (policy.cleanupMode === SessionCleanupMode.Full) {
             const deleteCutoff =
-                claimsCutoff < evidenceCutoff ? claimsCutoff : evidenceCutoff;
+                claimsDueBefore < evidenceCutoff
+                    ? claimsDueBefore
+                    : evidenceCutoff;
             await this.sessions.deleteSessionsCreatedBefore(
                 tenantId,
                 deleteCutoff,
@@ -95,10 +98,10 @@ export class CleanupSessions {
                 },
             );
         }
-        await this.removeHeldClaims(tenantId, claimsCutoff);
+        await this.removeHeldClaims(tenantId, claimsDueBefore);
         await this.sessions.removeClaimsOfSessionsCreatedBefore(
             tenantId,
-            claimsCutoff,
+            claimsDueBefore,
         );
         await this.sessions.removeEvidenceOfSessionsCreatedBefore(
             tenantId,

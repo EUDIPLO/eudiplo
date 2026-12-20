@@ -71,6 +71,7 @@ function service(
     const walletAttestationService = {
         verifyWalletAttestation: vi.fn().mockResolvedValue(undefined),
     };
+    const offerClaimsRemoved = { execute: vi.fn().mockResolvedValue(false) };
     const authorizationServers = new AuthorizationServersService(
         { publicUrl: "https://issuer.example" } as any,
         keyChainService as any,
@@ -90,8 +91,14 @@ function service(
             openForRefresh: vi.fn().mockResolvedValue(undefined),
             sealFor: vi.fn().mockReturnValue(undefined),
         } as any,
+        offerClaimsRemoved,
     );
-    return { authorizationServers, sessionRepository, keyChainService };
+    return {
+        authorizationServers,
+        sessionRepository,
+        keyChainService,
+        offerClaimsRemoved,
+    };
 }
 
 const codeRequest = {
@@ -412,12 +419,16 @@ describe("AuthorizationServersService refresh token rotation", () => {
         const repository = new TypeOrmChainedAsSessionRepository(
             db.getRepository(ChainedAsSessionEntity),
         );
-        const { authorizationServers, keyChainService } = service(
-            undefined,
-            authorizedSession(),
-        );
+        const { authorizationServers, keyChainService, offerClaimsRemoved } =
+            service(undefined, authorizedSession());
         (authorizationServers as any).sessionRepository = repository;
-        return { id, authorizationServers, keyChainService, repository };
+        return {
+            id,
+            authorizationServers,
+            keyChainService,
+            repository,
+            offerClaimsRemoved,
+        };
     }
 
     const refreshRequest = {
@@ -441,6 +452,38 @@ describe("AuthorizationServersService refresh token rotation", () => {
                 hashRefreshToken(response.refresh_token!),
             ),
         ).resolves.not.toBeNull();
+        await expect(
+            repository.findByRefreshToken(
+                "tenant-1",
+                hashRefreshToken("refresh"),
+            ),
+        ).resolves.toBeNull();
+    });
+
+    it("refuses the refresh and drops the token once retention removed the claims of the issuance session", async () => {
+        const {
+            authorizationServers,
+            keyChainService,
+            repository,
+            offerClaimsRemoved,
+        } = await refreshable();
+        offerClaimsRemoved.execute.mockResolvedValue(true);
+
+        await expect(
+            authorizationServers.handleToken(
+                "tenant-1",
+                "pid-auth",
+                refreshRequest,
+            ),
+        ).rejects.toMatchObject({
+            response: { error: "invalid_grant" },
+        });
+
+        expect(offerClaimsRemoved.execute).toHaveBeenCalledWith(
+            "tenant-1",
+            "issuer-state",
+        );
+        expect(keyChainService.signJWT).not.toHaveBeenCalled();
         await expect(
             repository.findByRefreshToken(
                 "tenant-1",

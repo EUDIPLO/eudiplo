@@ -64,6 +64,17 @@ export function retentionForTenant(
     };
 }
 
+/**
+ * Sessions created before this instant have their claims due for removal,
+ * unless a legal hold names them.
+ */
+export function claimsCutoff(
+    policy: Pick<SessionRetentionSettings, "ttlSeconds">,
+    now: number,
+): Date {
+    return new Date(now - policy.ttlSeconds * 1000);
+}
+
 /** The part of the retention settings that protects sessions from deletion. */
 export type SessionRetentionProtection = Pick<
     SessionRetentionSettings,
