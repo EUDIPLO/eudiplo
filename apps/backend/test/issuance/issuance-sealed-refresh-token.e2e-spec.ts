@@ -351,15 +351,16 @@ describe("Issuance - refresh token that carries the claims", () => {
         await configure("session");
         const { sessionId } = await redeemOffer();
 
-        await api()
-            .post(`/session/${sessionId}/revoke-refresh`, {})
-            .expect(409);
-        await api()
-            .post(
-                "/session/00000000-0000-4000-8000-000000000000/revoke-refresh",
-                {},
-            )
-            .expect(404);
+        const withoutGrant = await api().post(
+            `/session/${sessionId}/revoke-refresh`,
+            {},
+        );
+        expect(withoutGrant.status).toBe(409);
+        const unknown = await api().post(
+            "/session/00000000-0000-4000-8000-000000000000/revoke-refresh",
+            {},
+        );
+        expect(unknown.status).toBe(404);
     });
 
     test("a changed sealed refresh token is refused", async () => {
