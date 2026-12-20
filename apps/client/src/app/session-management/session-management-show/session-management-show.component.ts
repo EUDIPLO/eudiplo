@@ -260,6 +260,80 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
       : getApiErrorMessage(error, 'The session could not be cancelled');
   }
 
+  /** True while Stop refresh grant waits for the backend. */
+  stoppingRefreshGrant = false;
+  /**
+   * The grant this page stopped. The session keeps naming its grant after that, and the
+   * backend tells no stopped grant from a running one, so only this page knows.
+   */
+  stoppedRefreshGrantId: string | null = null;
+  /** Takes the focus when Stop refresh grant goes away with the grant it stopped. */
+  @ViewChild('refreshGrantStoppedNote')
+  private readonly refreshGrantStoppedNote?: ElementRef<HTMLElement>;
+
+  /**
+   * A grant whose refresh token carries the claims (`refreshTokenClaims: "token"`) can be
+   * stopped by callers who change credential status, like the backend checks.
+   */
+  canStopRefreshGrant(): boolean {
+    return (
+      !!this.session?.refreshGrantId &&
+      this.isIssuanceSession() &&
+      this.canChangeCredentialStatus() &&
+      !this.refreshGrantStopped()
+    );
+  }
+
+  refreshGrantStopped(): boolean {
+    return (
+      !!this.session?.refreshGrantId && this.stoppedRefreshGrantId === this.session.refreshGrantId
+    );
+  }
+
+  /** Stop refresh grant stays focusable while it runs, so its tooltip says why it waits. */
+  get stopRefreshGrantTooltip(): string {
+    return this.stoppingRefreshGrant
+      ? 'Stopping the refresh grant…'
+      : "Stop the wallet's refresh token, without changing a credential status";
+  }
+
+  async stopRefreshGrant(): Promise<void> {
+    const session = this.session;
+    // `disabledInteractive` keeps the button clickable while it looks disabled.
+    if (!session?.refreshGrantId || !this.canStopRefreshGrant() || this.stoppingRefreshGrant) {
+      return;
+    }
+    const grantId = session.refreshGrantId;
+    if (
+      !confirm(
+        `Stop the refresh grant ${grantId} of this session? The wallet's refresh token is ` +
+          'refused from now on, so the wallet can no longer renew its credentials with it. ' +
+          'Credentials already issued keep their status. This cannot be undone.'
+      )
+    ) {
+      return;
+    }
+    this.stoppingRefreshGrant = true;
+    try {
+      await this.sessionManagementService.stopRefreshGrant(session.id);
+      this.stoppedRefreshGrantId = grantId;
+      this.snackBar.open('Refresh grant stopped', 'Close', { duration: 3000 });
+    } catch (error) {
+      console.error('Error stopping refresh grant:', error);
+      openErrorSnackBar(
+        this.snackBar,
+        getApiErrorMessage(error, 'The refresh grant could not be stopped')
+      );
+    } finally {
+      this.stoppingRefreshGrant = false;
+      // A stopped grant offers no Stop refresh grant.
+      focusAfterRenderIfLost(
+        this.injector,
+        () => this.refreshGrantStoppedNote?.nativeElement ?? this.pageHeading?.nativeElement
+      );
+    }
+  }
+
   async ngOnInit(): Promise<void> {
     await this.open();
     void this.grafanaLinkService.getConfig().then(() => {

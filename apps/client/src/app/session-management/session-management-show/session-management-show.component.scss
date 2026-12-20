@@ -120,6 +120,22 @@ mat-card mat-card-content {
   }
 }
 
+.refresh-grant-stopped {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  mat-icon {
+    flex: none;
+    color: var(--mat-sys-error);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+}
+
 .value-with-copy {
   display: flex;
   align-items: center;

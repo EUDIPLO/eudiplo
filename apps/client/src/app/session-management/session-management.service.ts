@@ -4,6 +4,7 @@ import { hasHttpStatus } from '../utils/error-message';
 import {
   client,
   CredentialStatusDto,
+  refreshGrantsControllerRevoke,
   sessionControllerCancel,
   sessionControllerDeleteSession,
   sessionControllerGetAllSessions,
@@ -114,6 +115,15 @@ export class SessionManagementService {
       path: { id: sessionId },
       body: reason ? { reason } : {},
     });
+  }
+
+  /**
+   * Stop the refresh grant whose refresh token carries the claims
+   * (`refreshTokenClaims: "token"`) that an issuance session belongs to. Credentials
+   * already issued keep their status. Repeating it changes nothing.
+   */
+  async stopRefreshGrant(sessionId: string): Promise<void> {
+    await refreshGrantsControllerRevoke({ path: { id: sessionId } });
   }
 
   /**

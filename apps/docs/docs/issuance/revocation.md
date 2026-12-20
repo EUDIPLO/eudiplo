@@ -61,7 +61,7 @@ curl -X POST "$EUDIPLO_URL/api/session/revoke" \
 
 In the web client, open the session under **All Sessions**. The **Credential Status** card lists the credentials of the session per credential type and offers **Revoke**, **Suspend** and **Reinstate** where the change is allowed; the confirmation asks for a reason (from the configured codes) and an optional comment, keeps both when the change fails, and the card shows the cause, reason and requester of the last change. Suspend only appears when every list of that type has at least 2 bits per entry. Opening the session needs `issuance:offer`, `presentation:request` or `sessions:read`, and changing the status on the card needs `credentials:status` or `issuance:manage`: `issuance:offer` alone shows the status without the buttons.
 
-When the session belongs to a refresh grant that carries the claims, the session page shows its ID under **Refresh grant**, and the confirmation of **Revoke** and **Suspend** says that the wallet's refresh token stops working for the whole grant.
+When the session belongs to a refresh grant that carries the claims, the session page shows its ID under **Refresh grant**, and the confirmation of **Revoke** and **Suspend** says that the wallet's refresh token stops working for the whole grant. To stop the refresh token without changing a credential status, use **Stop refresh grant** in that row (`credentials:status` or `issuance:manage`); it asks for a confirmation, cannot be undone, and the credentials already issued keep their status ([details](authorization-servers.md#refresh-tokens-that-carry-the-claims)). After a reload the page cannot tell a stopped grant from a running one and offers the button again; stopping it again changes nothing.
 
 ### Reasons and requester
 
