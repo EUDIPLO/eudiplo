@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DataSource, type Repository } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { initializeTestEncryption } from "../../../../../../test/persistence/test-encryption.js";
 import { ChainedAsSessionStatus } from "../domain/chained-as-session.js";
 import { ChainedAsSessionEntity } from "../shared/entities/chained-as-session.entity.js";
 import { TypeOrmChainedAsSessionRepository } from "./typeorm-chained-as-session.repository.js";
@@ -148,5 +149,147 @@ describe("SQLite chained AS refresh token revocation", () => {
         await expect(
             repository.revokeRefreshToken("tenant-1", id),
         ).resolves.toBe(false);
+    });
+});
+
+describe("SQLite chained AS refresh token rotation", () => {
+    let db: DataSource;
+    let repository: TypeOrmChainedAsSessionRepository;
+
+    beforeAll(async () => {
+        db = await new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities: [ChainedAsSessionEntity],
+            synchronize: true,
+        }).initialize();
+        repository = new TypeOrmChainedAsSessionRepository(
+            db.getRepository(ChainedAsSessionEntity),
+        );
+    });
+
+    afterAll(async () => {
+        if (db?.isInitialized) await db.destroy();
+    });
+
+    async function store(refreshToken: string) {
+        const id = randomUUID();
+        await db.getRepository(ChainedAsSessionEntity).save({
+            id,
+            tenantId: "tenant-1",
+            status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            issuerState: "issuance-1",
+            clientId: "wallet",
+            redirectUri: "https://wallet.example/cb",
+            accessTokenJti: "jti-1",
+            expiresAt: new Date(Date.now() + 60_000),
+            refreshToken,
+            refreshTokenExpiresAt: new Date(Date.now() + 60_000),
+        });
+        return repository.findByRefreshToken("tenant-1", refreshToken);
+    }
+
+    it("stores the refreshed session while it holds the redeemed token", async () => {
+        const session = (await store("old"))!;
+        const expiresAt = new Date(Date.now() + 120_000);
+        const refreshTokenExpiresAt = new Date(Date.now() + 90_000);
+        Object.assign(session, {
+            status: ChainedAsSessionStatus.EXPIRED,
+            refreshTokenExpiresAt,
+            refreshToken: "new",
+            issuerState: "issuance-2",
+            accessTokenJti: "jti-2",
+            dpopJkt: "thumbprint",
+            expiresAt,
+        });
+
+        await expect(
+            repository.rotateRefreshToken(session, "old"),
+        ).resolves.toBe(true);
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id: session.id });
+        expect(stored).toMatchObject({
+            status: ChainedAsSessionStatus.EXPIRED,
+            refreshTokenExpiresAt,
+            refreshToken: "new",
+            issuerState: "issuance-2",
+            accessTokenJti: "jti-2",
+            dpopJkt: "thumbprint",
+            expiresAt,
+        });
+        // The redeemed token cannot be redeemed again.
+        await expect(
+            repository.rotateRefreshToken(session, "old"),
+        ).resolves.toBe(false);
+    });
+
+    it("clears the upstream claims only when the refresh dropped them", async () => {
+        await initializeTestEncryption();
+        const claims = { sub: "user" };
+        const stored = () =>
+            db
+                .getRepository(ChainedAsSessionEntity)
+                .findOneByOrFail({ id: session.id });
+        const { id } = (await store("with-claims"))!;
+        await db.getRepository(ChainedAsSessionEntity).update(id, {
+            upstreamIdTokenClaims: claims,
+            upstreamAccessTokenClaims: claims,
+        });
+        const session = (await repository.findByRefreshToken(
+            "tenant-1",
+            "with-claims",
+        ))!;
+
+        // A changed value other than null is never written.
+        session.upstreamIdTokenClaims = { sub: "other" };
+        session.refreshToken = "kept-claims";
+        await expect(
+            repository.rotateRefreshToken(session, "with-claims"),
+        ).resolves.toBe(true);
+        await expect(stored()).resolves.toMatchObject({
+            upstreamIdTokenClaims: claims,
+            upstreamAccessTokenClaims: claims,
+        });
+
+        session.upstreamIdTokenClaims = null;
+        session.upstreamAccessTokenClaims = null;
+        session.refreshToken = "dropped-claims";
+        await expect(
+            repository.rotateRefreshToken(session, "kept-claims"),
+        ).resolves.toBe(true);
+        await expect(stored()).resolves.toMatchObject({
+            upstreamIdTokenClaims: null,
+            upstreamAccessTokenClaims: null,
+        });
+    });
+
+    it("stores nothing once the refresh token was revoked", async () => {
+        const session = (await store("revoked"))!;
+        await repository.revokeRefreshToken("tenant-1", session.id);
+        session.refreshToken = "new";
+        session.accessTokenJti = "jti-2";
+
+        await expect(
+            repository.rotateRefreshToken(session, "revoked"),
+        ).resolves.toBe(false);
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id: session.id });
+        expect(stored.refreshToken).toBeNull();
+        expect(stored.accessTokenJti).toBe("jti-1");
+    });
+
+    it("stores nothing for another tenant's session", async () => {
+        const session = (await store("tenant-token"))!;
+        session.tenantId = "tenant-2";
+        session.refreshToken = "new";
+
+        await expect(
+            repository.rotateRefreshToken(session, "tenant-token"),
+        ).resolves.toBe(false);
+        await expect(
+            repository.findByRefreshToken("tenant-1", "tenant-token"),
+        ).resolves.not.toBeNull();
     });
 });

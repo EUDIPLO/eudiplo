@@ -12,6 +12,7 @@ import {
 import {
     assertTokenRequestSessionValid,
     issueRefreshTokenIfEnabled,
+    persistTokenRequestSession,
     resolveSessionForTokenRequest,
     retainSessionForIssuedTokens,
 } from "./chained-as-token.util.js";
@@ -381,6 +382,55 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             ),
             "invalid_grant",
         );
+    });
+});
+
+describe("persistTokenRequestSession", () => {
+    const repository = (rotated: boolean) => ({
+        save: vi.fn(async (session: ChainedAsSession) => session),
+        rotateRefreshToken: vi.fn().mockResolvedValue(rotated),
+    });
+
+    it("saves the session of an authorization_code grant", async () => {
+        const sessions = repository(true);
+        const session = chainedSession();
+
+        await persistTokenRequestSession(sessions, session, {
+            grant_type: "authorization_code",
+            code: "code",
+        } as ChainedAsTokenRequestDto);
+
+        expect(sessions.save).toHaveBeenCalledWith(session);
+        expect(sessions.rotateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it("rotates on the hash of the redeemed refresh token", async () => {
+        const sessions = repository(true);
+        const session = chainedSession({ refreshToken: "new-hash" });
+
+        await persistTokenRequestSession(sessions, session, {
+            grant_type: "refresh_token",
+            refresh_token: "redeemed",
+        } as ChainedAsTokenRequestDto);
+
+        expect(sessions.rotateRefreshToken).toHaveBeenCalledWith(
+            session,
+            hashRefreshToken("redeemed"),
+        );
+        expect(sessions.save).not.toHaveBeenCalled();
+    });
+
+    it("answers invalid_grant when the token was revoked or redeemed meanwhile", async () => {
+        const sessions = repository(false);
+
+        await expectTokenError(
+            persistTokenRequestSession(sessions, chainedSession(), {
+                grant_type: "refresh_token",
+                refresh_token: "redeemed",
+            } as ChainedAsTokenRequestDto),
+            "invalid_grant",
+        );
+        expect(sessions.save).not.toHaveBeenCalled();
     });
 });
 
