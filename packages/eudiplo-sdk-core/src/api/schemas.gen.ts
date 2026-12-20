@@ -15641,6 +15641,15 @@ export const ChainedAsTokenConfigSchema = {
             minimum: 60,
             description: 'Refresh token lifetime in seconds',
             default: 2592000
+        },
+        refreshTokenClaims: {
+            type: 'string',
+            enum: [
+                'session',
+                'token'
+            ],
+            description: 'Where a refresh resolves the claims. "session": from the issuance session, so a refresh works only while the session keeps its claims. "token": the token endpoint resolves the claims once and seals them, encrypted, into the refresh token, so a refresh issues the same claims after the session is deleted.',
+            default: 'session'
         }
     },
     additionalProperties: false
@@ -15715,6 +15724,13 @@ export const Oid4VpAuthorizationServerConfigSchema = {
                 refreshTokenExpiresInSeconds: {
                     type: 'number',
                     minimum: 60
+                },
+                refreshTokenClaims: {
+                    type: 'string',
+                    enum: [
+                        'session',
+                        'token'
+                    ]
                 }
             },
             additionalProperties: false,
@@ -15937,6 +15953,13 @@ export const ChainedAuthorizationServerConfigSchema = {
                 refreshTokenExpiresInSeconds: {
                     type: 'number',
                     minimum: 60
+                },
+                refreshTokenClaims: {
+                    type: 'string',
+                    enum: [
+                        'session',
+                        'token'
+                    ]
                 }
             },
             additionalProperties: false,
@@ -16043,6 +16066,13 @@ export const BuiltInAuthorizationServerConfigSchema = {
                 refreshTokenExpiresInSeconds: {
                     type: 'number',
                     minimum: 60
+                },
+                refreshTokenClaims: {
+                    type: 'string',
+                    enum: [
+                        'session',
+                        'token'
+                    ]
                 }
             },
             additionalProperties: false,

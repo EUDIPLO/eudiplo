@@ -133,6 +133,47 @@ describe('issuer settings guided setup', () => {
     );
   });
 
+  it('keeps sealed refresh claims and warns before saving a change that stops them', async () => {
+    service.getConfig.mockResolvedValue({
+      ...config,
+      authorizationServers: [
+        {
+          type: 'built-in',
+          id: 'issuer-built-in',
+          enabled: true,
+          token: { refreshTokenClaims: 'token' },
+        },
+      ],
+    });
+    await component.loadConfigForEdit();
+    const server = component.authorizationServers.at(0);
+    expect(component.stopsSealedRefreshTokens(server)).toBe(false);
+
+    component.submitSettings();
+    expect(
+      service.saveConfiguration.mock.calls[0][0].authorizationServers[0].token.refreshTokenClaims
+    ).toBe('token');
+
+    server.get('token.refreshTokenClaims')?.setValue('session');
+    expect(component.stopsSealedRefreshTokens(server)).toBe(true);
+    server.get('token.refreshTokenClaims')?.setValue('token');
+    server.get('token.refreshTokenEnabled')?.setValue(false);
+    expect(component.stopsSealedRefreshTokens(server)).toBe(true);
+
+    component.removeAuthorizationServer(0);
+    expect(component.removedSealedServerIds()).toEqual(['issuer-built-in']);
+  });
+
+  it('does not warn for a server stored without sealed refresh claims', async () => {
+    await component.loadConfigForEdit();
+    const server = component.authorizationServers.at(0);
+    server.get('token.refreshTokenClaims')?.setValue('token');
+    server.get('token.refreshTokenClaims')?.setValue('session');
+    expect(component.stopsSealedRefreshTokens(server)).toBe(false);
+    component.removeAuthorizationServer(0);
+    expect(component.removedSealedServerIds()).toEqual([]);
+  });
+
   it('preserves values across mode switches', async () => {
     await component.loadConfigForEdit();
     component.form.get('batchSize')!.setValue(5);

@@ -44,6 +44,7 @@ import {
     UNKNOWN_CREDENTIAL_CONFIGURATIONS,
     type UnknownCredentialConfigurations,
 } from "../../ports/unknown-credential-configurations.js";
+import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
@@ -139,6 +140,7 @@ export class AuthorizationServersService {
         private readonly unknownConfigurations: UnknownCredentialConfigurations,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
+        private readonly hostedSealedRefresh: HostedSealedRefresh,
     ) {}
 
     getAuthorizationServerBaseUrl(
@@ -647,12 +649,35 @@ export class AuthorizationServersService {
             request,
         );
 
+        const refreshTokens = refreshTokenPolicy(config.token);
+        const server = `oid4vp:${authorizationServerId}`;
+        // A sealed refresh token carries its grant (`refreshTokenClaims: "token"`).
+        const sealedGrant =
+            request.grant_type === "refresh_token" && request.refresh_token
+                ? await this.hostedSealedRefresh
+                      .openForRefresh({
+                          tenantId,
+                          server,
+                          session,
+                          refreshToken: request.refresh_token,
+                          sealedClaims: refreshTokens.sealedClaims,
+                      })
+                      .catch((error) => {
+                          throw toOAuthHttpError(error, this.logger);
+                      })
+                : undefined;
+
         const { tokenType, dpopJkt } = await resolveTokenBinding(
             this.dpopVerification(tenantId, authorizationServerId),
             config.requireDPoP,
             session,
             dpopJwt,
         );
+
+        // The new batch is issued through a new issuance session, which the
+        // access token names as `issuer_state`.
+        if (sealedGrant)
+            await this.hostedSealedRefresh.renew(sealedGrant, session);
 
         const tokenLifetime = hostedAccessTokenLifetimeSeconds(config.token);
         const jti = v4();
@@ -685,11 +710,29 @@ export class AuthorizationServersService {
 
         session.status = ChainedAsSessionStatus.TOKEN_ISSUED;
         session.accessTokenJti = jti;
-        const refreshToken = issueRefreshTokenIfEnabled(
+        const refreshToken = await issueRefreshTokenIfEnabled(
             session,
             config.token,
             request.grant_type,
-        );
+            refreshTokens.sealedClaims || sealedGrant
+                ? this.hostedSealedRefresh.sealFor({
+                      tenantId,
+                      server,
+                      session,
+                      grantType: request.grant_type,
+                      sealedClaims: refreshTokens.sealedClaims,
+                      grant: sealedGrant,
+                      // As the credential endpoint sees this access token.
+                      identity: () => ({
+                          iss: tokenPayload.iss as string,
+                          sub: session.clientId,
+                          token_claims: tokenPayload,
+                      }),
+                  })
+                : undefined,
+        ).catch((error) => {
+            throw toOAuthHttpError(error, this.logger);
+        });
         retainSessionForIssuedTokens(
             session,
             new Date(Date.now() + tokenLifetime * 1000),

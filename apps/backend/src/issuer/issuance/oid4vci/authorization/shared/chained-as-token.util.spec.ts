@@ -58,10 +58,10 @@ describe("issueRefreshTokenIfEnabled", () => {
         vi.useRealTimers();
     });
 
-    it("issues a refresh token valid for 30 days without token settings", () => {
+    it("issues a refresh token valid for 30 days without token settings", async () => {
         const session = chainedSession();
 
-        const refreshToken = issueRefreshTokenIfEnabled(
+        const refreshToken = await issueRefreshTokenIfEnabled(
             session,
             undefined,
             "authorization_code",
@@ -74,10 +74,10 @@ describe("issueRefreshTokenIfEnabled", () => {
         );
     });
 
-    it("uses the configured lifetime", () => {
+    it("uses the configured lifetime", async () => {
         const session = chainedSession();
 
-        issueRefreshTokenIfEnabled(
+        await issueRefreshTokenIfEnabled(
             session,
             { refreshTokenExpiresInSeconds: 120 },
             "authorization_code",
@@ -88,11 +88,11 @@ describe("issueRefreshTokenIfEnabled", () => {
         );
     });
 
-    it("issues nothing when refresh tokens are disabled", () => {
+    it("issues nothing when refresh tokens are disabled", async () => {
         const session = chainedSession();
 
         expect(
-            issueRefreshTokenIfEnabled(
+            await issueRefreshTokenIfEnabled(
                 session,
                 { refreshTokenEnabled: false },
                 "authorization_code",
@@ -102,14 +102,14 @@ describe("issueRefreshTokenIfEnabled", () => {
         expect(session.refreshTokenExpiresAt).toBeUndefined();
     });
 
-    it("keeps the expiry of the redeemed token when rotating", () => {
+    it("keeps the expiry of the redeemed token when rotating", async () => {
         const expiresAt = new Date(NOW.getTime() + DAY_MS);
         const session = chainedSession({
             refreshToken: "old",
             refreshTokenExpiresAt: expiresAt,
         });
 
-        const refreshToken = issueRefreshTokenIfEnabled(
+        const refreshToken = await issueRefreshTokenIfEnabled(
             session,
             undefined,
             "refresh_token",
@@ -119,14 +119,47 @@ describe("issueRefreshTokenIfEnabled", () => {
         expect(session.refreshTokenExpiresAt).toBe(expiresAt);
     });
 
-    it("bounds a rotated token stored without an expiry by the session creation", () => {
+    it("bounds a rotated token stored without an expiry by the session creation", async () => {
         const session = chainedSession({ refreshToken: "old" });
 
-        issueRefreshTokenIfEnabled(session, undefined, "refresh_token");
+        await issueRefreshTokenIfEnabled(session, undefined, "refresh_token");
 
         expect(session.refreshTokenExpiresAt).toEqual(
             new Date(session.createdAt.getTime() + 30 * DAY_MS),
         );
+    });
+
+    it("issues the sealed token for the expiry and stores its hash", async () => {
+        const session = chainedSession();
+        const seal = vi.fn().mockResolvedValue("a.b.c.d.e");
+
+        const refreshToken = await issueRefreshTokenIfEnabled(
+            session,
+            { refreshTokenClaims: "token" },
+            "authorization_code",
+            seal,
+        );
+
+        expect(seal).toHaveBeenCalledWith(
+            new Date(NOW.getTime() + 30 * DAY_MS),
+        );
+        expect(refreshToken).toBe("a.b.c.d.e");
+        expect(session.refreshToken).toBe(hashRefreshToken("a.b.c.d.e"));
+    });
+
+    it("issues nothing when the claims cannot be sealed", async () => {
+        const session = chainedSession();
+
+        expect(
+            await issueRefreshTokenIfEnabled(
+                session,
+                { refreshTokenClaims: "token" },
+                "authorization_code",
+                vi.fn().mockResolvedValue(undefined),
+            ),
+        ).toBeUndefined();
+        expect(session.refreshToken).toBeUndefined();
+        expect(session.refreshTokenExpiresAt).toBeUndefined();
     });
 });
 

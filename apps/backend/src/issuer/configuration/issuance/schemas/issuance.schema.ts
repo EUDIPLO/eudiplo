@@ -32,9 +32,25 @@ const ChainedAsTokenConfigSchema = z
             .min(60)
             .optional()
             .describe("Refresh token lifetime in seconds."),
+        refreshTokenClaims: z
+            .enum(["session", "token"])
+            .optional()
+            .describe(
+                'Where a refresh resolves the claims. "session" (default): from the issuance session, so a refresh works only while the session keeps its claims. "token": the token endpoint resolves the claims once and seals them, encrypted, into the refresh token, so a refresh issues the same claims after the session is deleted.',
+            ),
     })
     .describe("Token issuance settings for authorization servers.")
-    .strict();
+    .strict()
+    .refine(
+        (token) =>
+            token.refreshTokenClaims !== "token" ||
+            token.refreshTokenEnabled !== false,
+        {
+            message:
+                'refreshTokenClaims "token" needs refresh tokens: remove refreshTokenEnabled: false.',
+            path: ["refreshTokenClaims"],
+        },
+    );
 
 const UpstreamOidcConfigSchema = z
     .object({

@@ -35,6 +35,7 @@ export interface AuthorizationServerTokenSettings {
     signingKeyId?: string;
     refreshTokenEnabled?: boolean;
     refreshTokenExpiresInSeconds?: number;
+    refreshTokenClaims?: "session" | "token";
 }
 
 /** Settings of the `built-in` authorization server entry. */
@@ -58,6 +59,11 @@ interface IssuanceAuthorizationSettings {
 export interface RefreshTokenPolicy {
     enabled: boolean;
     expiresInSeconds: number;
+    /**
+     * The refresh token carries the claims, sealed, so that a refresh does
+     * not need the issuance session (`refreshTokenClaims: "token"`).
+     */
+    sealedClaims: boolean;
 }
 
 /**
@@ -74,6 +80,9 @@ export function refreshTokenPolicy(
         expiresInSeconds:
             token?.refreshTokenExpiresInSeconds ??
             DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS,
+        sealedClaims:
+            token?.refreshTokenEnabled !== false &&
+            token?.refreshTokenClaims === "token",
     };
 }
 
@@ -249,7 +258,7 @@ export function assertIssuedToClient(
  * the authorization request's `authorization_details` (RFC 9396, OID4VCI
  * Section 5.1.1). Malformed input and entries without an ID are ignored.
  */
-function requestedCredentialConfigurationIds(raw: unknown): string[] {
+export function requestedCredentialConfigurationIds(raw: unknown): string[] {
     let entries: unknown = raw;
     if (typeof raw === "string") {
         try {

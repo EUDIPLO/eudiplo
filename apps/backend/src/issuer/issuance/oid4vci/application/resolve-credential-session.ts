@@ -118,6 +118,13 @@ export class ResolveCredentialSession {
         result: CredentialClaimsResult | undefined,
     ): Promise<CredentialClaimsResult | undefined> {
         if (result?.deferred) return result;
+        // Sealed claims of a refresh were checked at the first token request;
+        // the renewal session holds no presented credentials to check again.
+        const source =
+            session.credentialPayload?.credentialClaims?.[
+                credentialConfigurationId
+            ];
+        if (source?.type === "inline" && source.sealed) return result;
         const record = await this.subjectBinding.execute({
             session,
             credentialConfigurationId,

@@ -40,8 +40,8 @@ export interface ChainedAsSession {
     upstreamCodeVerifier?: string;
     vpPresentationConfigId?: string;
     vpResponseCode?: string;
-    upstreamIdTokenClaims?: Record<string, unknown>;
-    upstreamAccessTokenClaims?: Record<string, unknown>;
+    upstreamIdTokenClaims?: Record<string, unknown> | null;
+    upstreamAccessTokenClaims?: Record<string, unknown> | null;
     authorizationCode?: string;
     authorizationCodeExpiresAt?: Date;
     accessTokenJti?: string;

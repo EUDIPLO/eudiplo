@@ -54,7 +54,7 @@ export const CONFIG_FORMATS = {
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 9,
+        version: 10,
     },
     CredentialConfig: {
         slug: "credential-config",
@@ -223,6 +223,22 @@ function namesSecret(spec: Record<string, unknown>): boolean {
     );
 }
 
+/** Whether an authorization server entry sets `token.refreshTokenClaims` (IssuanceConfig v10). */
+function namesRefreshTokenClaims(spec: Record<string, unknown>): boolean {
+    const servers = spec.authorizationServers;
+    return (
+        Array.isArray(servers) &&
+        servers.some((server) => {
+            const token = (server as { token?: unknown } | null)?.token;
+            return (
+                typeof token === "object" &&
+                token !== null &&
+                "refreshTokenClaims" in token
+            );
+        })
+    );
+}
+
 /**
  * The format version that `eudiplo config upgrade` gives a bare file (a spec
  * without envelope). For every bare file that the import of 10.x could read,
@@ -290,6 +306,7 @@ export function bareFileVersion(
     }
     if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
     if (kind === "IssuanceConfig") {
+        if (namesRefreshTokenClaims(spec)) return 10;
         if ("authenticSources" in spec) return 9;
         return namesUpstreamSecret(spec) ? 8 : 1;
     }
@@ -1213,6 +1230,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v9 only adds the optional `authenticSources` (ETSI TS 119 478
         // authentic source interface providers): a v8 spec is a valid v9
         // spec without authentic sources.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "issuance-config-v10-refresh-token-claims",
+        kind: "IssuanceConfig",
+        from: 9,
+        to: 10,
+        // v10 only adds the optional `token.refreshTokenClaims` of the
+        // built-in, chained and OID4VP authorization servers: a v9 spec is a
+        // valid v10 spec whose refresh tokens resolve claims from the session.
         migrate: (spec) => ({ spec }),
     },
     {

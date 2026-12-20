@@ -672,7 +672,45 @@
                                     <mat-icon matSuffix>timelapse</mat-icon>
                                     <mat-hint>Default: 2592000 seconds (30 days)</mat-hint>
                                   </mat-form-field>
+                                  <mat-form-field>
+                                    <mat-label>Claims for a Refresh</mat-label>
+                                    <mat-select formControlName="refreshTokenClaims">
+                                      <mat-option value="session"
+                                        >From the issuance session</mat-option
+                                      >
+                                      <mat-option value="token"
+                                        >Sealed in the refresh token</mat-option
+                                      >
+                                    </mat-select>
+                                    <mat-hint>
+                                      @if (
+                                        server.get('token.refreshTokenClaims')?.value === 'token'
+                                      ) {
+                                        The token endpoint resolves the claims once and encrypts
+                                        them into the refresh token: a refresh issues the same
+                                        claims after the session is deleted. Changed attributes
+                                        reach the wallet only with a new issuance, and changing the
+                                        key for data at rest invalidates these tokens. Without
+                                        claims to seal (a source defers or refuses, or no offer),
+                                        the token response has no refresh token.
+                                      } @else {
+                                        A refresh fetches the claims again, and works only while the
+                                        session keeps its claims (the claim retention of the Session
+                                        Settings, 24 hours by default).
+                                      }
+                                    </mat-hint>
+                                  </mat-form-field>
                                 }
+                                <div role="status">
+                                  @if (stopsSealedRefreshTokens(server)) {
+                                    <p class="warning-hint">
+                                      <mat-icon aria-hidden="true">warning</mat-icon>
+                                      Saving stops the refresh tokens wallets already hold with
+                                      sealed claims: their next refresh is refused, and the user has
+                                      to go through issuance again.
+                                    </p>
+                                  }
+                                </div>
                               </div>
                             </div>
                           }
@@ -724,6 +762,16 @@
                         </mat-expansion-panel>
                       }
                     </mat-accordion>
+                  </div>
+
+                  <div role="status">
+                    @for (id of removedSealedServerIds(); track id) {
+                      <p class="warning-hint">
+                        <mat-icon aria-hidden="true">warning</mat-icon>
+                        Saving removes authorization server "{{ id }}": the refresh tokens wallets
+                        hold with its sealed claims stop working.
+                      </p>
+                    }
                   </div>
 
                   <div class="fx-row gap-12 justify-start align-center">
