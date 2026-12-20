@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
-import { hashRefreshToken } from "./token-grant-rules.js";
 
 /**
  * What a sealed refresh token carries (`refreshTokenClaims: "token"`): the
@@ -76,7 +75,7 @@ export function newTokenId(): string {
 }
 
 /** Value stored in place of a token ID, as for refresh tokens. */
-export const hashTokenId = hashRefreshToken;
+export { hashRefreshToken as hashTokenId } from "./token-grant-rules.js";
 
 /**
  * Longest sealed refresh token EUDIPLO hands out: the wallet sends it back in
