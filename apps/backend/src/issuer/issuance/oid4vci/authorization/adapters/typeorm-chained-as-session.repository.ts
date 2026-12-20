@@ -82,6 +82,38 @@ export class TypeOrmChainedAsSessionRepository
         return (result.affected ?? 0) > 0;
     }
 
+    async rotateRefreshToken(
+        session: ChainedAsSession,
+        redeemedRefreshTokenHash: string,
+    ): Promise<boolean> {
+        // One conditional UPDATE, so that a revocation or another refresh
+        // between the lookup and this write is never overwritten.
+        const result = await this.sessions.update(
+            {
+                id: session.id,
+                tenantId: session.tenantId,
+                refreshToken: redeemedRefreshTokenHash,
+            },
+            {
+                status: session.status,
+                issuerState: session.issuerState,
+                accessTokenJti: session.accessTokenJti,
+                dpopJkt: session.dpopJkt,
+                refreshToken: session.refreshToken,
+                refreshTokenExpiresAt: session.refreshTokenExpiresAt,
+                expiresAt: session.expiresAt,
+                // Claims are only ever dropped at a refresh.
+                ...(session.upstreamIdTokenClaims === null && {
+                    upstreamIdTokenClaims: null,
+                }),
+                ...(session.upstreamAccessTokenClaims === null && {
+                    upstreamAccessTokenClaims: null,
+                }),
+            },
+        );
+        return (result.affected ?? 0) > 0;
+    }
+
     async deleteExpired(now: Date): Promise<number> {
         const expired = LessThan(now);
         // Refresh tokens stored without an expiry (issued before EUDIPLO 9.0)

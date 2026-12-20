@@ -140,6 +140,70 @@ export function walletSuppliedUuidLookupsContract(
             });
         });
 
+        describe("chained AS refresh token rotation", () => {
+            it("rotates only while the session holds the redeemed token", async () => {
+                const sessions = new TypeOrmChainedAsSessionRepository(
+                    getDataSource().getRepository(ChainedAsSessionEntity),
+                );
+                const stored = (id: string) =>
+                    getDataSource()
+                        .getRepository(ChainedAsSessionEntity)
+                        .findOneByOrFail({ id });
+                const claims = { sub: "user" };
+                const create = async (refreshToken: string) => {
+                    const id = randomUUID();
+                    await sessions.save(
+                        sessions.create({
+                            id,
+                            tenantId,
+                            status: ChainedAsSessionStatus.TOKEN_ISSUED,
+                            issuerState: randomUUID(),
+                            clientId: "wallet",
+                            redirectUri: "https://wallet.example/cb",
+                            expiresAt: new Date(Date.now() + 60_000),
+                            upstreamIdTokenClaims: claims,
+                            upstreamAccessTokenClaims: claims,
+                            refreshToken,
+                        }),
+                    );
+                    return (await sessions.findByRefreshToken(
+                        tenantId,
+                        refreshToken,
+                    ))!;
+                };
+
+                const session = await create("redeemed");
+                const refreshTokenExpiresAt = new Date(Date.now() + 120_000);
+                Object.assign(session, {
+                    refreshToken: "rotated",
+                    refreshTokenExpiresAt,
+                    upstreamIdTokenClaims: null,
+                });
+                await expect(
+                    sessions.rotateRefreshToken(session, "redeemed"),
+                ).resolves.toBe(true);
+                await expect(stored(session.id)).resolves.toMatchObject({
+                    refreshToken: "rotated",
+                    refreshTokenExpiresAt,
+                    upstreamIdTokenClaims: null,
+                    upstreamAccessTokenClaims: claims,
+                });
+                await expect(
+                    sessions.rotateRefreshToken(session, "redeemed"),
+                ).resolves.toBe(false);
+
+                const revoked = await create("revoked");
+                await sessions.revokeRefreshToken(tenantId, revoked.id);
+                revoked.refreshToken = "rotated-after-revocation";
+                await expect(
+                    sessions.rotateRefreshToken(revoked, "revoked"),
+                ).resolves.toBe(false);
+                await expect(stored(revoked.id)).resolves.toMatchObject({
+                    refreshToken: null,
+                });
+            });
+        });
+
         describe("interactive authorization sessions", () => {
             it("still finds and updates a stored session by its UUID", async () => {
                 const sessions = new TypeOrmInteractiveAuthSessionRepository(

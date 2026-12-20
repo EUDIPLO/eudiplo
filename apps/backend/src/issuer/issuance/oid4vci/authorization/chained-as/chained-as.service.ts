@@ -85,6 +85,7 @@ import {
     ChainedAsTokenResponseDto,
     DEFAULT_DPOP_SIGNING_ALG_VALUES_SUPPORTED,
     issueRefreshTokenIfEnabled,
+    persistTokenRequestSession,
     resolveSessionForTokenRequest,
     resolveTokenBinding,
     resolveWalletAttestationPolicy,
@@ -995,7 +996,11 @@ export class ChainedAsService {
             new Date(Date.now() + tokenLifetime * 1000),
         );
 
-        await this.sessionRepository.save(session);
+        await persistTokenRequestSession(
+            this.sessionRepository,
+            session,
+            request,
+        );
         await this.events.recordQuietly({
             tenantId,
             sessionId: session.issuerState ?? null,

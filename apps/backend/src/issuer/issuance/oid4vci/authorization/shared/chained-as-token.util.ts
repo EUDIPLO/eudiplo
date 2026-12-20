@@ -203,6 +203,37 @@ export async function assertTokenRequestSessionValid(
     }
 }
 
+/**
+ * Store the session after its token response is built. A refresh_token
+ * grant rotates the refresh token only while the session still holds the
+ * redeemed one; when a revocation or a concurrent refresh came first, the
+ * request fails with `invalid_grant` and no tokens go out. A renewal
+ * issuance session the refresh already created is then named by no token
+ * and is deleted with the other unredeemed sessions under the retention
+ * policy.
+ */
+export async function persistTokenRequestSession(
+    sessionRepository: Pick<
+        ChainedAsSessionRepository,
+        "save" | "rotateRefreshToken"
+    >,
+    session: ChainedAsSession,
+    request: ChainedAsTokenRequestDto,
+): Promise<void> {
+    if (request.grant_type !== "refresh_token") {
+        await sessionRepository.save(session);
+        return;
+    }
+    const rotated = await sessionRepository.rotateRefreshToken(
+        session,
+        // resolveSessionForTokenRequest refused a grant without one.
+        hashRefreshToken(request.refresh_token ?? ""),
+    );
+    if (!rotated) {
+        tokenError("invalid_grant", "Invalid or expired refresh_token");
+    }
+}
+
 /** Verification context for DPoP proofs sent to a chained authorization server. */
 export interface ChainedAsDpopVerification {
     /** Issuer of the authorization server; its endpoints are `<issuer>/par` and `<issuer>/token`. */
