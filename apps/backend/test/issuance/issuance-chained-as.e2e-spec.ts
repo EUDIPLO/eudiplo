@@ -42,6 +42,10 @@ import {
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
+import {
+    SESSION_REPOSITORY,
+    type SessionRepository,
+} from "../../src/session/ports/session.repository.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { PresentationConfigCreateDto } from "../../src/verifier/presentations/dto/presentation-config-create.dto.js";
 import {
@@ -331,6 +335,7 @@ describe("Issuance - Chained AS Flow", () => {
         upstreamClientSecret:
             | string
             | { secretRef: string } = UPSTREAM_CLIENT_SECRET,
+        refreshTokenClaims?: "session" | "token",
     ): Promise<void> {
         // First get the current issuance config
         const currentConfigResponse = await request(app.getHttpServer())
@@ -362,6 +367,9 @@ describe("Issuance - Chained AS Flow", () => {
                         token: {
                             lifetimeSeconds: 3600,
                             refreshTokenEnabled,
+                            ...(refreshTokenClaims
+                                ? { refreshTokenClaims }
+                                : {}),
                         },
                         requireDPoP: false,
                     },
@@ -1738,6 +1746,116 @@ describe("Issuance - Chained AS Flow", () => {
         expect(decodeJwt(tokenResponse.body.access_token).issuer_state).toBe(
             sessionId,
         );
+    });
+
+    test("a refresh token that carries the claims renews through a new issuance session after retention", async () => {
+        setupUpstreamOidcMocks();
+        mockUpstreamTokenResponse({ sub: "sealed-user" });
+        await configureChainedAs(true, UPSTREAM_CLIENT_SECRET, "token");
+        const sessionId = randomUUID();
+        const walletNonce = randomUUID();
+        const claims = { given_name: "SEALED" };
+        await app.get(CreateSession).execute({
+            id: sessionId,
+            walletNonce,
+            tenantId: "haip",
+            status: SessionStatus.Active,
+            credentialConfigurationIds: ["pid-no-key"],
+            credentialPayload: {
+                response_type: "uri",
+                flow: "authorization_code",
+                credentialConfigurationIds: ["pid-no-key"],
+                credentialClaims: {
+                    "pid-no-key": { type: "inline", claims },
+                },
+            },
+        });
+        const parResponse = await request(app.getHttpServer())
+            .post("/issuers/haip/chained-as/par")
+            .trustLocalhost()
+            .send({
+                response_type: "code",
+                client_id: "test-wallet",
+                redirect_uri: "http://wallet.example.com/callback",
+                code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                code_challenge_method: "S256",
+                issuer_state: walletNonce,
+            })
+            .expect(201);
+        const authorizeResponse = await request(app.getHttpServer())
+            .get("/issuers/haip/chained-as/authorize")
+            .query({
+                client_id: "test-wallet",
+                request_uri: parResponse.body.request_uri,
+            })
+            .trustLocalhost()
+            .redirects(0)
+            .expect(302);
+        const callbackResponse = await request(app.getHttpServer())
+            .get("/issuers/haip/chained-as/callback")
+            .query({
+                code: "upstream-auth-code",
+                state: new URL(
+                    authorizeResponse.headers.location,
+                ).searchParams.get("state"),
+            })
+            .trustLocalhost()
+            .redirects(0)
+            .expect(302);
+        const token = (body: Record<string, string>) =>
+            request(app.getHttpServer())
+                .post("/issuers/haip/chained-as/token")
+                .trustLocalhost()
+                .send(body);
+        const first = await token({
+            grant_type: "authorization_code",
+            code: new URL(callbackResponse.headers.location).searchParams.get(
+                "code",
+            )!,
+            redirect_uri: "http://wallet.example.com/callback",
+            code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        }).expect(200);
+        const refreshToken: string = first.body.refresh_token;
+        expect(refreshToken.split(".")).toHaveLength(5);
+        expect(refreshToken).not.toContain("SEALED");
+        // The upstream identity is not kept once the claims are sealed.
+        const chained = await app
+            .get<ChainedAsSessionRepository>(CHAINED_AS_SESSION_REPOSITORY)
+            .findByIssuerState("haip", sessionId);
+        expect(chained?.upstreamIdTokenClaims ?? null).toBeNull();
+
+        // Retention clears the issuance session's claims.
+        await app
+            .get<SessionRepository>(SESSION_REPOSITORY)
+            .removeClaimsOfSessionsCreatedBefore(
+                "haip",
+                new Date(Date.now() + 1000),
+            );
+
+        const refreshed = await token({
+            grant_type: "refresh_token",
+            refresh_token: refreshToken,
+        }).expect(200);
+        const renewalId = decodeJwt(refreshed.body.access_token)
+            .issuer_state as string;
+        expect(renewalId).not.toBe(sessionId);
+        const renewal = await app
+            .get(SessionStore)
+            .getForTenant("haip", renewalId);
+        expect(renewal.credentialPayload?.credentialClaims).toEqual({
+            "pid-no-key": { type: "inline", claims, sealed: true },
+        });
+        // Rotated: the new token is sealed too, the old one is spent.
+        expect(refreshed.body.refresh_token.split(".")).toHaveLength(5);
+        expect(refreshed.body.refresh_token).not.toBe(refreshToken);
+        await token({
+            grant_type: "refresh_token",
+            refresh_token: refreshToken,
+        }).expect(400);
+        await token({
+            grant_type: "refresh_token",
+            refresh_token: refreshed.body.refresh_token,
+        }).expect(200);
     });
 
     test("token endpoint validates PKCE code verifier", async () => {

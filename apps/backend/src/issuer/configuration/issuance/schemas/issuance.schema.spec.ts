@@ -234,4 +234,38 @@ describe("IssuanceConfigSchema", () => {
             expect(parse(fields).success).toBe(false);
         });
     });
+
+    it("accepts refreshTokenClaims token only while refresh tokens are on", () => {
+        const withToken = (token: Record<string, unknown>) =>
+            IssuanceConfigSchema.safeParse({
+                authorizationServers: [
+                    { type: "built-in", id: "issuer", token },
+                ],
+            });
+
+        expect(withToken({ refreshTokenClaims: "token" }).success).toBe(true);
+        expect(
+            withToken({
+                refreshTokenClaims: "token",
+                refreshTokenEnabled: true,
+            }).success,
+        ).toBe(true);
+        expect(
+            withToken({
+                refreshTokenClaims: "session",
+                refreshTokenEnabled: false,
+            }).success,
+        ).toBe(true);
+        const refused = withToken({
+            refreshTokenClaims: "token",
+            refreshTokenEnabled: false,
+        });
+        expect(refused.success).toBe(false);
+        expect(refused.error?.issues[0]?.path).toEqual([
+            "authorizationServers",
+            0,
+            "token",
+            "refreshTokenClaims",
+        ]);
+    });
 });

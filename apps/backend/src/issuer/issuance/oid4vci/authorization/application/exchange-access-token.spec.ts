@@ -17,11 +17,19 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
+import { JoseRefreshTokenSealer } from "../adapters/jose-refresh-token-sealer.js";
+import {
+    hashTokenId,
+    type SealedRefreshGrant,
+} from "../domain/sealed-refresh-grant.js";
 import {
     hashAuthorizationCode,
     hashRefreshToken,
 } from "../domain/token-grant-rules.js";
-import { ExchangeAccessToken } from "./exchange-access-token.js";
+import {
+    ExchangeAccessToken,
+    type SealedRefreshTokens,
+} from "./exchange-access-token.js";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,6 +75,7 @@ function exchange(
         createAccessTokenResponse?: Oauth2AuthorizationServer["createAccessTokenResponse"];
         verifyClientAttestation?: () => Promise<void>;
         disabled?: string[];
+        sealed?: SealedRefreshTokens;
     } = {},
 ) {
     const server = {
@@ -137,6 +146,7 @@ function exchange(
                 ids.filter((id) => options.disabled?.includes(id)),
             ),
         },
+        options.sealed,
     );
     const execute = () =>
         useCase.execute({
@@ -595,5 +605,469 @@ describe("ExchangeAccessToken", () => {
             expect(events.recordQuietly).not.toHaveBeenCalled();
             expect(events.record).not.toHaveBeenCalled();
         });
+    });
+});
+
+/** Sealed refresh tokens with a real sealer and fake other ports. */
+function sealedPorts(
+    claims: Record<string, Record<string, unknown>> | undefined,
+) {
+    const sealer = new JoseRefreshTokenSealer({
+        name: "test",
+        getKey: () => Promise.resolve(randomBytes(32)),
+    });
+    const grants = {
+        create: vi.fn(async () => undefined),
+        findActive: vi.fn(),
+    };
+    const resolve = { execute: vi.fn(async () => claims) };
+    const createSession = {
+        execute: vi.fn(async (session: Partial<SessionData>) => ({
+            createdAt: NOW,
+            notifications: [],
+            txCodeFailedAttempts: 0,
+            ...session,
+        })),
+    };
+    return {
+        sealer,
+        grants,
+        resolve,
+        createSession,
+        ports: {
+            sealer,
+            grants,
+            claims: resolve,
+            sessions: createSession,
+        } as unknown as SealedRefreshTokens,
+    };
+}
+
+const SEALED_CONFIG = {
+    authorizationServers: [
+        {
+            type: "built-in",
+            id: "built-in",
+            token: { refreshTokenClaims: "token" },
+        },
+    ],
+};
+
+function sealedRefreshRequest(token: string) {
+    return {
+        grant: { grantType: refreshTokenGrantIdentifier, refreshToken: token },
+        accessTokenRequest: {
+            grant_type: refreshTokenGrantIdentifier,
+            refresh_token: token,
+        },
+    };
+}
+
+describe("ExchangeAccessToken with refreshTokenClaims token", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("seals the resolved claims into the refresh token and issues the first batch from them", async () => {
+        const sealed = sealedPorts({ pid: { given_name: "Erika" } });
+        const { execute, server, sessions } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({
+                credentialConfigurationIds: ["pid"],
+                reference: "order-7",
+            }),
+            {
+                sealed: sealed.ports,
+                createAccessTokenResponse: async (options) => ({
+                    access_token: "access-token",
+                    token_type: "Bearer",
+                    refresh_token: options.refreshToken as string,
+                }),
+            },
+        );
+
+        const response = await execute();
+
+        const token = response.refresh_token as string;
+        expect(token.split(".")).toHaveLength(5);
+        const grant = (await sealed.sealer.open(
+            "tenant-1",
+            token,
+        )) as SealedRefreshGrant;
+        expect(grant).toMatchObject({
+            tid: "tenant-1",
+            srv: "built-in",
+            cfg: ["pid"],
+            ref: "order-7",
+            flow: "pre_authorized_code",
+            claims: { pid: { given_name: "Erika" } },
+            exp: Math.floor((NOW.getTime() + 30 * DAY_MS) / 1000),
+        });
+        expect(sealed.grants.create).toHaveBeenCalledWith({
+            id: grant.gid,
+            tenantId: "tenant-1",
+            tokenIdHash: hashTokenId(grant.jti),
+            expiresAt: new Date(NOW.getTime() + 30 * DAY_MS),
+        });
+        const update = sessions.updateIfUnconsumed.mock.calls[0][2];
+        // Found by opening it, so no hash is stored on the session.
+        expect(update.refresh_token).toBeUndefined();
+        expect(update.credentialPayload.credentialClaims).toEqual({
+            pid: { type: "inline", claims: { given_name: "Erika" } },
+        });
+        expect(server.createAccessTokenResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it("issues no refresh token when a source defers", async () => {
+        const sealed = sealedPorts(undefined);
+        const { execute, server } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            { sealed: sealed.ports },
+        );
+
+        await execute();
+
+        expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+            expect.objectContaining({ refreshToken: false }),
+        );
+        expect(sealed.grants.create).not.toHaveBeenCalled();
+    });
+
+    it("seals the client the authorization request bound", async () => {
+        const sealed = sealedPorts({ pid: { given_name: "Erika" } });
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({
+                credentialConfigurationIds: ["pid"],
+                auth_queries: { client_id: "par-wallet" },
+            }),
+            {
+                sealed: sealed.ports,
+                createAccessTokenResponse: async (options) => ({
+                    access_token: "access-token",
+                    token_type: "Bearer",
+                    refresh_token: options.refreshToken as string,
+                }),
+            },
+        );
+
+        const response = await execute();
+
+        const grant = await sealed.sealer.open(
+            "tenant-1",
+            response.refresh_token as string,
+        );
+        expect(grant?.cid).toBe("par-wallet");
+    });
+
+    it("issues no refresh token when the sealed claims would not fit a token request", async () => {
+        const sealed = sealedPorts({ pid: { portrait: "x".repeat(70_000) } });
+        const { execute, server } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            { sealed: sealed.ports },
+        );
+
+        await execute();
+
+        expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+            expect.objectContaining({ refreshToken: false }),
+        );
+        expect(sealed.grants.create).not.toHaveBeenCalled();
+    });
+
+    it("issues the token without a refresh token when the claims cannot be resolved", async () => {
+        const sealed = sealedPorts(undefined);
+        const { CredentialClaimsResolutionError } = await import(
+            "../../../../configuration/credentials/domain/credential-claims.js"
+        );
+        sealed.resolve.execute.mockRejectedValue(
+            new CredentialClaimsResolutionError(
+                "claims_unavailable",
+                "No permitted source supplied a usable value for: given_name",
+            ),
+        );
+        const { execute, server, sessions } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            { sealed: sealed.ports },
+        );
+
+        await execute();
+
+        // The credential endpoint resolves them again and reports why.
+        expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+            expect.objectContaining({ refreshToken: false }),
+        );
+        expect(sealed.grants.create).not.toHaveBeenCalled();
+        expect(
+            sessions.updateIfUnconsumed.mock.calls[0][2].credentialPayload,
+        ).toBeUndefined();
+    });
+
+    it("passes other failures while resolving the claims through", async () => {
+        const sealed = sealedPorts(undefined);
+        sealed.resolve.execute.mockRejectedValue(new Error("database down"));
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toThrow("database down");
+    });
+
+    it("seals the status entries of the wallet attestation for renewed credentials", async () => {
+        const sealed = sealedPorts({ pid: { given_name: "Erika" } });
+        const status = { status_list: { idx: 7, uri: "https://wp/list" } };
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            {
+                sealed: sealed.ports,
+                verifyClientAttestation: async () => status as any,
+                createAccessTokenResponse: async (options) => ({
+                    access_token: "access-token",
+                    token_type: "Bearer",
+                    refresh_token: options.refreshToken as string,
+                }),
+            },
+        );
+
+        const response = await execute();
+
+        const grant = await sealed.sealer.open(
+            "tenant-1",
+            response.refresh_token as string,
+        );
+        expect(grant?.wis).toEqual(status);
+    });
+
+    async function sealedToken(
+        sealed: ReturnType<typeof sealedPorts>,
+        overrides: Partial<SealedRefreshGrant> = {},
+    ) {
+        const grant: SealedRefreshGrant = {
+            v: 1,
+            gid: "6c1b2f2e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
+            jti: "token-1",
+            tid: "tenant-1",
+            srv: "built-in",
+            exp: Math.floor((NOW.getTime() + DAY_MS) / 1000),
+            flow: "pre_authorized_code",
+            cid: "wallet",
+            dpop_jkt: "jkt-1",
+            cfg: ["pid"],
+            claims: { pid: { given_name: "Erika" } },
+            ref: "order-7",
+            ...overrides,
+        };
+        sealed.grants.findActive.mockResolvedValue({
+            id: grant.gid,
+            tenantId: grant.tid,
+            tokenIdHash: hashTokenId(grant.jti),
+            expiresAt: new Date(grant.exp * 1000),
+        });
+        return { grant, token: await sealed.sealer.seal(grant) };
+    }
+
+    it("renews through a new issuance session after the first session is gone", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute, server, sessions } = exchange(
+            SEALED_CONFIG,
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+        sessions.getByRefreshToken.mockRejectedValue(new Error("not found"));
+
+        await execute();
+
+        expect(sessions.getByRefreshToken).not.toHaveBeenCalled();
+        expect(sealed.grants.findActive).toHaveBeenCalledWith(
+            "tenant-1",
+            "6c1b2f2e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
+            hashTokenId("token-1"),
+            NOW,
+        );
+        const renewal = sealed.createSession.execute.mock.calls[0][0];
+        expect(renewal).toMatchObject({
+            tenantId: "tenant-1",
+            reference: "order-7",
+            consumed: true,
+            credentialConfigurationIds: ["pid"],
+            dpop_jkt: "jkt-1",
+            auth_queries: { client_id: "wallet" },
+            credentialPayload: {
+                flow: "pre_authorized_code",
+                credentialClaims: {
+                    pid: {
+                        type: "inline",
+                        claims: { given_name: "Erika" },
+                        sealed: true,
+                    },
+                },
+            },
+        });
+        const verify =
+            server.verifyRefreshTokenAccessTokenRequest.mock.calls[0][0];
+        expect(verify.expectedRefreshToken).toBe(token);
+        expect(verify.dpop.expectedJwkThumbprint).toBe("jkt-1");
+        expect(verify.refreshTokenExpiresAt).toEqual(
+            new Date(NOW.getTime() + DAY_MS),
+        );
+        expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+            expect.objectContaining({
+                subject: renewal.id,
+                refreshToken: false,
+            }),
+        );
+    });
+
+    it("refuses a sealed token without a live grant record", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        sealed.grants.findActive.mockResolvedValue(null);
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+        });
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("refuses sealed tokens once the server no longer seals them", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+        });
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("refuses a sealed token of another authorization server or an expired one", async () => {
+        for (const overrides of [
+            { srv: "chained" },
+            { exp: Math.floor(NOW.getTime() / 1000) },
+        ]) {
+            const sealed = sealedPorts(undefined);
+            const { token } = await sealedToken(sealed, overrides);
+            const { execute } = exchange(
+                SEALED_CONFIG,
+                sealedRefreshRequest(token),
+                issuanceSession(),
+                { sealed: sealed.ports },
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+            expect(sealed.grants.findActive).not.toHaveBeenCalled();
+        }
+    });
+
+    it("keeps the sealed wallet attestation status when the refresh presents none", async () => {
+        const sealed = sealedPorts(undefined);
+        const status = { status_list: { idx: 7, uri: "https://wp/list" } };
+        const { token } = await sealedToken(sealed, { wis: status as any });
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await execute();
+
+        expect(
+            sealed.createSession.execute.mock.calls[0][0].walletInstanceStatus,
+        ).toEqual(status);
+    });
+
+    it("refuses sealed tokens with unsupported_grant_type once refresh tokens are off", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute } = exchange(
+            {
+                authorizationServers: [
+                    {
+                        type: "built-in",
+                        id: "built-in",
+                        token: { refreshTokenEnabled: false },
+                    },
+                ],
+            },
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "unsupported_grant_type",
+        });
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("creates no session when a later check refuses the refresh", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute, server, events } = exchange(
+            SEALED_CONFIG,
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+        server.verifyRefreshTokenAccessTokenRequest.mockRejectedValue(
+            new Error("DPoP proof invalid"),
+        );
+
+        await expect(execute()).rejects.toBeDefined();
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
+        // Nothing is recorded for a session that was never created.
+        expect(events.recordQuietly).not.toHaveBeenCalledWith(
+            expect.objectContaining({ type: "issuance.rejected" }),
+        );
+    });
+
+    it("refuses a sealed refresh that names a disabled configuration", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports, disabled: ["pid"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+        });
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
     });
 });

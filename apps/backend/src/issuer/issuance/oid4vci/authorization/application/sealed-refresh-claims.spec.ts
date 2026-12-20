@@ -1,0 +1,198 @@
+import { describe, expect, it, vi } from "vitest";
+import type { SessionData } from "../../../../../session/domain/session-data.js";
+import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
+import {
+    inlineSealedClaims,
+    ResolveSealedClaims,
+    renewalSession,
+    sealedGrantContext,
+} from "./sealed-refresh-claims.js";
+
+const session = {
+    id: "session-1",
+    tenantId: "tenant-1",
+    credentials: [{ vct: "presented" }],
+} as unknown as SessionData;
+const identity = { iss: "https://as", sub: "session-1", token_claims: {} };
+
+describe("ResolveSealedClaims", () => {
+    it("resolves every granted configuration and checks the subject binding", async () => {
+        const claims = {
+            resolveClaims: vi.fn(async ({ credentialConfigurationId }) =>
+                credentialConfigurationId === "static"
+                    ? undefined
+                    : {
+                          deferred: false as const,
+                          claims: { id: credentialConfigurationId },
+                          remote: true,
+                          session: "session-1",
+                      },
+            ),
+        };
+        const subjectBinding = { execute: vi.fn(async () => undefined) };
+
+        const result = await new ResolveSealedClaims(
+            claims,
+            subjectBinding,
+        ).execute({
+            session,
+            credentialConfigurationIds: ["pid", "static"],
+            identity,
+        });
+
+        // Without a source, a configuration is issued from its defaults.
+        expect(result).toEqual({ pid: { id: "pid" } });
+        expect(claims.resolveClaims).toHaveBeenCalledWith(
+            expect.objectContaining({
+                credentialConfigurationId: "pid",
+                identity,
+                credentials: session.credentials,
+            }),
+        );
+        expect(subjectBinding.execute).toHaveBeenCalledWith(
+            expect.objectContaining({
+                credentialConfigurationId: "pid",
+                stage: "credential_request",
+                sourceAnswer: { session: "session-1" },
+            }),
+        );
+    });
+
+    it("seals nothing when a source or the subject binding defers", async () => {
+        const deferring = new ResolveSealedClaims(
+            {
+                resolveClaims: vi.fn(async () => ({
+                    deferred: true as const,
+                    interval: 5,
+                })),
+            },
+            { execute: vi.fn() },
+        );
+        await expect(
+            deferring.execute({
+                session,
+                credentialConfigurationIds: ["pid"],
+                identity,
+            }),
+        ).resolves.toBeUndefined();
+
+        const held = new ResolveSealedClaims(
+            {
+                resolveClaims: vi.fn(async () => ({
+                    deferred: false as const,
+                    claims: { a: 1 },
+                })),
+            },
+            { execute: vi.fn(async () => ({ action: "defer" }) as any) },
+        );
+        await expect(
+            held.execute({
+                session,
+                credentialConfigurationIds: ["pid"],
+                identity,
+            }),
+        ).resolves.toBeUndefined();
+    });
+});
+
+describe("inlineSealedClaims", () => {
+    it("replaces the sources of the sealed configurations only", () => {
+        const payload = inlineSealedClaims(
+            {
+                credentialPayload: {
+                    response_type: "uri",
+                    flow: "authorization_code",
+                    credentialConfigurationIds: ["pid", "other"],
+                    credentialClaims: {
+                        pid: {
+                            type: "attributeProvider",
+                            attributeProviderId: "p",
+                        },
+                        other: { type: "inline", claims: { o: 1 } },
+                    },
+                },
+            },
+            { pid: { given_name: "Erika" } },
+        );
+
+        expect(payload?.credentialClaims).toEqual({
+            pid: { type: "inline", claims: { given_name: "Erika" } },
+            other: { type: "inline", claims: { o: 1 } },
+        });
+        expect(payload?.credentialConfigurationIds).toEqual(["pid", "other"]);
+    });
+});
+
+describe("renewalSession", () => {
+    it("carries the sealed grant into a consumed issuance session", () => {
+        const grant: SealedRefreshGrant = {
+            v: 1,
+            gid: "g",
+            jti: "j",
+            tid: "tenant-1",
+            srv: "built-in",
+            exp: 1,
+            flow: "authorization_code",
+            cid: "wallet",
+            cfg: ["pid"],
+            req: ["pid"],
+            claims: { pid: { given_name: "Erika" } },
+            cpc: ["pres"],
+            lt: { pid: 600 },
+            wh: "hook",
+            ref: "order-7",
+        };
+
+        const renewal = renewalSession(grant, {
+            dpopJkt: "jkt",
+            clientKeyJkt: "ckjkt",
+        });
+
+        expect(renewal).toMatchObject({
+            tenantId: "tenant-1",
+            reference: "order-7",
+            credentialConfigurationIds: ["pid"],
+            completedPresentationConfigIds: ["pres"],
+            credentialLifetimes: { pid: 600 },
+            webhookEndpointId: "hook",
+            dpop_jkt: "jkt",
+            client_key_jkt: "ckjkt",
+            consumed: true,
+            auth_queries: {
+                client_id: "wallet",
+                authorization_details: [
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "pid",
+                    },
+                ],
+            },
+            credentialPayload: {
+                flow: "authorization_code",
+                credentialClaims: {
+                    pid: {
+                        type: "inline",
+                        claims: { given_name: "Erika" },
+                        sealed: true,
+                    },
+                },
+            },
+        });
+        expect(renewal.id).not.toBe(renewalSession(grant, {}).id);
+    });
+
+    it("keeps from the session only what is not personal data", () => {
+        expect(
+            sealedGrantContext({
+                ...session,
+                reference: "order-7",
+                credentialPayload: {
+                    response_type: "uri",
+                    flow: "pre_authorized_code",
+                    credentialConfigurationIds: ["pid"],
+                },
+                completedPresentationConfigIds: [],
+            } as SessionData),
+        ).toEqual({ flow: "pre_authorized_code", ref: "order-7" });
+    });
+});

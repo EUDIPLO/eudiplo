@@ -48,7 +48,16 @@ export interface SessionOfferRequest {
     authorization_server?: string;
     credentialClaims?: Record<
         string,
-        | { type: "inline"; claims: Record<string, any> }
+        | {
+              type: "inline";
+              claims: Record<string, any>;
+              /**
+               * Sealed claims of a refresh (`refreshTokenClaims: "token"`):
+               * resolved and checked at the first token request. Never set
+               * from an offer request.
+               */
+              sealed?: true;
+          }
         | { type: "attributeProvider"; attributeProviderId: string }
         | { type: "webhook"; webhook: WebhookConfiguration }
     >;

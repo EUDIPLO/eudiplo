@@ -63,6 +63,7 @@ interface ChainedAuthorizationServerView {
     lifetimeSeconds?: number;
     refreshTokenEnabled?: boolean;
     refreshTokenExpiresInSeconds?: number;
+    refreshTokenClaims?: 'session' | 'token';
   };
   requireDPoP?: boolean;
 }
@@ -239,6 +240,7 @@ export class IssuanceConfigShowComponent implements OnInit {
             lifetimeSeconds: chained.token?.lifetimeSeconds,
             refreshTokenEnabled: chained.token?.refreshTokenEnabled,
             refreshTokenExpiresInSeconds: chained.token?.refreshTokenExpiresInSeconds,
+            refreshTokenClaims: chained.token?.refreshTokenClaims,
           },
           requireDPoP: chained.requireDPoP,
         };
@@ -384,7 +386,9 @@ export class IssuanceConfigShowComponent implements OnInit {
             : `Issuer default: ${statusCheckModeLabel(this.config?.walletAttestationStatusCheckMode)}`,
           tokenLifetime:
             server?.token?.lifetimeSeconds || defaultAccessTokenLifetimeSeconds(server?.type),
-          refresh: refreshEnabled ? `${refreshLifetime}s` : 'disabled',
+          refresh: refreshEnabled
+            ? `${refreshLifetime}s${server?.token?.refreshTokenClaims === 'token' ? ', claims sealed in the token' : ''}`
+            : 'disabled',
           details: isBuiltIn
             ? 'issuer-local authorization server'
             : isOid4vp

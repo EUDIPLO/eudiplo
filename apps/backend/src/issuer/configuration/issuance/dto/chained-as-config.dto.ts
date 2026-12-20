@@ -20,6 +20,7 @@ export const ChainedAsTokenConfigSchema = z
         signingKeyId: z.string().optional(),
         refreshTokenEnabled: z.boolean().optional(),
         refreshTokenExpiresInSeconds: z.number().min(60).optional(),
+        refreshTokenClaims: z.enum(["session", "token"]).optional(),
     })
     .strict();
 
@@ -146,6 +147,18 @@ export class ChainedAsTokenConfig extends createZodDto(
         default: 2592000,
     })
     refreshTokenExpiresInSeconds?: number;
+
+    /**
+     * Where a refresh resolves the claims.
+     * @default "session"
+     */
+    @ApiPropertyOptional({
+        description:
+            'Where a refresh resolves the claims. "session": from the issuance session, so a refresh works only while the session keeps its claims. "token": the token endpoint resolves the claims once and seals them, encrypted, into the refresh token, so a refresh issues the same claims after the session is deleted.',
+        enum: ["session", "token"],
+        default: "session",
+    })
+    refreshTokenClaims?: "session" | "token";
 }
 
 /**

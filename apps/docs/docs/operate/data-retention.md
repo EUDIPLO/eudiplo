@@ -29,6 +29,8 @@ from the time of each entry):
 | Deferred transactions | The claims waiting for [approval](../issuance/deferred-issuance.md#recorded-decisions) (encrypted, removed once the transaction is decided), the approvers and the rejection text; the session's `createdBy` (who created the offer) stays with the session | deleted 24 hours after the transaction was created | none |
 | Event register | The hash-chained [event register](../concepts/event-register.md#retention) of issuance steps | kept without limit: deleting events would break the hash chain | none |
 
+A refresh token of an authorization server with `token.refreshTokenClaims: "token"` carries the claims itself, encrypted, so refreshing works after the claims of the session are cleared ([Refresh tokens that carry the claims](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims)). The new session of each refresh follows these periods too. The built-in server keeps a `refresh_grant` row per such token, with no personal data (tenant, expiry, the hash of the token ID), and deletes it every `SESSION_TIDY_UP_INTERVAL` once the token has expired.
+
 `SESSION_CLEANUP_MODE` (tenant: `cleanupMode`) decides what happens to the
 session itself:
 

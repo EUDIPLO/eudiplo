@@ -7311,6 +7311,10 @@ export type ChainedAsTokenConfig = {
      * Refresh token lifetime in seconds
      */
     refreshTokenExpiresInSeconds?: number;
+    /**
+     * Where a refresh resolves the claims. "session": from the issuance session, so a refresh works only while the session keeps its claims. "token": the token endpoint resolves the claims once and seals them, encrypted, into the refresh token, so a refresh issues the same claims after the session is deleted.
+     */
+    refreshTokenClaims?: 'session' | 'token';
 };
 
 export type WalletProviderTrustListRefDto = {
@@ -7360,6 +7364,7 @@ export type Oid4VpAuthorizationServerConfig = {
         signingKeyId?: string;
         refreshTokenEnabled?: boolean;
         refreshTokenExpiresInSeconds?: number;
+        refreshTokenClaims?: 'session' | 'token';
     };
     /**
      * Require DPoP for token requests issued by this authorization server
@@ -7444,6 +7449,7 @@ export type ChainedAuthorizationServerConfig = {
         signingKeyId?: string;
         refreshTokenEnabled?: boolean;
         refreshTokenExpiresInSeconds?: number;
+        refreshTokenClaims?: 'session' | 'token';
     };
     /**
      * Require DPoP for token requests issued by this authorization server
@@ -7490,6 +7496,7 @@ export type BuiltInAuthorizationServerConfig = {
         signingKeyId?: string;
         refreshTokenEnabled?: boolean;
         refreshTokenExpiresInSeconds?: number;
+        refreshTokenClaims?: 'session' | 'token';
     };
     /**
      * Require DPoP for token requests issued by this authorization server

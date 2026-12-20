@@ -37,7 +37,10 @@ encrypted by a migration on the first start of 9.0.
 
 The same key also derives the HMAC key for the pseudonymous subject keys of the
 single-active-credential policy, so the slot of a returning user is found again
-without storing their identity.
+without storing their identity, and the key that encrypts [refresh tokens that
+carry the claims](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims).
+Changing the key invalidates those refresh tokens: wallets have to go through
+issuance again.
 
 ## Choose a key source
 

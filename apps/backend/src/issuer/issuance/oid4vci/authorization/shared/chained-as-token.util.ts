@@ -303,18 +303,23 @@ export function retainSessionForIssuedTokens(
  * Issue a refresh token under the shared refresh token policy. A token issued
  * for a refresh_token grant replaces the redeemed one and keeps its expiry,
  * so refreshing never extends the authorization.
+ *
+ * With `seal` (`refreshTokenClaims: "token"`), the token is the sealed grant
+ * it returns for the expiry; when it returns none, the response has no
+ * refresh token. Either way only the hash is stored.
  */
-export function issueRefreshTokenIfEnabled(
+export async function issueRefreshTokenIfEnabled(
     session: ChainedAsSession,
     token: AuthorizationServerTokenSettings | undefined,
     grantType: ChainedAsTokenRequestDto["grant_type"],
-): string | undefined {
+    seal?: (expiresAt: Date) => Promise<string | undefined>,
+): Promise<string | undefined> {
     const policy = refreshTokenPolicy(token);
     if (!policy.enabled) {
         return undefined;
     }
 
-    session.refreshTokenExpiresAt =
+    const expiresAt =
         grantType === "refresh_token"
             ? enforcedRefreshTokenExpiry(
                   session.refreshTokenExpiresAt,
@@ -322,7 +327,13 @@ export function issueRefreshTokenIfEnabled(
                   policy,
               )
             : refreshTokenExpiresAt(policy, new Date());
-    const refreshToken = randomBytes(32).toString("base64url");
+    const refreshToken = seal
+        ? await seal(expiresAt)
+        : randomBytes(32).toString("base64url");
+    if (!refreshToken) {
+        return undefined;
+    }
+    session.refreshTokenExpiresAt = expiresAt;
     session.refreshToken = hashRefreshToken(refreshToken);
 
     return refreshToken;

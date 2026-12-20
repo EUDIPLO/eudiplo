@@ -124,8 +124,9 @@ describe("portable schema identity and migrations", () => {
             "issuance-config-v7-registration-certificate-import-only",
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 9));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 10));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -777,6 +778,68 @@ describe("portable schema identity and migrations", () => {
                     disabled: false,
                 }),
             ).toBe(10);
+        });
+    });
+
+    describe("IssuanceConfig v10 refresh token claims", () => {
+        const spec = {
+            authorizationServers: [
+                {
+                    id: "issuer",
+                    type: "built-in",
+                    token: { refreshTokenClaims: "token" },
+                },
+            ],
+        };
+
+        it("accepts refreshTokenClaims only from v10 on, and detects it in a bare file", () => {
+            expect(
+                validateConfigDocument(
+                    normalizeDocument({
+                        $schema: schemaUrl("IssuanceConfig", 10),
+                        spec,
+                    }),
+                ),
+            ).toEqual([]);
+            expect(
+                validateConfigDocument(
+                    normalizeDocument({
+                        $schema: schemaUrl("IssuanceConfig", 9),
+                        spec,
+                    }),
+                ).map((issue) => issue.message),
+            ).toContain("Unknown property: refreshTokenClaims");
+            expect(bareFileVersion("IssuanceConfig", spec)).toBe(10);
+        });
+
+        it("upgrades a v9 file unchanged, and again as a no-op", () => {
+            const v9 = {
+                $schema: schemaUrl("IssuanceConfig", 9),
+                metadata: { generation: 1 },
+                spec: {
+                    authorizationServers: [
+                        {
+                            id: "issuer",
+                            type: "built-in",
+                            token: { refreshTokenEnabled: true },
+                        },
+                    ],
+                },
+            };
+            const result = migrateDocument(v9, validateConfigDocument);
+            expect(result.migrations).toEqual([
+                "issuance-config-v10-refresh-token-claims",
+            ]);
+            expect(result.issues).toEqual([]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("IssuanceConfig", 10),
+            );
+            expect(result.document.spec).toEqual(v9.spec);
+            expect(result.document.metadata).toEqual(v9.metadata);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
         });
     });
 
@@ -2177,8 +2240,9 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(issues(7, spec("literal"))).toEqual([]);
         const result = migrateDocument(v7, validateConfigDocument);
         expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata",
-            "issuance-config-v9-authentic-sources",]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 9));
+            "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 10));
         expect(result.document.spec).toEqual(spec("literal"));
         expect(result.issues).toEqual([]);
         const again = migrateDocument(result.document, validateConfigDocument);
@@ -2495,6 +2559,7 @@ describe("IssuanceConfig v4 to v5", () => {
             "issuance-config-v7-registration-certificate-import-only",
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v4(entityId).spec);
@@ -2544,6 +2609,7 @@ describe("IssuanceConfig v5 to v6", () => {
             "issuance-config-v7-registration-certificate-import-only",
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",
         ]);
         expect(result.issues).toEqual([
             expect.objectContaining({
@@ -2552,7 +2618,7 @@ describe("IssuanceConfig v5 to v6", () => {
                 path: "/spec/signingKeyId",
             }),
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 9));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 10));
         expect(result.document.spec).toEqual(v5().spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -3333,6 +3399,7 @@ describe("IssuanceConfig v6 to v7", () => {
             "issuance-config-v7-registration-certificate-import-only",
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registrationCertificate).toEqual({
@@ -3475,7 +3542,8 @@ describe("IssuanceConfig v7 to v8", () => {
         const result = migrateDocument(v7, validateConfigDocument);
 
         expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata",
-            "issuance-config-v9-authentic-sources",]);
+            "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v7.spec);
         expect(result.document.metadata).toEqual(v7.metadata);

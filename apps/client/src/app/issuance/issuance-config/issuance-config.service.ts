@@ -28,6 +28,19 @@ export function statusCheckModeOverride(
   return value && value !== 'inherit' ? value : undefined;
 }
 
+/**
+ * `token.refreshTokenClaims` for the API: `token` only while refresh tokens
+ * are issued, so that a refresh token carries the claims; the default
+ * (`session`) is sent as unset.
+ */
+export function sealedRefreshTokenClaims(
+  token: { refreshTokenEnabled?: boolean | null; refreshTokenClaims?: string | null } | undefined
+): 'token' | undefined {
+  return token?.refreshTokenEnabled !== false && token?.refreshTokenClaims === 'token'
+    ? 'token'
+    : undefined;
+}
+
 /** Display text of the status check mode that applies; unset applies best effort. */
 export function statusCheckModeLabel(
   value: WalletAttestationStatusCheckMode | null | undefined

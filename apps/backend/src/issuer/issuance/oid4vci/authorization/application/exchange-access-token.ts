@@ -10,15 +10,21 @@ import {
     refreshTokenGrantIdentifier,
     type VerifyAccessTokenRequestReturn,
 } from "@openid4vc/oauth2";
+import { v4 } from "uuid";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
 import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
 import {
     type EventRecorder,
     NO_EVENTS,
 } from "../../../../../event-register/ports/event-recorder.js";
+import type { CreateSession } from "../../../../../session/application/create-session.js";
 import type { RecordFailedTxCodeAttempt } from "../../../../../session/application/record-failed-tx-code-attempt.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
-import type { SessionData } from "../../../../../session/domain/session-data.js";
+import type {
+    NewSession,
+    SessionData,
+} from "../../../../../session/domain/session-data.js";
+import { SessionStatus } from "../../../../../session/domain/session-state.js";
 import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
@@ -31,6 +37,15 @@ import { clientAttestationLogDetail } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 import { checkS256Pkce } from "../domain/pkce.js";
+import {
+    BUILT_IN_SERVER,
+    fitsTokenRequest,
+    hashTokenId,
+    looksSealed,
+    newTokenId,
+    type SealedRefreshGrant,
+    sealedGrantExpired,
+} from "../domain/sealed-refresh-grant.js";
 import {
     describeLibraryError,
     describeMalformedTokenRequest,
@@ -52,6 +67,7 @@ import {
     isTxCodeLocked,
     preAuthorizedCodeExpiresAt,
     refreshTokenExpiresAt,
+    requestedCredentialConfigurationIds,
     resolveRefreshTokenPolicy,
     TX_CODE_LOCKED_DESCRIPTION,
 } from "../domain/token-grant-rules.js";
@@ -60,8 +76,18 @@ import type { AccessTokenSigningKeys } from "../ports/access-token-signing-keys.
 import type { BuiltInAuthorizationServerConfiguration } from "../ports/built-in-authorization-server-configuration.js";
 import type { ClientAttestationVerifier } from "../ports/client-attestation-verifier.js";
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
+import type { RefreshGrantRepository } from "../ports/refresh-grant.repository.js";
+import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
+import { claimsUnavailable } from "./sealed-claims-error.js";
+import {
+    inlineSealedClaims,
+    type ResolveSealedClaims,
+    renewalSession,
+    type SealedClaims,
+    sealedGrantContext,
+} from "./sealed-refresh-claims.js";
 
 /** The grants the built-in token endpoint serves. */
 const SUPPORTED_GRANT_TYPES: ReadonlySet<string> = new Set([
@@ -89,6 +115,47 @@ interface RefreshTokenGrant {
 type ParsedAccessTokenRequest = ReturnType<
     Oauth2AuthorizationServer["parseAccessTokenRequest"]
 >;
+
+/**
+ * What the built-in token endpoint needs for refresh tokens that carry the
+ * claims (`refreshTokenClaims: "token"`).
+ */
+export interface SealedRefreshTokens {
+    sealer: RefreshTokenSealer;
+    grants: Pick<RefreshGrantRepository, "create" | "findActive">;
+    claims: Pick<ResolveSealedClaims, "execute">;
+    sessions: Pick<CreateSession, "execute">;
+}
+
+/** No sealed refresh tokens: `refreshTokenClaims: "token"` fails with an error. */
+const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
+    sealer: {
+        seal: () =>
+            Promise.reject(
+                new Error("Sealed refresh tokens are not available"),
+            ),
+        open: () => Promise.resolve(undefined),
+    },
+    grants: {
+        create: () =>
+            Promise.reject(
+                new Error("Sealed refresh tokens are not available"),
+            ),
+        findActive: () => Promise.resolve(null),
+    },
+    claims: {
+        execute: () =>
+            Promise.reject(
+                new Error("Sealed refresh tokens are not available"),
+            ),
+    },
+    sessions: {
+        execute: () =>
+            Promise.reject(
+                new Error("Sealed refresh tokens are not available"),
+            ),
+    },
+};
 
 export interface AccessTokenRequest {
     tenantId: string;
@@ -143,7 +210,15 @@ export class ExchangeAccessToken {
         private readonly dpopProofs: DpopProofReplayRegistry,
         private readonly events: EventRecorder = NO_EVENTS,
         private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
+        private readonly sealed: SealedRefreshTokens = NO_SEALED_REFRESH_TOKENS,
     ) {}
+
+    /**
+     * Sessions of sealed refreshes that are not created yet: they are
+     * created only once every check of the request passed, so a refused
+     * refresh leaves nothing behind.
+     */
+    private readonly pendingRenewals = new WeakMap<SessionData, NewSession>();
 
     /**
      * Exchange a grant for an access token. Once the session is known, the
@@ -224,8 +299,11 @@ export class ExchangeAccessToken {
             );
         }
         // Rejections are recorded only from here: a spent or expired offer
-        // can be replayed without limit and has nothing left to record.
-        found.session = session;
+        // can be replayed without limit and has nothing left to record. A
+        // sealed refresh has no session yet; it is created once the checks
+        // pass.
+        const pendingRenewal = this.pendingRenewals.get(session);
+        if (!pendingRenewal) found.session = session;
 
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
@@ -525,6 +603,38 @@ export class ExchangeAccessToken {
         const responseAuthorizationDetails =
             authorizationDetailsForTokenResponse(session, authorizationDetails);
 
+        // `refreshTokenClaims: "token"`: the refresh token carries the claims,
+        // resolved now; without them (a source deferred) there is none.
+        const sealedRefresh =
+            !isRefreshGrant && refreshTokenPolicy.sealedClaims
+                ? await this.sealRefreshToken({
+                      session,
+                      authorizationDetails,
+                      issuer: authorizationServerMetadata.issuer,
+                      // The client the authorization request bound, else
+                      // the one of this request.
+                      clientId:
+                          session.auth_queries?.client_id ?? body?.client_id,
+                      dpopJkt: dpop?.jwkThumbprint ?? session.dpop_jkt,
+                      clientKeyJkt,
+                      walletInstanceStatus,
+                      expiresAt: refreshTokenExpiresAt(
+                          refreshTokenPolicy,
+                          new Date(),
+                      ),
+                  })
+                : undefined;
+
+        if (pendingRenewal) {
+            // Every check passed: the new batch gets its issuance session,
+            // following the wallet attestation presented now or the sealed one.
+            await this.sealed.sessions.execute({
+                ...pendingRenewal,
+                ...(walletInstanceStatus ? { walletInstanceStatus } : {}),
+            });
+            found.session = session;
+        }
+
         // The header names the key as the JWKS publishes it, which is the
         // key chain ID only for a key without its own kid.
         const kid = publicJwk.kid ?? signingKeyId;
@@ -543,7 +653,9 @@ export class ExchangeAccessToken {
                 clientId: body?.client_id,
                 dpop,
                 // FAPI 2.0 SP 5.3.2.1: no refresh token rotation.
-                refreshToken: refreshTokenPolicy.enabled && !isRefreshGrant,
+                refreshToken: refreshTokenPolicy.sealedClaims
+                    ? (sealedRefresh?.token ?? false)
+                    : refreshTokenPolicy.enabled && !isRefreshGrant,
                 additionalAccessTokenPayload: authorizationDetails
                     ? { authorization_details: authorizationDetails }
                     : undefined,
@@ -567,9 +679,11 @@ export class ExchangeAccessToken {
             });
 
         if (!isRefreshGrant) {
-            const refreshTokenExpiry = tokenResponse.refresh_token
-                ? refreshTokenExpiresAt(refreshTokenPolicy, new Date())
-                : undefined;
+            // A sealed refresh token is found by opening it, not by its hash.
+            const refreshTokenExpiry =
+                tokenResponse.refresh_token && !sealedRefresh
+                    ? refreshTokenExpiresAt(refreshTokenPolicy, new Date())
+                    : undefined;
 
             // Atomic single use: of concurrent requests for the same code,
             // only the first may mark the session consumed and receive a token.
@@ -582,12 +696,21 @@ export class ExchangeAccessToken {
                     client_key_jkt: clientKeyJkt,
                     // Credentials of the session follow this wallet instance.
                     walletInstanceStatus: walletInstanceStatus ?? null,
-                    ...(tokenResponse.refresh_token
+                    ...(refreshTokenExpiry && tokenResponse.refresh_token
                         ? {
                               refresh_token: hashRefreshToken(
                                   tokenResponse.refresh_token,
                               ),
                               refresh_token_expires_at: refreshTokenExpiry,
+                          }
+                        : {}),
+                    // The first batch is issued from the sealed claims too.
+                    ...(sealedRefresh
+                        ? {
+                              credentialPayload: inlineSealedClaims(
+                                  session,
+                                  sealedRefresh.claims,
+                              ),
                           }
                         : {}),
                 },
@@ -598,7 +721,7 @@ export class ExchangeAccessToken {
                     "The credential offer has already been used",
                 );
             }
-        } else if (walletInstanceStatus) {
+        } else if (walletInstanceStatus && !pendingRenewal) {
             // A refresh presents the client's current wallet attestation:
             // credentials issued from now on follow its entry.
             await this.sessions.updateForTenant(session.tenantId, session.id, {
@@ -622,6 +745,12 @@ export class ExchangeAccessToken {
         tenantId: string,
         parsed: ParsedAccessTokenRequest,
     ): Promise<SessionData> {
+        if (
+            parsed.grant.grantType === refreshTokenGrantIdentifier &&
+            looksSealed(parsed.grant.refreshToken)
+        ) {
+            return this.renewSealedGrant(tenantId, parsed.grant.refreshToken);
+        }
         if (parsed.grant.grantType === refreshTokenGrantIdentifier) {
             return this.sessions
                 .getByRefreshToken(
@@ -649,6 +778,151 @@ export class ExchangeAccessToken {
                     "The provided authorization code is invalid or expired",
                 );
             });
+    }
+
+    /**
+     * Resolves the claims of the granted configurations, records the grant
+     * and seals both into a refresh token. `undefined` when a source defers:
+     * deferred claims are not known yet, so the token gets no refresh token.
+     */
+    private async sealRefreshToken(input: {
+        session: SessionData;
+        authorizationDetails: Record<string, unknown>[] | undefined;
+        issuer: string;
+        clientId: string | undefined;
+        dpopJkt: string | undefined;
+        clientKeyJkt: string | undefined;
+        walletInstanceStatus: SessionData["walletInstanceStatus"];
+        expiresAt: Date;
+    }): Promise<{ token: string; claims: SealedClaims } | undefined> {
+        const { session } = input;
+        const credentialConfigurationIds = input.authorizationDetails
+            ? input.authorizationDetails.flatMap((detail) =>
+                  typeof detail.credential_configuration_id === "string"
+                      ? [detail.credential_configuration_id]
+                      : [],
+              )
+            : offeredConfigurationIds(session);
+        const claims = await this.sealed.claims
+            .execute({
+                session,
+                credentialConfigurationIds,
+                // As the credential endpoint sees the built-in access token.
+                identity: {
+                    iss: input.issuer,
+                    sub: session.id,
+                    token_claims: {
+                        iss: input.issuer,
+                        sub: session.id,
+                        ...(input.clientId
+                            ? { client_id: input.clientId }
+                            : {}),
+                        ...(input.authorizationDetails
+                            ? {
+                                  authorization_details:
+                                      input.authorizationDetails,
+                              }
+                            : {}),
+                    },
+                },
+            })
+            // The credential endpoint resolves them again and reports why.
+            .catch((error: unknown) => {
+                if (claimsUnavailable(error)) return undefined;
+                throw error;
+            });
+        if (!claims) return undefined;
+
+        const requested = requestedCredentialConfigurationIds(
+            session.auth_queries?.authorization_details,
+        );
+        const grant: SealedRefreshGrant = {
+            v: 1,
+            gid: v4(),
+            jti: newTokenId(),
+            tid: session.tenantId,
+            srv: BUILT_IN_SERVER,
+            exp: Math.floor(input.expiresAt.getTime() / 1000),
+            ...sealedGrantContext(session),
+            ...(input.clientId ? { cid: input.clientId } : {}),
+            ...(input.dpopJkt ? { dpop_jkt: input.dpopJkt } : {}),
+            ...(input.clientKeyJkt
+                ? { client_key_jkt: input.clientKeyJkt }
+                : {}),
+            ...(input.walletInstanceStatus
+                ? { wis: input.walletInstanceStatus }
+                : {}),
+            cfg: credentialConfigurationIds,
+            ...(requested.length > 0 ? { req: requested } : {}),
+            claims,
+        };
+        const token = await this.sealed.sealer.seal(grant);
+        if (!fitsTokenRequest(token)) return undefined;
+        await this.sealed.grants.create({
+            id: grant.gid,
+            tenantId: grant.tid,
+            tokenIdHash: hashTokenId(grant.jti),
+            expiresAt: input.expiresAt,
+        });
+        return { token, claims };
+    }
+
+    /**
+     * The session a sealed refresh token issues through: a new issuance
+     * session with the sealed claims, so that the refresh works after the
+     * first session is gone. Only built here; it is created once the checks
+     * of the request pass.
+     */
+    private async renewSealedGrant(
+        tenantId: string,
+        refreshToken: string,
+    ): Promise<SessionData> {
+        const invalid = () =>
+            new OAuthError(
+                "invalid_grant",
+                "The provided refresh_token is invalid or expired",
+            );
+        const grant = await this.sealed.sealer.open(tenantId, refreshToken);
+        const now = new Date();
+        if (grant?.srv !== BUILT_IN_SERVER || sealedGrantExpired(grant, now))
+            throw invalid();
+        const record = await this.sealed.grants.findActive(
+            tenantId,
+            grant.gid,
+            hashTokenId(grant.jti),
+            now,
+        );
+        if (!record) throw invalid();
+        // Turning the setting off stops the grants already handed out.
+        const policy = resolveRefreshTokenPolicy(
+            await this.configuration.issuanceConfiguration(tenantId),
+        );
+        if (!policy.enabled) {
+            throw new OAuthError(
+                "unsupported_grant_type",
+                "Refresh tokens are disabled for this authorization server",
+            );
+        }
+        if (!policy.sealedClaims) throw invalid();
+        const renewal = renewalSession(grant, {
+            dpopJkt: grant.dpop_jkt,
+            clientKeyJkt: grant.client_key_jkt,
+            walletInstanceStatus: grant.wis,
+        });
+        const session: SessionData = {
+            createdAt: now,
+            updatedAt: now,
+            status: SessionStatus.Active,
+            useDcApi: false,
+            notifications: [],
+            txCodeFailedAttempts: 0,
+            consumed: true,
+            ...renewal,
+            // The grant's expiry, checked again with the DPoP proof.
+            refresh_token_expires_at: record.expiresAt,
+        };
+        this.pendingRenewals.set(session, renewal);
+        return session;
     }
 
     /**

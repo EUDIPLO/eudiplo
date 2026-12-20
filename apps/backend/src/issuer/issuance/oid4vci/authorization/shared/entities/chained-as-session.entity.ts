@@ -133,14 +133,14 @@ export class ChainedAsSessionEntity implements ChainedAsSession {
      * `json` and holds the ciphertext as a JSON string.
      */
     @Column("json", { nullable: true, transformer: EncryptedJsonTransformer })
-    upstreamIdTokenClaims?: Record<string, unknown>;
+    upstreamIdTokenClaims?: Record<string, unknown> | null;
 
     /**
      * Access token claims received from upstream OIDC.
      * Encrypted at rest - may contain personal information.
      */
     @Column("json", { nullable: true, transformer: EncryptedJsonTransformer })
-    upstreamAccessTokenClaims?: Record<string, unknown>;
+    upstreamAccessTokenClaims?: Record<string, unknown> | null;
 
     /**
      * SHA-256 hash of the authorization code we issue to the wallet (after
