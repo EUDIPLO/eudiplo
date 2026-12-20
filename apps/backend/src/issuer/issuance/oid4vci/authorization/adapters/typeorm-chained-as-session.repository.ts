@@ -1,4 +1,4 @@
-import { IsNull, LessThan, type Repository } from "typeorm";
+import { IsNull, LessThan, Not, type Repository } from "typeorm";
 import { validate as isUuid } from "uuid";
 import {
     type ChainedAsSession,
@@ -68,6 +68,18 @@ export class TypeOrmChainedAsSessionRepository
 
     findByIssuerState(tenantId: string, issuerState: string) {
         return this.sessions.findOne({ where: { tenantId, issuerState } });
+    }
+
+    async revokeRefreshToken(tenantId: string, id: string): Promise<boolean> {
+        // PostgreSQL refuses to compare a value that is not a UUID with a
+        // `uuid` column.
+        if (!isUuid(id)) return false;
+        const result = await this.sessions.update(
+            { id, tenantId, refreshToken: Not(IsNull()) },
+            // Expired sessions without a refresh token are deleted.
+            { refreshToken: () => "NULL", refreshTokenExpiresAt: () => "NULL" },
+        );
+        return (result.affected ?? 0) > 0;
     }
 
     async deleteExpired(now: Date): Promise<number> {

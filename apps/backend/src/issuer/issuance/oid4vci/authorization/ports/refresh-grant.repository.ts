@@ -24,6 +24,11 @@ export interface RefreshGrantRepository {
         tokenIdHash: string,
         now: Date,
     ): Promise<RefreshGrant | null>;
+    /**
+     * Delete the tenant's grant with this ID, so that its token can no
+     * longer refresh; `true` when there was one.
+     */
+    delete(tenantId: string, id: string): Promise<boolean>;
     /** Delete grants that expired before `now`; returns the number deleted. */
     deleteExpired(now: Date): Promise<number>;
 }

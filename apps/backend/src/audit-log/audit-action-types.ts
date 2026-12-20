@@ -88,6 +88,7 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     session_config_updated: "session_config",
     session_config_reset: "session_config",
     session_deleted: "session",
+    refresh_grant_revoked: "refresh_grant",
     status_list_created: "status_list",
     status_list_updated: "status_list",
     status_list_deleted: "status_list",

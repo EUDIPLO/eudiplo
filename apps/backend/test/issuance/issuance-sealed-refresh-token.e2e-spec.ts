@@ -67,7 +67,8 @@ describe("Issuance - refresh token that carries the claims", () => {
     }
 
     beforeAll(async () => {
-        ctx = await setupIssuanceTestApp();
+        // Domain errors answer as in production (409, 404).
+        ctx = await setupIssuanceTestApp({ exceptionFilter: true });
         app = ctx.app;
         authToken = ctx.authToken;
         clientId = ctx.clientId;
@@ -99,9 +100,10 @@ describe("Issuance - refresh token that carries the claims", () => {
     });
 
     /** Redeem an offer with inline claims; returns what a refresh needs. */
-    async function redeemOffer() {
+    async function redeemOffer(reference?: string) {
         const offer = await api()
             .post("/issuer/offer", {
+                ...(reference ? { reference } : {}),
                 response_type: "uri",
                 credentialConfigurationIds: [CONFIG_ID],
                 flow: "pre_authorized_code",
@@ -253,6 +255,111 @@ describe("Issuance - refresh token that carries the claims", () => {
             accessTokenResponse.refresh_token as string,
         ).expect(400);
         expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("revoking the credentials of the grant stops it", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        await refresh(refreshToken).expect(200);
+
+        await api()
+            .post("/session/revoke", { sessionId, status: 1 })
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("revoking the credentials of a renewal stops the grant", async () => {
+        await configure("token");
+        const { accessTokenResponse, issue, refresh } = await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        const renewed = await refresh(refreshToken).expect(200);
+        await issue(renewed.body.access_token);
+        // The access token's subject is the renewal session.
+        const renewalId = JSON.parse(
+            Buffer.from(
+                (renewed.body.access_token as string).split(".")[1],
+                "base64url",
+            ).toString(),
+        ).sub as string;
+
+        await api()
+            .post("/session/revoke", { sessionId: renewalId, status: 1 })
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("revoking by reference stops the grants of the reference", async () => {
+        await configure("token");
+        const { accessTokenResponse, issue, refresh } =
+            await redeemOffer("order-sealed-7");
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        const renewed = await refresh(refreshToken).expect(200);
+        // The renewal's credentials carry the reference too.
+        await issue(renewed.body.access_token);
+
+        await api()
+            .post("/session/revoke-by-reference", {
+                reference: "order-sealed-7",
+                status: 1,
+            })
+            .expect(200);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("stopping the grant of a session refuses its refresh token and keeps the credentials", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        await applyClaimsRetention(sessionId);
+        const renewed = await refresh(refreshToken).expect(200);
+        await issue(renewed.body.access_token);
+
+        // Any session of the grant names it, also the first one.
+        await api()
+            .post(`/session/${sessionId}/revoke-refresh`, {})
+            .expect(204);
+        await api()
+            .post(`/session/${sessionId}/revoke-refresh`, {})
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+        const statuses = (
+            await request(app.getHttpServer())
+                .get(`/session/${sessionId}/credential-status`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body as Array<{ status: number }>;
+        expect(statuses.map((entry) => entry.status)).toEqual([0]);
+    });
+
+    test("a session without a sealed grant has none to stop", async () => {
+        await configure("session");
+        const { sessionId } = await redeemOffer();
+
+        await api()
+            .post(`/session/${sessionId}/revoke-refresh`, {})
+            .expect(409);
+        await api()
+            .post(
+                "/session/00000000-0000-4000-8000-000000000000/revoke-refresh",
+                {},
+            )
+            .expect(404);
     });
 
     test("a changed sealed refresh token is refused", async () => {

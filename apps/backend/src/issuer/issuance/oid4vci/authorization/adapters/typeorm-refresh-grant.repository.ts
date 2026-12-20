@@ -35,6 +35,12 @@ export class TypeOrmRefreshGrantRepository implements RefreshGrantRepository {
             : null;
     }
 
+    async delete(tenantId: string, id: string): Promise<boolean> {
+        if (!isUuid(id)) return false;
+        const result = await this.grants.delete({ id, tenantId });
+        return (result.affected ?? 0) > 0;
+    }
+
     async deleteExpired(now: Date): Promise<number> {
         const result = await this.grants.delete({ expiresAt: LessThan(now) });
         return result.affected || 0;

@@ -11,7 +11,9 @@ import {
     type SealedRefreshGrant,
 } from "../domain/sealed-refresh-grant.js";
 import { requestedCredentialConfigurationIds } from "../domain/token-grant-rules.js";
+import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-credential-status.js";
 import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
+import { assertRefreshGrantNotStopped } from "./check-refresh-grant-status.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
@@ -36,6 +38,7 @@ export class HostedSealedRefresh {
             "getForTenant" | "updateForTenant"
         >,
         private readonly createSession: Pick<CreateSession, "execute">,
+        private readonly statuses: RefreshGrantCredentialStatuses,
     ) {}
 
     /**
@@ -44,8 +47,9 @@ export class HostedSealedRefresh {
      * through the issuance session as before.
      *
      * @throws OAuthError `invalid_grant` when the token is sealed but does
-     * not open, belongs to another session or server, or the server no
-     * longer seals refresh tokens
+     * not open, belongs to another session or server, the server no longer
+     * seals refresh tokens, or a credential of the grant is revoked or
+     * suspended
      */
     async openForRefresh(input: {
         tenantId: string;
@@ -69,6 +73,11 @@ export class HostedSealedRefresh {
                 "Invalid or expired refresh_token",
             );
         }
+        await assertRefreshGrantNotStopped(
+            this.statuses,
+            input.tenantId,
+            grant.gid,
+        );
         return grant;
     }
 
@@ -160,7 +169,13 @@ export class HostedSealedRefresh {
             ...(req.length > 0 ? { req } : {}),
             claims,
         });
-        return fitsTokenRequest(token) ? token : undefined;
+        if (!fitsTokenRequest(token)) return undefined;
+        // The authorization session is the grant record; the credentials
+        // of the issuance session are checked before the grant refreshes.
+        await this.sessions.updateForTenant(input.tenantId, issuance.id, {
+            refreshGrantId: session.id,
+        });
+        return token;
     }
 
     /**

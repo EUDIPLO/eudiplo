@@ -6,6 +6,7 @@ import {
     looksSealed,
     MAX_SEALED_REFRESH_TOKEN_LENGTH,
     newTokenId,
+    refreshGrantStop,
     sealedGrantExpired,
 } from "./sealed-refresh-grant.js";
 
@@ -56,5 +57,21 @@ describe("sealed refresh grant", () => {
         expect(
             fitsTokenRequest("a".repeat(MAX_SEALED_REFRESH_TOKEN_LENGTH + 1)),
         ).toBe(false);
+    });
+});
+
+describe("refreshGrantStop", () => {
+    it("lets a grant without held credentials refresh", () => {
+        expect(refreshGrantStop([])).toBeUndefined();
+        expect(refreshGrantStop([0, 0])).toBeUndefined();
+    });
+
+    it("stops a grant once a held credential is revoked, whatever else is suspended", () => {
+        expect(refreshGrantStop([2, 1])).toBe("revoked");
+    });
+
+    it("holds a grant while a credential is suspended or has another status", () => {
+        expect(refreshGrantStop([2])).toBe("suspended");
+        expect(refreshGrantStop([3])).toBe("suspended");
     });
 });

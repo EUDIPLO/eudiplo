@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { CredentialStatusDialogComponent } from './credential-status-dialog.component';
 
 describe('CredentialStatusDialogComponent', () => {
-  function create(status = 1, submit = vi.fn().mockResolvedValue(undefined)) {
+  function create(
+    status = 1,
+    submit = vi.fn().mockResolvedValue(undefined),
+    refreshGrant?: boolean
+  ) {
     const dialogRef = { close: vi.fn(), disableClose: false };
     TestBed.configureTestingModule({
       imports: [CredentialStatusDialogComponent],
@@ -16,6 +20,7 @@ describe('CredentialStatusDialogComponent', () => {
             credentialConfigurationId: 'pid',
             count: 2,
             reasons: ['fraud', 'custom_code'],
+            refreshGrant,
             submit,
           },
         },
@@ -78,5 +83,17 @@ describe('CredentialStatusDialogComponent', () => {
     const { fixture } = create(0);
     expect(fixture.nativeElement.textContent).toContain('Reason for reinstating');
     expect(fixture.nativeElement.textContent).toContain('Reinstate 2 credentials?');
+  });
+
+  it('says that a revocation or suspension stops the refresh grant of the session', () => {
+    expect(create(1, undefined, true).fixture.nativeElement.textContent).toContain(
+      'stops working for good'
+    );
+    TestBed.resetTestingModule();
+    expect(create(2, undefined, true).fixture.nativeElement.textContent).toContain(
+      'while any credential of the grant is suspended'
+    );
+    TestBed.resetTestingModule();
+    expect(create(1).fixture.nativeElement.textContent).not.toContain('refresh token');
   });
 });

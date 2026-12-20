@@ -77,9 +77,14 @@ import type { BuiltInAuthorizationServerConfiguration } from "../ports/built-in-
 import type { ClientAttestationVerifier } from "../ports/client-attestation-verifier.js";
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
 import type { RefreshGrantRepository } from "../ports/refresh-grant.repository.js";
+import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-credential-status.js";
 import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
+import {
+    assertRefreshGrantNotStopped,
+    NO_REFRESH_GRANT_STATUSES,
+} from "./check-refresh-grant-status.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
@@ -125,6 +130,8 @@ export interface SealedRefreshTokens {
     grants: Pick<RefreshGrantRepository, "create" | "findActive">;
     claims: Pick<ResolveSealedClaims, "execute">;
     sessions: Pick<CreateSession, "execute">;
+    /** Status of the credentials of a grant, checked before a refresh. */
+    statuses: RefreshGrantCredentialStatuses;
 }
 
 /** No sealed refresh tokens: `refreshTokenClaims: "token"` fails with an error. */
@@ -155,6 +162,8 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
                 new Error("Sealed refresh tokens are not available"),
             ),
     },
+    // Without a sealer no grant opens, so there is nothing to check.
+    statuses: NO_REFRESH_GRANT_STATUSES,
 };
 
 export interface AccessTokenRequest {
@@ -704,13 +713,15 @@ export class ExchangeAccessToken {
                               refresh_token_expires_at: refreshTokenExpiry,
                           }
                         : {}),
-                    // The first batch is issued from the sealed claims too.
+                    // The first batch is issued from the sealed claims too,
+                    // and its credentials are checked before a refresh.
                     ...(sealedRefresh
                         ? {
                               credentialPayload: inlineSealedClaims(
                                   session,
                                   sealedRefresh.claims,
                               ),
+                              refreshGrantId: sealedRefresh.grantId,
                           }
                         : {}),
                 },
@@ -794,7 +805,9 @@ export class ExchangeAccessToken {
         clientKeyJkt: string | undefined;
         walletInstanceStatus: SessionData["walletInstanceStatus"];
         expiresAt: Date;
-    }): Promise<{ token: string; claims: SealedClaims } | undefined> {
+    }): Promise<
+        { token: string; claims: SealedClaims; grantId: string } | undefined
+    > {
         const { session } = input;
         const credentialConfigurationIds = input.authorizationDetails
             ? input.authorizationDetails.flatMap((detail) =>
@@ -864,7 +877,7 @@ export class ExchangeAccessToken {
             tokenIdHash: hashTokenId(grant.jti),
             expiresAt: input.expiresAt,
         });
-        return { token, claims };
+        return { token, claims, grantId: grant.gid };
     }
 
     /**
@@ -904,6 +917,11 @@ export class ExchangeAccessToken {
             );
         }
         if (!policy.sealedClaims) throw invalid();
+        await assertRefreshGrantNotStopped(
+            this.sealed.statuses,
+            tenantId,
+            grant.gid,
+        );
         const renewal = renewalSession(grant, {
             dpopJkt: grant.dpop_jkt,
             clientKeyJkt: grant.client_key_jkt,

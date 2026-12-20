@@ -66,6 +66,8 @@ export class CredentialStatusCardComponent implements OnChanges {
   @Input() sessionStatus?: string;
   /** Whether the caller may change the status (credentials:status or issuance:manage). */
   @Input() canChange = false;
+  /** The refresh grant the session belongs to, if any: changing a status stops or holds it. */
+  @Input() refreshGrantId?: string | null;
 
   private readonly sessions = inject(SessionManagementService);
   private readonly dialog = inject(MatDialog);
@@ -187,6 +189,7 @@ export class CredentialStatusCardComponent implements OnChanges {
             count,
             reasons: reasons.codes,
             defaultReasons: reasons.defaults,
+            refreshGrant: !!this.refreshGrantId,
             submit,
           },
           width: '480px',
