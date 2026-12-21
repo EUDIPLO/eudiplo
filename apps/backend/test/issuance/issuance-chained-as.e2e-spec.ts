@@ -35,11 +35,13 @@ import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
 import { CredentialConfigCreate } from "../../src/issuer/configuration/credentials/dto/credential-config-create.dto.js";
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
+import { ChainedAsService } from "../../src/issuer/issuance/oid4vci/authorization/chained-as/chained-as.service.js";
 import { ChainedAsSessionStatus } from "../../src/issuer/issuance/oid4vci/authorization/domain/chained-as-session.js";
 import {
     CHAINED_AS_SESSION_REPOSITORY,
     type ChainedAsSessionRepository,
 } from "../../src/issuer/issuance/oid4vci/authorization/ports/chained-as-session.repository.js";
+import { CleanupSessions } from "../../src/session/application/cleanup-sessions.js";
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { LegalHolds } from "../../src/session/application/legal-holds.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
@@ -1910,6 +1912,61 @@ describe("Issuance - Chained AS Flow", () => {
             .getForTenant("haip", sessionId);
         expect(session.credentialPayload).toBeDefined();
         expect((await chainedSessionOf(sessionId)).refreshToken).toBeNull();
+    });
+
+    test("retention clears the upstream claims with the claims of the issuance session, unless a legal hold keeps them", async () => {
+        const { sessionId, first, token } = await sessionModeTokens();
+        expect(decodeJwt(first.body.access_token).upstream_sub).toBe(
+            "session-mode-user",
+        );
+        const chainedAs = app.get(ChainedAsService);
+        // Within the claim retention, the credential endpoint reads the
+        // person's upstream identity.
+        await expect(
+            chainedAs.getUpstreamIdentityByIssuerState("haip", sessionId),
+        ).resolves.toMatchObject({ sub: "session-mode-user" });
+
+        // Older than the claim retention, under a legal hold.
+        await app
+            .get(DataSource)
+            .getRepository(Session)
+            .update({ id: sessionId }, { createdAt: new Date("2000-01-01") });
+        const hold = await app.get(LegalHolds).set({
+            tenantId: "haip",
+            target: { sessionId },
+            reason: "e2e",
+            actor: { type: "system" },
+        });
+        await app.get(CleanupSessions).execute();
+        expect(
+            (await chainedSessionOf(sessionId)).upstreamIdTokenClaims,
+        ).toMatchObject({ sub: "session-mode-user" });
+
+        await app.get(LegalHolds).lift({
+            tenantId: "haip",
+            id: hold.id,
+            actor: { type: "system" },
+        });
+        await app.get(CleanupSessions).execute();
+
+        // The default `full` mode deletes the issuance session; the chained
+        // session stays for its refresh token, without the person's claims.
+        const chained = await chainedSessionOf(sessionId);
+        expect(chained.upstreamIdTokenClaims).toBeNull();
+        expect(chained.upstreamAccessTokenClaims).toBeNull();
+        expect(chained.refreshToken).toBeTruthy();
+        await expect(
+            chainedAs.getUpstreamIdentityByIssuerState("haip", sessionId),
+        ).resolves.toBeUndefined();
+        // Without the session, the refresh is accepted (its credential
+        // request fails), and the new access token names no upstream user.
+        const refreshed = await token({
+            grant_type: "refresh_token",
+            refresh_token: first.body.refresh_token,
+        }).expect(200);
+        expect(
+            decodeJwt(refreshed.body.access_token).upstream_sub,
+        ).toBeUndefined();
     });
 
     test("a refresh token that carries the claims renews through a new issuance session after retention", async () => {

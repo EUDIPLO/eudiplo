@@ -19,4 +19,14 @@ export interface SessionClaimsHolder {
         tenantId: string,
         sessionIds: readonly string[],
     ): Promise<number>;
+    /**
+     * Remove the data the holder keeps for no existing session of the tenant
+     * (a session already deleted, or one never created), once the data
+     * itself is older than `createdBefore`. No legal hold can name it.
+     * Optional: data deleted with its session needs no such step.
+     */
+    removeWithoutSession?(
+        tenantId: string,
+        createdBefore: Date,
+    ): Promise<number>;
 }
