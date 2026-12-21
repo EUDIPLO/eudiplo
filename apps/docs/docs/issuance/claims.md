@@ -28,6 +28,39 @@ An attribute provider or webhook may also answer that the credential is not read
 - **Inline offer claims:** your backend already knows the values when it creates the offer, typically with the pre-authorized code flow.
 - **Attribute provider:** the values depend on who authenticated (authorization code flow) or on a previous presentation, or you do not want claim values in the offer. Configure it once on the credential configuration; override it per offer with `credentialClaims` only when needed. See [Attribute providers](attribute-provider.md).
 
+## Claims of a refreshed batch
+
+With a refresh token, a wallet fetches a new batch of credentials without the user. The built-in, chained and OID4VP authorization servers decide with `token.refreshTokenClaims` where the claims of that batch come from. The behavior of each mode is described in [Refresh tokens](authorization-servers.md#refresh-tokens); this section helps you choose.
+
+| | `session` (default) | `token` |
+| --- | --- | --- |
+| Claims of a new batch | Current values from attribute providers and claim sources; inline offer claims as given | The values of the first token request, until the token expires |
+| After the session's claims are cleared | Refresh is refused with `invalid_grant` ([details](authorization-servers.md#refresh-tokens)) | Refresh keeps working |
+| Personal data kept for the refresh token | The session's claims | None ([details](authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
+| Withdraw a later batch | The source refuses it, for example when the person is no longer entitled | [Revoke](revocation.md) the credentials or [stop the grant](authorization-servers.md#refresh-tokens-that-carry-the-claims) |
+| Approval, deferred claims | Apply to every new batch | No refresh token ([limits](authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
+
+Pick a mode with these questions:
+
+```mermaid
+flowchart TD
+    A{"Should wallets fetch new batches<br/>without the user?"} -->|No| OFF["refreshTokenEnabled: false"]
+    A -->|Yes| B{"Must a new batch carry<br/>current values?"}
+    B -->|Yes| S1["session<br/>keep the session's claims as long<br/>as the refresh token lives"]
+    B -->|"No, the values stay the same"| C{"Are the session's claims kept as long<br/>as the refresh token lives?"}
+    C -->|Yes| S2["session"]
+    C -->|No| D{"Approval, deferred claims<br/>or another limit of token?"}
+    D -->|No| T["token"]
+    D -->|Yes| R["No renewal: the wallet<br/>goes through issuance again"]
+```
+
+- **No renewal needed.** Without refresh tokens (`refreshTokenEnabled: false`), EUDIPLO keeps nothing for later batches; a wallet that needs new credentials goes through issuance again.
+- **Current values.** Use `session` and keep the session's claims at least as long as the refresh token: the claims retention (`SESSION_TTL` or the tenant's `ttlSeconds`, see [Data Retention](../operate/data-retention.md)) not shorter than `token.refreshTokenExpiresInSeconds` (30 days by default). With the OID4VP authorization server, a new batch also uses the presented credentials, so keep the evidence retention (`SESSION_EVIDENCE_RETENTION` or `evidenceRetentionSeconds`) that long too. Keeping current values without keeping personal data is not possible.
+- **Values that do not change, such as a PID.** If the session's claims are kept long enough anyway, `session` is the simpler choice. If they are deleted earlier, for example after 30 minutes, use `token`: refresh then works for the token's full lifetime, and a changed attribute reaches the wallet only with a new issuance.
+- **When `token` issues no refresh token.** Some configurations and flows cannot carry sealed claims, for example a configuration that requires approval or a claim source that defers. The full list is in the [limits](authorization-servers.md#refresh-tokens-that-carry-the-claims).
+
+With an [external authorization server](authorization-servers.md#external), your server issues the refresh tokens, and `refreshTokenClaims` does not apply.
+
 ## External authorization servers need a dynamic source
 
 When the wallet's access token comes from an [external authorization server](authorization-servers.md#external), static defaults are not accepted: the claims must come from the offer (`credentialClaims`), from claim source rules (`claimSources`) or from the configuration's attribute provider. Otherwise the credential request fails. With claim source rules, claims without a rule still get their static default. In all other flows, credentials without a dynamic source get the static defaults.

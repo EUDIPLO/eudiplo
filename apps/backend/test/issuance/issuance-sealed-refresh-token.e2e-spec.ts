@@ -100,15 +100,15 @@ describe("Issuance - refresh token that carries the claims", () => {
     });
 
     /** Redeem an offer with inline claims; returns what a refresh needs. */
-    async function redeemOffer(reference?: string) {
+    async function redeemOffer(reference?: string, configId = CONFIG_ID) {
         const offer = await api()
             .post("/issuer/offer", {
                 ...(reference ? { reference } : {}),
                 response_type: "uri",
-                credentialConfigurationIds: [CONFIG_ID],
+                credentialConfigurationIds: [configId],
                 flow: "pre_authorized_code",
                 credentialClaims: {
-                    [CONFIG_ID]: { type: "inline", claims },
+                    [configId]: { type: "inline", claims },
                 },
             })
             .expect(201);
@@ -149,12 +149,12 @@ describe("Issuance - refresh token that carries the claims", () => {
                 } as JwsSignerJwk,
                 clientId,
                 issuedAt: new Date(),
-                credentialConfigurationId: CONFIG_ID,
+                credentialConfigurationId: configId,
                 nonce: nonce.c_nonce,
             });
             const { credentialResponse } = await client.retrieveCredentials({
                 accessToken,
-                credentialConfigurationId: CONFIG_ID,
+                credentialConfigurationId: configId,
                 issuerMetadata,
                 proofs: { jwt: [jwt] },
             });
@@ -231,6 +231,67 @@ describe("Issuance - refresh token that carries the claims", () => {
         );
         // The same refresh token works again.
         await refresh(refreshToken).expect(200);
+    });
+
+    /** A copy of the test configuration, with `approval` when given. */
+    async function copyConfiguration(id: string, approval?: object) {
+        const base = (
+            await request(app.getHttpServer())
+                .get(`/issuer/credentials/${CONFIG_ID}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body;
+        await api()
+            .post("/issuer/credentials", {
+                id,
+                config: base.config,
+                fields: base.fields,
+                vct: base.vct,
+                ...(approval ? { approval } : {}),
+            })
+            .expect(201);
+    }
+
+    test("a configuration that requires approval gets no sealed refresh token", async () => {
+        const approvalConfigId = `${CONFIG_ID}-approval`;
+        await copyConfiguration(approvalConfigId, {});
+        await configure("token");
+
+        const { accessTokenResponse } = await redeemOffer(
+            undefined,
+            approvalConfigId,
+        );
+
+        // Every batch would wait for an approver again.
+        expect(accessTokenResponse.access_token).toBeDefined();
+        expect(accessTokenResponse.refresh_token).toBeUndefined();
+    });
+
+    test("a sealed grant stops once its configuration requires approval", async () => {
+        const laterApprovalId = `${CONFIG_ID}-later-approval`;
+        await copyConfiguration(laterApprovalId);
+        await configure("token");
+        const { accessTokenResponse, refresh } = await redeemOffer(
+            undefined,
+            laterApprovalId,
+        );
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        expect(refreshToken.split(".")).toHaveLength(5);
+
+        await request(app.getHttpServer())
+            .patch(`/issuer/credentials/${laterApprovalId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ approval: {} })
+            .expect(200);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body).toMatchObject({
+            error: "invalid_grant",
+            error_description:
+                "A credential configuration of this refresh_token requires approval",
+        });
     });
 
     test("an opaque refresh token stops working once retention clears the session", async () => {

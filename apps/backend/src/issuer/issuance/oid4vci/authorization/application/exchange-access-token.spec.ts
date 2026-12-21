@@ -620,7 +620,10 @@ function sealedPorts(
         create: vi.fn(async () => undefined),
         findActive: vi.fn(),
     };
-    const resolve = { execute: vi.fn(async () => claims) };
+    const resolve = {
+        execute: vi.fn(async () => claims),
+        requiresApproval: vi.fn(async () => false),
+    };
     const statuses = {
         statuses: vi.fn(async (): Promise<number[]> => []),
     };
@@ -984,6 +987,27 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             });
             expect(sealed.createSession.execute).not.toHaveBeenCalled();
         }
+    });
+
+    it("refuses a sealed token once a configuration of the grant requires approval", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        sealed.resolve.requiresApproval.mockResolvedValue(true);
+        const { execute } = exchange(
+            SEALED_CONFIG,
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+        });
+        expect(sealed.resolve.requiresApproval).toHaveBeenCalledWith(
+            "tenant-1",
+            ["pid"],
+        );
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
     });
 
     it("refuses sealed tokens once the server no longer seals them", async () => {

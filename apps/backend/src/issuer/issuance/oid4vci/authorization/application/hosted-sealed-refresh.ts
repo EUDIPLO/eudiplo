@@ -13,7 +13,10 @@ import {
 import { requestedCredentialConfigurationIds } from "../domain/token-grant-rules.js";
 import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-credential-status.js";
 import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
-import { assertRefreshGrantNotStopped } from "./check-refresh-grant-status.js";
+import {
+    approvalRequiredForRefresh,
+    assertRefreshGrantNotStopped,
+} from "./check-refresh-grant-status.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
@@ -32,7 +35,10 @@ import {
 export class HostedSealedRefresh {
     constructor(
         private readonly sealer: RefreshTokenSealer,
-        private readonly claims: Pick<ResolveSealedClaims, "execute">,
+        private readonly claims: Pick<
+            ResolveSealedClaims,
+            "execute" | "requiresApproval"
+        >,
         private readonly sessions: Pick<
             SessionStore,
             "getForTenant" | "updateForTenant"
@@ -48,8 +54,8 @@ export class HostedSealedRefresh {
      *
      * @throws OAuthError `invalid_grant` when the token is sealed but does
      * not open, belongs to another session or server, the server no longer
-     * seals refresh tokens, or a credential of the grant is revoked or
-     * suspended
+     * seals refresh tokens, a credential of the grant is revoked or
+     * suspended, or one of its configurations now requires approval
      */
     async openForRefresh(input: {
         tenantId: string;
@@ -78,6 +84,8 @@ export class HostedSealedRefresh {
             input.tenantId,
             grant.gid,
         );
+        if (await this.claims.requiresApproval(input.tenantId, grant.cfg))
+            throw approvalRequiredForRefresh();
         return grant;
     }
 
@@ -103,7 +111,8 @@ export class HostedSealedRefresh {
      * The refresh token of a first token request: the claims of the
      * granted configurations, resolved now and stored inline on the
      * issuance session for the first batch, sealed with the grant.
-     * `undefined` when there is no issuance session or a source defers; the
+     * `undefined` when there is no issuance session, a granted configuration
+     * requires approval or a source defers; the
      * token then gets no refresh token.
      *
      * @throws OAuthError `invalid_grant` when the claims cannot be resolved

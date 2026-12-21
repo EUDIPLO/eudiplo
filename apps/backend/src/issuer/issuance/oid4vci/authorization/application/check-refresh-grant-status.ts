@@ -31,3 +31,16 @@ export async function assertRefreshGrantNotStopped(
         );
     }
 }
+
+/**
+ * The refusal of a sealed grant one of whose credential configurations
+ * requires approval by now: every renewed batch would wait for an approver
+ * again, so the wallet goes through issuance again instead, where the
+ * token response then has no refresh token.
+ */
+export function approvalRequiredForRefresh(): OAuthError {
+    return new OAuthError(
+        "invalid_grant",
+        "A credential configuration of this refresh_token requires approval",
+    );
+}

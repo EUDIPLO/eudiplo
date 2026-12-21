@@ -82,6 +82,7 @@ import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
 import {
+    approvalRequiredForRefresh,
     assertRefreshGrantNotStopped,
     NO_REFRESH_GRANT_STATUSES,
 } from "./check-refresh-grant-status.js";
@@ -128,7 +129,7 @@ type ParsedAccessTokenRequest = ReturnType<
 export interface SealedRefreshTokens {
     sealer: RefreshTokenSealer;
     grants: Pick<RefreshGrantRepository, "create" | "findActive">;
-    claims: Pick<ResolveSealedClaims, "execute">;
+    claims: Pick<ResolveSealedClaims, "execute" | "requiresApproval">;
     sessions: Pick<CreateSession, "execute">;
     /** Status of the credentials of a grant, checked before a refresh. */
     statuses: RefreshGrantCredentialStatuses;
@@ -155,6 +156,7 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
             Promise.reject(
                 new Error("Sealed refresh tokens are not available"),
             ),
+        requiresApproval: () => Promise.resolve(false),
     },
     sessions: {
         execute: () =>
@@ -922,6 +924,8 @@ export class ExchangeAccessToken {
             tenantId,
             grant.gid,
         );
+        if (await this.sealed.claims.requiresApproval(tenantId, grant.cfg))
+            throw approvalRequiredForRefresh();
         const renewal = renewalSession(grant, {
             dpopJkt: grant.dpop_jkt,
             clientKeyJkt: grant.client_key_jkt,

@@ -40,6 +40,7 @@ function helper(
     };
     const claims = {
         execute: vi.fn(async () => ({ pid: { given_name: "Erika" } })),
+        requiresApproval: vi.fn(async () => false),
     };
     const sessions = {
         getForTenant: vi.fn(async () => {
@@ -137,6 +138,25 @@ describe("HostedSealedRefresh", () => {
                 }),
             ).rejects.toMatchObject({ code: "invalid_grant" });
         }
+    });
+
+    it("refuses a sealed token once a configuration of the grant requires approval", async () => {
+        const { hosted, claims } = helper({ opened: grant });
+        claims.requiresApproval.mockResolvedValue(true);
+
+        await expect(
+            hosted.openForRefresh({
+                tenantId: "tenant-1",
+                server: "chained",
+                session: chained,
+                refreshToken: "a.b.c.d.e",
+                sealedClaims: true,
+            }),
+        ).rejects.toMatchObject({ code: "invalid_grant" });
+        expect(claims.requiresApproval).toHaveBeenCalledWith(
+            "tenant-1",
+            grant.cfg,
+        );
     });
 
     it("points the session at a new issuance session on renewal", async () => {

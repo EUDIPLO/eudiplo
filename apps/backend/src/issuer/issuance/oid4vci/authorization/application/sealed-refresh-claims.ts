@@ -9,6 +9,7 @@ import type {
     CredentialClaimsProvider,
     CredentialClaimsResult,
 } from "../../../../configuration/credentials/domain/credential-claims.js";
+import type { CredentialConfigurationRepository } from "../../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { boundAuthorizationDetails } from "../domain/authorization-details.js";
 import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 
@@ -27,19 +28,26 @@ export interface ResolveSealedClaimsInput {
  * (`refreshTokenClaims: "token"`): for every granted configuration from its
  * source, as the credential endpoint would, with the subject-binding rule
  * applied. The claims are then stored inline on the session, so the first
- * batch is issued from them too.
+ * batch is issued from them too. Configurations that require approval are
+ * not sealed: every batch would wait for an approver again, and a batch
+ * with more than one key proof would be refused.
  */
 export class ResolveSealedClaims {
     constructor(
         private readonly claims: CredentialClaimsProvider,
         private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
+        private readonly configurations: Pick<
+            CredentialConfigurationRepository,
+            "findForTenant"
+        >,
     ) {}
 
     /**
      * @returns the claims per configuration, without those of configurations
      * that have no source (they are issued from their fields' defaults), or
-     * `undefined` when a source defers: such claims cannot be sealed, and the
-     * token is issued without a refresh token.
+     * `undefined` when a granted configuration requires approval or a source
+     * defers: such claims cannot be sealed, and the token is issued without a
+     * refresh token.
      * @throws what resolving or the subject-binding check throws at the
      * credential endpoint
      */
@@ -48,6 +56,13 @@ export class ResolveSealedClaims {
         credentialConfigurationIds,
         identity,
     }: ResolveSealedClaimsInput): Promise<SealedClaims | undefined> {
+        if (
+            await this.requiresApproval(
+                session.tenantId,
+                credentialConfigurationIds,
+            )
+        )
+            return undefined;
         const sealed: SealedClaims = {};
         for (const credentialConfigurationId of credentialConfigurationIds) {
             const resolved = await this.claims.resolveClaims({
@@ -66,6 +81,25 @@ export class ResolveSealedClaims {
                 sealed[credentialConfigurationId] = checked.claims;
         }
         return sealed;
+    }
+
+    /**
+     * Whether one of the configurations requires approval: its claims are
+     * not sealed, and a grant sealed before the configuration got approval
+     * is not renewed.
+     */
+    async requiresApproval(
+        tenantId: string,
+        credentialConfigurationIds: readonly string[],
+    ): Promise<boolean> {
+        for (const id of credentialConfigurationIds) {
+            const config = await this.configurations.findForTenant(
+                tenantId,
+                id,
+            );
+            if (config?.approval) return true;
+        }
+        return false;
     }
 
     private async checkSubjectBinding(
