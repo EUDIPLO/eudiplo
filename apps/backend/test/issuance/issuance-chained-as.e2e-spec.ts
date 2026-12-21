@@ -19,6 +19,7 @@ import {
 import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
+import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import {
     afterAll,
@@ -40,8 +41,10 @@ import {
     type ChainedAsSessionRepository,
 } from "../../src/issuer/issuance/oid4vci/authorization/ports/chained-as-session.repository.js";
 import { CreateSession } from "../../src/session/application/create-session.js";
+import { LegalHolds } from "../../src/session/application/legal-holds.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
+import { Session } from "../../src/session/entities/session.entity.js";
 import {
     SESSION_REPOSITORY,
     type SessionRepository,
@@ -1746,6 +1749,167 @@ describe("Issuance - Chained AS Flow", () => {
         expect(decodeJwt(tokenResponse.body.access_token).issuer_state).toBe(
             sessionId,
         );
+    });
+
+    /**
+     * Chained AS flow for an offer with inline claims under the default
+     * `refreshTokenClaims: "session"`; returns the issuance session and the
+     * first token response.
+     */
+    async function sessionModeTokens() {
+        setupUpstreamOidcMocks();
+        mockUpstreamTokenResponse({ sub: "session-mode-user" });
+        // The default: refreshes issue claims from the issuance session.
+        await configureChainedAs(true);
+        const sessionId = randomUUID();
+        const walletNonce = randomUUID();
+        await app.get(CreateSession).execute({
+            id: sessionId,
+            walletNonce,
+            tenantId: "haip",
+            status: SessionStatus.Active,
+            credentialConfigurationIds: ["pid-no-key"],
+            credentialPayload: {
+                response_type: "uri",
+                flow: "authorization_code",
+                credentialConfigurationIds: ["pid-no-key"],
+                credentialClaims: {
+                    "pid-no-key": {
+                        type: "inline",
+                        claims: { given_name: "OFFER" },
+                    },
+                },
+            },
+        });
+        const parResponse = await request(app.getHttpServer())
+            .post("/issuers/haip/chained-as/par")
+            .trustLocalhost()
+            .send({
+                response_type: "code",
+                client_id: "test-wallet",
+                redirect_uri: "http://wallet.example.com/callback",
+                code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                code_challenge_method: "S256",
+                issuer_state: walletNonce,
+            })
+            .expect(201);
+        const authorizeResponse = await request(app.getHttpServer())
+            .get("/issuers/haip/chained-as/authorize")
+            .query({
+                client_id: "test-wallet",
+                request_uri: parResponse.body.request_uri,
+            })
+            .trustLocalhost()
+            .redirects(0)
+            .expect(302);
+        const callbackResponse = await request(app.getHttpServer())
+            .get("/issuers/haip/chained-as/callback")
+            .query({
+                code: "upstream-auth-code",
+                state: new URL(
+                    authorizeResponse.headers.location,
+                ).searchParams.get("state"),
+            })
+            .trustLocalhost()
+            .redirects(0)
+            .expect(302);
+        const token = (body: Record<string, string>) =>
+            request(app.getHttpServer())
+                .post("/issuers/haip/chained-as/token")
+                .trustLocalhost()
+                .send(body);
+        const first = await token({
+            grant_type: "authorization_code",
+            code: new URL(callbackResponse.headers.location).searchParams.get(
+                "code",
+            )!,
+            redirect_uri: "http://wallet.example.com/callback",
+            code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        }).expect(200);
+        return { sessionId, first, token };
+    }
+
+    /** The chained AS session that authorizes the issuance session. */
+    async function chainedSessionOf(sessionId: string) {
+        const chained = await app
+            .get<ChainedAsSessionRepository>(CHAINED_AS_SESSION_REPOSITORY)
+            .findByIssuerState("haip", sessionId);
+        expect(chained).not.toBeNull();
+        return chained!;
+    }
+
+    test("a refresh through the issuance session is refused once retention removed its claims", async () => {
+        const { sessionId, first, token } = await sessionModeTokens();
+        // Opaque: the claims stay on the issuance session.
+        expect(first.body.refresh_token.split(".")).toHaveLength(1);
+
+        // While the session holds its claims, the refresh goes through.
+        const refreshed = await token({
+            grant_type: "refresh_token",
+            refresh_token: first.body.refresh_token,
+        }).expect(200);
+        expect(decodeJwt(refreshed.body.access_token).issuer_state).toBe(
+            sessionId,
+        );
+
+        // Retention clears the issuance session's claims and keeps the
+        // session, as for a kept issuance record or in anonymize mode.
+        await app
+            .get<SessionRepository>(SESSION_REPOSITORY)
+            .removeClaimsOfSessionsCreatedBefore(
+                "haip",
+                new Date(Date.now() + 1000),
+            );
+        await expect(
+            app.get(SessionStore).getForTenant("haip", sessionId),
+        ).resolves.toMatchObject({ id: sessionId });
+
+        const refused = await token({
+            grant_type: "refresh_token",
+            refresh_token: refreshed.body.refresh_token,
+        }).expect(400);
+        expect(refused.body.error).toBe("invalid_grant");
+        // The refresh token is gone, as the built-in server's goes with the
+        // claims.
+        expect((await chainedSessionOf(sessionId)).refreshToken).toBeNull();
+    });
+
+    test("a refresh through the issuance session is refused once its claims are due, unless a legal hold keeps them", async () => {
+        const { sessionId, first, token } = await sessionModeTokens();
+        // Older than the claim retention; the retention job has not run.
+        await app
+            .get(DataSource)
+            .getRepository(Session)
+            .update({ id: sessionId }, { createdAt: new Date("2000-01-01") });
+
+        // A legal hold keeps the claims, and the refresh keeps working.
+        const hold = await app.get(LegalHolds).set({
+            tenantId: "haip",
+            target: { sessionId },
+            reason: "e2e",
+            actor: { type: "system" },
+        });
+        const held = await token({
+            grant_type: "refresh_token",
+            refresh_token: first.body.refresh_token,
+        }).expect(200);
+
+        await app.get(LegalHolds).lift({
+            tenantId: "haip",
+            id: hold.id,
+            actor: { type: "system" },
+        });
+        const refused = await token({
+            grant_type: "refresh_token",
+            refresh_token: held.body.refresh_token,
+        }).expect(400);
+        expect(refused.body.error).toBe("invalid_grant");
+        // Refused before the job removed the claims.
+        const session = await app
+            .get(SessionStore)
+            .getForTenant("haip", sessionId);
+        expect(session.credentialPayload).toBeDefined();
+        expect((await chainedSessionOf(sessionId)).refreshToken).toBeNull();
     });
 
     test("a refresh token that carries the claims renews through a new issuance session after retention", async () => {

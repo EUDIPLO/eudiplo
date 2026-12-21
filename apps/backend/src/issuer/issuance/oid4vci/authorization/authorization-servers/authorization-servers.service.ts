@@ -17,6 +17,7 @@ import {
     NO_EVENTS,
 } from "../../../../../event-register/ports/event-recorder.js";
 import { CreateSession } from "../../../../../session/application/create-session.js";
+import { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import {
     isTerminalStatus,
@@ -60,6 +61,7 @@ import {
 } from "../ports/chained-as-session.repository.js";
 import {
     assertPkceCodeChallenge,
+    assertRefreshKeepsIssuanceClaims,
     assertTokenRequestSessionValid,
     buildAccessTokenPayload,
     buildAuthorizationCodeRedirect,
@@ -142,6 +144,7 @@ export class AuthorizationServersService {
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
         private readonly hostedSealedRefresh: HostedSealedRefresh,
+        private readonly offerClaimsRemoved: OfferClaimsRemoved,
     ) {}
 
     getAuthorizationServerBaseUrl(
@@ -667,6 +670,13 @@ export class AuthorizationServersService {
                           throw toOAuthHttpError(error, this.logger);
                       })
                 : undefined;
+        await assertRefreshKeepsIssuanceClaims(
+            this.offerClaimsRemoved,
+            this.sessionRepository,
+            session,
+            request,
+            Boolean(sealedGrant),
+        );
 
         const { tokenType, dpopJkt } = await resolveTokenBinding(
             this.dpopVerification(tenantId, authorizationServerId),

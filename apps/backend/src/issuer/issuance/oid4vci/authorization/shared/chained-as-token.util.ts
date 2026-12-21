@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { CallbackContext } from "@openid4vc/oauth2";
+import type { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import { tokenErrorResponse } from "../../exceptions/token-error.exception.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import {
@@ -201,6 +202,32 @@ export async function assertTokenRequestSessionValid(
             request.code_verifier,
         );
     }
+}
+
+/**
+ * Refuses a refresh through the issuance session (`refreshTokenClaims:
+ * "session"`) once retention has removed, or is due to remove, the claims of
+ * that session, and drops the refresh token, as the built-in server's
+ * refresh token goes with the claims. Otherwise a new batch would get the
+ * configuration's fallback claims instead of the offer's. A sealed refresh
+ * carries its claims and is not checked; nor is a session that names no
+ * existing issuance session, whose credential request fails on its own.
+ */
+export async function assertRefreshKeepsIssuanceClaims(
+    claimsRemoved: Pick<OfferClaimsRemoved, "execute">,
+    sessionRepository: Pick<ChainedAsSessionRepository, "revokeRefreshToken">,
+    session: ChainedAsSession,
+    request: ChainedAsTokenRequestDto,
+    sealed: boolean,
+): Promise<void> {
+    if (request.grant_type !== "refresh_token" || sealed) return;
+    if (!(await claimsRemoved.execute(session.tenantId, session.issuerState)))
+        return;
+    await sessionRepository.revokeRefreshToken(session.tenantId, session.id);
+    tokenError(
+        "invalid_grant",
+        "The refresh_token can no longer be used: the claims of its issuance session were removed",
+    );
 }
 
 /**

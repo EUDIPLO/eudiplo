@@ -10,6 +10,7 @@ import {
     refreshTokenPolicy,
 } from "../domain/token-grant-rules.js";
 import {
+    assertRefreshKeepsIssuanceClaims,
     assertTokenRequestSessionValid,
     issueRefreshTokenIfEnabled,
     persistTokenRequestSession,
@@ -382,6 +383,85 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             ),
             "invalid_grant",
         );
+    });
+});
+
+describe("assertRefreshKeepsIssuanceClaims", () => {
+    const refresh = {
+        grant_type: "refresh_token",
+        refresh_token: "opaque",
+    } as ChainedAsTokenRequestDto;
+
+    function setup(removed: boolean) {
+        return {
+            claimsRemoved: { execute: vi.fn().mockResolvedValue(removed) },
+            sessions: { revokeRefreshToken: vi.fn().mockResolvedValue(true) },
+        };
+    }
+
+    it("refuses an opaque refresh and drops its token once the issuance session's claims are removed", async () => {
+        const { claimsRemoved, sessions } = setup(true);
+
+        await expectTokenError(
+            assertRefreshKeepsIssuanceClaims(
+                claimsRemoved,
+                sessions,
+                chainedSession(),
+                refresh,
+                false,
+            ),
+            "invalid_grant",
+        );
+        expect(claimsRemoved.execute).toHaveBeenCalledWith(
+            "tenant-1",
+            "issuer-state",
+        );
+        expect(sessions.revokeRefreshToken).toHaveBeenCalledWith(
+            "tenant-1",
+            "session-1",
+        );
+    });
+
+    it("lets an opaque refresh through while the claims are kept", async () => {
+        const { claimsRemoved, sessions } = setup(false);
+
+        await assertRefreshKeepsIssuanceClaims(
+            claimsRemoved,
+            sessions,
+            chainedSession(),
+            refresh,
+            false,
+        );
+        expect(sessions.revokeRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it("does not check a sealed refresh, which carries its claims", async () => {
+        const { claimsRemoved, sessions } = setup(true);
+
+        await assertRefreshKeepsIssuanceClaims(
+            claimsRemoved,
+            sessions,
+            chainedSession(),
+            refresh,
+            true,
+        );
+        expect(claimsRemoved.execute).not.toHaveBeenCalled();
+    });
+
+    it("does not check an authorization_code grant", async () => {
+        const { claimsRemoved, sessions } = setup(true);
+
+        await assertRefreshKeepsIssuanceClaims(
+            claimsRemoved,
+            sessions,
+            chainedSession(),
+            {
+                grant_type: "authorization_code",
+                code: "code",
+            } as ChainedAsTokenRequestDto,
+            false,
+        );
+        expect(claimsRemoved.execute).not.toHaveBeenCalled();
     });
 });
 

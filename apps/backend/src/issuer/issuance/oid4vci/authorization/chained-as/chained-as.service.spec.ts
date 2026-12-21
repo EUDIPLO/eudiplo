@@ -535,7 +535,8 @@ describe("ChainedAsService refresh token rotation", () => {
         if (db?.isInitialized) await db.destroy();
     });
 
-    it("refuses the refresh when the token is revoked while it runs", async () => {
+    /** Service on a stored session that holds the refresh token `refresh`. */
+    async function refreshable(claimsRemoved = false) {
         const id = randomUUID();
         await db.getRepository(ChainedAsSessionEntity).save({
             id,
@@ -551,6 +552,10 @@ describe("ChainedAsService refresh token rotation", () => {
         const sessionRepository = new TypeOrmChainedAsSessionRepository(
             db.getRepository(ChainedAsSessionEntity),
         );
+        const offerClaimsRemoved = {
+            execute: vi.fn().mockResolvedValue(claimsRemoved),
+        };
+        const signJWT = vi.fn().mockResolvedValue("access-token");
         const service = Object.assign(
             Object.create(ChainedAsService.prototype) as ChainedAsService,
             {
@@ -570,24 +575,52 @@ describe("ChainedAsService refresh token rotation", () => {
                     openForRefresh: vi.fn().mockResolvedValue(undefined),
                     sealFor: vi.fn().mockReturnValue(undefined),
                 },
+                offerClaimsRemoved,
                 cryptoService: { getCallbackContext: vi.fn() },
                 dpopProofs: { register: vi.fn() },
                 keyChainService: {
                     resolveAuthorizationServerKeyChain: vi
                         .fn()
                         .mockResolvedValue({ id: "authorization-server" }),
-                    // Revocation after the lookup, before the rotation is stored.
-                    signJWT: vi.fn(async () => {
-                        await sessionRepository.revokeRefreshToken(
-                            "tenant-1",
-                            id,
-                        );
-                        return "access-token";
-                    }),
+                    signJWT,
                 },
                 events: { recordQuietly: vi.fn() },
             },
         );
+        return { id, service, sessionRepository, offerClaimsRemoved, signJWT };
+    }
+
+    it("refuses the refresh and drops the token once retention removed the claims of the issuance session", async () => {
+        const { id, service, offerClaimsRemoved, signJWT } =
+            await refreshable(true);
+
+        await expect(
+            service.handleToken("tenant-1", {
+                grant_type: "refresh_token",
+                refresh_token: "refresh",
+            } as ChainedAsTokenRequestDto),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { error: "invalid_grant" },
+        });
+        expect(offerClaimsRemoved.execute).toHaveBeenCalledWith(
+            "tenant-1",
+            "issuer-state",
+        );
+        expect(signJWT).not.toHaveBeenCalled();
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id });
+        expect(stored.refreshToken).toBeNull();
+    });
+
+    it("refuses the refresh when the token is revoked while it runs", async () => {
+        const { id, service, sessionRepository, signJWT } = await refreshable();
+        // Revocation after the lookup, before the rotation is stored.
+        signJWT.mockImplementation(async () => {
+            await sessionRepository.revokeRefreshToken("tenant-1", id);
+            return "access-token";
+        });
 
         await expect(
             service.handleToken("tenant-1", {
