@@ -28,7 +28,7 @@ export type HubCredentialsMapping =
  * requested claim path among the authorized ones. So each
  * credential query needs exactly one `vct` or `docType` as its only meta,
  * and claims whose paths are strings only, as the EUDI Hub accepts no array
- * indexes or wildcards.
+ * indexes or wildcards. A query without claims maps to an empty list.
  */
 export function hubCredentialsForDcql(
     dcqlQuery: unknown,
@@ -91,12 +91,10 @@ function hubClaims(
     query: Record<string, any>,
     name: string,
 ): Checked<{ path: string[] }[]> {
+    // A query without claims requests no selectively disclosable claims
+    // (OpenID4VP 1.0 section 6.4.1), for example a credential whose values
+    // are always disclosed. It is registered with an empty list of claims.
     const claims: unknown[] = Array.isArray(query.claims) ? query.claims : [];
-    if (claims.length === 0) {
-        return {
-            problem: `${name}: the EUDI Hub needs the requested claims listed`,
-        };
-    }
     const paths: { path: string[] }[] = [];
     for (const claim of claims) {
         const path = (claim as { path?: unknown } | null)?.path;
