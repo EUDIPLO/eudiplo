@@ -44,8 +44,9 @@ export default defineConfig({
   forbidOnly: !!process.env['CI'],
   retries: process.env['CI'] ? 2 : 0,
   // GitHub's ubuntu-latest runner has 4 vCPUs, shared by Chromium, the
-  // backend and the static server.
-  workers: process.env['CI'] ? 2 : undefined,
+  // backend and the static server. 3 workers ran the suite in 4.4 minutes,
+  // 2 in 5.4 and 1 in 8.3, without flaky tests.
+  workers: process.env['CI'] ? 3 : undefined,
   reporter: process.env['CI'] ? [['github'], ['html', { open: 'never' }]] : 'html',
   // E2E_COVERAGE=true writes the client's coverage to coverage/e2e.
   globalSetup: './e2e/support/coverage-global-setup.ts',
