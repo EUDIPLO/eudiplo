@@ -1964,9 +1964,9 @@ describe("Issuance - Chained AS Flow", () => {
             grant_type: "refresh_token",
             refresh_token: first.body.refresh_token,
         }).expect(200);
-        expect(decodeJwt(refreshed.body.access_token).upstream_sub).toBe(
-            undefined,
-        );
+        expect(
+            decodeJwt(refreshed.body.access_token).upstream_sub,
+        ).toBeUndefined();
     });
 
     test("a refresh token that carries the claims renews through a new issuance session after retention", async () => {
