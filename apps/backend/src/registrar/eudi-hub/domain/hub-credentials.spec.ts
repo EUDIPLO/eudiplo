@@ -39,6 +39,25 @@ describe("hubCredentialsForDcql", () => {
         });
     });
 
+    it("registers a credential query without claims with an empty claim list", () => {
+        const { claims: _pidClaims, ...pidWithoutClaims } = pid;
+        const { claims: _mdlClaims, ...mdlWithoutClaims } = mdl;
+        expect(
+            hubCredentialsForDcql({
+                credentials: [pidWithoutClaims, mdlWithoutClaims],
+            }),
+        ).toEqual({
+            credentials: [
+                { format: "dc+sd-jwt", type: "urn:eudi:pid:de:1", claims: [] },
+                {
+                    format: "mso_mdoc",
+                    type: "org.iso.18013.5.1.mDL",
+                    claims: [],
+                },
+            ],
+        });
+    });
+
     it.each([
         ["no credential queries", { credentials: [] }, /no credential queries/],
         [
@@ -90,11 +109,6 @@ describe("hubCredentialsForDcql", () => {
             "another format",
             { credentials: [{ ...pid, format: "jwt_vc_json" }] },
             /dc\+sd-jwt and mso_mdoc only/,
-        ],
-        [
-            "no claims",
-            { credentials: [{ ...pid, claims: undefined }] },
-            /needs the requested claims/,
         ],
         [
             "an array index in a claim path",
@@ -175,6 +189,38 @@ describe("sameCredentialRequest", () => {
         expect(sameCredentialRequest({ ...wanted, ...change }, wanted)).toBe(
             false,
         );
+    });
+});
+
+describe("sameCredentialRequest without claims", () => {
+    const { claims: _claims, ...withoutClaims } = pid;
+    const wanted = {
+        credentials: hubCredentialsForDcql({ credentials: [withoutClaims] })
+            .credentials!,
+        purpose: [{ lang: "en", content: "Diploma check" }],
+        privacyPolicy: "https://verifier.example/privacy",
+    };
+    const { claims: _none, ...credential } = wanted.credentials[0];
+
+    it("matches a request the EUDI Hub lists without a claims member", () => {
+        expect(
+            sameCredentialRequest(
+                { ...wanted, credentials: [credential] },
+                wanted,
+            ),
+        ).toBe(true);
+    });
+
+    it("tells a request with claims apart", () => {
+        expect(
+            sameCredentialRequest(
+                {
+                    ...wanted,
+                    credentials: [{ ...credential, claims: [{ path: ["x"] }] }],
+                },
+                wanted,
+            ),
+        ).toBe(false);
     });
 });
 

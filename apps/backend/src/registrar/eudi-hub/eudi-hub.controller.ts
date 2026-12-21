@@ -153,7 +153,7 @@ export class EudiHubController {
     })
     @ApiResponse({
         status: 400,
-        description: `${TOKEN_REFUSED}. Also returned when neither the request nor registration_cert has a purpose or privacy policy, the purpose lacks a German or English text, the DCQL query cannot be registered at the EUDI Hub (no credential queries, a format other than dc+sd-jwt or mso_mdoc, several vct values, meta other than vct_values or doctype_value, no claims, array indexes or wildcards in claim paths) or the certificate fails the checks of a registration certificate, such as the overasking check`,
+        description: `${TOKEN_REFUSED}. Also returned when neither the request nor registration_cert has a purpose or privacy policy, the purpose lacks a German or English text, the DCQL query cannot be registered at the EUDI Hub (no credential queries, a format other than dc+sd-jwt or mso_mdoc, several vct values, meta other than vct_values or doctype_value, array indexes or wildcards in claim paths) or the certificate fails the checks of a registration certificate, such as the overasking check`,
     })
     @ApiResponse({
         status: 403,

@@ -466,6 +466,83 @@ describe("Access certificate from the EUDI Hub (e2e)", () => {
         });
     });
 
+    test("registers a credential query without claims with an empty claim list", async () => {
+        const id = `hub-diploma-${randomBytes(3).toString("hex")}`;
+        await app.get(getRepositoryToken(PresentationConfig)).save({
+            id,
+            tenantId,
+            description: "Diploma check",
+            dcql_query: {
+                credentials: [
+                    {
+                        id: "diploma",
+                        format: "dc+sd-jwt",
+                        meta: { vct_values: ["urn:example:diploma:1"] },
+                        trusted_authorities: [
+                            {
+                                type: "etsi_tl",
+                                values: [{ trustListId: "diploma-issuers" }],
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        let jwt = "";
+        let sentCredentials: unknown;
+        nock(hub)
+            .get(`${base}/organizations/${ORG}/credential-requests`)
+            .query(true)
+            .reply(200, { items: [], pageInfo: { pageSize: 0 } })
+            .post(`${base}/organizations/${ORG}/credential-requests`)
+            .reply(201, async (req: Request) => {
+                const body = await req.json();
+                sentCredentials = body.credentials;
+                jwt = unsignedJwt({
+                    credentials: body.credentials.map((credential: any) => ({
+                        format: credential.format,
+                        meta: { vct_values: [credential.type] },
+                        claim: credential.claims,
+                    })),
+                });
+                return { id: "cr-2", ...body };
+            })
+            .post(`${base}/organizations/${ORG}/registration-certificates`)
+            .reply(201, {
+                id: "rc-2",
+                name: "Diploma check",
+                status: "valid",
+                environment: "sandbox",
+            })
+            .get(
+                `${base}/organizations/${ORG}/registration-certificates/rc-2/download`,
+            )
+            .reply(200, () => jwt, { "content-type": "application/jwt" });
+
+        await request(app.getHttpServer())
+            .post("/eudi-hub/registration-certificate/presentation")
+            .set("Authorization", `Bearer ${registrarToken}`)
+            .send({
+                ...certificateFields,
+                presentationConfigId: id,
+                purpose: [
+                    { lang: "de", content: "Diplomprüfung" },
+                    { lang: "en", content: "Diploma check" },
+                ],
+                privacyPolicy: "https://verifier.example/privacy",
+            })
+            .expect(201);
+
+        expect(sentCredentials).toEqual([
+            { format: "dc+sd-jwt", type: "urn:example:diploma:1", claims: [] },
+        ]);
+        const stored = await request(app.getHttpServer())
+            .get(`/verifier/config/${id}`)
+            .set("Authorization", `Bearer ${registrarToken}`)
+            .expect(200);
+        expect(stored.body.registration_cert.jwt).toBe(jwt);
+    });
+
     test("refuses a verifier registration certificate without the presentation:manage role", async () => {
         const token = await clientToken(
             app,

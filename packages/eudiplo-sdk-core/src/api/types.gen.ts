@@ -13307,7 +13307,7 @@ export type EudiHubControllerRequestPresentationRegistrationCertificateData = {
 
 export type EudiHubControllerRequestPresentationRegistrationCertificateErrors = {
     /**
-     * The request is invalid, or the EUDI Hub refused the access token (expired, not from the portal) or the request; the message carries the EUDI Hub's reason. Also returned when neither the request nor registration_cert has a purpose or privacy policy, the purpose lacks a German or English text, the DCQL query cannot be registered at the EUDI Hub (no credential queries, a format other than dc+sd-jwt or mso_mdoc, several vct values, meta other than vct_values or doctype_value, no claims, array indexes or wildcards in claim paths) or the certificate fails the checks of a registration certificate, such as the overasking check
+     * The request is invalid, or the EUDI Hub refused the access token (expired, not from the portal) or the request; the message carries the EUDI Hub's reason. Also returned when neither the request nor registration_cert has a purpose or privacy policy, the purpose lacks a German or English text, the DCQL query cannot be registered at the EUDI Hub (no credential queries, a format other than dc+sd-jwt or mso_mdoc, several vct values, meta other than vct_values or doctype_value, array indexes or wildcards in claim paths) or the certificate fails the checks of a registration certificate, such as the overasking check
      */
     400: unknown;
     /**
