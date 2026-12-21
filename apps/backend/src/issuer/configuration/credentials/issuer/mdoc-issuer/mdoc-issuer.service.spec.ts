@@ -414,6 +414,45 @@ describe("MdocIssuerService date claims", () => {
             expect(verifiesWithLeaf(issuerSigned)).toBe(true);
         });
 
+        it("leaves the key chain's root CA certificate, the trust anchor, out of x5chain", async () => {
+            const rootKeys = await crypto.subtle.generateKey(
+                { name: "ECDSA", namedCurve: "P-256" },
+                true,
+                ["sign", "verify"],
+            );
+            const rootPem = (
+                await x509.X509CertificateGenerator.createSelfSigned({
+                    serialNumber: "02",
+                    name: "C=DE, CN=Test IACA",
+                    notBefore: new Date(Date.now() - 2 * 3_600_000),
+                    notAfter: new Date(Date.now() + 60 * 24 * 3_600_000),
+                    signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+                    keys: rootKeys,
+                })
+            ).toString("pem");
+            const leafPem = new x509.X509Certificate(leafDer).toString("pem");
+            const certService = (
+                service as unknown as {
+                    certService: { find: ReturnType<typeof vi.fn> };
+                }
+            ).certService;
+            certService.find.mockResolvedValueOnce({
+                keyId: "attestation",
+                crt: [leafPem, rootPem],
+                keyChain: { rootCertificate: rootPem },
+            });
+
+            const issuerSigned = await issue(dateFields, {});
+            const chain =
+                issuerSigned.issuerAuth.unprotectedHeaders.headers?.get(33);
+            const certificates = (
+                Array.isArray(chain) ? chain : [chain]
+            ) as Uint8Array[];
+            expect(certificates.map((der) => Buffer.from(der))).toEqual([
+                Buffer.from(leafDer),
+            ]);
+        });
+
         it("calls the provider once with x5u too, over the header that carries it", async () => {
             keyChain.credentialHeaders = { thumbprint: true, x5u: true };
             signBytes.mockClear();

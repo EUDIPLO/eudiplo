@@ -1,0 +1,438 @@
+import { INestApplication } from "@nestjs/common";
+import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
+import { Openid4vciClient } from "@openid4vc/openid4vci";
+import { Jwk, type JwsSignerJwk } from "@owf/jose";
+import { exportJWK, generateKeyPair } from "jose";
+import request from "supertest";
+import { App } from "supertest/types";
+import { Agent, setGlobalDispatcher } from "undici";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+    SESSION_REPOSITORY,
+    type SessionRepository,
+} from "../../src/session/ports/session.repository.js";
+import {
+    callbacks,
+    getSignJwsCallback,
+    IssuanceTestContext,
+    setupIssuanceTestApp,
+} from "../utils.js";
+
+setGlobalDispatcher(
+    new Agent({
+        connect: {
+            rejectUnauthorized: false,
+        },
+    }),
+);
+
+const CONFIG_ID = "pid-no-key";
+
+/**
+ * `refreshTokenClaims: "token"` (issue #1968): the refresh token carries the
+ * claims, so a wallet gets a new batch with the same claims after session
+ * retention cleared the issuance session.
+ */
+describe("Issuance - refresh token that carries the claims", () => {
+    let app: INestApplication<App>;
+    let authToken: string;
+    let clientId: string;
+    let ctx: IssuanceTestContext;
+    let claims: Record<string, unknown>;
+
+    const api = () => ({
+        post: (path: string, body: object) =>
+            request(app.getHttpServer())
+                .post(path)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send(body),
+    });
+
+    async function configure(refreshTokenClaims: "session" | "token") {
+        await api()
+            .post("/issuer/config", {
+                walletAttestationRequired: false,
+                dPopRequired: false,
+                authorizationServers: [
+                    {
+                        id: "issuer-built-in",
+                        type: "built-in",
+                        walletAttestationRequired: false,
+                        token: { refreshTokenClaims },
+                    },
+                ],
+            })
+            .expect(201);
+    }
+
+    beforeAll(async () => {
+        // Domain errors answer as in production (409, 404).
+        ctx = await setupIssuanceTestApp({ exceptionFilter: true });
+        app = ctx.app;
+        authToken = ctx.authToken;
+        clientId = ctx.clientId;
+
+        // The configuration's defaults, with a value no default has.
+        const config = (
+            await request(app.getHttpServer())
+                .get(`/issuer/credentials/${CONFIG_ID}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body;
+        claims = {};
+        for (const field of config.fields as Array<{
+            path: string[];
+            defaultValue?: unknown;
+        }>) {
+            if (field.defaultValue === undefined) continue;
+            let target = claims as Record<string, any>;
+            for (const key of field.path.slice(0, -1))
+                target = target[key] ??= {};
+            target[field.path.at(-1)!] = field.defaultValue;
+        }
+        (claims.address as Record<string, unknown>).locality = "SEALEDTOWN";
+    });
+
+    afterAll(async () => {
+        await app?.close();
+    });
+
+    /** Redeem an offer with inline claims; returns what a refresh needs. */
+    async function redeemOffer(reference?: string, configId = CONFIG_ID) {
+        const offer = await api()
+            .post("/issuer/offer", {
+                ...(reference ? { reference } : {}),
+                response_type: "uri",
+                credentialConfigurationIds: [configId],
+                flow: "pre_authorized_code",
+                credentialClaims: {
+                    [configId]: { type: "inline", claims },
+                },
+            })
+            .expect(201);
+        const holderKeyPair = await generateKeyPair("ES256", {
+            extractable: true,
+        });
+        const holderPrivateKeyJwk = await exportJWK(holderKeyPair.privateKey);
+        const holderPublicKeyJwk = await exportJWK(holderKeyPair.publicKey);
+        const client = new Openid4vciClient({
+            callbacks: {
+                ...callbacks,
+                clientAuthentication: clientAuthenticationAnonymous(),
+                signJws: getSignJwsCallback([holderPrivateKeyJwk as Jwk]),
+            },
+        });
+        const credentialOffer = await client.resolveCredentialOffer(
+            offer.body.uri,
+        );
+        const issuerMetadata = await client.resolveIssuerMetadata(
+            credentialOffer.credential_issuer,
+        );
+        const { accessTokenResponse } =
+            await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+            });
+        const tokenEndpoint = issuerMetadata.authorizationServers?.[0]
+            ?.token_endpoint as string;
+
+        const issue = async (accessToken: string) => {
+            const nonce = await client.requestNonce({ issuerMetadata });
+            const { jwt } = await client.createCredentialRequestJwtProof({
+                issuerMetadata,
+                signer: {
+                    method: "jwk",
+                    alg: "ES256",
+                    publicJwk: holderPublicKeyJwk,
+                } as JwsSignerJwk,
+                clientId,
+                issuedAt: new Date(),
+                credentialConfigurationId: configId,
+                nonce: nonce.c_nonce,
+            });
+            const { credentialResponse } = await client.retrieveCredentials({
+                accessToken,
+                credentialConfigurationId: configId,
+                issuerMetadata,
+                proofs: { jwt: [jwt] },
+            });
+            return credentialResponse.credentials?.[0]?.credential as string;
+        };
+        const refresh = (refreshToken: string) =>
+            request(app.getHttpServer())
+                .post(new URL(tokenEndpoint).pathname)
+                .trustLocalhost()
+                .type("form")
+                .send({
+                    grant_type: "refresh_token",
+                    refresh_token: refreshToken,
+                });
+        return {
+            sessionId: offer.body.session as string,
+            accessTokenResponse,
+            issue,
+            refresh,
+        };
+    }
+
+    /** Disclosed values of an SD-JWT VC, decoded. */
+    function disclosed(credential: string): string {
+        return credential
+            .split("~")
+            .slice(1)
+            .filter(Boolean)
+            .map((part) => Buffer.from(part, "base64url").toString())
+            .join("\n");
+    }
+
+    /**
+     * What session retention does once the claims are due (`SESSION_TTL`):
+     * the session's claims and refresh token hash are cleared. An issued
+     * session with status entries is kept as an issuance record, otherwise
+     * deleted.
+     */
+    async function applyClaimsRetention(sessionId: string) {
+        const session = (
+            await request(app.getHttpServer())
+                .get(`/session/${sessionId}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body;
+        await app
+            .get<SessionRepository>(SESSION_REPOSITORY)
+            .removeClaimsOfSessionsCreatedBefore(
+                session.tenantId,
+                new Date(Date.now() + 1000),
+            );
+    }
+
+    test("issues a new batch with the same claims after retention cleared the session", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        expect(refreshToken.split(".")).toHaveLength(5);
+        expect(refreshToken).not.toContain("SEALEDTOWN");
+
+        expect(
+            disclosed(await issue(accessTokenResponse.access_token)),
+        ).toContain("SEALEDTOWN");
+
+        await applyClaimsRetention(sessionId);
+
+        const renewed = await refresh(refreshToken).expect(200);
+        // The built-in server does not rotate refresh tokens.
+        expect(renewed.body.refresh_token).toBeUndefined();
+        expect(disclosed(await issue(renewed.body.access_token))).toContain(
+            "SEALEDTOWN",
+        );
+        // The same refresh token works again.
+        await refresh(refreshToken).expect(200);
+    });
+
+    /** A copy of the test configuration, with `approval` when given. */
+    async function copyConfiguration(id: string, approval?: object) {
+        const base = (
+            await request(app.getHttpServer())
+                .get(`/issuer/credentials/${CONFIG_ID}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body;
+        await api()
+            .post("/issuer/credentials", {
+                id,
+                config: base.config,
+                fields: base.fields,
+                vct: base.vct,
+                ...(approval ? { approval } : {}),
+            })
+            .expect(201);
+    }
+
+    test("a configuration that requires approval gets no sealed refresh token", async () => {
+        const approvalConfigId = `${CONFIG_ID}-approval`;
+        await copyConfiguration(approvalConfigId, {});
+        await configure("token");
+
+        const { accessTokenResponse } = await redeemOffer(
+            undefined,
+            approvalConfigId,
+        );
+
+        // Every batch would wait for an approver again.
+        expect(accessTokenResponse.access_token).toBeDefined();
+        expect(accessTokenResponse.refresh_token).toBeUndefined();
+    });
+
+    test("a sealed grant stops once its configuration requires approval", async () => {
+        const laterApprovalId = `${CONFIG_ID}-later-approval`;
+        await copyConfiguration(laterApprovalId);
+        await configure("token");
+        const { accessTokenResponse, refresh } = await redeemOffer(
+            undefined,
+            laterApprovalId,
+        );
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        expect(refreshToken.split(".")).toHaveLength(5);
+
+        await request(app.getHttpServer())
+            .patch(`/issuer/credentials/${laterApprovalId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ approval: {} })
+            .expect(200);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body).toMatchObject({
+            error: "invalid_grant",
+            error_description:
+                "A credential configuration of this refresh_token requires approval",
+        });
+    });
+
+    test("an opaque refresh token stops working once retention clears the session", async () => {
+        await configure("session");
+        const { sessionId, accessTokenResponse, refresh } = await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        expect(refreshToken.split(".")).toHaveLength(1);
+
+        await applyClaimsRetention(sessionId);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("sealed refresh tokens stop working when the setting is turned off", async () => {
+        await configure("token");
+        const { accessTokenResponse, refresh } = await redeemOffer();
+
+        await configure("session");
+
+        const response = await refresh(
+            accessTokenResponse.refresh_token as string,
+        ).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("revoking the credentials of the grant stops it", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        await refresh(refreshToken).expect(200);
+
+        await api()
+            .post("/session/revoke", { sessionId, status: 1 })
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("revoking the credentials of a renewal stops the grant", async () => {
+        await configure("token");
+        const { accessTokenResponse, issue, refresh } = await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        const renewed = await refresh(refreshToken).expect(200);
+        await issue(renewed.body.access_token);
+        // The access token's subject is the renewal session.
+        const renewalId = JSON.parse(
+            Buffer.from(
+                (renewed.body.access_token as string).split(".")[1],
+                "base64url",
+            ).toString(),
+        ).sub as string;
+
+        await api()
+            .post("/session/revoke", { sessionId: renewalId, status: 1 })
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("revoking by reference stops the grants of the reference", async () => {
+        await configure("token");
+        const { accessTokenResponse, issue, refresh } =
+            await redeemOffer("order-sealed-7");
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        const renewed = await refresh(refreshToken).expect(200);
+        // The renewal's credentials carry the reference too.
+        await issue(renewed.body.access_token);
+
+        await api()
+            .post("/session/revoke-by-reference", {
+                reference: "order-sealed-7",
+                status: 1,
+            })
+            .expect(200);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+
+    test("stopping the grant of a session refuses its refresh token and keeps the credentials", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        await issue(accessTokenResponse.access_token);
+        await applyClaimsRetention(sessionId);
+        const renewed = await refresh(refreshToken).expect(200);
+        await issue(renewed.body.access_token);
+
+        // Any session of the grant names it, also the first one.
+        await api()
+            .post(`/session/${sessionId}/revoke-refresh`, {})
+            .expect(204);
+        await api()
+            .post(`/session/${sessionId}/revoke-refresh`, {})
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+        const statuses = (
+            await request(app.getHttpServer())
+                .get(`/session/${sessionId}/credential-status`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body as Array<{ status: number }>;
+        expect(statuses.map((entry) => entry.status)).toEqual([0]);
+    });
+
+    test("a session without a sealed grant has none to stop", async () => {
+        await configure("session");
+        const { sessionId } = await redeemOffer();
+
+        const withoutGrant = await api().post(
+            `/session/${sessionId}/revoke-refresh`,
+            {},
+        );
+        expect(withoutGrant.status).toBe(409);
+        const unknown = await api().post(
+            "/session/00000000-0000-4000-8000-000000000000/revoke-refresh",
+            {},
+        );
+        expect(unknown.status).toBe(404);
+    });
+
+    test("a changed sealed refresh token is refused", async () => {
+        await configure("token");
+        const { accessTokenResponse, refresh } = await redeemOffer();
+        const parts = (accessTokenResponse.refresh_token as string).split(".");
+        const ciphertext = Buffer.from(parts[3], "base64url");
+        ciphertext[0] ^= 1;
+        parts[3] = ciphertext.toString("base64url");
+
+        const response = await refresh(parts.join(".")).expect(400);
+        expect(response.body.error).toBe("invalid_grant");
+    });
+});

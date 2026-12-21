@@ -32,6 +32,8 @@ export interface CredentialStatusDialogData {
   reasons: readonly string[];
   /** Set when the configured codes could not be read and `reasons` are the defaults. */
   defaultReasons?: boolean;
+  /** Set when the session belongs to a refresh grant that carries the claims. */
+  refreshGrant?: boolean;
   /** Changes the status; the dialog stays open with the error when it fails. */
   submit: (why: CredentialStatusChangeReason) => Promise<void>;
 }
@@ -64,6 +66,17 @@ export interface CredentialStatusDialogData {
         <p><strong>Revocation is final:</strong> a revoked credential cannot be reinstated.</p>
       } @else if (data.status === suspended) {
         <p>A suspension can be lifted later.</p>
+      }
+      @if (data.refreshGrant && data.status === revoked) {
+        <p>
+          The wallet's refresh token stops working for good, for every credential of its refresh
+          grant.
+        </p>
+      } @else if (data.refreshGrant && data.status === suspended) {
+        <p>
+          The wallet's refresh token stops working, for every credential of its refresh grant, while
+          any credential of the grant is suspended.
+        </p>
       }
       <mat-form-field appearance="outline" class="full-width">
         <mat-label>{{ reasonFieldLabel }}</mat-label>

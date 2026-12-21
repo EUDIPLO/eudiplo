@@ -239,6 +239,31 @@ describe("ResolveCredentialSession", () => {
             });
         });
 
+        it("does not check the sealed claims of a refresh again", async () => {
+            const f = fixture();
+            f.session.credentialPayload = {
+                response_type: "uri",
+                flow: "authorization_code",
+                credentialConfigurationIds: ["pid"],
+                credentialClaims: {
+                    pid: {
+                        type: "inline",
+                        claims: { surname: "Doe" },
+                        sealed: true,
+                    },
+                },
+            };
+            f.claims.resolveClaims.mockResolvedValue({
+                deferred: false,
+                claims: { surname: "Doe" },
+            });
+            const result = await f.useCase.execute("tenant", "pid", local);
+            // Checked at the first token request; the renewal session has
+            // no presented credentials to compare with.
+            expect(f.subjectBinding.execute).not.toHaveBeenCalled();
+            expect(result.claimsResult?.claims).toEqual({ surname: "Doe" });
+        });
+
         it("defers the credential when the check says defer", async () => {
             const f = fixture();
             f.subjectBinding.execute.mockResolvedValue({ action: "defer" });

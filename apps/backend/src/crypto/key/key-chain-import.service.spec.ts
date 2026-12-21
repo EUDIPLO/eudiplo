@@ -370,6 +370,8 @@ describe("imports with rotation enabled", () => {
         issuer?: CryptoKeyPair;
         issuerName?: string;
         validForMs?: number;
+        /** URI of an IssuerAlternativeName. */
+        issuerAltName?: string;
     }) {
         const keys = (await crypto.subtle.generateKey(algorithm, true, [
             "sign",
@@ -393,6 +395,16 @@ describe("imports with rotation enabled", () => {
                         undefined,
                         true,
                     ),
+                    ...(options.issuerAltName
+                        ? [
+                              new x509.IssuerAlternativeNameExtension([
+                                  {
+                                      type: "url",
+                                      value: options.issuerAltName,
+                                  },
+                              ]),
+                          ]
+                        : []),
                 ],
             },
             crypto,
@@ -623,6 +635,42 @@ describe("imports with rotation enabled", () => {
                 ).toEqual(expect.objectContaining({ profile }));
             },
         );
+
+        it.each([
+            [
+                "names the key chain's CRL when the CA names PUBLIC_URL as issuing authority",
+                "https://issuer.example/",
+                "https://issuer.example/issuers/tenant/key-chains/key/crl",
+            ],
+            [
+                "names no CRL for a CA of another issuing authority",
+                "https://ca.example",
+                undefined,
+            ],
+            [
+                "names no CRL for a CA without IssuerAlternativeName",
+                undefined,
+                undefined,
+            ],
+        ])("%s", async (_label, issuerAltName, crlUrl) => {
+            const service = internalChainService();
+            const { key, pem } = await keyWithCertificate({
+                ca: true,
+                issuerAltName,
+            });
+
+            await service.importKeyChain("tenant", {
+                id: "key",
+                key,
+                usageType: "attestation",
+                type: "internalChain",
+                crt: [pem],
+            });
+
+            expect(
+                service.certBuilder.createCaSignedCert.mock.calls[0][0].crlUrl,
+            ).toBe(crlUrl);
+        });
 
         it("rejects internalChain with a certificate that is not a CA", async () => {
             const service = internalChainService();

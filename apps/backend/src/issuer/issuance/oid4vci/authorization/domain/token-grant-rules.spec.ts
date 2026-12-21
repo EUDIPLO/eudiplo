@@ -135,11 +135,28 @@ describe("refreshTokenPolicy", () => {
         expect(refreshTokenPolicy(undefined)).toEqual({
             enabled: true,
             expiresInSeconds: 2592000,
+            sealedClaims: false,
         });
         expect(refreshTokenPolicy({ lifetimeSeconds: 600 })).toEqual({
             enabled: true,
             expiresInSeconds: 2592000,
+            sealedClaims: false,
         });
+    });
+
+    it("seals the claims only with refreshTokenClaims token and refresh tokens on", () => {
+        expect(
+            refreshTokenPolicy({ refreshTokenClaims: "token" }).sealedClaims,
+        ).toBe(true);
+        expect(
+            refreshTokenPolicy({ refreshTokenClaims: "session" }).sealedClaims,
+        ).toBe(false);
+        expect(
+            refreshTokenPolicy({
+                refreshTokenClaims: "token",
+                refreshTokenEnabled: false,
+            }).sealedClaims,
+        ).toBe(false);
     });
 
     it("is only disabled by refreshTokenEnabled false", () => {
@@ -191,6 +208,7 @@ describe("resolveRefreshTokenPolicy", () => {
         expect(resolveRefreshTokenPolicy({})).toEqual({
             enabled: true,
             expiresInSeconds: 2592000,
+            sealedClaims: false,
         });
     });
 
@@ -211,7 +229,11 @@ describe("resolveRefreshTokenPolicy", () => {
         ];
         expect(
             resolveRefreshTokenPolicy({ authorizationServers: servers }),
-        ).toEqual({ enabled: true, expiresInSeconds: 2592000 });
+        ).toEqual({
+            enabled: true,
+            expiresInSeconds: 2592000,
+            sealedClaims: false,
+        });
         expect(
             resolveRefreshTokenPolicy({
                 authorizationServers: [
@@ -222,7 +244,11 @@ describe("resolveRefreshTokenPolicy", () => {
                     },
                 ],
             }),
-        ).toEqual({ enabled: true, expiresInSeconds: 120 });
+        ).toEqual({
+            enabled: true,
+            expiresInSeconds: 120,
+            sealedClaims: false,
+        });
     });
 });
 

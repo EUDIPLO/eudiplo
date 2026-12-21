@@ -1,11 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { BadRequestException } from "@nestjs/common";
+import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TypeOrmChainedAsSessionRepository } from "../adapters/typeorm-chained-as-session.repository.js";
 import {
     type ChainedAsSession,
     ChainedAsSessionStatus,
 } from "../domain/chained-as-session.js";
 import { hashRefreshToken } from "../domain/token-grant-rules.js";
 import type { ChainedAsTokenRequestDto } from "../shared/dto/chained-as.dto.js";
+import { ChainedAsSessionEntity } from "../shared/entities/chained-as-session.entity.js";
 import { AuthorizationServersService } from "./authorization-servers.service.js";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
@@ -80,6 +84,12 @@ function service(
         { getCallbackContext: vi.fn().mockReturnValue({}) } as any,
         { register: vi.fn().mockResolvedValue(true) },
         { unknownAmong: vi.fn().mockResolvedValue([]) },
+        undefined,
+        {
+            // Refresh tokens are not sealed.
+            openForRefresh: vi.fn().mockResolvedValue(undefined),
+            sealFor: vi.fn().mockReturnValue(undefined),
+        } as any,
     );
     return { authorizationServers, sessionRepository, keyChainService };
 }
@@ -366,5 +376,157 @@ describe("AuthorizationServersService OID4VP callback", () => {
 
         expect(location.searchParams.get("code")).toEqual(expect.any(String));
         expect(session.status).toBe(ChainedAsSessionStatus.AUTHORIZED);
+    });
+});
+
+describe("AuthorizationServersService refresh token rotation", () => {
+    let db: DataSource;
+
+    beforeEach(async () => {
+        db = await new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities: [ChainedAsSessionEntity],
+            synchronize: true,
+        }).initialize();
+    });
+
+    afterEach(async () => {
+        if (db?.isInitialized) await db.destroy();
+    });
+
+    /** Service on a stored session that holds the refresh token `refresh`. */
+    async function refreshable() {
+        const id = randomUUID();
+        await db.getRepository(ChainedAsSessionEntity).save({
+            id,
+            tenantId: "tenant-1",
+            status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            issuerState: "issuer-state",
+            clientId: "wallet",
+            redirectUri: "https://wallet.example/cb",
+            expiresAt: new Date(Date.now() + 600_000),
+            refreshToken: hashRefreshToken("refresh"),
+            refreshTokenExpiresAt: new Date(Date.now() + DAY_MS),
+        });
+        const repository = new TypeOrmChainedAsSessionRepository(
+            db.getRepository(ChainedAsSessionEntity),
+        );
+        const { authorizationServers, keyChainService } = service(
+            undefined,
+            authorizedSession(),
+        );
+        (authorizationServers as any).sessionRepository = repository;
+        return { id, authorizationServers, keyChainService, repository };
+    }
+
+    const refreshRequest = {
+        grant_type: "refresh_token",
+        refresh_token: "refresh",
+    } as ChainedAsTokenRequestDto;
+
+    it("rotates the refresh token", async () => {
+        const { authorizationServers, repository } = await refreshable();
+
+        const response = await authorizationServers.handleToken(
+            "tenant-1",
+            "pid-auth",
+            refreshRequest,
+        );
+
+        expect(response.refresh_token).toBeDefined();
+        await expect(
+            repository.findByRefreshToken(
+                "tenant-1",
+                hashRefreshToken(response.refresh_token!),
+            ),
+        ).resolves.not.toBeNull();
+        await expect(
+            repository.findByRefreshToken(
+                "tenant-1",
+                hashRefreshToken("refresh"),
+            ),
+        ).resolves.toBeNull();
+    });
+
+    it("refuses the refresh when the token is revoked while it runs", async () => {
+        const { id, authorizationServers, keyChainService, repository } =
+            await refreshable();
+        // Revocation after the lookup, before the rotation is stored.
+        keyChainService.signJWT.mockImplementationOnce(async () => {
+            await repository.revokeRefreshToken("tenant-1", id);
+            return "access-token";
+        });
+
+        await expect(
+            authorizationServers.handleToken(
+                "tenant-1",
+                "pid-auth",
+                refreshRequest,
+            ),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { error: "invalid_grant" },
+        });
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id });
+        expect(stored.refreshToken).toBeNull();
+    });
+
+    type ChainedAsTokenResponse = Awaited<
+        ReturnType<AuthorizationServersService["handleToken"]>
+    >;
+
+    it("lets only one of two concurrent refreshes with the same token succeed", async () => {
+        const { id, authorizationServers, keyChainService } =
+            await refreshable();
+        // Both requests have looked the session up before either stores it.
+        let release!: () => void;
+        const bothLookedUp = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let waiting = 0;
+        keyChainService.signJWT.mockImplementation(async () => {
+            if (++waiting === 2) release();
+            await bothLookedUp;
+            return "access-token";
+        });
+
+        const results = await Promise.allSettled([
+            authorizationServers.handleToken(
+                "tenant-1",
+                "pid-auth",
+                refreshRequest,
+            ),
+            authorizationServers.handleToken(
+                "tenant-1",
+                "pid-auth",
+                refreshRequest,
+            ),
+        ]);
+
+        const fulfilled = results.filter(
+            (
+                result,
+            ): result is PromiseFulfilledResult<ChainedAsTokenResponse> =>
+                result.status === "fulfilled",
+        );
+        const rejected = results.filter(
+            (result): result is PromiseRejectedResult =>
+                result.status === "rejected",
+        );
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        expect(rejected[0].reason).toMatchObject({
+            status: 400,
+            response: { error: "invalid_grant" },
+        });
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id });
+        expect(stored.refreshToken).toBe(
+            hashRefreshToken(fulfilled[0].value.refresh_token!),
+        );
     });
 });

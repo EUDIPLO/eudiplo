@@ -61,6 +61,7 @@ import {
 import {
   defaultAccessTokenLifetimeSeconds,
   IssuanceConfigService,
+  sealedRefreshTokenClaims,
   statusCheckModeLabel,
   statusCheckModeOverride,
   type WalletAttestationStatusCheckMode,
@@ -758,6 +759,13 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       const config = await this.issuanceConfigService.getConfig();
       if (!config) throw new Error('Issuer settings unavailable');
       this.storedTrustAnchorIds = new Set(issuanceConfigTrustAnchorIds(config));
+      this.storedSealedServerIds = new Set(
+        (config.authorizationServers ?? []).flatMap((server: any) =>
+          server?.token?.refreshTokenClaims === 'token' && typeof server.id === 'string'
+            ? [server.id]
+            : []
+        )
+      );
       // The Trust step checks added trust anchors against this list; the pickers share it.
       this.federationTrustAnchors.registeredAnchors().catch(() => undefined);
       await this.applyConfiguration(config);
@@ -856,6 +864,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
                 signingKeyId: server.token?.signingKeyId ?? '',
                 refreshTokenEnabled: server.token?.refreshTokenEnabled ?? true,
                 refreshTokenExpiresInSeconds: server.token?.refreshTokenExpiresInSeconds ?? 2592000,
+                refreshTokenClaims: server.token?.refreshTokenClaims ?? 'session',
               },
             })
           );
@@ -877,6 +886,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
                 signingKeyId: server.token?.signingKeyId ?? '',
                 refreshTokenEnabled: server.token?.refreshTokenEnabled ?? true,
                 refreshTokenExpiresInSeconds: server.token?.refreshTokenExpiresInSeconds ?? 2592000,
+                refreshTokenClaims: server.token?.refreshTokenClaims ?? 'session',
               },
             })
           );
@@ -1056,6 +1066,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
                   refreshTokenExpiresInSeconds: server.token?.refreshTokenEnabled
                     ? server.token?.refreshTokenExpiresInSeconds || 2592000
                     : undefined,
+                  refreshTokenClaims: sealedRefreshTokenClaims(server.token),
                 },
               };
             }
@@ -1085,6 +1096,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
                 refreshTokenExpiresInSeconds: server.token?.refreshTokenEnabled
                   ? server.token?.refreshTokenExpiresInSeconds || 2592000
                   : undefined,
+                refreshTokenClaims: sealedRefreshTokenClaims(server.token),
               },
             } as Record<string, unknown>;
 
@@ -1309,6 +1321,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
             value?.token?.refreshTokenExpiresInSeconds ?? 2592000,
             Validators.min(1),
           ],
+          refreshTokenClaims: [value?.token?.refreshTokenClaims ?? 'session'],
         }),
       });
     }
@@ -1336,8 +1349,37 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
           value?.token?.refreshTokenExpiresInSeconds ?? 2592000,
           Validators.min(1),
         ],
+        refreshTokenClaims: [value?.token?.refreshTokenClaims ?? 'session'],
       }),
     });
+  }
+
+  /**
+   * IDs of the authorization servers stored with `refreshTokenClaims:
+   * 'token'`, as loaded from the backend; type changes and the JSON view do
+   * not change it.
+   */
+  private storedSealedServerIds = new Set<string>();
+
+  /**
+   * Whether saving stops the sealed refresh tokens wallets already hold for
+   * this server: it is stored with `refreshTokenClaims: 'token'` and the form
+   * now selects the session or turns refresh tokens off.
+   */
+  stopsSealedRefreshTokens(server: AbstractControl): boolean {
+    if (!this.storedSealedServerIds.has(server.get('id')?.value)) return false;
+    return (
+      server.get('token.refreshTokenEnabled')?.value === false ||
+      server.get('token.refreshTokenClaims')?.value !== 'token'
+    );
+  }
+
+  /** Stored servers with sealed refresh tokens that the form no longer has. */
+  removedSealedServerIds(): string[] {
+    const present = new Set(
+      this.authorizationServers.controls.map((server) => server.get('id')?.value)
+    );
+    return [...this.storedSealedServerIds].filter((id) => !present.has(id));
   }
 
   /** The upstream client secrets a chained authorization server may name. */

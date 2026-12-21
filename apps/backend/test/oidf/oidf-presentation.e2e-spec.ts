@@ -17,6 +17,7 @@ import { getDefaultSecret, readConfig } from "../utils.js";
 import {
     BACKEND_TEST_CA_PATH,
     OIDF_HTTPD_CA_PATH,
+    OIDF_HTTPD_PORT,
     shouldExportOidfLogs,
     useOidfContainers,
 } from "./oidf-setup.js";
@@ -25,7 +26,15 @@ import { OIDFSuite, TestInstance } from "./oidf-suite.js";
 function getAllowedResults(moduleName: string): string[] {
     const signal = moduleName.toLowerCase();
 
-    if (signal.includes("happy-flow")) {
+    // Modules that present a valid credential, or one EUDIPLO must refuse
+    // (revoked, on an identifier list, wrong vct), pass only when EUDIPLO
+    // decides correctly.
+    if (
+        signal.includes("happy-flow") ||
+        signal.includes("present-revoked-credential") ||
+        signal.includes("present-credential-") ||
+        signal.includes("wrong-vct")
+    ) {
         return ["PASSED", "REVIEW"];
     }
 
@@ -86,7 +95,8 @@ describe("OIDF", () => {
         response_mode?: string;
     };
 
-    const OIDF_URL = import.meta.env.VITE_OIDF_URL ?? "https://localhost:8443";
+    const OIDF_URL =
+        import.meta.env.VITE_OIDF_URL ?? `https://localhost:${OIDF_HTTPD_PORT}`;
     const OIDF_DEMO_TOKEN = import.meta.env.VITE_OIDF_DEMO_TOKEN;
     const ENFORCE_MODULE_COVERAGE_GUARD =
         import.meta.env.VITE_OIDF_ENFORCE_MODULE_COVERAGE === "true";
@@ -388,12 +398,29 @@ describe("OIDF", () => {
 
         // Simulate wallet authorization via OIDF runner
         const authorizeUrl = `${testInstance.url}/authorize${queryString}`;
-        await axios.default.get(authorizeUrl, {
-            httpsAgent: new https.Agent({
-                ca: readFileSync(OIDF_HTTPD_CA_PATH),
-                checkServerIdentity: () => undefined,
-            }),
-        });
+        try {
+            await axios.default.get(authorizeUrl, {
+                httpsAgent: new https.Agent({
+                    ca: readFileSync(OIDF_HTTPD_CA_PATH),
+                    checkServerIdentity: () => undefined,
+                }),
+            });
+        } catch (error) {
+            // A module that finds itself not applicable to the request (for
+            // example request-uri-method-post without request_uri_method)
+            // ends the test while the authorize request is still open, and
+            // the suite's nginx then aborts the connection. Its result, not
+            // the aborted request, decides.
+            const outcome = await oidfSuite
+                .waitForFinished(testInstance.id)
+                .catch(() => undefined);
+            if (
+                outcome?.status !== "FINISHED" ||
+                outcome.result !== "SKIPPED"
+            ) {
+                throw error;
+            }
+        }
 
         // Module-level allowed-result validation happens in runVerifierModulesForPlan().
         // Keep this helper focused on driving the runner flow to completion.

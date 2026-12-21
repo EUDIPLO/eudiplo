@@ -25,11 +25,17 @@ import { OutboundUrlPolicyModule } from "../../../../webhook/outbound-url-policy
 import { OutboundUrlPolicyService } from "../../../../webhook/outbound-url-policy.service.js";
 import { AuthenticSourcesModule } from "../../../authentic-sources/authentic-sources.module.js";
 import { ConfigurationModule } from "../../../configuration/configuration.module.js";
+import { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
+import {
+    CREDENTIAL_CLAIMS_PROVIDER,
+    type CredentialClaimsProvider,
+} from "../../../configuration/credentials/domain/credential-claims.js";
 import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
     type CredentialConfigurationRepository,
 } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { CredentialNonceModule } from "../credential-nonce.module.js";
@@ -55,12 +61,17 @@ import {
     CHAINED_AS_SESSION_CLEANUP_SETTINGS,
     ChainedAsSessionCleanupJob,
 } from "./adapters/chained-as-session-cleanup.job.js";
+import { JoseRefreshTokenSealer } from "./adapters/jose-refresh-token-sealer.js";
 import { TypeOrmChainedAsSessionRepository } from "./adapters/typeorm-chained-as-session.repository.js";
 import { TypeOrmInteractiveAuthSessionRepository } from "./adapters/typeorm-interactive-auth-session.repository.js";
+import { TypeOrmRefreshGrantRepository } from "./adapters/typeorm-refresh-grant.repository.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
 import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-built-in-authorization-server-metadata.js";
 import { ExchangeAccessToken } from "./application/exchange-access-token.js";
+import { HostedSealedRefresh } from "./application/hosted-sealed-refresh.js";
 import { PushAuthorizationRequest } from "./application/push-authorization-request.js";
+import { RevokeRefreshGrant } from "./application/revoke-refresh-grant.js";
+import { ResolveSealedClaims } from "./application/sealed-refresh-claims.js";
 import { AuthorizationServersController } from "./authorization-servers/authorization-servers.controller.js";
 import { AuthorizationServersService } from "./authorization-servers/authorization-servers.service.js";
 import { AuthorizeController } from "./authorize/authorize.controller.js";
@@ -81,7 +92,10 @@ import {
     BUILT_IN_AUTHORIZATION_SERVER_CONFIGURATION,
     type BuiltInAuthorizationServerConfiguration,
 } from "./ports/built-in-authorization-server-configuration.js";
-import { CHAINED_AS_SESSION_REPOSITORY } from "./ports/chained-as-session.repository.js";
+import {
+    CHAINED_AS_SESSION_REPOSITORY,
+    type ChainedAsSessionRepository,
+} from "./ports/chained-as-session.repository.js";
 import {
     CLIENT_ATTESTATION_VERIFIER,
     type ClientAttestationVerifier,
@@ -91,7 +105,21 @@ import {
     OAUTH_AUTHORIZATION_SERVER_FACTORY,
     type OAuthAuthorizationServerFactory,
 } from "./ports/oauth-authorization-server-factory.js";
+import {
+    REFRESH_GRANT_REPOSITORY,
+    type RefreshGrantRepository,
+} from "./ports/refresh-grant.repository.js";
+import {
+    REFRESH_GRANT_CREDENTIAL_STATUSES,
+    type RefreshGrantCredentialStatuses,
+} from "./ports/refresh-grant-credential-status.js";
+import {
+    REFRESH_TOKEN_SEALER,
+    type RefreshTokenSealer,
+} from "./ports/refresh-token-sealer.js";
+import { RefreshGrantsController } from "./refresh-grants/refresh-grants.controller.js";
 import { ChainedAsSessionEntity } from "./shared/entities/chained-as-session.entity.js";
+import { RefreshGrantEntity } from "./shared/entities/refresh-grant.entity.js";
 
 /** Built-in authorization server: ports, use cases and typed settings. */
 export const builtInAuthorizationServerProviders = [
@@ -158,6 +186,70 @@ export const builtInAuthorizationServerProviders = [
             ),
     },
     {
+        provide: REFRESH_TOKEN_SEALER,
+        useClass: JoseRefreshTokenSealer,
+    },
+    {
+        provide: REFRESH_GRANT_REPOSITORY,
+        inject: [getRepositoryToken(RefreshGrantEntity)],
+        useFactory: (repository: Repository<RefreshGrantEntity>) =>
+            new TypeOrmRefreshGrantRepository(repository),
+    },
+    {
+        provide: REFRESH_GRANT_CREDENTIAL_STATUSES,
+        inject: [StatusListService],
+        useFactory: (
+            statusLists: StatusListService,
+        ): RefreshGrantCredentialStatuses => ({
+            statuses: (tenantId, refreshGrantId) =>
+                statusLists.refreshGrantStatuses(tenantId, refreshGrantId),
+        }),
+    },
+    {
+        provide: ResolveSealedClaims,
+        inject: [
+            CREDENTIAL_CLAIMS_PROVIDER,
+            CREDENTIAL_CONFIGURATION_REPOSITORY,
+            SessionStore,
+            EVENT_RECORDER,
+        ],
+        useFactory: (
+            claims: CredentialClaimsProvider,
+            configurations: CredentialConfigurationRepository,
+            sessions: SessionStore,
+            events: EventRecorder,
+        ) =>
+            new ResolveSealedClaims(
+                claims,
+                new CheckSubjectBinding(configurations, sessions, events),
+                configurations,
+            ),
+    },
+    {
+        provide: HostedSealedRefresh,
+        inject: [
+            REFRESH_TOKEN_SEALER,
+            ResolveSealedClaims,
+            SessionStore,
+            CreateSession,
+            REFRESH_GRANT_CREDENTIAL_STATUSES,
+        ],
+        useFactory: (
+            sealer: RefreshTokenSealer,
+            claims: ResolveSealedClaims,
+            sessions: SessionStore,
+            createSession: CreateSession,
+            statuses: RefreshGrantCredentialStatuses,
+        ) =>
+            new HostedSealedRefresh(
+                sealer,
+                claims,
+                sessions,
+                createSession,
+                statuses,
+            ),
+    },
+    {
         provide: ExchangeAccessToken,
         inject: [
             OAUTH_AUTHORIZATION_SERVER_FACTORY,
@@ -171,6 +263,11 @@ export const builtInAuthorizationServerProviders = [
             DPOP_PROOF_REPLAY_REGISTRY,
             EVENT_RECORDER,
             DISABLED_CREDENTIAL_CONFIGURATIONS,
+            REFRESH_TOKEN_SEALER,
+            REFRESH_GRANT_REPOSITORY,
+            ResolveSealedClaims,
+            CreateSession,
+            REFRESH_GRANT_CREDENTIAL_STATUSES,
         ],
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
@@ -184,6 +281,11 @@ export const builtInAuthorizationServerProviders = [
             dpopProofs: DpopProofReplayRegistry,
             events: EventRecorder,
             disabledConfigurations: DisabledCredentialConfigurations,
+            sealer: RefreshTokenSealer,
+            grants: RefreshGrantRepository,
+            claims: ResolveSealedClaims,
+            createSession: CreateSession,
+            statuses: RefreshGrantCredentialStatuses,
         ) =>
             new ExchangeAccessToken(
                 servers,
@@ -197,6 +299,13 @@ export const builtInAuthorizationServerProviders = [
                 dpopProofs,
                 events,
                 disabledConfigurations,
+                {
+                    sealer,
+                    grants,
+                    claims,
+                    sessions: createSession,
+                    statuses,
+                },
             ),
     },
     {
@@ -273,6 +382,7 @@ export const builtInAuthorizationServerProviders = [
         TypeOrmModule.forFeature([
             InteractiveAuthSessionEntity,
             ChainedAsSessionEntity,
+            RefreshGrantEntity,
         ]),
     ],
     controllers: [
@@ -280,6 +390,7 @@ export const builtInAuthorizationServerProviders = [
         InteractiveAuthorizationController,
         ChainedAsController,
         AuthorizationServersController,
+        RefreshGrantsController,
     ],
     providers: [
         ...builtInAuthorizationServerProviders,
@@ -325,6 +436,19 @@ export const builtInAuthorizationServerProviders = [
             ) => new HttpOidcTokenExchanger(http, outboundUrlPolicy),
         },
         AuthorizationServersService,
+        {
+            provide: RevokeRefreshGrant,
+            inject: [
+                SessionStore,
+                REFRESH_GRANT_REPOSITORY,
+                CHAINED_AS_SESSION_REPOSITORY,
+            ],
+            useFactory: (
+                sessions: SessionStore,
+                grants: RefreshGrantRepository,
+                chainedSessions: ChainedAsSessionRepository,
+            ) => new RevokeRefreshGrant(sessions, grants, chainedSessions),
+        },
     ],
     exports: [
         OID4VCI_SETTINGS,

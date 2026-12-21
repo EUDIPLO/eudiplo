@@ -43,6 +43,26 @@ export interface ChainedAsSessionRepository {
         issuerState: string,
     ): Promise<ChainedAsSession | null>;
     /**
+     * Drop the refresh token of the tenant's session with this ID, so that
+     * it can no longer refresh; `true` when the session held one.
+     */
+    revokeRefreshToken(tenantId: string, id: string): Promise<boolean>;
+    /**
+     * Store what a refresh_token grant changed on the session (its new
+     * refresh token among them), only while the session still holds the
+     * redeemed refresh token. `false` when it no longer does: the token was
+     * revoked or redeemed by a concurrent request, and nothing was stored.
+     *
+     * Only what a refresh changes is written: `status`, `issuerState`,
+     * `accessTokenJti`, `dpopJkt`, `refreshToken`, `refreshTokenExpiresAt`,
+     * `expiresAt`, and the upstream identity claims when they were cleared
+     * (`null`). A refresh that changes another field must add it here.
+     */
+    rotateRefreshToken(
+        session: ChainedAsSession,
+        redeemedRefreshTokenHash: string,
+    ): Promise<boolean>;
+    /**
      * Delete sessions that expired before `now` and hold no refresh token
      * that is still valid; returns the number deleted.
      */

@@ -52,6 +52,14 @@ class CertificateChainController {
     }
 }
 
+@Controller("issuers/:tenantId/key-chains/:keyChainId/crl")
+class CrlController {
+    @Get()
+    crl() {
+        return "crl";
+    }
+}
+
 const ALLOWED = "https://console.example.com";
 const OTHER = "https://evil.example.com";
 
@@ -61,6 +69,7 @@ async function createApp(allowedOrigins: string[]) {
             ManagementController,
             ProtocolController,
             CertificateChainController,
+            CrlController,
         ],
     }).compile();
     const app = moduleRef.createNestApplication<INestApplication<App>>({
@@ -114,6 +123,20 @@ describe("GLOBAL_PREFIX_EXCLUSIONS", () => {
                 .expect(200)
                 .expect("cose");
             await request(app.getHttpServer()).get(`/api${base}`).expect(404);
+        } finally {
+            await app.close();
+        }
+    });
+
+    it("serves the CRL at the distribution point certificates name, without the /api prefix", async () => {
+        const app = await createApp([]);
+        try {
+            const url = "/issuers/t/key-chains/k/crl";
+            await request(app.getHttpServer())
+                .get(url)
+                .expect(200)
+                .expect("crl");
+            await request(app.getHttpServer()).get(`/api${url}`).expect(404);
         } finally {
             await app.close();
         }

@@ -279,10 +279,22 @@ describe('CredentialStatusCardComponent', () => {
       count: 1,
       reasons: ['fraud', 'custom_code'],
       defaultReasons: false,
+      // The session belongs to no refresh grant.
+      refreshGrant: false,
       submit: expect.any(Function),
     });
     expect(sessions.updateCredentialStatus).toHaveBeenCalledWith('session-1', 1, 'pid', {});
     await vi.waitFor(() => expect(component.groups[0].canRevoke).toBe(false));
+  });
+
+  it('tells the dialog when the session belongs to a refresh grant', async () => {
+    await render([valid]);
+    fixture.componentRef.setInput('refreshGrantId', 'grant-1');
+
+    fixture.componentInstance.change(fixture.componentInstance.groups[0], 1);
+    await vi.waitFor(() => expect(dialog.open).toHaveBeenCalled());
+
+    expect(dialog.open.mock.lastCall?.[1].data.refreshGrant).toBe(true);
   });
 
   it('sends the reason and comment chosen in the dialog', async () => {

@@ -36,6 +36,19 @@ export const STATUS_CHANGE_CAUSES = [
 ] as const;
 export type StatusChangeCause = (typeof STATUS_CHANGE_CAUSES)[number];
 
+/**
+ * Causes of changes EUDIPLO makes because a credential is renewed: a newer
+ * credential replaced it (`activeCredentials`) or the disclosure policy of
+ * its configuration changed. They do not stop a sealed refresh grant
+ * (`refreshTokenClaims: "token"`), as refreshing is how the wallet gets the
+ * replacement; see `StatusMapping.holdsRefreshGrant`.
+ */
+export const RENEWAL_STATUS_CHANGE_CAUSES: ReadonlySet<StatusChangeCause> =
+    new Set<StatusChangeCause>([
+        "active_credentials",
+        "disclosure_policy_changed",
+    ]);
+
 /** Who changed a status: a user, a client, or EUDIPLO itself (`system`). */
 interface StatusChangeActor {
     type: "user" | "client" | "system";

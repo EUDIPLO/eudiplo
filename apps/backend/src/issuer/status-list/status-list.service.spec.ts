@@ -1,4 +1,8 @@
+import { automaticStatusChange } from "./domain/status-change.js";
 import "reflect-metadata";
+import { Sign1 } from "@owf/cose";
+import { StatusList } from "@owf/token-status-list";
+import * as x509 from "@peculiar/x509";
 import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ClientEntity } from "../../auth/client/entities/client.entity.js";
@@ -1883,6 +1887,118 @@ describe("StatusListService SQLite concurrency", () => {
             ]);
         });
     });
+
+    describe("the status of a sealed refresh grant's credentials", () => {
+        const change = (status: number) =>
+            service.updateStatus(
+                { sessionId: "renewal-1", status } as never,
+                "tenant-1",
+                undefined,
+                API_CHANGE,
+            );
+
+        beforeEach(async () => {
+            Object.assign(service as object, {
+                statusListConfigService: {
+                    getEffectiveConfig: vi
+                        .fn()
+                        .mockResolvedValue({ immediateUpdate: true }),
+                },
+                regenerateListTokens: vi.fn().mockResolvedValue(undefined),
+            });
+            await service.createEntry(
+                {
+                    id: "renewal-1",
+                    tenantId: "tenant-1",
+                    refreshGrantId: "grant-1",
+                } as never,
+                "config-1",
+            );
+            await service.createEntry(
+                { id: "other-1", tenantId: "tenant-1" } as never,
+                "config-1",
+            );
+            // Room for suspensions.
+            await dataSource
+                .getRepository(StatusListEntity)
+                .update({ id: "list-1", tenantId: "tenant-1" }, { bits: 2 });
+        });
+
+        test("records the grant at issuance and reads the entries a change left revoked or suspended", async () => {
+            expect(
+                (
+                    await dataSource
+                        .getRepository(StatusMapping)
+                        .findOneByOrFail({
+                            tenantId: "tenant-1",
+                            sessionId: "renewal-1",
+                        })
+                ).refreshGrantId,
+            ).toBe("grant-1");
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+
+            await change(2);
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([2]);
+
+            await change(0);
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+
+            await change(1);
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([1]);
+            // Another tenant's grant of the same ID has nothing.
+            await expect(
+                service.refreshGrantStatuses("tenant-2", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a revocation for a renewal does not hold the grant", async () => {
+            await service.revokeCredentialConfigurationEntries(
+                "tenant-1",
+                "config-1",
+            );
+
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a credential a newer one replaced (activeCredentials) does not hold the grant", async () => {
+            const [entry] = await dataSource
+                .getRepository(StatusMapping)
+                .findBy({ tenantId: "tenant-1", sessionId: "renewal-1" });
+
+            await service.revokeEntries(
+                "tenant-1",
+                [entry],
+                automaticStatusChange("active_credentials"),
+            );
+
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a suspended credential that a renewal revokes keeps holding the grant", async () => {
+            await change(2);
+
+            await service.revokeCredentialConfigurationEntries(
+                "tenant-1",
+                "config-1",
+            );
+
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([1]);
+        });
+    });
 });
 
 describe("StatusListService with a publication target", () => {
@@ -1981,6 +2097,75 @@ describe("StatusListService with a publication target", () => {
         });
         return signStatusListCwt;
     }
+
+    test("the CWT x5chain leaves out a self-issued root CA certificate", async () => {
+        const signStatusListCwt = fakeSigning();
+        const { leafPem, rootPem } = await caAndLeaf();
+        (
+            service as unknown as {
+                certService: { find: ReturnType<typeof vi.fn> };
+            }
+        ).certService.find.mockResolvedValue({
+            keyId: "status-list-key",
+            crt: [leafPem, rootPem],
+            keyChain: { rootCertificate: rootPem },
+        });
+        await service.processStatusListConfig("tenant-1", {
+            id: "list-root",
+            capacity: 100,
+        });
+        expect(signStatusListCwt.mock.calls[0][2]).toEqual([leafPem]);
+    });
+
+    test("a CWT with one certificate carries x5chain as a byte string (RFC 9360)", async () => {
+        const { leafPem, leafKeys } = await caAndLeaf();
+        const publicJwk = await crypto.subtle.exportKey(
+            "jwk",
+            leafKeys.publicKey,
+        );
+        Object.assign(service as object, {
+            keyChainService: {
+                getSigningAlg: vi.fn().mockResolvedValue("ES256"),
+                getPublicKey: vi.fn().mockResolvedValue(publicJwk),
+                signBytes: vi.fn(
+                    async (data: Uint8Array) =>
+                        new Uint8Array(
+                            await crypto.subtle.sign(
+                                { name: "ECDSA", hash: "SHA-256" },
+                                leafKeys.privateKey,
+                                data as BufferSource,
+                            ),
+                        ),
+                ),
+            },
+        });
+        const sign = (
+            service as unknown as {
+                signStatusListCwt: (
+                    tenantId: string,
+                    keyId: string,
+                    chain: string[],
+                    payload: unknown,
+                ) => Promise<Uint8Array>;
+            }
+        ).signStatusListCwt.bind(service);
+        const cwt = await sign("tenant-1", "status-list-key", [leafPem], {
+            subject: "https://status.example/sl/x.cwt",
+            issuedAt: new Date(),
+            statusList: new StatusList(new Array(8).fill(0), 1),
+        });
+
+        const x5chain = (
+            Sign1.decode(cwt).protectedHeaders.headers as unknown as Map<
+                number,
+                unknown
+            >
+        ).get(33);
+        expect(x5chain).toBeInstanceOf(Uint8Array);
+        expect(Buffer.from(x5chain as Uint8Array)).toEqual(
+            Buffer.from(new x509.X509Certificate(leafPem).rawData),
+        );
+    });
 
     test("a new list gets URIs at the target, and its tokens name them", async () => {
         const signStatusListCwt = fakeSigning();
@@ -2115,3 +2300,45 @@ describe("StatusListService with a publication target", () => {
         expect(await service.getStatusListUris("tenant-1")).toEqual([own]);
     });
 });
+
+/** A self-issued CA certificate and a leaf it issued, as a key chain with an internal CA has them. */
+async function caAndLeaf(): Promise<{
+    rootPem: string;
+    leafPem: string;
+    leafKeys: CryptoKeyPair;
+}> {
+    x509.cryptoProvider.set(crypto);
+    const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+    const caKeys = await crypto.subtle.generateKey(algorithm, true, [
+        "sign",
+        "verify",
+    ]);
+    const leafKeys = await crypto.subtle.generateKey(algorithm, true, [
+        "sign",
+        "verify",
+    ]);
+    const validity = {
+        notBefore: new Date(Date.now() - 60_000),
+        notAfter: new Date(Date.now() + 86_400_000),
+        signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+    };
+    const root = await x509.X509CertificateGenerator.createSelfSigned({
+        serialNumber: "01",
+        name: "C=DE, CN=Root",
+        keys: caKeys,
+        ...validity,
+    });
+    const leaf = await x509.X509CertificateGenerator.create({
+        serialNumber: "02",
+        subject: "C=DE, CN=Leaf",
+        issuer: root.subjectName,
+        publicKey: leafKeys.publicKey,
+        signingKey: caKeys.privateKey,
+        ...validity,
+    });
+    return {
+        rootPem: root.toString("pem"),
+        leafPem: leaf.toString("pem"),
+        leafKeys,
+    };
+}

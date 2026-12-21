@@ -9,12 +9,18 @@
     "oid4vp-1final-verifier-kb-jwt-iat-in-future",
     "oid4vp-1final-verifier-kb-jwt-iat-in-past",
     "oid4vp-1final-verifier-minimal-cnf-jwk",
+    "oid4vp-1final-verifier-present-credential-without-status",
+    "oid4vp-1final-verifier-present-revoked-credential",
     "oid4vp-1final-verifier-request-uri-fetched-twice",
-    "oid4vp-1final-verifier-request-uri-method-post"
+    "oid4vp-1final-verifier-request-uri-method-post",
+    "oid4vp-1final-verifier-wrong-vct"
   ],
   "iso_mdl": [
     "oid4vp-1final-verifier-happy-flow",
     "oid4vp-1final-verifier-invalid-session-transcript",
+    "oid4vp-1final-verifier-present-credential-on-identifier-list",
+    "oid4vp-1final-verifier-present-credential-without-status",
+    "oid4vp-1final-verifier-present-revoked-credential",
     "oid4vp-1final-verifier-request-uri-fetched-twice",
     "oid4vp-1final-verifier-request-uri-method-post"
   ]

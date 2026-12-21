@@ -1,0 +1,229 @@
+import { v4 } from "uuid";
+import type {
+    NewSession,
+    SessionData,
+} from "../../../../../session/domain/session-data.js";
+import type { CheckSubjectBinding } from "../../../../configuration/credentials/application/check-subject-binding.js";
+import type { AuthorizationIdentity } from "../../../../configuration/credentials/domain/authorization-identity.js";
+import type {
+    CredentialClaimsProvider,
+    CredentialClaimsResult,
+} from "../../../../configuration/credentials/domain/credential-claims.js";
+import type { CredentialConfigurationRepository } from "../../../../configuration/credentials/ports/credential-configuration.repository.js";
+import { boundAuthorizationDetails } from "../domain/authorization-details.js";
+import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
+
+/** The claims a sealed refresh token carries, per credential configuration. */
+export type SealedClaims = Record<string, Record<string, unknown>>;
+
+export interface ResolveSealedClaimsInput {
+    session: SessionData;
+    /** The configurations the access token grants. */
+    credentialConfigurationIds: readonly string[];
+    identity: AuthorizationIdentity;
+}
+
+/**
+ * Resolves, at the token endpoint, the claims a sealed refresh token carries
+ * (`refreshTokenClaims: "token"`): for every granted configuration from its
+ * source, as the credential endpoint would, with the subject-binding rule
+ * applied. The claims are then stored inline on the session, so the first
+ * batch is issued from them too. Configurations that require approval are
+ * not sealed: every batch would wait for an approver again, and a batch
+ * with more than one key proof would be refused.
+ */
+export class ResolveSealedClaims {
+    constructor(
+        private readonly claims: CredentialClaimsProvider,
+        private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
+        private readonly configurations: Pick<
+            CredentialConfigurationRepository,
+            "findForTenant"
+        >,
+    ) {}
+
+    /**
+     * @returns the claims per configuration, without those of configurations
+     * that have no source (they are issued from their fields' defaults), or
+     * `undefined` when a granted configuration requires approval or a source
+     * defers: such claims cannot be sealed, and the token is issued without a
+     * refresh token.
+     * @throws what resolving or the subject-binding check throws at the
+     * credential endpoint
+     */
+    async execute({
+        session,
+        credentialConfigurationIds,
+        identity,
+    }: ResolveSealedClaimsInput): Promise<SealedClaims | undefined> {
+        if (
+            await this.requiresApproval(
+                session.tenantId,
+                credentialConfigurationIds,
+            )
+        )
+            return undefined;
+        const sealed: SealedClaims = {};
+        for (const credentialConfigurationId of credentialConfigurationIds) {
+            const resolved = await this.claims.resolveClaims({
+                credentialConfigurationId,
+                session,
+                identity,
+                credentials: session.credentials,
+            });
+            const checked = await this.checkSubjectBinding(
+                session,
+                credentialConfigurationId,
+                resolved,
+            );
+            if (checked?.deferred) return undefined;
+            if (checked?.claims)
+                sealed[credentialConfigurationId] = checked.claims;
+        }
+        return sealed;
+    }
+
+    /**
+     * Whether one of the configurations requires approval: its claims are
+     * not sealed, and a grant sealed before the configuration got approval
+     * is not renewed.
+     */
+    async requiresApproval(
+        tenantId: string,
+        credentialConfigurationIds: readonly string[],
+    ): Promise<boolean> {
+        for (const id of credentialConfigurationIds) {
+            const config = await this.configurations.findForTenant(
+                tenantId,
+                id,
+            );
+            if (config?.approval) return true;
+        }
+        return false;
+    }
+
+    private async checkSubjectBinding(
+        session: SessionData,
+        credentialConfigurationId: string,
+        result: CredentialClaimsResult | undefined,
+    ): Promise<CredentialClaimsResult | undefined> {
+        if (result?.deferred) return result;
+        const record = await this.subjectBinding.execute({
+            session,
+            credentialConfigurationId,
+            claims: result?.claims,
+            stage: "credential_request",
+            ...(result?.remote
+                ? { sourceAnswer: { session: result.session } }
+                : {}),
+        });
+        return record?.action === "defer"
+            ? { deferred: true, interval: 0, heldForReview: true }
+            : result;
+    }
+}
+
+/**
+ * The session's claim sources replaced by the sealed claims, so that the
+ * credential endpoint issues the first batch from the same claims the
+ * refresh token carries.
+ */
+export function inlineSealedClaims(
+    session: Pick<SessionData, "credentialPayload">,
+    claims: SealedClaims,
+): SessionData["credentialPayload"] | undefined {
+    if (Object.keys(claims).length === 0) return session.credentialPayload;
+    const payload = session.credentialPayload;
+    const sources = { ...payload?.credentialClaims };
+    for (const [id, values] of Object.entries(claims))
+        sources[id] = { type: "inline", claims: values };
+    return {
+        response_type: payload?.response_type ?? "uri",
+        flow: payload?.flow ?? "authorization_code",
+        ...payload,
+        credentialConfigurationIds:
+            payload?.credentialConfigurationIds ?? Object.keys(claims),
+        credentialClaims: sources,
+    };
+}
+
+/** Bindings of the wallet a refresh checks and the renewal session keeps. */
+export interface RenewalBindings {
+    dpopJkt?: string;
+    clientKeyJkt?: string;
+    walletInstanceStatus?: NonNullable<SessionData["walletInstanceStatus"]>;
+}
+
+/**
+ * The issuance session a sealed refresh issues the new batch through: the
+ * sealed claims inline, already consumed, so that it serves only this
+ * access token. Retention deletes it like any other session; the grant
+ * stays in the token.
+ */
+export function renewalSession(
+    grant: SealedRefreshGrant,
+    bindings: RenewalBindings,
+): NewSession {
+    const credentialClaims: NonNullable<
+        NonNullable<NewSession["credentialPayload"]>["credentialClaims"]
+    > = {};
+    for (const [id, claims] of Object.entries(grant.claims))
+        credentialClaims[id] = { type: "inline", claims, sealed: true };
+    return {
+        id: v4(),
+        tenantId: grant.tid,
+        ...(grant.ref ? { reference: grant.ref } : {}),
+        credentialPayload: {
+            response_type: "uri",
+            flow: grant.flow ?? "authorization_code",
+            credentialConfigurationIds: grant.cfg,
+            credentialClaims,
+            ...(grant.ref ? { reference: grant.ref } : {}),
+            ...(grant.wh ? { webhookEndpointId: grant.wh } : {}),
+        },
+        credentialConfigurationIds: grant.cfg,
+        auth_queries: {
+            ...(grant.cid ? { client_id: grant.cid } : {}),
+            ...(grant.req?.length
+                ? {
+                      authorization_details: boundAuthorizationDetails(
+                          grant.req,
+                      ),
+                  }
+                : {}),
+        },
+        ...(grant.cpc ? { completedPresentationConfigIds: grant.cpc } : {}),
+        ...(grant.lt ? { credentialLifetimes: grant.lt } : {}),
+        ...(grant.wh ? { webhookEndpointId: grant.wh } : {}),
+        ...(bindings.dpopJkt ? { dpop_jkt: bindings.dpopJkt } : {}),
+        ...(bindings.clientKeyJkt
+            ? { client_key_jkt: bindings.clientKeyJkt }
+            : {}),
+        ...(bindings.walletInstanceStatus
+            ? { walletInstanceStatus: bindings.walletInstanceStatus }
+            : {}),
+        // Its credentials are checked before the grant refreshes again.
+        refreshGrantId: grant.gid,
+        consumed: true,
+        consumedAt: new Date(),
+    };
+}
+
+/** The parts of a session a sealed grant keeps; none of them personal data. */
+export function sealedGrantContext(
+    session: SessionData,
+): Pick<SealedRefreshGrant, "flow" | "ref" | "cpc" | "lt" | "wh"> {
+    return {
+        ...(session.credentialPayload?.flow
+            ? { flow: session.credentialPayload.flow }
+            : {}),
+        ...(session.reference ? { ref: session.reference } : {}),
+        ...(session.completedPresentationConfigIds?.length
+            ? { cpc: session.completedPresentationConfigIds }
+            : {}),
+        ...(session.credentialLifetimes
+            ? { lt: session.credentialLifetimes }
+            : {}),
+        ...(session.webhookEndpointId ? { wh: session.webhookEndpointId } : {}),
+    };
+}

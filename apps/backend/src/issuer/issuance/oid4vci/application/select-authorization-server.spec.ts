@@ -38,6 +38,8 @@ describe("SelectAuthorizationServer", () => {
             issuer: `${base}/authorization-servers/vp`,
             // The session keeps the first enabled entry's id.
             sessionServerId: "incomplete",
+            // The metadata lists only the OID4VP server.
+            nameInOffer: false,
         });
     });
 
@@ -57,7 +59,33 @@ describe("SelectAuthorizationServer", () => {
                 "tenant",
                 server.id,
             ),
-        ).resolves.toEqual({ issuer, sessionServerId: issuer });
+        ).resolves.toEqual({
+            issuer,
+            sessionServerId: issuer,
+            // Two built-in entries share one issuer identifier.
+            nameInOffer: server.type !== "built-in",
+        });
+    });
+
+    it("names the server in the offer only when the metadata lists several", async () => {
+        const single = await select([
+            { type: "built-in", id: "a" },
+            // Same issuer identifier: the metadata lists it once.
+            { type: "built-in", id: "b" },
+            {
+                type: "external",
+                id: "off",
+                issuer: "https://x",
+                enabled: false,
+            },
+        ]).execute("tenant");
+        expect(single.nameInOffer).toBe(false);
+
+        const several = await select([
+            { type: "built-in", id: "a" },
+            { type: "external", id: "e", issuer: "https://as.example" },
+        ]).execute("tenant");
+        expect(several.nameInOffer).toBe(true);
     });
 
     it("rejects an unknown, disabled or incomplete selection", async () => {

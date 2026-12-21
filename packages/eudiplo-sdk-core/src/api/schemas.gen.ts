@@ -1462,6 +1462,7 @@ export const AuditLogResponseDtoSchema = {
                 'session_config_updated',
                 'session_config_reset',
                 'session_deleted',
+                'refresh_grant_revoked',
                 'status_list_created',
                 'status_list_updated',
                 'status_list_deleted',
@@ -13024,6 +13025,13 @@ export const SessionSchema = {
             ],
             description: 'Caller-provided reference of the offer, e.g. an order or case id of the\nintegrating system. Stored in plaintext and kept when the session is\nanonymized, so it must not contain personal data.'
         },
+        refreshGrantId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The sealed refresh grant (`refreshTokenClaims: "token"`) this issuance\nsession belongs to: the session of the first batch and every session a\nrefresh created. A `refresh_grant` ID for the built-in authorization\nserver, the authorization session ID for the chained and OID4VP ones.\nHolds no personal data.'
+        },
         authorization_code: {
             type: 'string'
         },
@@ -15641,6 +15649,15 @@ export const ChainedAsTokenConfigSchema = {
             minimum: 60,
             description: 'Refresh token lifetime in seconds',
             default: 2592000
+        },
+        refreshTokenClaims: {
+            type: 'string',
+            enum: [
+                'session',
+                'token'
+            ],
+            description: 'Where a refresh resolves the claims. "session": from the issuance session, so a refresh works only while the session keeps its claims. "token": the token endpoint resolves the claims once and seals them, encrypted, into the refresh token, so a refresh issues the same claims after the session is deleted.',
+            default: 'session'
         }
     },
     additionalProperties: false
@@ -15715,6 +15732,13 @@ export const Oid4VpAuthorizationServerConfigSchema = {
                 refreshTokenExpiresInSeconds: {
                     type: 'number',
                     minimum: 60
+                },
+                refreshTokenClaims: {
+                    type: 'string',
+                    enum: [
+                        'session',
+                        'token'
+                    ]
                 }
             },
             additionalProperties: false,
@@ -15937,6 +15961,13 @@ export const ChainedAuthorizationServerConfigSchema = {
                 refreshTokenExpiresInSeconds: {
                     type: 'number',
                     minimum: 60
+                },
+                refreshTokenClaims: {
+                    type: 'string',
+                    enum: [
+                        'session',
+                        'token'
+                    ]
                 }
             },
             additionalProperties: false,
@@ -16043,6 +16074,13 @@ export const BuiltInAuthorizationServerConfigSchema = {
                 refreshTokenExpiresInSeconds: {
                     type: 'number',
                     minimum: 60
+                },
+                refreshTokenClaims: {
+                    type: 'string',
+                    enum: [
+                        'session',
+                        'token'
+                    ]
                 }
             },
             additionalProperties: false,

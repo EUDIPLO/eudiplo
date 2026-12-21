@@ -9,6 +9,10 @@ import {
     CHAINED_AS_SESSION_REPOSITORY,
     type ChainedAsSessionRepository,
 } from "../ports/chained-as-session.repository.js";
+import {
+    REFRESH_GRANT_REPOSITORY,
+    type RefreshGrantRepository,
+} from "../ports/refresh-grant.repository.js";
 
 export const CHAINED_AS_SESSION_CLEANUP_SETTINGS = Symbol(
     "CHAINED_AS_SESSION_CLEANUP_SETTINGS",
@@ -18,8 +22,9 @@ export interface ChainedAsSessionCleanupSettings {
 }
 
 /**
- * Deletes expired sessions of the chained and OID4VP authorization servers on
- * the session tidy-up interval. Deletes are idempotent, so every replica may
+ * Deletes expired sessions of the chained and OID4VP authorization servers,
+ * and expired refresh grants of the built-in one, on the session tidy-up
+ * interval. Deletes are idempotent, so every replica may
  * run the job.
  */
 @Injectable()
@@ -35,6 +40,11 @@ export class ChainedAsSessionCleanupJob implements OnApplicationBootstrap {
         >,
         @Inject(CHAINED_AS_SESSION_CLEANUP_SETTINGS)
         private readonly settings: ChainedAsSessionCleanupSettings,
+        @Inject(REFRESH_GRANT_REPOSITORY)
+        private readonly refreshGrants: Pick<
+            RefreshGrantRepository,
+            "deleteExpired"
+        >,
     ) {}
 
     async onApplicationBootstrap(): Promise<void> {
@@ -56,6 +66,18 @@ export class ChainedAsSessionCleanupJob implements OnApplicationBootstrap {
         } catch (error) {
             this.logger.warn(
                 `Chained authorization server session cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        }
+        try {
+            const deleted = await this.refreshGrants.deleteExpired(new Date());
+            if (deleted > 0) {
+                this.logger.debug(
+                    `Deleted ${deleted} expired refresh grant(s)`,
+                );
+            }
+        } catch (error) {
+            this.logger.warn(
+                `Refresh grant cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
             );
         }
     }

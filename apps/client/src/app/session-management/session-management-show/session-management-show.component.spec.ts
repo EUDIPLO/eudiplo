@@ -272,6 +272,190 @@ describe('SessionManagementShowComponent', () => {
     });
   });
 
+  describe('Stop refresh grant', () => {
+    let stopRefreshGrant: ReturnType<typeof vi.spyOn>;
+    let confirmSpy: ReturnType<typeof vi.spyOn>;
+    let openSnackBar: ReturnType<typeof vi.spyOn>;
+
+    function render(granted: string[]): HTMLElement {
+      roles = granted;
+      component.session = {
+        ...issuance,
+        status: 'completed',
+        refreshGrantId: 'grant-1',
+        createdAt: '2026-12-20T10:00:00.000Z',
+        updatedAt: '2026-12-20T10:00:00.000Z',
+        notifications: [],
+      } as unknown as Session;
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    function stopButton(): HTMLButtonElement | undefined {
+      return [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button'),
+      ].find((button) => button.textContent?.includes('Stop refresh grant'));
+    }
+
+    function grantRow(): HTMLElement {
+      return [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.info-item'),
+      ].find((item) => item.querySelector('dt')?.textContent?.trim() === 'Refresh grant')!;
+    }
+
+    beforeEach(() => {
+      const sessions = TestBed.inject(SessionManagementService);
+      stopRefreshGrant = vi.spyOn(sessions, 'stopRefreshGrant');
+      vi.spyOn(sessions, 'getSessionLogs').mockResolvedValue([] as never);
+      vi.spyOn(sessions, 'getCredentialStatus').mockResolvedValue([]);
+      confirmSpy = vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      openSnackBar = vi.spyOn(TestBed.inject(MatSnackBar), 'open');
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([[['sessions:read']], [['issuance:offer']]])(
+      'is not offered to %j, who cannot change credential status',
+      (granted) => {
+        render(granted);
+
+        expect(component.canStopRefreshGrant()).toBe(false);
+        expect(stopButton()).toBeUndefined();
+        expect(grantRow().textContent).toContain('grant-1');
+      }
+    );
+
+    it.each([[['credentials:status']], [['issuance:manage']]])(
+      'is offered to %j instead of the endpoint to call by hand',
+      (granted) => {
+        render(granted);
+
+        expectAvailable(
+          fixture,
+          stopButton()!,
+          "Stop the wallet's refresh token, without changing a credential status"
+        );
+        expect(grantRow().textContent).not.toContain('POST /api/session');
+      }
+    );
+
+    it('is not offered for a session without a refresh grant', () => {
+      render(['credentials:status']);
+      component.session = { ...component.session!, refreshGrantId: undefined } as Session;
+      fixture.detectChanges();
+
+      expect(stopButton()).toBeUndefined();
+    });
+
+    it('is not offered for a presentation session', () => {
+      render(['credentials:status']);
+      component.session = { ...component.session!, requestId: 'age-check' } as Session;
+      fixture.detectChanges();
+
+      expect(component.canStopRefreshGrant()).toBe(false);
+      expect(stopButton()).toBeUndefined();
+    });
+
+    it('asks first, says it cannot be undone and keeps the status, and sends nothing when declined', () => {
+      confirmSpy.mockReturnValue(false);
+      render(['credentials:status']);
+
+      stopButton()!.click();
+
+      const question = confirmSpy.mock.lastCall?.[0] as string;
+      expect(question).toContain('Stop the refresh grant grant-1 of this session?');
+      expect(question).toContain('This cannot be undone');
+      expect(question).toContain('Credentials already issued keep their status');
+      expect(stopRefreshGrant).not.toHaveBeenCalled();
+    });
+
+    it('stays focusable while it stops the grant: a second click sends one request', () => {
+      stopRefreshGrant.mockReturnValue(new Promise(() => undefined));
+      render(['credentials:status']);
+      const stop = stopButton()!;
+
+      stop.click();
+      fixture.detectChanges();
+      stop.click();
+      fixture.detectChanges();
+
+      expect(confirmSpy).toHaveBeenCalledOnce();
+      expect(stopRefreshGrant).toHaveBeenCalledExactlyOnceWith('issuance-1');
+      expectUnavailable(fixture, stop, 'Stopping the refresh grant…');
+    });
+
+    it('says it stopped the grant, replaces the button and moves the focus to the note', async () => {
+      stopRefreshGrant.mockResolvedValue(undefined);
+      render(['credentials:status']);
+      const stop = stopButton()!;
+      stop.focus();
+
+      stop.click();
+      await vi.waitFor(() => expect(component.stoppingRefreshGrant).toBe(false));
+      fixture.detectChanges();
+
+      expect(openSnackBar).toHaveBeenCalledWith('Refresh grant stopped', 'Close', {
+        duration: 3000,
+      });
+      expect(stopButton()).toBeUndefined();
+      const note = grantRow().querySelector<HTMLElement>('.refresh-grant-stopped')!;
+      expect(note.textContent).toContain("Stopped: the wallet's refresh token is refused");
+      await vi.waitFor(() => expect(document.activeElement).toBe(note));
+
+      // Polls replace the session; the grant it names stays stopped on this page.
+      component.session = { ...component.session! } as Session;
+      fixture.detectChanges();
+      expect(grantRow().querySelector('.refresh-grant-stopped')).not.toBeNull();
+      expect(stopButton()).toBeUndefined();
+
+      // Another grant can be stopped.
+      component.session = { ...component.session!, refreshGrantId: 'grant-2' } as Session;
+      fixture.detectChanges();
+      expect(stopButton()).toBeDefined();
+    });
+
+    it("shows the backend's reason and keeps the button and its focus when the session is gone (404)", async () => {
+      stopRefreshGrant.mockRejectedValue({ statusCode: 404, message: 'Session not found' });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(['credentials:status']);
+      const stop = stopButton()!;
+      stop.focus();
+
+      stop.click();
+      await vi.waitFor(() => expect(component.stoppingRefreshGrant).toBe(false));
+      fixture.detectChanges();
+
+      expect(openSnackBar.mock.lastCall?.[0]).toBe(
+        'The refresh grant could not be stopped: Session not found'
+      );
+      expect(stopButton()).toBe(stop);
+      expect(document.activeElement).toBe(stop);
+    });
+
+    it("shows the backend's reason and keeps the button when the session has no grant (409)", async () => {
+      stopRefreshGrant.mockRejectedValue({
+        statusCode: 409,
+        message:
+          'The session belongs to no refresh grant that carries the claims (refreshTokenClaims: "token")',
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(['credentials:status']);
+
+      stopButton()!.click();
+      await vi.waitFor(() => expect(component.stoppingRefreshGrant).toBe(false));
+      fixture.detectChanges();
+
+      expect(openSnackBar.mock.lastCall?.[0]).toBe(
+        'The refresh grant could not be stopped: The session belongs to no refresh grant that carries the claims (refreshTokenClaims: "token")'
+      );
+      expectAvailable(
+        fixture,
+        stopButton()!,
+        "Stop the wallet's refresh token, without changing a credential status"
+      );
+    });
+  });
+
   it('counts the manage roles toward a side, like the backend', () => {
     roles = ['presentation:request', 'issuance:manage'];
     component.session = issuance;

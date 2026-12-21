@@ -63,3 +63,31 @@ export function authorizationServerIssuer(
             return `${credentialIssuer}/chained-as`;
     }
 }
+
+/** An authorization server as the credential issuer metadata lists it. */
+export interface AdvertisedAuthorizationServer {
+    issuer: string;
+    endpoint: AuthorizationServerEndpoint;
+}
+
+/**
+ * The authorization servers the credential issuer metadata lists in
+ * `authorization_servers`: enabled entries that can be advertised, once per
+ * issuer identifier, in configuration order.
+ * @param credentialIssuer The tenant's credential issuer URL.
+ */
+export function advertisedAuthorizationServers(
+    servers: readonly ManagedAuthorizationServerData[],
+    credentialIssuer: string,
+): AdvertisedAuthorizationServer[] {
+    const advertised: AdvertisedAuthorizationServer[] = [];
+    for (const server of servers) {
+        if (server.enabled === false) continue;
+        const endpoint = toAuthorizationServerEndpoint(server);
+        if (!endpoint) continue;
+        const issuer = authorizationServerIssuer(endpoint, credentialIssuer);
+        if (advertised.some((entry) => entry.issuer === issuer)) continue;
+        advertised.push({ issuer, endpoint });
+    }
+    return advertised;
+}

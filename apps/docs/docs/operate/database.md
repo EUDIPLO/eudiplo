@@ -179,6 +179,10 @@ Reconciling compares each status list of a tenant with the latest
 - **Revocations and suspensions are re-applied.** An entry the register shows
   as revoked is revoked again; one it shows as suspended is suspended again
   if the list holds it as valid.
+- **Re-applied entries stop refresh grants.** An entry that belongs to a
+  [refresh grant that carries the claims](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims)
+  and is revoked or suspended again stops that grant, also when EUDIPLO had
+  revoked it only because the credential was renewed.
 - **Nothing is reinstated.** A revoked entry is never changed, and a change
   back to valid (or from revoked to suspended) is not re-applied but reported
   under `kept`, for you to decide.

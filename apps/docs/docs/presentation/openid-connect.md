@@ -79,6 +79,12 @@ The ID token is signed by the tenant's [authorization server key chain](../trust
 - There is no userinfo endpoint, refresh token or logout. The access token is opaque and accepted nowhere.
 - The sign-in is an ordinary presentation session of the tenant: it appears in the session list, triggers the configuration's webhook and follows the tenant's retention. A webhook that answers with a `redirectUri` replaces the sign-in's callback, so a same-device sign-in can no longer finish; leave it out for configurations used here.
 
+### Several credentials in one sign-in
+
+When the presentation configuration asks for more than one credential, for example a PID and an e-mail credential, the ID token carries the claims of all of them under `credentials`. EUDIPLO checks each credential on its own ([Verification pipeline](../concepts/presentation.md#verification-pipeline)): its issuer signature, its issuer's trust (unless the configuration sets `allowUntrustedIssuers`) and its key binding against its own holder key. It does not check that the credentials belong to the same holder. A wallet working with a second person could answer with the PID of one and the e-mail credential of the other, and both end up in one ID token.
+
+EUDIPLO does not compare the holder keys of the credentials. Wallets usually bind each credential to its own key, so that a key cannot be used to track the holder from one relying party to the next; OpenID4VCI 1.0 asks for this between the copies of a batch ([Section 3.3.2](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#section-3.3.2)). A check for one shared key would fail for such wallets. Where it matters that the claims describe one person, take them from one credential. A [subject binding](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) at issuance makes sure the second credential was issued to the person of a presented PID, but it does not tie the two credentials together at sign-in.
+
 ### Stable subject and top-level claims
 
 Identity brokers such as Keycloak recognize a returning user by `sub` and map claims from the top level of the ID token. Two client fields support this:

@@ -53,10 +53,12 @@ import {
     UNKNOWN_CREDENTIAL_CONFIGURATIONS,
     type UnknownCredentialConfigurations,
 } from "../../ports/unknown-credential-configurations.js";
+import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
+import { CHAINED_SERVER, looksSealed } from "../domain/sealed-refresh-grant.js";
 import {
     hashAuthorizationCode,
     hostedAccessTokenLifetimeSeconds,
@@ -83,6 +85,7 @@ import {
     ChainedAsTokenResponseDto,
     DEFAULT_DPOP_SIGNING_ALG_VALUES_SUPPORTED,
     issueRefreshTokenIfEnabled,
+    persistTokenRequestSession,
     resolveSessionForTokenRequest,
     resolveTokenBinding,
     resolveWalletAttestationPolicy,
@@ -164,6 +167,7 @@ export class ChainedAsService {
         private readonly secrets: SecretFieldValues,
         @Inject(UNKNOWN_CREDENTIAL_CONFIGURATIONS)
         private readonly unknownConfigurations: UnknownCredentialConfigurations,
+        private readonly hostedSealedRefresh: HostedSealedRefresh,
         @Optional() private readonly metricService?: MetricService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
@@ -893,12 +897,30 @@ export class ChainedAsService {
             request,
         );
 
+        const refreshTokens = refreshTokenPolicy(config.token);
+        // A sealed refresh token carries its grant (`refreshTokenClaims: "token"`).
+        const sealedGrant =
+            request.grant_type === "refresh_token" && request.refresh_token
+                ? await this.hostedSealedRefresh
+                      .openForRefresh({
+                          tenantId,
+                          server: CHAINED_SERVER,
+                          session,
+                          refreshToken: request.refresh_token,
+                          sealedClaims: refreshTokens.sealedClaims,
+                      })
+                      .catch((error) => {
+                          throw toOAuthHttpError(error, this.logger);
+                      })
+                : undefined;
+
         // After the grant is checked, so that a code alone does not tell
         // which configurations are disabled.
         await this.assertNoDisabledConfiguration(
             tenantId,
             session,
             request.grant_type === "refresh_token" ? "refresh_token" : "code",
+            sealedGrant?.cfg,
         );
 
         const { tokenType, dpopJkt } = await resolveTokenBinding(
@@ -907,6 +929,11 @@ export class ChainedAsService {
             session,
             dpopJwt,
         );
+
+        // The new batch is issued through a new issuance session, which the
+        // access token names as `issuer_state`.
+        if (sealedGrant)
+            await this.hostedSealedRefresh.renew(sealedGrant, session);
 
         const tokenLifetime = hostedAccessTokenLifetimeSeconds(config.token);
         const jti = v4();
@@ -935,17 +962,45 @@ export class ChainedAsService {
 
         session.status = ChainedAsSessionStatus.TOKEN_ISSUED;
         session.accessTokenJti = jti;
-        const refreshToken = issueRefreshTokenIfEnabled(
+        const refreshToken = await issueRefreshTokenIfEnabled(
             session,
             config.token,
             request.grant_type,
-        );
+            refreshTokens.sealedClaims || sealedGrant
+                ? this.hostedSealedRefresh.sealFor({
+                      tenantId,
+                      server: CHAINED_SERVER,
+                      session,
+                      grantType: request.grant_type,
+                      sealedClaims: refreshTokens.sealedClaims,
+                      grant: sealedGrant,
+                      identity: () =>
+                          upstreamIdentity(session) ?? {
+                              iss: chainedAsUrl,
+                              sub: session.clientId,
+                              token_claims: tokenPayload,
+                          },
+                  })
+                : undefined,
+        ).catch((error) => {
+            throw toOAuthHttpError(error, this.logger);
+        });
+        if (refreshToken && looksSealed(refreshToken)) {
+            // The refresh token carries the claims; the upstream identity
+            // they came from is no longer needed.
+            session.upstreamIdTokenClaims = null;
+            session.upstreamAccessTokenClaims = null;
+        }
         retainSessionForIssuedTokens(
             session,
             new Date(Date.now() + tokenLifetime * 1000),
         );
 
-        await this.sessionRepository.save(session);
+        await persistTokenRequestSession(
+            this.sessionRepository,
+            session,
+            request,
+        );
         await this.events.recordQuietly({
             tenantId,
             sessionId: session.issuerState ?? null,
@@ -984,6 +1039,7 @@ export class ChainedAsService {
         tenantId: string,
         session: ChainedAsSession,
         grant: "refresh_token" | "code",
+        sealedConfigurationIds: readonly string[] = [],
     ): Promise<void> {
         const offer = session.issuerState
             ? await this.sessionStore
@@ -996,6 +1052,7 @@ export class ChainedAsService {
                   })
             : undefined;
         const ids = [
+            ...sealedConfigurationIds,
             ...(offer?.credentialConfigurationIds ?? []),
             ...(session.authorizationDetails ?? []).flatMap((detail) =>
                 typeof detail.credential_configuration_id === "string"
@@ -1086,24 +1143,31 @@ export class ChainedAsService {
             issuerState,
         );
 
-        if (
-            !chainedSession?.upstreamIdTokenClaims &&
-            !chainedSession?.upstreamAccessTokenClaims
-        ) {
-            return undefined;
-        }
-
-        // Combine ID token and access token claims, preferring ID token for identity
-        const idClaims = chainedSession.upstreamIdTokenClaims ?? {};
-        const accessClaims = chainedSession.upstreamAccessTokenClaims ?? {};
-
-        return {
-            iss: (idClaims.iss as string) ?? (accessClaims.iss as string) ?? "",
-            sub: (idClaims.sub as string) ?? (accessClaims.sub as string) ?? "",
-            token_claims: {
-                ...accessClaims,
-                ...idClaims, // ID token claims take precedence
-            },
-        };
+        return chainedSession ? upstreamIdentity(chainedSession) : undefined;
     }
+}
+
+/**
+ * The upstream identity of a chained session: its ID token and access token
+ * claims, the ID token's taking precedence. `undefined` without either.
+ */
+function upstreamIdentity(
+    chainedSession: ChainedAsSession,
+): AuthorizationIdentity | undefined {
+    if (
+        !chainedSession.upstreamIdTokenClaims &&
+        !chainedSession.upstreamAccessTokenClaims
+    ) {
+        return undefined;
+    }
+    const idClaims = chainedSession.upstreamIdTokenClaims ?? {};
+    const accessClaims = chainedSession.upstreamAccessTokenClaims ?? {};
+    return {
+        iss: (idClaims.iss as string) ?? (accessClaims.iss as string) ?? "",
+        sub: (idClaims.sub as string) ?? (accessClaims.sub as string) ?? "",
+        token_claims: {
+            ...accessClaims,
+            ...idClaims, // ID token claims take precedence
+        },
+    };
 }

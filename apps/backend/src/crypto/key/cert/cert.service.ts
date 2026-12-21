@@ -18,6 +18,7 @@ import {
     presentedChain,
     servedCertificateChain,
 } from "../domain/credential-headers.js";
+import { keyChainCrlUrl } from "../domain/crl-distribution-point.js";
 import { retiredKeysOf } from "../domain/retired-keys.js";
 import { KeyChainUpdateDto } from "../dto/key-chain-update.dto.js";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
@@ -269,6 +270,42 @@ export class CertService {
     }
 
     /**
+     * Whether the leaf names no CRL but the one EUDIPLO publishes for this
+     * key chain's CA. EUDIPLO revokes no certificate, so that CRL cannot
+     * list the leaf: fetching it over `PUBLIC_URL` before each signature
+     * would only add a round trip, or a timeout where the instance cannot
+     * reach its own `PUBLIC_URL`.
+     */
+    private namesOnlyOwnCrl(cert: CertificateInfo): boolean {
+        if (!cert.keyChain) return false;
+        let urls: string[];
+        try {
+            urls = (
+                parseX509Certificate(cert.crt[0]).getExtension(
+                    x509.CRLDistributionPointsExtension,
+                )?.distributionPoints ?? []
+            ).flatMap(
+                (point) =>
+                    point.distributionPoint?.fullName?.map(
+                        (name) => name.uniformResourceIdentifier ?? "",
+                    ) ?? [""],
+            );
+        } catch {
+            return false;
+        }
+        if (urls.length === 0) return false;
+        const own = keyChainCrlUrl(
+            this.configService.getOrThrow<string>("PUBLIC_URL"),
+            cert.tenantId,
+            cert.keyChain.id,
+        );
+        return (
+            urls.every((url) => url === own) &&
+            this.keyChainService.publishesCrl(cert.keyChain)
+        );
+    }
+
+    /**
      * Validate a certificate for expiry and revocation.
      */
     async validateCertificate(
@@ -293,7 +330,7 @@ export class CertService {
             // Check CRL revocation if service is available. The CRL must be
             // signed by the leaf's issuer, which is in the rest of the chain
             // or is the key chain's root CA.
-            if (this.crlValidationService) {
+            if (this.crlValidationService && !this.namesOnlyOwnCrl(cert)) {
                 const issuerCandidates = [
                     ...cert.crt.slice(1),
                     cert.keyChain?.rootCertificate,

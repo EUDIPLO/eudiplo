@@ -22,6 +22,7 @@ import { getDefaultSecret, readConfig } from "../utils.js";
 import {
     BACKEND_TEST_CA_PATH,
     OIDF_HTTPD_CA_PATH,
+    OIDF_HTTPD_PORT,
     shouldExportOidfLogs,
     useOidfContainers,
 } from "./oidf-setup.js";
@@ -127,7 +128,8 @@ const getRootTrustAnchorPemFromKeyChain = (
 describe("OIDF - oid4vci-1_0-issuer-haip-test-plan", () => {
     const PUBLIC_DOMAIN =
         import.meta.env.VITE_DOMAIN ?? "host.testcontainers.internal:3000";
-    const OIDF_URL = import.meta.env.VITE_OIDF_URL ?? "https://localhost:8443";
+    const OIDF_URL =
+        import.meta.env.VITE_OIDF_URL ?? `https://localhost:${OIDF_HTTPD_PORT}`;
     const OIDF_DEMO_TOKEN = import.meta.env.VITE_OIDF_DEMO_TOKEN;
     const MODULE_FILTERS = (import.meta.env.VITE_OIDF_MODULES ?? "")
         .split(",")

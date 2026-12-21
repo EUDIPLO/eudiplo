@@ -1,10 +1,17 @@
+import { randomUUID } from "node:crypto";
 import type { MetricService } from "nestjs-otel";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DataSource } from "typeorm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../../../test/secrets/secret-test-sources.js";
 import { memorySecretStore } from "../../../../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../../../../platform/secrets/application/secret-references.js";
 import { SecretFieldValues } from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
+import { TypeOrmChainedAsSessionRepository } from "../adapters/typeorm-chained-as-session.repository.js";
+import { ChainedAsSessionStatus } from "../domain/chained-as-session.js";
+import { hashRefreshToken } from "../domain/token-grant-rules.js";
+import type { ChainedAsTokenRequestDto } from "../shared/dto/chained-as.dto.js";
+import { ChainedAsSessionEntity } from "../shared/entities/chained-as-session.entity.js";
 import { ChainedAsService } from "./chained-as.service.js";
 import type { OidcDiscoveryResolver } from "./ports/oidc-discovery-resolver.js";
 
@@ -509,5 +516,91 @@ describe("ChainedAsService disabled credential configurations", () => {
         await expect(
             check({ issuerState: "offer-session" }, "refresh_token"),
         ).resolves.toBeUndefined();
+    });
+});
+
+describe("ChainedAsService refresh token rotation", () => {
+    let db: DataSource;
+
+    beforeEach(async () => {
+        db = await new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities: [ChainedAsSessionEntity],
+            synchronize: true,
+        }).initialize();
+    });
+
+    afterEach(async () => {
+        if (db?.isInitialized) await db.destroy();
+    });
+
+    it("refuses the refresh when the token is revoked while it runs", async () => {
+        const id = randomUUID();
+        await db.getRepository(ChainedAsSessionEntity).save({
+            id,
+            tenantId: "tenant-1",
+            status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            issuerState: "issuer-state",
+            clientId: "wallet",
+            redirectUri: "https://wallet.example/cb",
+            expiresAt: new Date(Date.now() + 600_000),
+            refreshToken: hashRefreshToken("refresh"),
+            refreshTokenExpiresAt: new Date(Date.now() + 60_000),
+        });
+        const sessionRepository = new TypeOrmChainedAsSessionRepository(
+            db.getRepository(ChainedAsSessionEntity),
+        );
+        const service = Object.assign(
+            Object.create(ChainedAsService.prototype) as ChainedAsService,
+            {
+                settings: { publicUrl: "https://issuer.example" },
+                getChainedAsConfig: vi.fn().mockResolvedValue({}),
+                assertNoDisabledConfiguration: vi.fn(),
+                issuanceService: {
+                    getIssuanceConfiguration: vi.fn().mockResolvedValue({}),
+                },
+                walletAttestationService: {
+                    verifyWalletAttestation: vi.fn(),
+                },
+                traceService: { getSpan: vi.fn() },
+                sessionRepository,
+                // Refresh tokens are not sealed.
+                hostedSealedRefresh: {
+                    openForRefresh: vi.fn().mockResolvedValue(undefined),
+                    sealFor: vi.fn().mockReturnValue(undefined),
+                },
+                cryptoService: { getCallbackContext: vi.fn() },
+                dpopProofs: { register: vi.fn() },
+                keyChainService: {
+                    resolveAuthorizationServerKeyChain: vi
+                        .fn()
+                        .mockResolvedValue({ id: "authorization-server" }),
+                    // Revocation after the lookup, before the rotation is stored.
+                    signJWT: vi.fn(async () => {
+                        await sessionRepository.revokeRefreshToken(
+                            "tenant-1",
+                            id,
+                        );
+                        return "access-token";
+                    }),
+                },
+                events: { recordQuietly: vi.fn() },
+            },
+        );
+
+        await expect(
+            service.handleToken("tenant-1", {
+                grant_type: "refresh_token",
+                refresh_token: "refresh",
+            } as ChainedAsTokenRequestDto),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { error: "invalid_grant" },
+        });
+        const stored = await db
+            .getRepository(ChainedAsSessionEntity)
+            .findOneByOrFail({ id });
+        expect(stored.refreshToken).toBeNull();
     });
 });

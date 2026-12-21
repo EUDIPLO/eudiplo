@@ -48,7 +48,16 @@ export interface SessionOfferRequest {
     authorization_server?: string;
     credentialClaims?: Record<
         string,
-        | { type: "inline"; claims: Record<string, any> }
+        | {
+              type: "inline";
+              claims: Record<string, any>;
+              /**
+               * Sealed claims of a refresh (`refreshTokenClaims: "token"`):
+               * resolved and checked at the first token request. Never set
+               * from an offer request.
+               */
+              sealed?: true;
+          }
         | { type: "attributeProvider"; attributeProviderId: string }
         | { type: "webhook"; webhook: WebhookConfiguration }
     >;
@@ -143,6 +152,8 @@ export interface SessionData {
     walletInstanceStatus?: WalletInstanceStatus | null;
     /** SHA-256 hash of the refresh token; the token itself is not stored. */
     refresh_token?: string;
+    /** Sealed refresh grant the session belongs to, see the session entity. */
+    refreshGrantId?: string | null;
     refresh_token_expires_at?: Date;
     request_uri?: string;
     request_uri_expires_at?: Date;

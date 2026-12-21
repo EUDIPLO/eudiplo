@@ -71,7 +71,7 @@ rejects versions newer than its own.
 | `KmsConfig`          | `KmsConfigFile`               | 3               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
-| `IssuanceConfig`     | `IssuanceConfigFile`          | 9               | yes       |
+| `IssuanceConfig`     | `IssuanceConfigFile`          | 10              | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 12              |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
@@ -231,6 +231,15 @@ and the authentic source authorization step
 The v8 to v9 step changes nothing, and `eudiplo config upgrade` wraps a bare
 issuance configuration file with `authenticSources` as v9. 11.0 cannot read
 v9 files.
+
+**IssuanceConfig v10**, after EUDIPLO 11.0, adds the optional
+`token.refreshTokenClaims` (`session`, `token`) on `built-in`, `chained` and
+`oid4vp` authorization servers: with `token`, the refresh token carries the
+claims ([Refresh tokens that carry the claims](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims)).
+`token` is refused together with `refreshTokenEnabled: false`. The v9 to v10
+step changes nothing, and `eudiplo config upgrade` wraps a bare issuance
+configuration file that sets the field as v10. Earlier releases cannot read
+v10 files.
 
 **CredentialConfig v2** came with EUDIPLO 10.0. It accepts `x509` as
 `frameworkType` of `schemaMeta.trustedAuthorities` entries, with the root

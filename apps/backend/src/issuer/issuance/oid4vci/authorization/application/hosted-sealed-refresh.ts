@@ -1,0 +1,228 @@
+import type { CreateSession } from "../../../../../session/application/create-session.js";
+import { SessionNotFound } from "../../../../../session/application/session-errors.js";
+import type { SessionStore } from "../../../../../session/application/session-store.js";
+import type { AuthorizationIdentity } from "../../../../configuration/credentials/domain/authorization-identity.js";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
+import type { ChainedAsSession } from "../domain/chained-as-session.js";
+import { OAuthError } from "../domain/oauth-error.js";
+import {
+    fitsTokenRequest,
+    newTokenId,
+    type SealedRefreshGrant,
+} from "../domain/sealed-refresh-grant.js";
+import { requestedCredentialConfigurationIds } from "../domain/token-grant-rules.js";
+import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-credential-status.js";
+import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
+import {
+    approvalRequiredForRefresh,
+    assertRefreshGrantNotStopped,
+} from "./check-refresh-grant-status.js";
+import { claimsUnavailable } from "./sealed-claims-error.js";
+import {
+    inlineSealedClaims,
+    type ResolveSealedClaims,
+    renewalSession,
+    sealedGrantContext,
+} from "./sealed-refresh-claims.js";
+
+/**
+ * Refresh tokens that carry the claims (`refreshTokenClaims: "token"`) for
+ * the chained and OID4VP authorization servers. Their authorization session
+ * already serves as the grant record: it holds the hash of the current
+ * refresh token, rotates it and expires with it, and holds no claims of the
+ * sealed grant.
+ */
+export class HostedSealedRefresh {
+    constructor(
+        private readonly sealer: RefreshTokenSealer,
+        private readonly claims: Pick<
+            ResolveSealedClaims,
+            "execute" | "requiresApproval"
+        >,
+        private readonly sessions: Pick<
+            SessionStore,
+            "getForTenant" | "updateForTenant"
+        >,
+        private readonly createSession: Pick<CreateSession, "execute">,
+        private readonly statuses: RefreshGrantCredentialStatuses,
+    ) {}
+
+    /**
+     * The grant a refresh token presented to the server `server` carries,
+     * when it is sealed. `undefined` for an opaque token, which refreshes
+     * through the issuance session as before.
+     *
+     * @throws OAuthError `invalid_grant` when the token is sealed but does
+     * not open, belongs to another session or server, the server no longer
+     * seals refresh tokens, a credential of the grant is revoked or
+     * suspended, or one of its configurations now requires approval
+     */
+    async openForRefresh(input: {
+        tenantId: string;
+        server: string;
+        session: ChainedAsSession;
+        refreshToken: string;
+        sealedClaims: boolean;
+    }): Promise<SealedRefreshGrant | undefined> {
+        const grant = await this.sealer.open(
+            input.tenantId,
+            input.refreshToken,
+        );
+        if (!grant) return undefined;
+        if (
+            !input.sealedClaims ||
+            grant.gid !== input.session.id ||
+            grant.srv !== input.server
+        ) {
+            throw new OAuthError(
+                "invalid_grant",
+                "Invalid or expired refresh_token",
+            );
+        }
+        await assertRefreshGrantNotStopped(
+            this.statuses,
+            input.tenantId,
+            grant.gid,
+        );
+        if (await this.claims.requiresApproval(input.tenantId, grant.cfg))
+            throw approvalRequiredForRefresh();
+        return grant;
+    }
+
+    /**
+     * The issuance session a sealed refresh issues the new batch through.
+     * The authorization session is pointed at it, so the new access token
+     * names it as `issuer_state`.
+     */
+    async renew(
+        grant: SealedRefreshGrant,
+        session: ChainedAsSession,
+    ): Promise<void> {
+        const renewal = await this.createSession.execute(
+            renewalSession(grant, {
+                dpopJkt: session.dpopJkt,
+                walletInstanceStatus: grant.wis,
+            }),
+        );
+        session.issuerState = renewal.id;
+    }
+
+    /**
+     * The refresh token of a first token request: the claims of the
+     * granted configurations, resolved now and stored inline on the
+     * issuance session for the first batch, sealed with the grant.
+     * `undefined` when there is no issuance session, a granted configuration
+     * requires approval or a source defers; the
+     * token then gets no refresh token.
+     *
+     * @throws OAuthError `invalid_grant` when the claims cannot be resolved
+     */
+    async sealFirst(input: {
+        tenantId: string;
+        server: string;
+        session: ChainedAsSession;
+        identity: AuthorizationIdentity;
+        expiresAt: Date;
+    }): Promise<string | undefined> {
+        const { session } = input;
+        const issuance = await this.sessions
+            .getForTenant(input.tenantId, session.issuerState)
+            // A wallet-initiated request names no issuance session.
+            .catch((error: unknown) => {
+                if (error instanceof SessionNotFound) return undefined;
+                throw error;
+            });
+        if (!issuance) return undefined;
+        const requested = (session.authorizationDetails ?? []).flatMap(
+            (detail) =>
+                typeof detail.credential_configuration_id === "string"
+                    ? [detail.credential_configuration_id]
+                    : [],
+        );
+        const cfg =
+            requested.length > 0
+                ? requested
+                : offeredConfigurationIds(issuance);
+        const claims = await this.claims
+            .execute({
+                session: issuance,
+                credentialConfigurationIds: cfg,
+                identity: input.identity,
+            })
+            // The credential endpoint resolves them again and reports why.
+            .catch((error: unknown) => {
+                if (claimsUnavailable(error)) return undefined;
+                throw error;
+            });
+        if (!claims) return undefined;
+        await this.sessions.updateForTenant(input.tenantId, issuance.id, {
+            credentialPayload: inlineSealedClaims(issuance, claims),
+        });
+        const req = requestedCredentialConfigurationIds(
+            session.authorizationDetails,
+        );
+        const token = await this.sealer.seal({
+            v: 1,
+            gid: session.id,
+            jti: newTokenId(),
+            tid: input.tenantId,
+            srv: input.server,
+            exp: Math.floor(input.expiresAt.getTime() / 1000),
+            ...sealedGrantContext(issuance),
+            ...(issuance.walletInstanceStatus
+                ? { wis: issuance.walletInstanceStatus }
+                : {}),
+            cid: session.clientId,
+            ...(session.dpopJkt ? { dpop_jkt: session.dpopJkt } : {}),
+            cfg,
+            ...(req.length > 0 ? { req } : {}),
+            claims,
+        });
+        if (!fitsTokenRequest(token)) return undefined;
+        // The authorization session is the grant record; the credentials
+        // of the issuance session are checked before the grant refreshes.
+        await this.sessions.updateForTenant(input.tenantId, issuance.id, {
+            refreshGrantId: session.id,
+        });
+        return token;
+    }
+
+    /**
+     * How `issueRefreshTokenIfEnabled` makes the refresh token of this token
+     * request: the rotated sealed grant of a sealed refresh, a new sealed
+     * grant for the first token while the server seals refresh tokens, or
+     * `undefined` for an opaque token.
+     */
+    sealFor(input: {
+        tenantId: string;
+        server: string;
+        session: ChainedAsSession;
+        grantType: string;
+        sealedClaims: boolean;
+        /** Grant of the presented refresh token, from {@link openForRefresh}. */
+        grant: SealedRefreshGrant | undefined;
+        identity: () => AuthorizationIdentity;
+    }): ((expiresAt: Date) => Promise<string | undefined>) | undefined {
+        const { grant } = input;
+        if (grant) return () => this.reseal(grant, input.session.dpopJkt);
+        if (!input.sealedClaims || input.grantType !== "authorization_code")
+            return undefined;
+        return (expiresAt) =>
+            this.sealFirst({
+                tenantId: input.tenantId,
+                server: input.server,
+                session: input.session,
+                identity: input.identity(),
+                expiresAt,
+            });
+    }
+
+    /** The rotated token of a sealed grant: the same grant, a new token ID. */
+    reseal(grant: SealedRefreshGrant, dpopJkt?: string): Promise<string> {
+        return this.sealer.seal({
+            ...grant,
+            jti: newTokenId(),
+            ...(dpopJkt ? { dpop_jkt: dpopJkt } : {}),
+        });
+    }
+}

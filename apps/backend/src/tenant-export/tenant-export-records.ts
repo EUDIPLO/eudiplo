@@ -88,6 +88,7 @@ export const SESSION_COLUMNS = {
     browserOrigin: "export",
     tenantId: "export",
     reference: "export",
+    refreshGrantId: "export",
     status: "export",
     // SHA-256 of the authorization or pre-authorized code.
     authorization_code: "omit",
@@ -300,6 +301,8 @@ export const STATUS_ENTRY_COLUMNS = {
     issuanceSetId: "export",
     statusUpdatedAt: "export",
     reference: "export",
+    refreshGrantId: "export",
+    holdsRefreshGrant: "export",
     keyChainId: "export",
     issuedAt: "export",
     statusReason: "export",

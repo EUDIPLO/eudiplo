@@ -365,6 +365,7 @@
         [sessionId]="session.id"
         [sessionStatus]="getSessionStatusValue(session)"
         [canChange]="canChangeCredentialStatus()"
+        [refreshGrantId]="session.refreshGrantId"
       />
     }
 
@@ -453,6 +454,56 @@
             <div class="info-item">
               <dt>Reference</dt>
               <dd>{{ session.reference }}</dd>
+            </div>
+          }
+
+          @if (session.refreshGrantId) {
+            <div class="info-item">
+              <dt>Refresh grant</dt>
+              <dd class="value-with-copy">
+                <span>{{ session.refreshGrantId }}</span>
+                <button
+                  matIconButton
+                  (click)="copyValue(session.refreshGrantId)"
+                  matTooltip="Copy refresh grant ID"
+                  aria-label="Copy refresh grant ID"
+                >
+                  <mat-icon>content_copy</mat-icon>
+                </button>
+              </dd>
+              @if (refreshGrantStopped()) {
+                <dd class="refresh-grant-stopped" tabindex="-1" #refreshGrantStoppedNote>
+                  <mat-icon aria-hidden="true">block</mat-icon>
+                  Stopped: the wallet's refresh token is refused from now on. Credentials already
+                  issued keep their status.
+                </dd>
+              } @else {
+                <dd>
+                  Revoking or suspending any credential of the grant stops the wallet's refresh
+                  token.
+                  @if (canStopRefreshGrant()) {
+                    To stop it without changing a credential status, use Stop refresh grant. This
+                    page cannot tell whether the grant was stopped already; stopping it again
+                    changes nothing.
+                  }
+                </dd>
+                @if (canStopRefreshGrant()) {
+                  <dd>
+                    <button
+                      matButton="outlined"
+                      type="button"
+                      class="danger stop-refresh-grant"
+                      (click)="stopRefreshGrant()"
+                      [disabled]="stoppingRefreshGrant"
+                      disabledInteractive
+                      [matTooltip]="stopRefreshGrantTooltip"
+                    >
+                      <mat-icon>block</mat-icon>
+                      Stop refresh grant
+                    </button>
+                  </dd>
+                }
+              }
             </div>
           }
 

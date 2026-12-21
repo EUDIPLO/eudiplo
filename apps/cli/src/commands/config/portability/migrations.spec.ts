@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { upgradeDocument } from "./migrations.js";
 
 describe("offline configuration migrations", () => {
-    it("upgrades a v1 issuance document to v9 without retaining metadata.id", () => {
+    it("upgrades a v1 issuance document to v10 without retaining metadata.id", () => {
         const result = upgradeDocument({
             $schema:
                 "https://eudiplo.dev/schemas/v1/IssuanceConfigFile.schema.json",
@@ -16,7 +16,7 @@ describe("offline configuration migrations", () => {
         });
 
         expect(result.document.$schema).toBe(
-            "https://eudiplo.dev/schemas/v9/IssuanceConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v10/IssuanceConfigFile.schema.json",
         );
         expect(result.document.spec.walletProviderTrustLists).toEqual([
             { url: "https://example.com/trust-list" },
@@ -30,6 +30,7 @@ describe("offline configuration migrations", () => {
             "issuance-config-v7-registration-certificate-import-only",
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
+            "issuance-config-v10-refresh-token-claims",
         ]);
         expect(result.issues).toEqual([]);
     });

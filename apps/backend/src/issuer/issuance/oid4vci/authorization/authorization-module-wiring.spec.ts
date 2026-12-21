@@ -1,5 +1,6 @@
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import { describe, expect, it, vi } from "vitest";
 import { CryptoService } from "../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../crypto/key/key-chain.service.js";
@@ -7,13 +8,16 @@ import {
     EVENT_RECORDER,
     NO_EVENTS,
 } from "../../../../event-register/ports/event-recorder.js";
+import { ENCRYPTION_KEY_PROVIDER } from "../../../../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
 import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
 import { SessionStore } from "../../../../session/application/session-store.js";
 import { SessionConfigService } from "../../../../session/session-config.service.js";
 import { WalletAttestationService } from "../../../../trust/wallet-attestation.service.js";
+import { CREDENTIAL_CLAIMS_PROVIDER } from "../../../configuration/credentials/domain/credential-claims.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { OID4VCI_SETTINGS } from "../oid4vci-settings.js";
@@ -22,11 +26,16 @@ import { DPOP_PROOF_REPLAY_REGISTRY } from "../ports/dpop-proof-replay-registry.
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
 import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-built-in-authorization-server-metadata.js";
 import { ExchangeAccessToken } from "./application/exchange-access-token.js";
+import { HostedSealedRefresh } from "./application/hosted-sealed-refresh.js";
 import { PushAuthorizationRequest } from "./application/push-authorization-request.js";
 import { builtInAuthorizationServerProviders } from "./authorization.module.js";
+import { RefreshGrantEntity } from "./shared/entities/refresh-grant.entity.js";
 
 describe("AuthorizationModule wiring", () => {
     it("constructs the built-in authorization server use cases from their ports", async () => {
+        const statusLists = {
+            refreshGrantStatuses: vi.fn().mockResolvedValue([1]),
+        };
         const dpopProofs = { register: vi.fn() };
         const events = { ...NO_EVENTS };
         const moduleRef = await Test.createTestingModule({
@@ -78,8 +87,35 @@ describe("AuthorizationModule wiring", () => {
                     provide: CREDENTIAL_CONFIGURATION_REPOSITORY,
                     useValue: { listForTenant: vi.fn() },
                 },
+                {
+                    provide: getRepositoryToken(RefreshGrantEntity),
+                    useValue: {},
+                },
+                {
+                    provide: ENCRYPTION_KEY_PROVIDER,
+                    useValue: { name: "test", getKey: vi.fn() },
+                },
+                { provide: CREDENTIAL_CLAIMS_PROVIDER, useValue: {} },
+                { provide: StatusListService, useValue: statusLists },
             ],
         }).compile();
+
+        // Sealed refresh tokens (`refreshTokenClaims: "token"`) are wired.
+        expect(moduleRef.get(ExchangeAccessToken)).toHaveProperty(
+            "sealed.sessions",
+            moduleRef.get(CreateSession),
+        );
+        expect(moduleRef.get(HostedSealedRefresh)).toBeInstanceOf(
+            HostedSealedRefresh,
+        );
+        // Both servers check the grant's credentials with the status lists.
+        for (const checker of [
+            (moduleRef.get(HostedSealedRefresh) as any).statuses,
+            (moduleRef.get(ExchangeAccessToken) as any).sealed.statuses,
+        ]) {
+            await expect(checker.statuses("t", "g")).resolves.toEqual([1]);
+        }
+        expect(statusLists.refreshGrantStatuses).toHaveBeenCalledWith("t", "g");
 
         expect(moduleRef.get(OID4VCI_SETTINGS)).toEqual({
             publicUrl: "https://issuer.example",
