@@ -21,6 +21,7 @@ type MaintenanceRepository = Pick<
     | "findExpiredSessionsForMaintenance"
     | "deleteSessionsCreatedBefore"
     | "removeClaimsOfSessionsCreatedBefore"
+    | "removeClaimsExpiredBefore"
     | "sessionsWithClaimsDue"
     | "removeEvidenceOfSessionsCreatedBefore"
     | "deleteSessionLogsBefore"
@@ -52,6 +53,8 @@ export class CleanupSessions {
             );
         }
 
+        await this.removeExpiredClaims();
+
         const tenants = await this.policies.listForMaintenance();
         for (const tenant of tenants) {
             await this.applyRetention(
@@ -67,6 +70,15 @@ export class CleanupSessions {
                 new Date(Date.now() - this.defaults.ttlSeconds * 1000),
             );
         }
+    }
+
+    /**
+     * Claims whose session set an earlier end (`claimsExpireAt`), such as
+     * the sessions of a sealed refresh, whatever the tenant's retention.
+     * Cheap, so it also runs more often than the full maintenance.
+     */
+    async removeExpiredClaims(): Promise<void> {
+        await this.sessions.removeClaimsExpiredBefore(new Date());
     }
 
     /**

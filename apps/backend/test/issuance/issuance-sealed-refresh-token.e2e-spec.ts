@@ -5,8 +5,10 @@ import { Jwk, type JwsSignerJwk } from "@owf/jose";
 import { exportJWK, generateKeyPair } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
+import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { Session } from "../../src/session/entities/session.entity.js";
 import {
     SESSION_REPOSITORY,
     type SessionRepository,
@@ -231,6 +233,74 @@ describe("Issuance - refresh token that carries the claims", () => {
         );
         // The same refresh token works again.
         await refresh(refreshToken).expect(200);
+    });
+
+    test("keeps the claims of a renewal only while its access token lives", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+
+        const before = Date.now();
+        const renewed = await refresh(refreshToken).expect(200);
+        const renewalId = JSON.parse(
+            Buffer.from(
+                (renewed.body.access_token as string).split(".")[1],
+                "base64url",
+            ).toString(),
+        ).sub as string;
+        expect(renewalId).not.toBe(sessionId);
+        const sessions = app.get(DataSource).getRepository(Session);
+        const renewal = await sessions.findOneByOrFail({ id: renewalId });
+        // The built-in server's access tokens live five minutes; the claims
+        // a minute longer, for clock tolerance.
+        const expiresAt = renewal.claimsExpireAt!.getTime();
+        expect(expiresAt).toBeGreaterThanOrEqual(before + 359_000);
+        expect(expiresAt).toBeLessThanOrEqual(Date.now() + 361_000);
+        // The first session follows the retention period.
+        expect(
+            (await sessions.findOneByOrFail({ id: sessionId })).claimsExpireAt,
+        ).toBeNull();
+
+        const repository = app.get<SessionRepository>(SESSION_REPOSITORY);
+        // Not before the access token expired.
+        await repository.removeClaimsExpiredBefore(new Date(expiresAt));
+        expect(disclosed(await issue(renewed.body.access_token))).toContain(
+            "SEALEDTOWN",
+        );
+
+        await repository.removeClaimsExpiredBefore(new Date(expiresAt + 1));
+        const cleared = await sessions.findOneByOrFail({ id: renewalId });
+        expect(cleared.credentialPayload).toBeNull();
+        expect(cleared.auth_queries).toBeNull();
+        // A request that still gets through is refused rather than served
+        // from the configuration's own claim sources.
+        await expect(issue(renewed.body.access_token)).rejects.toThrow(
+            /use the refresh token for a new batch/,
+        );
+        expect(
+            (await sessions.findOneByOrFail({ id: sessionId }))
+                .credentialPayload,
+        ).not.toBeNull();
+
+        expect(cleared.claimsExpireAt).toBeNull();
+
+        // The refresh token still carries the claims.
+        const again = await refresh(refreshToken).expect(200);
+        expect(disclosed(await issue(again.body.access_token))).toContain(
+            "SEALEDTOWN",
+        );
+    });
+
+    test("the first batch is refused, not served from other sources, once retention cleared its sealed claims", async () => {
+        await configure("token");
+        const { sessionId, accessTokenResponse, issue } = await redeemOffer();
+
+        await applyClaimsRetention(sessionId);
+
+        await expect(issue(accessTokenResponse.access_token)).rejects.toThrow(
+            /use the refresh token for a new batch/,
+        );
     });
 
     /** A copy of the test configuration, with `approval` when given. */

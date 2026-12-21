@@ -155,15 +155,29 @@ export interface RenewalBindings {
 }
 
 /**
+ * How long the claims of a renewal session outlive its access token: covers
+ * the clock tolerance of token verification (`CRYPTO_TOLERANCE`, 5 seconds
+ * by default) and the time between building the session and signing the
+ * token.
+ */
+const RENEWAL_CLAIMS_GRACE_SECONDS = 60;
+
+/**
  * The issuance session a sealed refresh issues the new batch through: the
  * sealed claims inline, already consumed, so that it serves only this
- * access token. Retention deletes it like any other session; the grant
- * stays in the token.
+ * access token. Its claims are removed {@link RENEWAL_CLAIMS_GRACE_SECONDS}
+ * after `accessTokenExpiresAt`, however long the tenant keeps sessions: the
+ * claims stay in the refresh token, and EUDIPLO keeps them only while the
+ * wallet can fetch the batch. Retention deletes the session like any other.
  */
 export function renewalSession(
     grant: SealedRefreshGrant,
     bindings: RenewalBindings,
+    accessTokenExpiresAt: Date,
 ): NewSession {
+    const claimsExpireAt = new Date(
+        accessTokenExpiresAt.getTime() + RENEWAL_CLAIMS_GRACE_SECONDS * 1000,
+    );
     const credentialClaims: NonNullable<
         NonNullable<NewSession["credentialPayload"]>["credentialClaims"]
     > = {};
@@ -204,6 +218,7 @@ export function renewalSession(
             : {}),
         // Its credentials are checked before the grant refreshes again.
         refreshGrantId: grant.gid,
+        claimsExpireAt,
         consumed: true,
         consumedAt: new Date(),
     };

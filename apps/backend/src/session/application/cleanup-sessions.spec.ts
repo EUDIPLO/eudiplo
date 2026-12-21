@@ -18,6 +18,9 @@ function setup() {
         removeClaimsOfSessionsCreatedBefore: vi
             .fn<SessionRepository["removeClaimsOfSessionsCreatedBefore"]>()
             .mockResolvedValue(0),
+        removeClaimsExpiredBefore: vi
+            .fn<SessionRepository["removeClaimsExpiredBefore"]>()
+            .mockResolvedValue(0),
         sessionsWithClaimsDue: vi
             .fn<SessionRepository["sessionsWithClaimsDue"]>()
             .mockImplementation(async (_tenant, _cutoff, ids) =>
@@ -180,6 +183,19 @@ describe("CleanupSessions", () => {
         expect(
             sessions.deleteOrphanedSessionsCreatedBefore,
         ).not.toHaveBeenCalled();
+    });
+
+    it("removes claims whose session set an earlier end, also without tenants", async () => {
+        const { sessions, cleanup } = setup();
+        await cleanup.execute();
+        expect(sessions.removeClaimsExpiredBefore).toHaveBeenCalledWith(
+            new Date("2026-02-01T12:00:00Z"),
+        );
+        await cleanup.removeExpiredClaims();
+        expect(sessions.removeClaimsExpiredBefore).toHaveBeenCalledTimes(2);
+        expect(
+            sessions.findExpiredSessionsForMaintenance,
+        ).toHaveBeenCalledOnce();
     });
 
     it("reloads tenant overrides on every run", async () => {

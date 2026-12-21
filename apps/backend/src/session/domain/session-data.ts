@@ -154,6 +154,8 @@ export interface SessionData {
     refresh_token?: string;
     /** Sealed refresh grant the session belongs to, see the session entity. */
     refreshGrantId?: string | null;
+    /** When the claims are removed before the retention period ends, see the session entity. */
+    claimsExpireAt?: Date;
     refresh_token_expires_at?: Date;
     request_uri?: string;
     request_uri_expires_at?: Date;

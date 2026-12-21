@@ -77,6 +77,24 @@ describe("ResolveCredentialSession", () => {
             }),
         );
     });
+    it("refuses a session of a sealed grant whose claims were removed, without asking the sources", async () => {
+        const f = fixture();
+        f.sessions.getForTenant.mockResolvedValue({
+            ...f.session,
+            refreshGrantId: "grant",
+            credentialPayload: null,
+        });
+        await expect(
+            f.useCase.execute("tenant", "pid", {
+                iss: "local",
+                sub: "session",
+            }),
+        ).rejects.toMatchObject({
+            name: "CredentialClaimsResolutionError",
+            code: "claims_unavailable",
+        });
+        expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+    });
     it("rejects a local token for a different returned session", async () => {
         const f = fixture();
         await expect(

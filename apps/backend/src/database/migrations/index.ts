@@ -114,3 +114,4 @@ export { AddStatusListAllocationOrder1789500000000 } from "./1789500000000-AddSt
 export { AddSessionTokenLookupIndexes1789600000000 } from "./1789600000000-AddSessionTokenLookupIndexes.js";
 export { AddRefreshGrant1789700000000 } from "./1789700000000-AddRefreshGrant.js";
 export { AddRefreshGrantLinks1789800000000 } from "./1789800000000-AddRefreshGrantLinks.js";
+export { AddSessionClaimsExpireAt1789900000000 } from "./1789900000000-AddSessionClaimsExpireAt.js";

@@ -61,6 +61,7 @@ import { SubjectBindingRecordDto } from "../dto/subject-binding-record.dto.js";
 ])
 @Index("IDX_session_tenant_refresh_token", ["tenantId", "refresh_token"])
 @Index("IDX_session_tenant_request_uri", ["tenantId", "request_uri"])
+@Index("IDX_session_claims_expire_at", ["claimsExpireAt"])
 export class Session {
     /**
      * Unique identifier for the session.
@@ -141,6 +142,17 @@ export class Session {
      */
     @Column("varchar", { nullable: true })
     refreshGrantId?: string | null;
+
+    /**
+     * When the session's claims are removed, before its retention period
+     * ends: set on the session a sealed refresh creates, to a minute after
+     * the expiry of its access token, so the claims the refresh token carried are kept
+     * only while the wallet can use them. Null for every other session.
+     * Internal: not part of the API schema.
+     */
+    @ApiHideProperty()
+    @Column({ nullable: true })
+    claimsExpireAt?: Date;
 
     /**
      * Status of the session.

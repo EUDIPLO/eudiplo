@@ -181,6 +181,47 @@ describe("AuthorizationServersService refresh tokens", () => {
     });
 });
 
+describe("AuthorizationServersService sealed refresh", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it.each([
+        [{ lifetimeSeconds: 120 }, 120],
+        [undefined, 3600],
+    ])(
+        "renews a sealed grant with the access token lifetime (%o)",
+        async (token, lifetime) => {
+            const session = {
+                ...authorizedSession(),
+                status: ChainedAsSessionStatus.TOKEN_ISSUED,
+                refreshToken: hashRefreshToken("refresh"),
+                refreshTokenExpiresAt: new Date(NOW.getTime() + DAY_MS),
+            };
+            const { authorizationServers } = service(token, session);
+            const grant = { gid: session.id, cfg: ["pid"] };
+            const renew = vi.fn().mockRejectedValue(new Error("stop"));
+            (authorizationServers as any).hostedSealedRefresh = {
+                openForRefresh: vi.fn().mockResolvedValue(grant),
+                renew,
+            };
+
+            await expect(
+                authorizationServers.handleToken("tenant-1", "pid-auth", {
+                    grant_type: "refresh_token",
+                    refresh_token: "refresh",
+                } as ChainedAsTokenRequestDto),
+            ).rejects.toThrow("stop");
+            expect(renew).toHaveBeenCalledWith(grant, session, lifetime);
+        },
+    );
+});
+
 describe("AuthorizationServersService authorization server key", () => {
     beforeEach(() => {
         vi.useFakeTimers();
