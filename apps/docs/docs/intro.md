@@ -55,4 +55,4 @@ Exact facts: the [management API](reference/api.md), [environment variables](ref
 
 ## Use the docs with a coding assistant
 
-Point your assistant at [`llms.txt`](pathname:///llms.txt), an index of all pages, or at [`llms-full.txt`](pathname:///llms-full.txt), every page in one file. Both follow [llmstxt.org](https://llmstxt.org). `llms-full.txt` contains the Markdown source of each page, so generated content (environment variables, configuration fields, roles and the CLI command reference) is only on the published pages.
+Point your assistant at [`llms.txt`](pathname:///llms.txt), an index of all pages, or at [`llms-full.txt`](pathname:///llms-full.txt), every page in one file. Both follow [llmstxt.org](https://llmstxt.org). Each documentation page is also available on its own as Markdown (generated overview pages such as Reference are not): append `.md` to its address (`/index.md` for this page), or request the page with `Accept: text/markdown`. These files contain the Markdown source of each page, so generated content (environment variables, configuration fields, roles and the CLI command reference) is only on the published pages.

@@ -369,6 +369,16 @@ jobs:
           DOCSEARCH_AGENT_ID: ${{ secrets.DOCSEARCH_AGENT_ID }}
         run: pnpm --filter @eudiplo/docs run build
 
+      - name: Pull Docker Hub images through mirror.gcr.io
+        uses: ./.github/actions/docker-hub-mirror
+
+      - name: Smoke test the documentation image
+        run: |
+          docker build -t docs:pr apps/docs
+          docker run -d --name docs -p 8080:8080 docs:pr
+          apps/docs/deploy/smoke-test.sh
+          docker rm -f docs
+
       - name: Upload built documentation
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

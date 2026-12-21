@@ -16,15 +16,15 @@ pnpm --filter @eudiplo/docs start              # live reload on http://127.0.0.1
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm --filter @eudiplo/docs build` | Runs `prebuild`, then a production build. Broken links and anchors fail the build. |
+| `pnpm --filter @eudiplo/docs build` | Runs `prebuild`, then a production build, then adds the `llms.txt` pointer to the Markdown copies of the pages. Broken links and anchors fail the build. |
 | `pnpm --filter @eudiplo/docs serve` | Serves the last build on port 3003 |
 | `pnpm --filter @eudiplo/docs lint` | markdownlint (`apps/docs/.markdownlint.json`); `lint:fix` fixes what it can |
-| `pnpm --filter @eudiplo/docs test` | Sidebar orphan check, the schema, roles and adopters generator tests, the docs page and anchor tests and the Wallet QA results model tests |
+| `pnpm --filter @eudiplo/docs test` | Sidebar orphan check, the schema, roles and adopters generator tests, the docs page and anchor tests, the `llms.txt` pointer tests and the Wallet QA results model tests |
 | `pnpm --filter @eudiplo/docs typecheck:scripts` | Type-checks the generator scripts |
 
 The search widget reads `ALGOLIA_APP_ID`, `ALGOLIA_SEARCH_API_KEY`, `ALGOLIA_INDEX_NAME` and `DOCSEARCH_AGENT_ID`; local builds work without them.
 
-The build also writes `llms.txt` (an index of all pages) and `llms-full.txt` (every page in one file) for coding assistants, following [llmstxt.org](https://llmstxt.org). `docusaurus-plugin-llms` reads the Markdown sources, so content rendered by components such as `SchemaReference` is not included; link to the published page for those tables.
+The build also writes `llms.txt` (an index of all pages) and `llms-full.txt` (every page in one file) for coding assistants, following [llmstxt.org](https://llmstxt.org), and a Markdown copy of every page under `docs/` next to its HTML (`/issuance/credential-offers` → `/issuance/credential-offers.md`). Generated category pages such as `/reference` have no source file and therefore no copy; they are served as HTML only. `scripts/add-llms-pointer.ts` adds a pointer to `llms.txt` below each copy's title, and `nginx.conf` serves a copy at the page's own address to requests that send `Accept: text/markdown`. Agents that read the HTML find `llms.txt` through a link right after "Skip to main content" (`src/theme/SkipToContent`), which, like the skip link, is shown only while it has keyboard focus. The image smoke test checks these responses, see [Checks](#checks). `docusaurus-plugin-llms` reads the Markdown sources, so content rendered by components such as `SchemaReference` is not included; link to the published page for those tables.
 
 ## Where content goes
 
@@ -82,7 +82,7 @@ Generate other references that can be derived from code too, instead of writing 
 CI runs on every pull request:
 
 - `pnpm --filter @eudiplo/docs lint` (markdownlint) in the Lint job,
-- `pnpm --filter @eudiplo/docs test`, `typecheck:scripts` and `build` in the Build Documentation job,
+- `pnpm --filter @eudiplo/docs test`, `typecheck:scripts` and `build` in the Build Documentation job, which then builds the docs image and runs `deploy/smoke-test.sh` against it (content types, redirects, the Markdown copies and `Accept: text/markdown`),
 - `pnpm --filter @eudiplo/client check:docs-links` in the Build Client job, which fails when a page or heading that the Web Client links to no longer exists.
 
 The build is configured with `onBrokenLinks: 'throw'` and `onBrokenAnchors: 'throw'`, so a link to a missing page or heading fails it. The sidebar orphan check (`scripts/check-sidebar-orphans.ts`) fails when a page is missing from `sidebars.ts` or the sidebar references a page that does not exist.
