@@ -244,12 +244,13 @@
     color: var(--mat-sys-on-surface-variant);
     text-align: center;
 
-    mat-icon {
+    // Only the cell's own icon and message: an empty state in the cell has buttons with icons
+    > mat-icon {
       display: block;
       margin: 0 auto 8px;
     }
 
-    span {
+    > span {
       display: block;
       margin-bottom: 8px;
     }
