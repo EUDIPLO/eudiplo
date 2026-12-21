@@ -31,9 +31,10 @@ EUDIPLO verifies wallet attestations as [draft-ietf-oauth-attestation-based-clie
 
 - From draft 07: a Client Attestation JWT without `iss` is accepted, and an `iss` that is present is not checked.
 - From draft 07: a Client Attestation PoP JWT without `iss` is accepted. For wallets that follow draft 07, a PoP that carries `iss` must still name the attestation's `sub` ([Require wallet attestation](../trust/attestation.md#2-require-wallet-attestation)); draft 08 would ignore the claim.
-- From both drafts (item 13 of the verification rules): a `client_id` in the request is compared with the attestation's `sub` only at the token endpoint of the built-in authorization server, for the authorization code and refresh token grants. It is not compared at the pushed authorization request endpoints, for the pre-authorized code grant, or at the chained and OID4VP-based authorization servers.
+- From drafts 07 and 08 (item 13 of the verification rules): a `client_id` in the request is compared with the attestation's `sub` only at the token endpoint of the built-in authorization server, for the authorization code and refresh token grants. It is not compared at the pushed authorization request endpoints, for the pre-authorized code grant, or at the chained and OID4VP-based authorization servers.
+- From [draft 12](https://www.ietf.org/archive/id/draft-ietf-oauth-attestation-based-client-auth-12.html), the latest draft: a Client Attestation JWT without `iat` is accepted. Draft 12 makes `iat` required in the Client Attestation JWT (section 4), while draft 08 leaves it optional. The attestation's `exp` is required and checked, so its lifetime stays bounded. EUDIPLO applies no freshness policy based on the attestation's `iat` (draft 12, section 7.1, item 6).
 
-A wallet that follows draft 07 and sends `iss` is accepted, as is one that follows draft 08 and leaves it out.
+A wallet that follows draft 07 and sends `iss` is accepted, as is one that follows draft 08 and leaves it out. A wallet that follows draft 08 and leaves out `iat` is accepted as well.
 
 ## OID4VCI (issuance)
 
