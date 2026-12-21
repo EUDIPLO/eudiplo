@@ -160,10 +160,13 @@ describe("HostedSealedRefresh", () => {
     });
 
     it("points the session at a new issuance session on renewal", async () => {
+        vi.useFakeTimers({ now: new Date("2026-12-21T12:00:00Z") });
         const { hosted, createSession } = helper();
         const session = { ...chained };
 
-        await hosted.renew(grant, session);
+        await hosted
+            .renew(grant, session, 600)
+            .finally(() => vi.useRealTimers());
 
         const renewal = createSession.execute.mock.calls[0][0];
         expect(session.issuerState).toBe(renewal.id);
@@ -173,6 +176,8 @@ describe("HostedSealedRefresh", () => {
             consumed: true,
             // Its credentials are checked at the next refresh.
             refreshGrantId: "chained-1",
+            // Its claims go a minute after the access token of the refresh expired.
+            claimsExpireAt: new Date("2026-12-21T12:11:00Z"),
         });
     });
 
@@ -356,7 +361,11 @@ describe("HostedSealedRefresh", () => {
         const status = { status_list: { idx: 1, uri: "https://wp/list" } };
         const { hosted, createSession } = helper();
 
-        await hosted.renew({ ...grant, wis: status as any }, { ...chained });
+        await hosted.renew(
+            { ...grant, wis: status as any },
+            { ...chained },
+            3600,
+        );
 
         expect(
             createSession.execute.mock.calls[0][0].walletInstanceStatus,

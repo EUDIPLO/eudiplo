@@ -636,4 +636,66 @@ describe("ChainedAsService refresh token rotation", () => {
             .findOneByOrFail({ id });
         expect(stored.refreshToken).toBeNull();
     });
+
+    it.each([
+        [{ lifetimeSeconds: 120 }, 120],
+        [undefined, 3600],
+    ])(
+        "renews a sealed grant with the access token lifetime (%o)",
+        async (token, lifetime) => {
+            const id = randomUUID();
+            await db.getRepository(ChainedAsSessionEntity).save({
+                id,
+                tenantId: "tenant-1",
+                status: ChainedAsSessionStatus.TOKEN_ISSUED,
+                issuerState: "issuer-state",
+                clientId: "wallet",
+                redirectUri: "https://wallet.example/cb",
+                expiresAt: new Date(Date.now() + 600_000),
+                refreshToken: hashRefreshToken("refresh"),
+                refreshTokenExpiresAt: new Date(Date.now() + 60_000),
+            });
+            const grant = { gid: id, cfg: ["pid"] };
+            const renew = vi.fn().mockRejectedValue(new Error("stop"));
+            const service = Object.assign(
+                Object.create(ChainedAsService.prototype) as ChainedAsService,
+                {
+                    settings: { publicUrl: "https://issuer.example" },
+                    getChainedAsConfig: vi
+                        .fn()
+                        .mockResolvedValue(token ? { token } : {}),
+                    assertNoDisabledConfiguration: vi.fn(),
+                    issuanceService: {
+                        getIssuanceConfiguration: vi.fn().mockResolvedValue({}),
+                    },
+                    walletAttestationService: {
+                        verifyWalletAttestation: vi.fn(),
+                    },
+                    traceService: { getSpan: vi.fn() },
+                    sessionRepository: new TypeOrmChainedAsSessionRepository(
+                        db.getRepository(ChainedAsSessionEntity),
+                    ),
+                    hostedSealedRefresh: {
+                        openForRefresh: vi.fn().mockResolvedValue(grant),
+                        renew,
+                    },
+                    cryptoService: { getCallbackContext: vi.fn() },
+                    dpopProofs: { register: vi.fn() },
+                    events: { recordQuietly: vi.fn() },
+                },
+            );
+
+            await expect(
+                service.handleToken("tenant-1", {
+                    grant_type: "refresh_token",
+                    refresh_token: "refresh",
+                } as ChainedAsTokenRequestDto),
+            ).rejects.toThrow("stop");
+            expect(renew).toHaveBeenCalledWith(
+                grant,
+                expect.objectContaining({ id }),
+                lifetime,
+            );
+        },
+    );
 });

@@ -924,6 +924,8 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             reference: "order-7",
             refreshGrantId: "6c1b2f2e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
             consumed: true,
+            // The claims go a minute after the five-minute access token expired.
+            claimsExpireAt: new Date(NOW.getTime() + 360_000),
             credentialConfigurationIds: ["pid"],
             dpop_jkt: "jkt-1",
             auth_queries: { client_id: "wallet" },
@@ -951,6 +953,33 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
                 refreshToken: false,
             }),
         );
+    });
+
+    it("keeps the claims of a renewal while the configured access token lives", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute } = exchange(
+            {
+                authorizationServers: [
+                    {
+                        ...SEALED_CONFIG.authorizationServers[0],
+                        token: {
+                            refreshTokenClaims: "token",
+                            lifetimeSeconds: 900,
+                        },
+                    },
+                ],
+            },
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await execute();
+
+        expect(
+            sealed.createSession.execute.mock.calls[0][0].claimsExpireAt,
+        ).toEqual(new Date(NOW.getTime() + 960_000));
     });
 
     it("refuses a sealed token without a live grant record", async () => {

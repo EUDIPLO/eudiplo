@@ -1809,6 +1809,96 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             ).resolves.toBe(0);
         });
 
+        it("removes the claims of sessions whose claims expired, across tenants, except under a legal hold", async () => {
+            const sessions = getDataSource().getRepository(Session);
+            const now = new Date("2025-01-02T12:00:00Z");
+            const created = new Date("2025-01-02T11:55:00Z");
+            const updatedAt = new Date("2025-01-02T11:56:00Z");
+            const claims = {
+                credentialPayload: { credentialConfigurationIds: ["pid"] },
+                auth_queries: {},
+            };
+            const [expired, otherTenant, notYet, withoutEnd, held] = [
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+            ];
+            await sessions.save([
+                {
+                    id: expired,
+                    tenantId: "tenant-a",
+                    createdAt: created,
+                    updatedAt,
+                    claimsExpireAt: new Date("2025-01-02T11:59:59Z"),
+                    status: SessionStatus.Completed,
+                    ...claims,
+                },
+                {
+                    id: otherTenant,
+                    tenantId: "tenant-b",
+                    createdAt: created,
+                    claimsExpireAt: new Date("2025-01-02T11:00:00Z"),
+                    ...claims,
+                },
+                {
+                    id: notYet,
+                    tenantId: "tenant-a",
+                    createdAt: created,
+                    claimsExpireAt: now,
+                    ...claims,
+                },
+                {
+                    id: withoutEnd,
+                    tenantId: "tenant-a",
+                    createdAt: new Date("2020-01-01T00:00:00Z"),
+                    ...claims,
+                },
+                {
+                    id: held,
+                    tenantId: "tenant-a",
+                    createdAt: created,
+                    claimsExpireAt: new Date("2025-01-02T11:00:00Z"),
+                    ...claims,
+                },
+            ]);
+            await getDataSource()
+                .getRepository(LegalHold)
+                .insert({
+                    id: randomUUID(),
+                    tenantId: "tenant-a",
+                    sessionId: held,
+                    reference: null,
+                    reason: "case 1",
+                    createdBy: { type: "client", id: "admin" },
+                });
+
+            await expect(adapter.removeClaimsExpiredBefore(now)).resolves.toBe(
+                2,
+            );
+
+            for (const id of [expired, otherTenant]) {
+                const stored = await sessions.findOneByOrFail({ id });
+                expect(stored.credentialPayload).toBeNull();
+                expect(stored.auth_queries).toBeNull();
+                // Not selected again on the next run.
+                expect(stored.claimsExpireAt).toBeNull();
+            }
+            const kept = await sessions.findOneByOrFail({ id: expired });
+            expect(kept).toMatchObject({
+                status: SessionStatus.Completed,
+                updatedAt,
+            });
+            for (const id of [notYet, withoutEnd, held])
+                expect(
+                    (await sessions.findOneByOrFail({ id })).credentialPayload,
+                ).toEqual(claims.credentialPayload);
+            await expect(adapter.removeClaimsExpiredBefore(now)).resolves.toBe(
+                0,
+            );
+        });
+
         it("names, of the given sessions, those whose claims are due", async () => {
             const sessions = getDataSource().getRepository(Session);
             const cutoff = new Date("2025-01-02T12:00:00Z");

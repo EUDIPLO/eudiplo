@@ -6,6 +6,7 @@ import { Session } from "../session/entities/session.entity.js";
 import { SessionLogEntry } from "../session/entities/session-log-entry.entity.js";
 import { AddSessionListFilters1784300000000 } from "./migrations/1784300000000-AddSessionListFilters.js";
 import { AddSessionTokenLookupIndexes1789600000000 } from "./migrations/1789600000000-AddSessionTokenLookupIndexes.js";
+import { AddSessionClaimsExpireAt1789900000000 } from "./migrations/1789900000000-AddSessionClaimsExpireAt.js";
 
 const entities = [Session, SessionLogEntry, TenantEntity, ClientEntity];
 const indexes = [
@@ -24,6 +25,10 @@ const tokenLookupIndexes = [
     ],
     ["IDX_session_tenant_refresh_token", ["tenantId", "refresh_token"]],
     ["IDX_session_tenant_request_uri", ["tenantId", "request_uri"]],
+];
+/** Added later, by AddSessionClaimsExpireAt1789900000000. */
+const claimsExpireIndexes = [
+    ["IDX_session_claims_expire_at", ["claimsExpireAt"]],
 ];
 const byName = (list: (string | string[])[][]) =>
     [...list].sort(([a], [b]) => String(a).localeCompare(String(b)));
@@ -83,7 +88,9 @@ describe("AddSessionListFilters1784300000000", () => {
         await dataSource.initialize();
         const queryRunner = dataSource.createQueryRunner();
         const migration = new AddSessionListFilters1784300000000();
-        // The later indexes first, as a revert of both migrations does.
+        // The later migrations first, as a revert of all of them does.
+        const claimsExpire = new AddSessionClaimsExpireAt1789900000000();
+        await claimsExpire.down(queryRunner);
         await new AddSessionTokenLookupIndexes1789600000000().down(queryRunner);
         await migration.down(queryRunner);
         expect(await sessionIndexes(dataSource)).toEqual([]);
@@ -97,9 +104,11 @@ describe("AddSessionListFilters1784300000000", () => {
         await migration.up(queryRunner);
         // Idempotent: a second run changes nothing.
         await migration.up(queryRunner);
-        await queryRunner.release();
 
         expect(await sessionIndexes(dataSource)).toEqual(indexes);
+        // The later column, so the table matches the entity again.
+        await claimsExpire.up(queryRunner);
+        await queryRunner.release();
         expect(
             await dataSource
                 .getRepository(Session)
@@ -118,7 +127,7 @@ describe("AddSessionListFilters1784300000000", () => {
         });
         await dataSource.initialize();
         expect(await sessionIndexes(dataSource)).toEqual(
-            byName([...indexes, ...tokenLookupIndexes]),
+            byName([...indexes, ...tokenLookupIndexes, ...claimsExpireIndexes]),
         );
     });
 });
@@ -144,14 +153,16 @@ describe("AddSessionTokenLookupIndexes1789600000000", () => {
 
         await migration.down(queryRunner);
         await migration.down(queryRunner);
-        expect(await sessionIndexes(dataSource)).toEqual(indexes);
+        expect(await sessionIndexes(dataSource)).toEqual(
+            byName([...indexes, ...claimsExpireIndexes]),
+        );
 
         await migration.up(queryRunner);
         await migration.up(queryRunner);
         await queryRunner.release();
 
         expect(await sessionIndexes(dataSource)).toEqual(
-            byName([...indexes, ...tokenLookupIndexes]),
+            byName([...indexes, ...tokenLookupIndexes, ...claimsExpireIndexes]),
         );
     });
 });

@@ -942,10 +942,14 @@ export class ChainedAsService {
 
         // The new batch is issued through a new issuance session, which the
         // access token names as `issuer_state`.
-        if (sealedGrant)
-            await this.hostedSealedRefresh.renew(sealedGrant, session);
-
         const tokenLifetime = hostedAccessTokenLifetimeSeconds(config.token);
+        if (sealedGrant)
+            await this.hostedSealedRefresh.renew(
+                sealedGrant,
+                session,
+                tokenLifetime,
+            );
+
         const jti = v4();
         const tokenPayload = this.buildTokenPayload(
             tenantId,

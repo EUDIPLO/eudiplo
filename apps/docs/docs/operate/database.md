@@ -240,7 +240,8 @@ after the backup. That is why the export before the restore matters.
 
 The backend checks sessions every `SESSION_TIDY_UP_INTERVAL` seconds (default
 `3600`): it marks open sessions whose lifetime has passed as `expired`, and
-clears or deletes session data by category: claims after `SESSION_TTL`,
+clears or deletes session data by category: claims after `SESSION_TTL`
+(for the session of a sealed refresh, shortly after its access token expires),
 evidence after `SESSION_EVIDENCE_RETENTION`, session logs after
 `SESSION_LOG_RETENTION`. Issuance sessions whose credentials carry a status are
 kept (`SESSION_KEEP_ISSUANCE_RECORDS`), and sessions under legal hold are left

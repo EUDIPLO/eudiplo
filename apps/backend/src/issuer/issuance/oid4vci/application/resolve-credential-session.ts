@@ -5,6 +5,7 @@ import type { CheckSubjectBinding } from "../../../configuration/credentials/app
 import type { AuthorizationIdentity } from "../../../configuration/credentials/domain/authorization-identity.js";
 import {
     type CredentialClaimsProvider,
+    CredentialClaimsResolutionError,
     type CredentialClaimsResult,
     DEFAULT_DEFERRED_INTERVAL,
 } from "../../../configuration/credentials/domain/credential-claims.js";
@@ -86,6 +87,15 @@ export class ResolveCredentialSession {
                     "The access token is not associated with a valid session",
                 );
         }
+        // A session of a sealed refresh grant is issued only from the claims
+        // the grant sealed. Once they are removed (its access token expired,
+        // or retention), it must not fall back to the configuration's own
+        // sources: the wallet refreshes for a new batch instead.
+        if (session.refreshGrantId && !session.credentialPayload)
+            throw new CredentialClaimsResolutionError(
+                "claims_unavailable",
+                "The claims of this session were removed; use the refresh token for a new batch",
+            );
         const resolved = await this.claims.resolveClaims({
             credentialConfigurationId,
             session,

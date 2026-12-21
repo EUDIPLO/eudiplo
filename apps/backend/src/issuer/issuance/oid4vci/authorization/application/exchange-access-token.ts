@@ -909,9 +909,9 @@ export class ExchangeAccessToken {
         );
         if (!record) throw invalid();
         // Turning the setting off stops the grants already handed out.
-        const policy = resolveRefreshTokenPolicy(
-            await this.configuration.issuanceConfiguration(tenantId),
-        );
+        const issuanceConfig =
+            await this.configuration.issuanceConfiguration(tenantId);
+        const policy = resolveRefreshTokenPolicy(issuanceConfig);
         if (!policy.enabled) {
             throw new OAuthError(
                 "unsupported_grant_type",
@@ -926,11 +926,17 @@ export class ExchangeAccessToken {
         );
         if (await this.sealed.claims.requiresApproval(tenantId, grant.cfg))
             throw approvalRequiredForRefresh();
-        const renewal = renewalSession(grant, {
-            dpopJkt: grant.dpop_jkt,
-            clientKeyJkt: grant.client_key_jkt,
-            walletInstanceStatus: grant.wis,
-        });
+        // The claims are kept while the access token of this refresh lives.
+        const { lifetimeSeconds } = builtInAccessTokenSettings(issuanceConfig);
+        const renewal = renewalSession(
+            grant,
+            {
+                dpopJkt: grant.dpop_jkt,
+                clientKeyJkt: grant.client_key_jkt,
+                walletInstanceStatus: grant.wis,
+            },
+            new Date(now.getTime() + lifetimeSeconds * 1000),
+        );
         const session: SessionData = {
             createdAt: now,
             updatedAt: now,

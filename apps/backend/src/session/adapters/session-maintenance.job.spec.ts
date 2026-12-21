@@ -27,7 +27,8 @@ describe("SessionMaintenanceJob", () => {
             "tidyUpSessions",
             expect.anything(),
         );
-        expect(order).toEqual(["schedule", "cleanup"]);
+        // Both intervals are scheduled before the first run.
+        expect(order).toEqual(["schedule", "schedule", "cleanup"]);
         await vi.advanceTimersByTimeAsync(4999);
         expect(cleanup).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1);
@@ -112,5 +113,91 @@ describe("SessionMaintenanceJob scheduled runs", () => {
         finish();
         await vi.advanceTimersByTimeAsync(1000);
         expect(execute).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe("SessionMaintenanceJob expired claims", () => {
+    afterEach(() => {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+    });
+
+    it("removes expired claims every minute between the full runs", async () => {
+        vi.useFakeTimers();
+        const addInterval = vi.fn();
+        const execute = vi.fn(async () => undefined);
+        const removeExpiredClaims = vi.fn(async () => undefined);
+        const job = new SessionMaintenanceJob(
+            { addInterval } as unknown as SchedulerRegistry,
+            { execute, removeExpiredClaims } as unknown as CleanupSessions,
+            { cleanupIntervalMs: 3_600_000 },
+        );
+        await job.onApplicationBootstrap();
+        expect(addInterval).toHaveBeenCalledWith(
+            "removeExpiredSessionClaims",
+            expect.anything(),
+        );
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(removeExpiredClaims).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(removeExpiredClaims).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(removeExpiredClaims).toHaveBeenCalledTimes(2);
+        expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it("logs a failed removal and tries again on the next tick", async () => {
+        vi.useFakeTimers();
+        const removeExpiredClaims = vi
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error("database down"))
+            .mockResolvedValue(undefined);
+        const job = new SessionMaintenanceJob(
+            { addInterval: vi.fn() } as unknown as SchedulerRegistry,
+            {
+                execute: async () => undefined,
+                removeExpiredClaims,
+            } as unknown as CleanupSessions,
+            { cleanupIntervalMs: 3_600_000 },
+        );
+        const logged = vi
+            .spyOn(
+                (job as unknown as { logger: { error: () => void } }).logger,
+                "error",
+            )
+            .mockImplementation(() => undefined);
+        await job.onApplicationBootstrap();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(logged).toHaveBeenCalledWith(
+            "Removing expired session claims failed: database down",
+            expect.any(String),
+        );
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(removeExpiredClaims).toHaveBeenCalledTimes(2);
+    });
+
+    it("skips a tick while the previous removal still runs", async () => {
+        vi.useFakeTimers();
+        let finish = () => {};
+        const removeExpiredClaims = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        const job = new SessionMaintenanceJob(
+            { addInterval: vi.fn() } as unknown as SchedulerRegistry,
+            {
+                execute: async () => undefined,
+                removeExpiredClaims,
+            } as unknown as CleanupSessions,
+            { cleanupIntervalMs: 3_600_000 },
+        );
+        await job.onApplicationBootstrap();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(removeExpiredClaims).toHaveBeenCalledTimes(1);
+        finish();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(removeExpiredClaims).toHaveBeenCalledTimes(2);
     });
 });

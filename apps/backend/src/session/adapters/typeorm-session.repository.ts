@@ -692,6 +692,25 @@ export class TypeOrmSessionRepository implements SessionRepository {
         return this.clearColumns(tenantId, cutoff, CLAIM_COLUMNS, "claims");
     }
 
+    async removeClaimsExpiredBefore(now: Date): Promise<number> {
+        const due = this.sessions
+            .createQueryBuilder("s")
+            .select("s.id")
+            .where("s.claimsExpireAt < :now", { now })
+            .andWhere(NOT_HELD);
+        // The end is cleared too, so a session is selected only once.
+        const affected = await this.clearColumnsOf(due, [
+            ...CLAIM_COLUMNS,
+            "claimsExpireAt",
+        ]);
+        // Runs every minute: logged at debug level.
+        if (affected > 0)
+            this.logger.debug(
+                `Removed claims of ${affected} sessions whose claims expired`,
+            );
+        return affected;
+    }
+
     async sessionsWithClaimsDue(
         tenantId: string,
         cutoff: Date,
@@ -826,12 +845,26 @@ export class TypeOrmSessionRepository implements SessionRepository {
         columns: readonly (keyof Session)[],
         category: string,
     ): Promise<number> {
+        const affected = await this.clearColumnsOf(
+            this.retentionCandidates(tenantId, cutoff),
+            columns,
+        );
+        if (affected > 0)
+            this.logger.log(
+                `Removed ${category} of ${affected} sessions for tenant ${tenantId}`,
+            );
+        return affected;
+    }
+
+    /** Set the columns to NULL on the candidates `s` that still have a value in one. */
+    private async clearColumnsOf(
+        selection: SelectQueryBuilder<Session>,
+        columns: readonly (keyof Session)[],
+    ): Promise<number> {
         const anyValue = columns
             .map((column) => "s." + column + " IS NOT NULL")
             .join(" OR ");
-        const candidates = this.retentionCandidates(tenantId, cutoff).andWhere(
-            `(${anyValue})`,
-        );
+        const candidates = selection.andWhere(`(${anyValue})`);
         const query = this.sessions.createQueryBuilder().update();
         const result = await query
             .set({
@@ -844,12 +877,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             .where(`id IN (${candidates.getQuery()})`)
             .setParameters(candidates.getParameters())
             .execute();
-        const affected = result.affected ?? 0;
-        if (affected > 0)
-            this.logger.log(
-                `Removed ${category} of ${affected} sessions for tenant ${tenantId}`,
-            );
-        return affected;
+        return result.affected ?? 0;
     }
 
     async deleteOrphanedSessionsCreatedBefore(

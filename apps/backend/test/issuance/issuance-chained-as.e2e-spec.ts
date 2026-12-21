@@ -1996,6 +1996,7 @@ describe("Issuance - Chained AS Flow", () => {
                 new Date(Date.now() + 1000),
             );
 
+        const beforeRefresh = Date.now();
         const refreshed = await token({
             grant_type: "refresh_token",
             refresh_token: refreshToken,
@@ -2009,6 +2010,16 @@ describe("Issuance - Chained AS Flow", () => {
         expect(renewal.credentialPayload?.credentialClaims).toEqual({
             "pid-no-key": { type: "inline", claims, sealed: true },
         });
+        // Its claims go a minute after the one-hour access token expired.
+        const claimsExpireAt = renewal.claimsExpireAt!.getTime();
+        expect(claimsExpireAt).toBeGreaterThanOrEqual(
+            beforeRefresh + 3_659_000,
+        );
+        expect(claimsExpireAt).toBeLessThanOrEqual(Date.now() + 3_661_000);
+        expect(
+            (await app.get(SessionStore).getForTenant("haip", sessionId))
+                .claimsExpireAt ?? null,
+        ).toBeNull();
         // Rotated: the new token is sealed too, the old one is spent.
         expect(refreshed.body.refresh_token.split(".")).toHaveLength(5);
         expect(refreshed.body.refresh_token).not.toBe(refreshToken);
