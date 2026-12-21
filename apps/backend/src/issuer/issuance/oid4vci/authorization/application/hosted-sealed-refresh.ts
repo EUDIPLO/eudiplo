@@ -92,17 +92,23 @@ export class HostedSealedRefresh {
     /**
      * The issuance session a sealed refresh issues the new batch through.
      * The authorization session is pointed at it, so the new access token
-     * names it as `issuer_state`.
+     * names it as `issuer_state`. Its claims are removed shortly after that
+     * access token, valid for `accessTokenLifetimeSeconds`, has expired.
      */
     async renew(
         grant: SealedRefreshGrant,
         session: ChainedAsSession,
+        accessTokenLifetimeSeconds: number,
     ): Promise<void> {
         const renewal = await this.createSession.execute(
-            renewalSession(grant, {
-                dpopJkt: session.dpopJkt,
-                walletInstanceStatus: grant.wis,
-            }),
+            renewalSession(
+                grant,
+                {
+                    dpopJkt: session.dpopJkt,
+                    walletInstanceStatus: grant.wis,
+                },
+                new Date(Date.now() + accessTokenLifetimeSeconds * 1000),
+            ),
         );
         session.issuerState = renewal.id;
     }

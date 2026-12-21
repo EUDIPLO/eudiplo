@@ -89,6 +89,7 @@ export const SESSION_COLUMNS = {
     tenantId: "export",
     reference: "export",
     refreshGrantId: "export",
+    claimsExpireAt: "export",
     status: "export",
     // SHA-256 of the authorization or pre-authorized code.
     authorization_code: "omit",

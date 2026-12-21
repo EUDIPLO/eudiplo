@@ -219,6 +219,12 @@ export interface SessionRepository {
         cutoff: Date,
     ): Promise<number>;
     /**
+     * Privileged, cross-tenant: clear the claims (as
+     * {@link removeClaimsOfSessionsCreatedBefore}) of sessions whose
+     * `claimsExpireAt` is before `now` and that no legal hold names.
+     */
+    removeClaimsExpiredBefore(now: Date): Promise<number>;
+    /**
      * Of the given sessions of the tenant, those whose claims are due:
      * created before `cutoff` and named by no legal hold.
      */

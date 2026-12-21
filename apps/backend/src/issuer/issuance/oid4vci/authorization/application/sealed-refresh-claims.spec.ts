@@ -178,10 +178,15 @@ describe("renewalSession", () => {
             ref: "order-7",
         };
 
-        const renewal = renewalSession(grant, {
-            dpopJkt: "jkt",
-            clientKeyJkt: "ckjkt",
-        });
+        const accessTokenExpiresAt = new Date("2026-12-21T12:05:00Z");
+        const renewal = renewalSession(
+            grant,
+            {
+                dpopJkt: "jkt",
+                clientKeyJkt: "ckjkt",
+            },
+            accessTokenExpiresAt,
+        );
 
         expect(renewal).toMatchObject({
             tenantId: "tenant-1",
@@ -193,6 +198,9 @@ describe("renewalSession", () => {
             dpop_jkt: "jkt",
             client_key_jkt: "ckjkt",
             consumed: true,
+            // The sealed claims are kept only while the access token lives,
+            // plus a minute for clock tolerance.
+            claimsExpireAt: new Date("2026-12-21T12:06:00Z"),
             auth_queries: {
                 client_id: "wallet",
                 authorization_details: [
@@ -213,7 +221,9 @@ describe("renewalSession", () => {
                 },
             },
         });
-        expect(renewal.id).not.toBe(renewalSession(grant, {}).id);
+        expect(renewal.id).not.toBe(
+            renewalSession(grant, {}, accessTokenExpiresAt).id,
+        );
     });
 
     it("keeps from the session only what is not personal data", () => {

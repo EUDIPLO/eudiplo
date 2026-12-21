@@ -6,6 +6,7 @@ import { AddOfferLifetimeToIssuanceConfig1784100000000 } from "../../src/databas
 import { AddSessionListFilters1784300000000 } from "../../src/database/migrations/1784300000000-AddSessionListFilters.js";
 import { ChangeSessionOauthBindingsToTimestamp1784400000000 } from "../../src/database/migrations/1784400000000-ChangeSessionOauthBindingsToTimestamp.js";
 import { AddSessionTokenLookupIndexes1789600000000 } from "../../src/database/migrations/1789600000000-AddSessionTokenLookupIndexes.js";
+import { AddSessionClaimsExpireAt1789900000000 } from "../../src/database/migrations/1789900000000-AddSessionClaimsExpireAt.js";
 import type { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
@@ -223,6 +224,9 @@ describe("Migration tests: session", () => {
 
                 // Recreate the schema before the migration.
                 const queryRunner = dataSource.createQueryRunner();
+                await new AddSessionClaimsExpireAt1789900000000().down(
+                    queryRunner,
+                );
                 await new AddSessionTokenLookupIndexes1789600000000().down(
                     queryRunner,
                 );
@@ -274,6 +278,7 @@ describe("Migration tests: session", () => {
                 // The later indexes, so the table matches the entity again.
                 const later = dataSource.createQueryRunner();
                 await new AddSessionTokenLookupIndexes1789600000000().up(later);
+                await new AddSessionClaimsExpireAt1789900000000().up(later);
                 await later.release();
                 expect(await drift()).toEqual(driftAfterSynchronize);
             });
@@ -302,6 +307,8 @@ describe("Migration tests: session", () => {
                         `${row.indexname}: ${row.indexdef.replace(/^.* USING btree /, "")}`,
                 );
             const earlier = [
+                // Added later, by AddSessionClaimsExpireAt1789900000000.
+                'IDX_session_claims_expire_at: ("claimsExpireAt")',
                 'IDX_session_tenant_created_at: ("tenantId", "createdAt")',
                 'IDX_session_tenant_reference: ("tenantId", reference)',
                 'IDX_session_tenant_request_id: ("tenantId", "requestId")',
