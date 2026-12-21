@@ -97,6 +97,8 @@ export class CleanupSessions {
         const evidenceCutoff = new Date(
             now - policy.evidenceRetentionSeconds * 1000,
         );
+        // Before sessions are deleted: holders find data by its session.
+        await this.removeHeldClaims(tenantId, claimsDueBefore);
         if (policy.cleanupMode === SessionCleanupMode.Full) {
             const deleteCutoff =
                 claimsDueBefore < evidenceCutoff
@@ -110,7 +112,6 @@ export class CleanupSessions {
                 },
             );
         }
-        await this.removeHeldClaims(tenantId, claimsDueBefore);
         await this.sessions.removeClaimsOfSessionsCreatedBefore(
             tenantId,
             claimsDueBefore,
@@ -151,6 +152,7 @@ export class CleanupSessions {
                 if (held.length < BATCH_SIZE) break;
                 after = held.at(-1);
             }
+            await holder.removeWithoutSession?.(tenantId, cutoff);
         }
     }
 }

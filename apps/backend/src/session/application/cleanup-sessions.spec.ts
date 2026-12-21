@@ -49,6 +49,9 @@ function setup() {
         removeForSessions: vi
             .fn<SessionClaimsHolder["removeForSessions"]>()
             .mockResolvedValue(0),
+        removeWithoutSession: vi
+            .fn<NonNullable<SessionClaimsHolder["removeWithoutSession"]>>()
+            .mockResolvedValue(0),
     };
     const cleanup = new CleanupSessions(
         sessions,
@@ -320,6 +323,63 @@ describe("CleanupSessions", () => {
         expect(holder.removeForSessions.mock.calls).toEqual([
             ["tenant", first],
             ["tenant", ["due-500"]],
+        ]);
+    });
+
+    it("removes data held for no existing session once it is past the claim retention", async () => {
+        const { policies, holder, cleanup } = setup();
+        policies.listForMaintenance.mockResolvedValue([{ tenantId: "tenant" }]);
+
+        await cleanup.execute();
+
+        expect(holder.removeWithoutSession).toHaveBeenCalledWith(
+            "tenant",
+            new Date("2026-02-01T11:00:00Z"),
+        );
+    });
+
+    it("removes held data before it deletes sessions, so that holders still find their session", async () => {
+        const { sessions, policies, holder, cleanup } = setup();
+        policies.listForMaintenance.mockResolvedValue([{ tenantId: "tenant" }]);
+        holder.heldSessionIds.mockResolvedValueOnce(["due"]);
+        sessions.sessionsWithClaimsDue.mockResolvedValueOnce(["due"]);
+
+        await cleanup.execute();
+
+        expect(holder.removeForSessions).toHaveBeenCalledWith("tenant", [
+            "due",
+        ]);
+        expect(
+            holder.removeForSessions.mock.invocationCallOrder[0],
+        ).toBeLessThan(
+            sessions.deleteSessionsCreatedBefore.mock.invocationCallOrder[0],
+        );
+    });
+
+    it("works with holders that keep no data without a session", async () => {
+        const { sessions, policies, holder } = setup();
+        policies.listForMaintenance.mockResolvedValue([{ tenantId: "tenant" }]);
+        holder.heldSessionIds.mockResolvedValueOnce(["due"]);
+        sessions.sessionsWithClaimsDue.mockResolvedValueOnce(["due"]);
+        const { removeWithoutSession: _, ...withoutOptional } = holder;
+        const cleanup = new CleanupSessions(
+            sessions,
+            policies,
+            { executeFrom: vi.fn().mockResolvedValue(true) },
+            {
+                ttlSeconds: 3600,
+                cleanupMode: SessionCleanupMode.Full,
+                evidenceRetentionSeconds: null,
+                logRetentionSeconds: null,
+                keepIssuanceRecords: true,
+            },
+            { all: () => [withoutOptional] },
+        );
+
+        await cleanup.execute();
+
+        expect(holder.removeForSessions).toHaveBeenCalledWith("tenant", [
+            "due",
         ]);
     });
 });

@@ -6,7 +6,10 @@ import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { TypeOrmAuthenticSourceRetention } from "../../src/issuer/authentic-sources/adapters/typeorm-authentic-source-retention.js";
 import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
+import { TypeOrmChainedAsUpstreamClaimsRetention } from "../../src/issuer/issuance/oid4vci/authorization/adapters/typeorm-chained-as-upstream-claims-retention.js";
+import { ChainedAsSessionStatus } from "../../src/issuer/issuance/oid4vci/authorization/domain/chained-as-session.js";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
+import { ChainedAsSessionEntity } from "../../src/issuer/issuance/oid4vci/authorization/shared/entities/chained-as-session.entity.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { StatusMapping } from "../../src/issuer/status-list/entities/status-mapping.entity.js";
 import { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
@@ -31,6 +34,7 @@ export const sessionEntities = [
     StatusMapping,
     StatusListEntity,
     AuthenticSourceAuthorizationEntity,
+    ChainedAsSessionEntity,
 ];
 const offer: CredentialOfferObject = {
     credential_issuer: "https://issuer.example/tenant-a",
@@ -54,6 +58,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             const db = getDataSource();
             // Child tables first: PostgreSQL cannot truncate a referenced table.
             for (const entity of [
+                ChainedAsSessionEntity,
                 SessionLogEntry,
                 LegalHold,
                 StatusMapping,
@@ -2004,6 +2009,201 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             expect(left.map((row) => row.sessionId).sort()).toEqual(
                 [second, recent, otherTenant].sort(),
             );
+        });
+
+        it("clears the chained authorization server's upstream claims with the claims of the issuance session it names", async () => {
+            const sessions = getDataSource().getRepository(Session);
+            const chained = getDataSource().getRepository(
+                ChainedAsSessionEntity,
+            );
+            const retention = new TypeOrmChainedAsUpstreamClaimsRetention(
+                chained,
+            );
+            const [first, second, recent, otherTenant, cleared] = [
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+            ];
+            const before = new Date("2025-01-01T12:00:00Z");
+            const cutoff = new Date("2025-01-02T12:00:00Z");
+            await sessions.save([
+                { id: first, tenantId: "tenant-a", createdAt: before },
+                { id: second, tenantId: "tenant-a", createdAt: before },
+                { id: recent, tenantId: "tenant-a", createdAt: cutoff },
+                { id: otherTenant, tenantId: "tenant-b", createdAt: before },
+                { id: cleared, tenantId: "tenant-a", createdAt: before },
+            ]);
+            const chainedSession = (
+                tenantId: string,
+                issuerState: string,
+                claims = true,
+            ) => ({
+                id: randomUUID(),
+                tenantId,
+                status: ChainedAsSessionStatus.TOKEN_ISSUED,
+                issuerState,
+                clientId: "wallet",
+                redirectUri: "https://wallet.example/cb",
+                upstreamIdTokenClaims: claims
+                    ? { iss: "https://idp.example", sub: "person" }
+                    : null,
+                upstreamAccessTokenClaims: claims ? { scope: "openid" } : null,
+                refreshToken: `hash-${randomUUID()}`,
+                refreshTokenExpiresAt: new Date("2025-02-01T12:00:00Z"),
+                expiresAt: new Date("2025-01-01T13:00:00Z"),
+            });
+            const rows = [
+                chainedSession("tenant-a", first),
+                chainedSession("tenant-a", first),
+                chainedSession("tenant-a", second),
+                chainedSession("tenant-a", recent),
+                chainedSession("tenant-b", otherTenant),
+                // Cleared at a sealed refresh: nothing left to remove.
+                chainedSession("tenant-a", cleared, false),
+                // Names another tenant's session: not held for this tenant
+                // (removeWithoutSession clears it).
+                chainedSession("tenant-a", otherTenant),
+            ];
+            await chained.save(rows);
+
+            // Sessions created before the cutoff, in the tenant, holding
+            // upstream claims, once each, in pages.
+            const [low, high] = [first, second].sort();
+            await expect(
+                retention.heldSessionIds("tenant-a", cutoff, { limit: 1 }),
+            ).resolves.toEqual([low]);
+            await expect(
+                retention.heldSessionIds("tenant-a", cutoff, {
+                    after: low,
+                    limit: 5,
+                }),
+            ).resolves.toEqual([high]);
+            await expect(
+                retention.heldSessionIds("tenant-a", cutoff, { limit: 10 }),
+            ).resolves.toEqual([low, high]);
+            await expect(
+                retention.removeForSessions("tenant-a", []),
+            ).resolves.toBe(0);
+            // Counts the rows that still held claims.
+            await expect(
+                retention.removeForSessions("tenant-a", [first, cleared]),
+            ).resolves.toBe(2);
+
+            const left = await chained.find();
+            const withClaims = left
+                .filter(
+                    (row) =>
+                        row.upstreamIdTokenClaims ||
+                        row.upstreamAccessTokenClaims,
+                )
+                .map((row) => row.id)
+                .sort();
+            expect(withClaims).toEqual(
+                [rows[2].id, rows[3].id, rows[4].id, rows[6].id].sort(),
+            );
+            // The session, its refresh token and the other columns stay.
+            const firstRow = left.find((row) => row.id === rows[0].id);
+            expect(firstRow).toMatchObject({
+                upstreamIdTokenClaims: null,
+                upstreamAccessTokenClaims: null,
+                refreshToken: rows[0].refreshToken,
+                status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            });
+        });
+
+        it("clears the upstream claims of a chained session without an issuance session once it is past the cutoff", async () => {
+            const sessions = getDataSource().getRepository(Session);
+            const chained = getDataSource().getRepository(
+                ChainedAsSessionEntity,
+            );
+            const retention = new TypeOrmChainedAsUpstreamClaimsRetention(
+                chained,
+            );
+            const before = new Date("2025-01-01T12:00:00Z");
+            const cutoff = new Date("2025-01-02T12:00:00Z");
+            const linked = randomUUID();
+            const otherTenants = randomUUID();
+            await sessions.save([
+                { id: linked, tenantId: "tenant-a", createdAt: before },
+                { id: otherTenants, tenantId: "tenant-b", createdAt: before },
+            ]);
+            const chainedSession = (
+                tenantId: string,
+                issuerState: string,
+                createdAt: Date,
+            ) => ({
+                id: randomUUID(),
+                tenantId,
+                status: ChainedAsSessionStatus.TOKEN_ISSUED,
+                issuerState,
+                clientId: "wallet",
+                redirectUri: "https://wallet.example/cb",
+                upstreamIdTokenClaims: { sub: "person" },
+                upstreamAccessTokenClaims: { scope: "openid" },
+                expiresAt: new Date("2025-01-01T13:00:00Z"),
+                createdAt,
+            });
+            const rows = [
+                // Wallet-initiated, or its session already deleted.
+                chainedSession("tenant-a", randomUUID(), before),
+                // Too recent.
+                chainedSession("tenant-a", randomUUID(), cutoff),
+                // Its session exists: retention decides through it, legal
+                // holds included.
+                chainedSession("tenant-a", linked, before),
+                // Another tenant.
+                chainedSession("tenant-b", randomUUID(), before),
+                // Names another tenant's session: none of this tenant.
+                chainedSession("tenant-a", otherTenants, before),
+            ];
+            await chained.save(rows);
+
+            await expect(
+                retention.removeWithoutSession("tenant-a", cutoff),
+            ).resolves.toBe(2);
+
+            const left = await chained.find();
+            const withClaims = left
+                .filter((row) => row.upstreamIdTokenClaims)
+                .map((row) => row.id)
+                .sort();
+            expect(withClaims).toEqual(
+                [rows[1].id, rows[2].id, rows[3].id].sort(),
+            );
+        });
+
+        it("clears upstream claims without a session over several batches", async () => {
+            const chained = getDataSource().getRepository(
+                ChainedAsSessionEntity,
+            );
+            const retention = new TypeOrmChainedAsUpstreamClaimsRetention(
+                chained,
+                2,
+            );
+            await chained.save(
+                Array.from({ length: 5 }, () => ({
+                    id: randomUUID(),
+                    tenantId: "tenant-a",
+                    status: ChainedAsSessionStatus.TOKEN_ISSUED,
+                    issuerState: randomUUID(),
+                    clientId: "wallet",
+                    redirectUri: "https://wallet.example/cb",
+                    upstreamIdTokenClaims: { sub: "person" },
+                    expiresAt: new Date("2025-01-01T13:00:00Z"),
+                    createdAt: new Date("2025-01-01T12:00:00Z"),
+                })),
+            );
+
+            await expect(
+                retention.removeWithoutSession(
+                    "tenant-a",
+                    new Date("2025-01-02T12:00:00Z"),
+                ),
+            ).resolves.toBe(5);
+            const left = await chained.find();
+            expect(left.filter((row) => row.upstreamIdTokenClaims)).toEqual([]);
         });
 
         it("guards empty orphan snapshots and applies default-cutoff deletion only outside the known tenant list", async () => {

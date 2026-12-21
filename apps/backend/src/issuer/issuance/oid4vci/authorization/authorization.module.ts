@@ -1,7 +1,11 @@
 import { HttpModule, HttpService } from "@nestjs/axios";
-import { Module } from "@nestjs/common";
+import { Module, type OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
+import {
+    getRepositoryToken,
+    InjectRepository,
+    TypeOrmModule,
+} from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { CryptoModule } from "../../../../crypto/crypto.module.js";
 import { CryptoService } from "../../../../crypto/crypto.service.js";
@@ -14,6 +18,7 @@ import { SecretsModule } from "../../../../platform/secrets/secrets.module.js";
 import { TenantSecretModule } from "../../../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
 import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
+import { SessionClaimsHolders } from "../../../../session/application/session-claims-holders.js";
 import { SessionStore } from "../../../../session/application/session-store.js";
 import { SessionModule } from "../../../../session/session.module.js";
 import { SessionConfigService } from "../../../../session/session-config.service.js";
@@ -63,6 +68,7 @@ import {
 } from "./adapters/chained-as-session-cleanup.job.js";
 import { JoseRefreshTokenSealer } from "./adapters/jose-refresh-token-sealer.js";
 import { TypeOrmChainedAsSessionRepository } from "./adapters/typeorm-chained-as-session.repository.js";
+import { TypeOrmChainedAsUpstreamClaimsRetention } from "./adapters/typeorm-chained-as-upstream-claims-retention.js";
 import { TypeOrmInteractiveAuthSessionRepository } from "./adapters/typeorm-interactive-auth-session.repository.js";
 import { TypeOrmRefreshGrantRepository } from "./adapters/typeorm-refresh-grant.repository.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
@@ -459,4 +465,17 @@ export const builtInAuthorizationServerProviders = [
         AuthorizationServersService,
     ],
 })
-export class AuthorizationModule {}
+export class AuthorizationModule implements OnModuleInit {
+    constructor(
+        private readonly claimsHolders: SessionClaimsHolders,
+        @InjectRepository(ChainedAsSessionEntity)
+        private readonly chainedSessions: Repository<ChainedAsSessionEntity>,
+    ) {}
+
+    /** Retention removes the upstream claims with their sessions' claims. */
+    onModuleInit(): void {
+        this.claimsHolders.register(
+            new TypeOrmChainedAsUpstreamClaimsRetention(this.chainedSessions),
+        );
+    }
+}
