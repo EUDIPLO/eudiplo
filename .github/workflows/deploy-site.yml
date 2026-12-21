@@ -90,10 +90,7 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -t docs:build apps/docs
           docker run -d --name docs -p 8080:8080 docs:build
-          for _ in $(seq 20); do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 0.5; done
-          curl -fsS -o /dev/null http://127.0.0.1:8080/
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/does-not-exist)" = 404
-          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:8080/security.txt)" = https://eudiplo.dev/.well-known/security.txt
+          apps/docs/deploy/smoke-test.sh
           docker rm -f docs
 
       - name: Push image

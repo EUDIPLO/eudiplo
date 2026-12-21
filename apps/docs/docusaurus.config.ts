@@ -70,8 +70,13 @@ const config: Config = {
     [
       // Publishes /llms.txt (page index) and /llms-full.txt (all pages in one
       // file) so coding assistants can read the docs, see https://llmstxt.org.
+      // generateMarkdownFiles also writes a Markdown copy of every page next
+      // to its HTML (/issuance/credential-offers -> /issuance/credential-offers.md, the intro
+      // page -> /index.md) and links llms.txt to those copies; nginx.conf
+      // serves them, also for requests that send Accept: text/markdown.
       'docusaurus-plugin-llms',
       {
+        generateMarkdownFiles: true,
         // Docs are served at `/`, not `/docs`. Without this the `slug: /`
         // intro page is listed as /docs.
         docsDir: [{path: 'docs', routeBasePath: '/'}],
