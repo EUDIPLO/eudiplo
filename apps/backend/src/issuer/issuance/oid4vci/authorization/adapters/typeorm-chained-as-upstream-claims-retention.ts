@@ -1,8 +1,4 @@
-import type {
-    Repository,
-    SelectQueryBuilder,
-    UpdateQueryBuilder,
-} from "typeorm";
+import type { Repository, SelectQueryBuilder } from "typeorm";
 import { Session } from "../../../../../session/entities/session.entity.js";
 import type { SessionClaimsHolder } from "../../../../../session/ports/session-claims-holder.js";
 import type { ChainedAsSessionEntity } from "../shared/entities/chained-as-session.entity.js";
@@ -20,7 +16,7 @@ const BATCH_SIZE = 500;
 const NAMED_SESSION =
     "CAST(s.id AS varchar) = c.issuerState AND s.tenantId = c.tenantId";
 
-/** Unaliased, for the UPDATE statements. */
+/** Unaliased, for the UPDATE statement. */
 const HOLDS_CLAIMS =
     "(upstreamIdTokenClaims IS NOT NULL OR upstreamAccessTokenClaims IS NOT NULL)";
 
@@ -48,14 +44,10 @@ export class TypeOrmChainedAsUpstreamClaimsRetention
         createdBefore: Date,
         page: { after?: string; limit: number },
     ): Promise<string[]> {
-        const query = this.withClaims(
-            this.rows
-                .createQueryBuilder("c")
-                .innerJoin(Session, "s", NAMED_SESSION)
-                .select("DISTINCT c.issuerState", "sessionId")
-                .where("c.tenantId = :tenantId", { tenantId })
-                .andWhere("s.createdAt < :createdBefore", { createdBefore }),
-        );
+        const query = this.holding(tenantId)
+            .innerJoin(Session, "s", NAMED_SESSION)
+            .select("DISTINCT c.issuerState", "sessionId")
+            .andWhere("s.createdAt < :createdBefore", { createdBefore });
         if (page.after !== undefined)
             query.andWhere("c.issuerState > :after", { after: page.after });
         const rows = await query
@@ -65,22 +57,11 @@ export class TypeOrmChainedAsUpstreamClaimsRetention
         return rows.map((row) => row.sessionId);
     }
 
-    async removeForSessions(
+    removeForSessions(
         tenantId: string,
         sessionIds: readonly string[],
     ): Promise<number> {
-        if (sessionIds.length === 0) return 0;
-        return this.clear(
-            this.rows
-                .createQueryBuilder()
-                .update()
-                .where("tenantId = :tenantId", { tenantId })
-                .andWhere("issuerState IN (:...sessionIds)", {
-                    sessionIds: [...sessionIds],
-                })
-                // Counts only the rows that still held claims.
-                .andWhere(HOLDS_CLAIMS),
-        );
+        return this.clear(tenantId, "issuerState", sessionIds);
     }
 
     async removeWithoutSession(
@@ -89,52 +70,53 @@ export class TypeOrmChainedAsUpstreamClaimsRetention
     ): Promise<number> {
         let removed = 0;
         for (;;) {
-            const ids = await this.withClaims(
-                this.rows
-                    .createQueryBuilder("c")
-                    .leftJoin(Session, "s", NAMED_SESSION)
-                    .select("c.id", "id")
-                    .where("c.tenantId = :tenantId", { tenantId })
-                    .andWhere("c.createdAt < :createdBefore", {
-                        createdBefore,
-                    })
-                    .andWhere("s.id IS NULL"),
-            )
+            const rows = await this.holding(tenantId)
+                .leftJoin(Session, "s", NAMED_SESSION)
+                .select("c.id", "id")
+                .andWhere("c.createdAt < :createdBefore", { createdBefore })
+                .andWhere("s.id IS NULL")
                 .limit(this.batchSize)
                 .getRawMany<{ id: string }>();
-            if (ids.length === 0) break;
-            removed += await this.clear(
-                this.rows
-                    .createQueryBuilder()
-                    .update()
-                    .where("tenantId = :tenantId", { tenantId })
-                    .andWhere("id IN (:...ids)", {
-                        ids: ids.map((row) => row.id),
-                    }),
-            );
+            const ids = rows.map((row) => row.id);
+            removed += await this.clear(tenantId, "id", ids);
             if (ids.length < this.batchSize) break;
         }
         return removed;
     }
 
-    /** Only chained sessions that still hold upstream claims. */
-    private withClaims(
-        query: SelectQueryBuilder<ChainedAsSessionEntity>,
+    /** The tenant's chained sessions that still hold upstream claims. */
+    private holding(
+        tenantId: string,
     ): SelectQueryBuilder<ChainedAsSessionEntity> {
-        return query.andWhere(
-            "(c.upstreamIdTokenClaims IS NOT NULL OR c.upstreamAccessTokenClaims IS NOT NULL)",
-        );
+        return this.rows
+            .createQueryBuilder("c")
+            .where("c.tenantId = :tenantId", { tenantId })
+            .andWhere(
+                "(c.upstreamIdTokenClaims IS NOT NULL OR c.upstreamAccessTokenClaims IS NOT NULL)",
+            );
     }
 
+    /**
+     * Clears the upstream claims of the tenant's chained sessions whose
+     * `column` is one of `values`; counts only rows that still held claims.
+     */
     private async clear(
-        query: UpdateQueryBuilder<ChainedAsSessionEntity>,
+        tenantId: string,
+        column: "id" | "issuerState",
+        values: readonly string[],
     ): Promise<number> {
+        if (values.length === 0) return 0;
         // Raw NULL, so the encrypting transformer does not see the value.
-        const result = await query
+        const result = await this.rows
+            .createQueryBuilder()
+            .update()
             .set({
                 upstreamIdTokenClaims: () => "NULL",
                 upstreamAccessTokenClaims: () => "NULL",
             })
+            .where("tenantId = :tenantId", { tenantId })
+            .andWhere(`${column} IN (:...values)`, { values: [...values] })
+            .andWhere(HOLDS_CLAIMS)
             .execute();
         return result.affected ?? 0;
     }
