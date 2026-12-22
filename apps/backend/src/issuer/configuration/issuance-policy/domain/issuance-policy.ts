@@ -381,8 +381,7 @@ export function issuanceConfigViolations(
 
 /** Why a credential request is refused under a policy. */
 export type IssuanceRequestRefusal =
-    | "immediate-issuance-required"
-    | "presentation-required";
+    "immediate-issuance-required" | "presentation-required";
 
 /**
  * Why a credential request is refused under `rules`, if it is: a deferred

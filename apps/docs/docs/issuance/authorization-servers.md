@@ -77,9 +77,16 @@ Requirements for your server:
 
 Every token must point to an active offer session that was created for this authorization server; EUDIPLO never creates a session from an external token. With the first credential request, EUDIPLO binds the token's `iss` and `sub` to the session, and later tokens must carry the same identity. The claims must come from the offer or an attribute provider, see [Claims](claims.md#external-authorization-servers-need-a-dynamic-source). External entries do not accept `token`, `requireDPoP` or wallet attestation settings; your server handles those.
 
-:::caution[Offer selection]
-EUDIPLO currently binds external tokens only to offers that selected the external server as the default: list it as the first enabled entry of `authorizationServers` and create the offer without `authorization_server`.
-:::
+A token gets only the credential configurations it is authorized for:
+
+- With `authorization_details`, those the token names. Your server decides which ones it grants; EUDIPLO does not compare them with the offer.
+- Without `authorization_details`, or with an empty list, those the offer names. EUDIPLO does not evaluate the token's `scope`.
+
+A request for the `credential_configuration_id` of another configuration answers `invalid_credential_request`.
+
+EUDIPLO currently accepts credential requests with external tokens only until it has issued the first credential of the offer. Create one offer per credential configuration.
+
+An offer selects the external server by its `id` in `authorization_server`, or by default if it is the first enabled entry. If several enabled entries have the same `issuer`, EUDIPLO uses the first, also for its `sessionBinding`.
 
 ## Chained
 

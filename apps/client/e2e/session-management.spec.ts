@@ -2,6 +2,7 @@ import { expect, test } from './support/test';
 import { useTenantClient } from './support/clients';
 import { hasAuthCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
+import { searchSessions } from './support/sessions';
 
 test('session management list is reachable when authenticated', async ({ page }) => {
   test.skip(
@@ -39,14 +40,7 @@ test('opens a session from its row, selects rows without opening them, and goes 
   const { session } = (await offer.json()) as { session: string };
 
   await page.goto('/session-management');
-  // The unfiltered list can show the row already. Wait for the filtered one: loading it covers the
-  // rows and clears the selection.
-  const filtered = page.waitForResponse(
-    (response) => response.url().includes('/api/session?') && response.url().includes(session)
-  );
-  await page.getByRole('searchbox', { name: /Search sessions/ }).fill(session);
-  await filtered;
-  await expect(page.getByLabel('Loading sessions')).toHaveCount(0);
+  await searchSessions(page, session);
   const row = page.locator('tr.session-row', { hasText: session });
   await expect(row).toHaveCount(1);
 
