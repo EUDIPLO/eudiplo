@@ -1,3 +1,4 @@
+import { formatDate } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { MATERIAL_ANIMATIONS } from '@angular/material/core';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
@@ -90,6 +91,9 @@ describe('DeferredShowComponent', () => {
       'issuance:approve',
     ]);
     expect(element.textContent).toContain('expires then at the latest');
+    expect(element.querySelector('[data-testid="deferred-valid-until"]')?.textContent).toContain(
+      formatDate(end, 'medium', 'en-US')
+    );
     const component = fixture.componentInstance;
     const now = vi.spyOn(Date, 'now');
     now.mockReturnValue(Date.parse(end) - 1);

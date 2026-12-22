@@ -1,5 +1,6 @@
 import { expect, test } from './support/test';
-import { hasRootCredentials } from './support/e2e-config';
+import { startClaimsProvider } from './support/claims-provider';
+import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { createKeyChain } from './support/key-chains';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant, type TestTenant, tenantRequest } from './support/tenants';
@@ -14,13 +15,21 @@ test.describe.configure({ mode: 'serial' });
 
 let tenant: TestTenant;
 
-/** Offers the configuration with these claims and requests it as a wallet. */
-async function deferredRequest(town: string, configId = 'membership'): Promise<string> {
+/** Offers the configuration with this town and requests it as a wallet. */
+function deferredRequest(town: string, configId = 'membership'): Promise<string> {
+  return deferredRequestFrom({ type: 'inline', claims: { town } }, configId);
+}
+
+/** Offers the configuration with claims from this source and requests it as a wallet. */
+async function deferredRequestFrom(
+  source: Record<string, unknown>,
+  configId = 'membership'
+): Promise<string> {
   const offer = await tenantRequest(tenant, 'POST', '/issuer/offer', {
     response_type: 'uri',
     credentialConfigurationIds: [configId],
     flow: 'pre_authorized_code',
-    credentialClaims: { [configId]: { type: 'inline', claims: { town } } },
+    credentialClaims: { [configId]: source },
   });
   expect(offer.ok, await offer.clone().text()).toBe(true);
   const { uri } = (await offer.json()) as { uri: string };
@@ -86,6 +95,34 @@ test('an approver reviews the data of a deferred request and approves it', async
   await expect(page.getByTestId('deferred-status')).toHaveText('Issued, not yet fetched');
   await expect(page.getByRole('list', { name: 'Approvals given' })).toContainText(tenant.clientId);
   await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+});
+
+test('an approver sees until when the data of the claim source is valid', async ({ page }) => {
+  test.skip(!resolvedE2EConfig.useBuild, 'The claims provider needs E2E_USE_BUILD=true.');
+  // The backend rounds the end down to the hour, but keeps one like 23:59:59.
+  const validUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  validUntil.setUTCHours(23, 59, 59, 0);
+  const provider = await startClaimsProvider(() => ({
+    status: 200,
+    body: { valid_until: validUntil.toISOString(), membership: { town: 'Hamburg' } },
+  }));
+  try {
+    const transactionId = await deferredRequestFrom({
+      type: 'webhook',
+      webhook: { url: provider.url, auth: { type: 'none' } },
+    });
+
+    await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+    await page.goto(`/deferred-issuance/${transactionId}`);
+    await expect(page.getByTestId('deferred-claims')).toContainText('"town": "Hamburg"');
+    const end = page.getByTestId('deferred-valid-until');
+    await expect(end).toContainText(
+      validUntil.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' })
+    );
+    await expect(end).toContainText('The credential expires then at the latest.');
+  } finally {
+    await provider.close();
+  }
 });
 
 test('an approver rejects a request with a coded reason and an explanation', async ({ page }) => {
