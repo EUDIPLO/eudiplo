@@ -51,6 +51,12 @@ const CASES: Record<string, ClaimFieldDefinition[]> = {
             children: [{ path: [null], type: "string" }],
         },
     ],
+    "nested paths below an element or into an array": [
+        { path: ["address"], type: "object" },
+        { path: ["address", "street"], type: "string", defaultValue: "X" },
+        { path: ["codes", 0], type: "string", defaultValue: "Y" },
+        { path: ["person", "name"], type: "string", defaultValue: "Z" },
+    ],
     "paths that already start with the namespace": [
         {
             path: [NS, "family_name"],

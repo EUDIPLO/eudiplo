@@ -124,8 +124,8 @@ export class IssuanceOfferComponent implements OnInit {
   private readonly injector = inject(Injector);
   private readonly jwtService = inject(JwtService);
 
-  /** Only issuance:manage creates credential configs; issuance:offer can only pick them. */
-  get canCreateCredentialConfigs(): boolean {
+  /** Only issuance:manage changes credential configs and issuer settings. */
+  get canManageIssuance(): boolean {
     return this.jwtService.hasRole('issuance:manage');
   }
 
@@ -643,41 +643,44 @@ export class IssuanceOfferComponent implements OnInit {
   ): { value: string; label: string }[] {
     const servers = ((this.issuanceConfig as any)?.authorizationServers ?? []) as any[];
 
-    return servers
-      .filter((server) => server?.enabled !== false)
-      .filter((server) => flow !== 'authorization_code' || server?.type !== 'built-in')
-      .map((server) => {
-        if (server?.type === 'external' && typeof server?.issuer === 'string') {
-          return {
-            value: server.id,
-            label: server.label || server.id,
-          };
-        }
+    return (
+      servers
+        .filter((server) => server?.enabled !== false)
+        // Only the built-in server redeems pre-authorized codes.
+        .filter((server) => (server?.type === 'built-in') === (flow === 'pre_authorized_code'))
+        .map((server) => {
+          if (server?.type === 'external' && typeof server?.issuer === 'string') {
+            return {
+              value: server.id,
+              label: server.label || server.id,
+            };
+          }
 
-        if (server?.type === 'oid4vp' && server?.id) {
-          return {
-            value: server.id,
-            label: server.label || server.id,
-          };
-        }
+          if (server?.type === 'oid4vp' && server?.id) {
+            return {
+              value: server.id,
+              label: server.label || server.id,
+            };
+          }
 
-        if (server?.type === 'chained' && server?.id) {
-          return {
-            value: server.id,
-            label: server.label || 'Chained Authorization Server',
-          };
-        }
+          if (server?.type === 'chained' && server?.id) {
+            return {
+              value: server.id,
+              label: server.label || 'Chained Authorization Server',
+            };
+          }
 
-        if (server?.type === 'built-in' && server?.id) {
-          return {
-            value: server.id,
-            label: server.label || server.id,
-          };
-        }
+          if (server?.type === 'built-in' && server?.id) {
+            return {
+              value: server.id,
+              label: server.label || server.id,
+            };
+          }
 
-        return undefined;
-      })
-      .filter((option): option is { value: string; label: string } => !!option);
+          return undefined;
+        })
+        .filter((option): option is { value: string; label: string } => !!option)
+    );
   }
 
   get authCodeAuthorizationServerGroups(): {
@@ -697,14 +700,16 @@ export class IssuanceOfferComponent implements OnInit {
     ];
   }
 
-  /**
-   * The authorization servers the user chooses from in `flow`. The IAE flow uses the built-in
-   * one, so it offers no choice.
-   */
+  /** Whether the selected flow needs the built-in server while the issuer has none enabled. */
+  get builtInServerMissing(): boolean {
+    return !this.isAuthCodeExternalFlow && this.preAuthAuthorizationServerOptions.length === 0;
+  }
+
+  /** The authorization servers `flow` can use; pre-authorized and IAE only the built-in one. */
   private authorizationServerOptionsForFlow(flow: string): { value: string; label: string }[] {
-    if (flow === 'pre_authorized_code') return this.preAuthAuthorizationServerOptions;
-    if (flow === 'authorization_code_external') return this.authCodeAuthorizationServerOptions;
-    return [];
+    return flow === 'authorization_code_external'
+      ? this.authCodeAuthorizationServerOptions
+      : this.preAuthAuthorizationServerOptions;
   }
 
   /**
@@ -955,6 +960,7 @@ export class IssuanceOfferComponent implements OnInit {
    */
   get generateUnavailableReason(): string {
     if (this.generatingOffer) return 'Generating the offer…';
+    if (this.builtInServerMissing) return 'The built-in authorization server is not enabled.';
     if (!this.isAuthCodeExternalFlow) return '';
     if (this.authCodeAuthorizationServerOptions.length === 0) {
       return 'No authorization server is configured for this flow.';
@@ -1079,10 +1085,7 @@ export class IssuanceOfferComponent implements OnInit {
         }
       }
 
-      const authorizationServer =
-        flowSelection === 'authorization_code_external' || flowSelection === 'pre_authorized_code'
-          ? configValue.authorization_server || undefined
-          : undefined;
+      const authorizationServer = configValue.authorization_server || undefined;
 
       const offerRequest: OfferRequestDto = {
         flow: flow || 'pre_authorized_code',
@@ -1189,9 +1192,12 @@ export class IssuanceOfferComponent implements OnInit {
         return (config?.iaeActions?.length || 0) > 0;
       });
 
-      // If configs have IAE and no external AS was specified, it was an IAE flow
-      // If an external AS was specified, it was an external AS flow
-      if (hasIae && !offer.authorization_server) {
+      // Configs with IAE used the built-in server, which may be gone or renamed since, unless the
+      // offer names one of the external flow's servers.
+      const usesOtherServer = this.authCodeAuthorizationServerOptions.some(
+        (server) => server.value === offer.authorization_server
+      );
+      if (hasIae && !usesOtherServer) {
         formFlow = 'authorization_code_iae';
       } else {
         formFlow = 'authorization_code_external';

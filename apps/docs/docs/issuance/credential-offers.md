@@ -44,7 +44,7 @@ EUDIPLO answers `201` with:
 
 | `flow` | Use it when | Authorization server |
 | --- | --- | --- |
-| `pre_authorized_code` | Your backend already knows the user. The offer contains a pre-authorized code; anyone who has the offer can redeem it, so protect it with a transaction code if needed. | Must be the built-in server (default if it is the first enabled entry). |
+| `pre_authorized_code` | Your backend already knows the user. The offer contains a pre-authorized code; anyone who has the offer can redeem it, so protect it with a transaction code if needed. | Always the built-in server, wherever it is listed. Without an enabled one, or when `authorization_server` names another entry, the offer is refused with `400`. |
 | `authorization_code` | The user must authenticate or present a credential first. The offer contains an `issuer_state`: a random value of the offer, not the session ID. | Set `authorization_server` to the `id` of the entry; without it, the first enabled entry is used. |
 
 ### Transaction code
