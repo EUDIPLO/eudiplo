@@ -71,7 +71,7 @@ rejects versions newer than its own.
 | `KmsConfig`          | `KmsConfigFile`               | 3               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
-| `IssuanceConfig`     | `IssuanceConfigFile`          | 10              | yes       |
+| `IssuanceConfig`     | `IssuanceConfigFile`          | 11              | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 12              |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
@@ -240,6 +240,12 @@ claims ([Refresh tokens that carry the claims](../issuance/authorization-servers
 step changes nothing, and `eudiplo config upgrade` wraps a bare issuance
 configuration file that sets the field as v10. Earlier releases cannot read
 v10 files.
+
+**IssuanceConfig v11**, after EUDIPLO 11.0, adds the optional
+`walletInitiatedRedirectUris` on `chained` and `oid4vp` authorization servers:
+redirect URIs of wallets that may start without a credential offer. A v10 document is a
+valid v11 document, so the v10 to v11 step changes nothing. Earlier releases
+cannot read v11 files.
 
 **CredentialConfig v2** came with EUDIPLO 10.0. It accepts `x509` as
 `frameworkType` of `schemaMeta.trustedAuthorities` entries, with the root

@@ -24,9 +24,15 @@ export interface ChainedAsSession {
     status: ChainedAsSessionStatus;
     /**
      * ID of the issuance session this session authorizes (not the
-     * `issuer_state` the wallet sent), or a random value without an offer.
+     * `issuer_state` the wallet sent). A wallet-initiated request gets one
+     * of its own.
      */
     issuerState: string;
+    /**
+     * The server that accepted the pushed authorization request: `chained`
+     * or `oid4vp:<id>`. Unset on sessions stored before it was recorded.
+     */
+    authorizationServer?: string | null;
     clientId: string;
     redirectUri: string;
     codeChallenge?: string;
@@ -50,4 +56,20 @@ export interface ChainedAsSession {
     createdAt: Date;
     updatedAt: Date;
     expiresAt: Date;
+}
+
+/**
+ * Whether `server` accepted the pushed authorization request of `session`.
+ * The hosted servers of a tenant share one store, but each applies its own
+ * login or presentation, DPoP, wallet attestation and redirect URI rules, so
+ * no other server may continue the session. Sessions stored before the server
+ * was recorded pass; without an offer, none of them led to a credential.
+ */
+export function heldByAuthorizationServer(
+    session: Pick<ChainedAsSession, "authorizationServer">,
+    server: string,
+): boolean {
+    return (
+        !session.authorizationServer || session.authorizationServer === server
+    );
 }

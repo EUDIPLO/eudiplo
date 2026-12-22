@@ -333,6 +333,50 @@
                                 >
                               </div>
 
+                              @if (server.get('walletInitiatedRedirectUris'); as redirectUris) {
+                                <mat-form-field class="full-width" subscriptSizing="dynamic">
+                                  <mat-label>Redirect URIs for requests without an offer</mat-label>
+                                  <textarea
+                                    matInput
+                                    formControlName="walletInitiatedRedirectUris"
+                                    rows="2"
+                                    placeholder="https://wallet.example/callback"
+                                  ></textarea>
+                                  @if (redirectUris.hasError('invalidRedirectUri')) {
+                                    <mat-error
+                                      >Enter one absolute URI without a fragment per line. Not
+                                      valid:
+                                      {{ redirectUris.getError('invalidRedirectUri') }}</mat-error
+                                    >
+                                  }
+                                  @if (redirectUris.hasError('tooManyRedirectUris')) {
+                                    <mat-error>List at most 100 redirect URIs.</mat-error>
+                                  }
+                                  <mat-hint
+                                    >Optional, one per line, compared exactly. Wallets with these
+                                    redirect URIs may start without an offer. Empty: only requests
+                                    that redeem an offer are accepted.</mat-hint
+                                  >
+                                </mat-form-field>
+                              }
+                              <div role="status">
+                                @if (server.get('walletInitiatedRedirectUris')?.value?.trim()) {
+                                  <p class="warning-hint">
+                                    <mat-icon aria-hidden="true">warning</mat-icon>
+                                    Every user of these wallets who passes this server's
+                                    {{
+                                      server.get('type')?.value === 'chained'
+                                        ? 'login'
+                                        : 'presentation'
+                                    }}
+                                    can request every enabled credential that no issuance policy
+                                    limits. Without an offer, the claims come from the attribute
+                                    provider, claim sources or static defaults, so these decide who
+                                    gets what.
+                                  </p>
+                                }
+                              </div>
+
                               <div class="fx-row fx-wrap gap-16 justify-start align-start">
                                 <mat-form-field>
                                   <mat-label>Wallet Attestation</mat-label>
@@ -515,7 +559,8 @@
                                   <mat-icon>info</mat-icon>
                                   <span>
                                     Built-in AS uses issuer-local authorization endpoints and is
-                                    only included when explicitly configured.
+                                    only included when explicitly configured. It always accepts
+                                    requests without an offer.
                                   </span>
                                 </div>
                               }
@@ -691,8 +736,9 @@
                                         claims after the session is deleted. Changed attributes
                                         reach the wallet only with a new issuance, and changing the
                                         key for data at rest invalidates these tokens. Without
-                                        claims to seal (a source defers or refuses, or no offer),
-                                        the token response has no refresh token.
+                                        claims to seal (a source defers or refuses, or a request
+                                        without an offer names no credential), the token response
+                                        has no refresh token.
                                       } @else {
                                         A refresh fetches the claims again, and works only while the
                                         session keeps its claims (the claim retention of the Session

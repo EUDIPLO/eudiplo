@@ -125,8 +125,9 @@ describe("portable schema identity and migrations", () => {
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
+            "issuance-config-v11-wallet-initiated",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 10));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 11));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -781,6 +782,87 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
+    describe("IssuanceConfig v11 wallet-initiated requests", () => {
+        const spec = {
+            authorizationServers: [
+                {
+                    id: "vp-as",
+                    type: "oid4vp",
+                    presentationConfigId: "pid",
+                    walletInitiatedRedirectUris: ["https://wallet.example/cb"],
+                },
+            ],
+        };
+        const issues = (version: number) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("IssuanceConfig", version),
+                    spec,
+                }),
+            ).map((issue) => issue.message);
+
+        it("accepts walletInitiatedRedirectUris only from v11 on, and detects it in a bare file", () => {
+            expect(issues(11)).toEqual([]);
+            expect(issues(10).length).toBeGreaterThan(0);
+            expect(bareFileVersion("IssuanceConfig", spec)).toBe(11);
+
+            // The built-in server accepts them anyway and has no such field.
+            const entry = (server: object) =>
+                validateConfigDocument(
+                    normalizeDocument({
+                        $schema: schemaUrl("IssuanceConfig", 11),
+                        spec: { authorizationServers: [server] },
+                    }),
+                );
+            const walletInitiatedRedirectUris = ["https://wallet.example/cb"];
+            expect(
+                entry({
+                    id: "idp",
+                    type: "chained",
+                    upstream: { issuer: "https://idp.example", clientId: "c" },
+                    walletInitiatedRedirectUris,
+                }),
+            ).toEqual([]);
+            expect(
+                entry({
+                    id: "issuer",
+                    type: "built-in",
+                    walletInitiatedRedirectUris,
+                }).length,
+            ).toBeGreaterThan(0);
+        });
+
+        it("upgrades a v10 file unchanged, and again as a no-op", () => {
+            const v10 = {
+                $schema: schemaUrl("IssuanceConfig", 10),
+                metadata: { generation: 1 },
+                spec: {
+                    authorizationServers: [
+                        {
+                            id: "vp-as",
+                            type: "oid4vp",
+                            presentationConfigId: "pid",
+                        },
+                    ],
+                },
+            };
+            const result = migrateDocument(v10, validateConfigDocument);
+            expect(result.migrations).toEqual([
+                "issuance-config-v11-wallet-initiated",
+            ]);
+            expect(result.issues).toEqual([]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("IssuanceConfig", 11),
+            );
+            expect(result.document.spec).toEqual(v10.spec);
+            expect(result.document.metadata).toEqual(v10.metadata);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+    });
+
     describe("IssuanceConfig v10 refresh token claims", () => {
         const spec = {
             authorizationServers: [
@@ -829,10 +911,11 @@ describe("portable schema identity and migrations", () => {
             const result = migrateDocument(v9, validateConfigDocument);
             expect(result.migrations).toEqual([
                 "issuance-config-v10-refresh-token-claims",
+                "issuance-config-v11-wallet-initiated",
             ]);
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("IssuanceConfig", 10),
+                schemaUrl("IssuanceConfig", 11),
             );
             expect(result.document.spec).toEqual(v9.spec);
             expect(result.document.metadata).toEqual(v9.metadata);
@@ -2241,8 +2324,9 @@ describe("CredentialConfig v11 claim sources", () => {
         const result = migrateDocument(v7, validateConfigDocument);
         expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
-            "issuance-config-v10-refresh-token-claims",]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 10));
+            "issuance-config-v10-refresh-token-claims",
+            "issuance-config-v11-wallet-initiated",]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 11));
         expect(result.document.spec).toEqual(spec("literal"));
         expect(result.issues).toEqual([]);
         const again = migrateDocument(result.document, validateConfigDocument);
@@ -2560,6 +2644,7 @@ describe("IssuanceConfig v4 to v5", () => {
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
+            "issuance-config-v11-wallet-initiated",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v4(entityId).spec);
@@ -2610,6 +2695,7 @@ describe("IssuanceConfig v5 to v6", () => {
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
+            "issuance-config-v11-wallet-initiated",
         ]);
         expect(result.issues).toEqual([
             expect.objectContaining({
@@ -2618,7 +2704,7 @@ describe("IssuanceConfig v5 to v6", () => {
                 path: "/spec/signingKeyId",
             }),
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 10));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 11));
         expect(result.document.spec).toEqual(v5().spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -3400,6 +3486,7 @@ describe("IssuanceConfig v6 to v7", () => {
             "issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
+            "issuance-config-v11-wallet-initiated",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registrationCertificate).toEqual({
@@ -3543,7 +3630,8 @@ describe("IssuanceConfig v7 to v8", () => {
 
         expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
-            "issuance-config-v10-refresh-token-claims",]);
+            "issuance-config-v10-refresh-token-claims",
+            "issuance-config-v11-wallet-initiated",]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v7.spec);
         expect(result.document.metadata).toEqual(v7.metadata);

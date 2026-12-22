@@ -35,6 +35,14 @@ describe('CancelSessionDialogComponent', () => {
     });
   });
 
+  it('names no offer for an issuance the wallet started', () => {
+    expect(render({ offers: 1, requests: 0, walletInitiated: true })).toEqual({
+      title: 'Cancel issuance?',
+      body: 'The wallet can no longer complete this issuance. Credentials that were already issued stay valid.',
+      confirm: 'Cancel issuance',
+    });
+  });
+
   it('names one verification request, without the issued credentials', () => {
     expect(render({ offers: 0, requests: 1 })).toEqual({
       title: 'Cancel request?',

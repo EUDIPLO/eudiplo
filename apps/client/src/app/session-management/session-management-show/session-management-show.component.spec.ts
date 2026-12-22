@@ -97,6 +97,26 @@ describe('SessionManagementShowComponent', () => {
     expect(hero.querySelector('.hero-description')?.textContent).toContain('age-check');
   });
 
+  it('shows an issuance the wallet started with what it requested, not as an offer', () => {
+    roles = ['issuance:offer', 'issuance:manage'];
+    component.session = {
+      ...issuance,
+      credentialConfigurationIds: [],
+      createdAt: '2026-10-16T07:04:22.000Z',
+      updatedAt: '2026-10-16T07:04:29.000Z',
+      notifications: [],
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.hero-description')?.textContent).toContain('pid');
+    expect(page.textContent).toContain('Started by the wallet');
+    expect(component.cancelLabel).toBe('Cancel Issuance');
+    expect(component.cancelTooltip).not.toContain('offer');
+    expect(page.querySelector('.qr-card')).toBeNull();
+    expect(component.canRecreateOffer()).toBe(false);
+  });
+
   it('keeps the live region for the result in the page before a result arrives', () => {
     roles = ['presentation:request'];
     component.session = {

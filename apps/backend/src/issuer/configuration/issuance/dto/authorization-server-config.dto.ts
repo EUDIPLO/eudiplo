@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 import { RevocationCheckMode } from "../../../../trust/types.js";
+import { WalletInitiatedRedirectUrisSchema } from "../schemas/wallet-initiated-redirect-uris.schema.js";
 import {
     ChainedAsTokenConfig,
     ChainedAsTokenConfigSchema,
@@ -110,6 +111,8 @@ const Oid4VpAuthorizationServerConfigSchema = z
         immediateWalletRedirect: z.boolean().optional(),
         token: ChainedAsTokenConfigSchema.optional(),
         requireDPoP: z.boolean().optional(),
+        walletInitiatedRedirectUris:
+            WalletInitiatedRedirectUrisSchema.optional(),
         ...WalletAttestationAuthorizationServerConfigSchema,
         label: z.string().optional(),
         enabled: z.boolean().optional(),
@@ -123,6 +126,8 @@ const ChainedAuthorizationServerConfigSchema = z
         upstream: UpstreamOidcConfigSchema,
         token: ChainedAsTokenConfigSchema.optional(),
         requireDPoP: z.boolean().optional(),
+        walletInitiatedRedirectUris:
+            WalletInitiatedRedirectUrisSchema.optional(),
         ...WalletAttestationAuthorizationServerConfigSchema,
         label: z.string().optional(),
         enabled: z.boolean().optional(),
@@ -254,6 +259,15 @@ export class Oid4VpAuthorizationServerConfig extends createZodDto(
 
     @ApiPropertyOptional({
         description:
+            "Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's presentation with such a wallet can request the enabled credential configurations.",
+        type: [String],
+        minItems: 1,
+        maxItems: 100,
+    })
+    declare walletInitiatedRedirectUris?: string[];
+
+    @ApiPropertyOptional({
+        description:
             "Require wallet attestation for requests to this authorization server. Omit to inherit the issuance default.",
     })
     declare walletAttestationRequired?: boolean;
@@ -311,6 +325,15 @@ export class ChainedAuthorizationServerConfig extends createZodDto(
         default: false,
     })
     declare requireDPoP?: boolean;
+
+    @ApiPropertyOptional({
+        description:
+            "Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's login with such a wallet can request the enabled credential configurations.",
+        type: [String],
+        minItems: 1,
+        maxItems: 100,
+    })
+    declare walletInitiatedRedirectUris?: string[];
 
     @ApiPropertyOptional({
         description:

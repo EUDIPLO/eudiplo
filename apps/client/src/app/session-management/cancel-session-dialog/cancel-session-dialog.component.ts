@@ -10,6 +10,8 @@ export interface CancelSessionDialogData {
   offers: number;
   /** Number of verification requests that will be cancelled. */
   requests: number;
+  /** The single issuance was started by the wallet, so there is no offer to name. */
+  walletInitiated?: boolean;
 }
 
 /** The reason entered by the user, or `undefined` when the dialog was dismissed. */
@@ -49,11 +51,14 @@ export class CancelSessionDialogComponent {
   readonly data = inject<CancelSessionDialogData>(MAT_DIALOG_DATA);
 
   /** For example "Cancel offer?" or "Cancel 2 offers and 1 request?". */
-  readonly title = `Cancel ${cancelledItems(this.data)}?`;
+  readonly title = this.data.walletInitiated
+    ? 'Cancel issuance?'
+    : `Cancel ${cancelledItems(this.data)}?`;
 
   /** The confirm button, without numbers: "Cancel offer", "Cancel requests"… */
   readonly confirmLabel = (() => {
-    const { offers, requests } = this.data;
+    const { offers, requests, walletInitiated } = this.data;
+    if (walletInitiated) return 'Cancel issuance';
     if (offers && requests) return 'Cancel offers and requests';
     const count = offers || requests;
     return `Cancel ${offers ? 'offer' : 'request'}${count === 1 ? '' : 's'}`;
@@ -61,7 +66,10 @@ export class CancelSessionDialogComponent {
 
   /** What a wallet can no longer do, and what is not undone, for the cancelled types. */
   readonly explanation = (() => {
-    const { offers, requests } = this.data;
+    const { offers, requests, walletInitiated } = this.data;
+    if (walletInitiated) {
+      return 'The wallet can no longer complete this issuance. Credentials that were already issued stay valid.';
+    }
     const total = offers + requests;
     const these =
       offers && requests

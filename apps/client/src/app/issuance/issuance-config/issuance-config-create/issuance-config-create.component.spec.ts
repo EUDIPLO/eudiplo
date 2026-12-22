@@ -164,6 +164,44 @@ describe('issuer settings guided setup', () => {
     expect(component.removedSealedServerIds()).toEqual(['issuer-built-in']);
   });
 
+  it('keeps the redirect URIs for requests without an offer, and leaves an empty list unset', async () => {
+    const uris = ['https://wallet.example/cb', 'eu.wallet:/cb'];
+    const vpServer = { type: 'oid4vp', enabled: true, presentationConfigId: 'pid' };
+    service.getConfig.mockResolvedValue({
+      ...config,
+      authorizationServers: [
+        { ...vpServer, id: 'open', walletInitiatedRedirectUris: uris },
+        { ...vpServer, id: 'offers-only' },
+      ],
+    });
+    await component.loadConfigForEdit();
+    component.submitSettings();
+    const saved = service.saveConfiguration.mock.calls[0][0].authorizationServers;
+    expect(saved[0].walletInitiatedRedirectUris).toEqual(uris);
+    expect(saved[1].walletInitiatedRedirectUris).toBeUndefined();
+  });
+
+  it('refuses a relative redirect URI or one with a fragment', async () => {
+    service.getConfig.mockResolvedValue({
+      ...config,
+      authorizationServers: [{ type: 'oid4vp', id: 'vp', presentationConfigId: 'pid' }],
+    });
+    await component.loadConfigForEdit();
+    const uris = component.authorizationServers.at(0).get('walletInitiatedRedirectUris')!;
+    for (const invalid of [
+      '/callback',
+      'https://wallet.example/cb#x',
+      'https://a.example/cb,https://b.example/cb',
+    ]) {
+      uris.setValue(`https://wallet.example/cb\n${invalid}`);
+      expect(uris.getError('invalidRedirectUri')).toBe(invalid);
+    }
+    uris.setValue(Array.from({ length: 101 }, (_, i) => `https://w${i}.example/cb`).join('\n'));
+    expect(uris.hasError('tooManyRedirectUris')).toBe(true);
+    uris.setValue('https://wallet.example/cb');
+    expect(uris.valid).toBe(true);
+  });
+
   it('does not warn for a server stored without sealed refresh claims', async () => {
     await component.loadConfigForEdit();
     const server = component.authorizationServers.at(0);
@@ -1320,6 +1358,18 @@ describe('issuer settings chained server panel', () => {
     ) as HTMLElement;
     return { fixture, fields };
   }
+
+  it('warns who can request credentials once redirect URIs are listed', async () => {
+    const { fixture } = await render(['issuance:manage']);
+    const page = fixture.nativeElement as HTMLElement;
+    const server = fixture.componentInstance.authorizationServers.at(0);
+    expect(page.textContent).not.toContain("passes this server's");
+
+    server.get('walletInitiatedRedirectUris')!.setValue('https://wallet.example/cb');
+    fixture.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+    expect(page.textContent).toMatch(/passes this server's\s+login/);
+  });
 
   it('offers the secrets in a select with a stored ID that is not found', async () => {
     const { fixture, fields } = await render(['issuance:manage', 'secrets:manage']);

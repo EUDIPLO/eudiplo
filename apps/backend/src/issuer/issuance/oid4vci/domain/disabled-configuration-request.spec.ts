@@ -25,6 +25,13 @@ describe("disabledConfigurationRequestRefused", () => {
 
     it("refuses it to a wallet-initiated session or one whose offer named another", () => {
         expect(disabledConfigurationRequestRefused(disabled, {})).toBe(true);
+        // A chained or OID4VP server keeps what the wallet requested.
+        expect(
+            disabledConfigurationRequestRefused(disabled, {
+                credentialConfigurationIds: [],
+                credentialPayload: { credentialConfigurationIds: ["pid"] },
+            }),
+        ).toBe(true);
         expect(
             disabledConfigurationRequestRefused(disabled, {
                 credentialConfigurationIds: ["mdl"],

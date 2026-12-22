@@ -188,6 +188,15 @@
                 "description": "Require DPoP proofs for token/credential requests.",
                 "type": "boolean"
               },
+              "walletInitiatedRedirectUris": {
+                "description": "Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's presentation with such a wallet can request the enabled credential configurations.",
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "walletAttestationRequired": {
                 "description": "Require wallet attestation for this authorization server.",
                 "type": "boolean"
@@ -356,6 +365,15 @@
               "requireDPoP": {
                 "description": "Require DPoP proofs for token/credential requests.",
                 "type": "boolean"
+              },
+              "walletInitiatedRedirectUris": {
+                "description": "Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's login with such a wallet can request the enabled credential configurations.",
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "walletAttestationRequired": {
                 "description": "Require wallet attestation for this authorization server.",
