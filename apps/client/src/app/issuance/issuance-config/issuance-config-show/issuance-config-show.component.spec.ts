@@ -40,6 +40,23 @@ describe('IssuanceConfigShowComponent', () => {
     ]);
   });
 
+  it('says which servers accept requests without an offer', () => {
+    component.config = {
+      authorizationServers: [
+        { type: 'built-in', id: 'issuer-built-in' },
+        { type: 'chained', id: 'chained', walletInitiatedRedirectUris: ['https://w.example/cb'] },
+        { type: 'oid4vp', id: 'vp' },
+        { type: 'built-in', id: 'off', enabled: false },
+      ],
+    } as any;
+    expect(component.authorizationServerRows.map((row) => row.walletInitiated)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
   it('keeps the rows of a loaded config, so the table does not render them again', () => {
     component.config = { authorizationServers: [{ type: 'built-in', id: 'a' }] } as any;
     const rows = component.authorizationServerRows;

@@ -29,8 +29,25 @@ export interface SessionResultSummary {
 
 type ResultSession = Pick<
   Session,
-  'status' | 'outcome' | 'errorReason' | 'failureCode' | 'cancelReason' | 'requestId' | 'consumed'
+  | 'status'
+  | 'outcome'
+  | 'errorReason'
+  | 'failureCode'
+  | 'cancelReason'
+  | 'requestId'
+  | 'consumed'
+  | 'credentialConfigurationIds'
 >;
+
+/**
+ * Whether the wallet started the issuance at a chained or OID4VP server, without an offer. Such a
+ * session records an empty list of offered configurations; an offer always names one.
+ */
+export function isWalletInitiatedSession(
+  session: Pick<Session, 'requestId' | 'credentialConfigurationIds'>
+): boolean {
+  return !isPresentationSession(session) && session.credentialConfigurationIds?.length === 0;
+}
 
 /** Titles for presentation failures the wallet reported, by failure code. */
 const WALLET_FAILURE_TITLES: Record<string, string> = {
@@ -74,7 +91,7 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
           icon: 'help',
           title: 'Credentials issued, not confirmed',
           message:
-            'The wallet redeemed the offer but did not confirm the credentials before the session expired. Wallets do not have to send this confirmation.',
+            'The wallet did not confirm the credentials before the session expired. Wallets do not have to send this confirmation.',
         };
       }
       return {
@@ -84,13 +101,17 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
         title: 'Session expired',
         message: presentation
           ? 'No wallet answered the request before it expired.'
-          : 'No wallet redeemed the offer before it expired.',
+          : isWalletInitiatedSession(session)
+            ? 'The wallet did not complete the issuance before the session expired.'
+            : 'No wallet redeemed the offer before it expired.',
       };
     case 'cancelled': {
       const cancelReason = session.cancelReason || null;
       const before = presentation
         ? 'It was cancelled before a wallet answered the request.'
-        : 'It was cancelled before a wallet redeemed the offer.';
+        : isWalletInitiatedSession(session)
+          ? 'It was cancelled before the wallet completed the issuance.'
+          : 'It was cancelled before a wallet redeemed the offer.';
       return {
         ...base,
         tone: 'neutral',

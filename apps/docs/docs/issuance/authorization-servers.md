@@ -10,7 +10,7 @@ Configure how wallets obtain the access token they present at the credential end
 | --- | --- | --- | --- | --- |
 | User authentication | None (optionally [interactive authorization](interactive-authorization.md)) | Your OAuth 2.0 server | Login at an upstream OpenID provider, brokered by EUDIPLO | Presentation of a credential the wallet already holds |
 | Access token issued by | EUDIPLO | Your server | EUDIPLO | EUDIPLO |
-| Flows | Pre-authorized code; authorization code, also wallet-initiated | Authorization code offer | Authorization code offer | Authorization code offer |
+| Flows | Pre-authorized code; authorization code, also wallet-initiated | Authorization code offer | Authorization code offer; [wallet-initiated](#wallet-initiated-requests) if allowed | Authorization code offer; [wallet-initiated](#wallet-initiated-requests) if allowed |
 | Claim source | Any ([Claims](claims.md)) | Offer claims or attribute provider (required) | Any; identity is the upstream user | Any; presented claims are passed on |
 | Refresh tokens, DPoP, wallet attestation | EUDIPLO | Your server | EUDIPLO | EUDIPLO |
 | Issuer URL | `/issuers/{tenant}` | Your `issuer` | `/issuers/{tenant}/chained-as` | `/issuers/{tenant}/authorization-servers/{id}` |
@@ -48,6 +48,7 @@ Entries of the types `built-in`, `chained` and `oid4vp` accept:
 | `token.refreshTokenExpiresInSeconds` | `2592000` (30 days) | Minimum 60. |
 | `token.refreshTokenClaims` | `session` | Where a refresh gets the claims: `session` from the issuance session, `token` from the refresh token. `token` needs refresh tokens: saving it with `refreshTokenEnabled: false` answers `400`. See [Refresh tokens that carry the claims](#refresh-tokens-that-carry-the-claims); to choose a mode, see [Claims of a refreshed batch](claims.md#claims-of-a-refreshed-batch). |
 | `requireDPoP` | `false` | See [DPoP](#dpop). |
+| `walletInitiatedRedirectUris` | none | `chained` and `oid4vp` only: redirect URIs of wallets that may start without an offer. See [Wallet-initiated requests](#wallet-initiated-requests). The built-in server always accepts them. |
 | `walletAttestationRequired`, `walletProviderTrustLists`, `walletAttestationStatusCheckMode` | Issuance configuration values | Wallet attestation at PAR and token endpoints; see [Wallet and key attestation](../trust/attestation.md). |
 
 ## Built-in
@@ -105,7 +106,7 @@ EUDIPLO acts as the authorization server towards the wallet and delegates the lo
 - EUDIPLO's access token contains `issuer_state`, `client_id`, `upstream_iss` and `upstream_sub`; its `sub` is the wallet's `client_id`. Its `issuer_state` claim holds the EUDIPLO session ID, not the `issuer_state` of the offer.
 - Endpoints: `/issuers/{tenant}/chained-as/{par,authorize,callback,token}`, metadata at `/.well-known/oauth-authorization-server/issuers/{tenant}/chained-as`, keys at `/.well-known/jwks.json/issuers/{tenant}/chained-as`.
 
-Start chained flows from an authorization code offer; the wallet must send the offer's `issuer_state` in its pushed authorization request.
+Start chained flows from an authorization code offer; the wallet must send the offer's `issuer_state` in its pushed authorization request, unless the entry allows [wallet-initiated requests](#wallet-initiated-requests).
 
 ## OID4VP
 
@@ -119,9 +120,32 @@ The wallet authorizes by presenting a credential, for example a PID, that matche
 2. After a successful presentation, the wallet opens `…/vp-callback` with the presentation's `response_code`. EUDIPLO stores the verified claims on the issuance session, redirects with an authorization code, and issues tokens at `…/token`. If the presentation failed or expired, the callback redirects with an error instead. Since 10.0, a callback without the matching `response_code` while the presentation is still open or has completed answers HTTP `400` and leaves the authorization pending: its `cas` parameter is the presentation session ID, which `GET /api/session` lists.
 3. Attribute providers receive the presented claims in `credentials`, see the [Attribute provider API](../reference/attribute-provider-api.md).
 
-Metadata is at `/.well-known/oauth-authorization-server/issuers/{tenant}/authorization-servers/{id}`. Like chained flows, OID4VP flows start from an authorization code offer. `immediateWalletRedirect` is accepted but has no effect.
+Metadata is at `/.well-known/oauth-authorization-server/issuers/{tenant}/authorization-servers/{id}`. Like chained flows, OID4VP flows start from an authorization code offer unless the entry allows [wallet-initiated requests](#wallet-initiated-requests). `immediateWalletRedirect` is accepted but has no effect.
 
 The VP-backed chained server (`chained-as-vp`) was removed in 9.0; use the `oid4vp` type. See the [upgrade guide](../upgrade/8.x-to-9.0.md).
+
+## Wallet-initiated requests
+
+By default, the `chained` and `oid4vp` servers refuse a pushed authorization request without `issuer_state` with `invalid_request`: only a credential offer starts a flow. List the redirect URIs of the wallets that may start without an offer in `walletInitiatedRedirectUris`:
+
+```json
+{
+    "type": "oid4vp",
+    "id": "pid-login",
+    "presentationConfigId": "pid",
+    "walletInitiatedRedirectUris": ["https://wallet.example/callback"]
+}
+```
+
+Each entry is an absolute URI without a fragment (at most 100). The `redirect_uri` of the request must equal one of them exactly; any other is refused with `invalid_request`. This is required because anyone can push such a request: without the list, an attacker could send a user an authorization link with an address of their own and receive the credential of that user. List only addresses that lead to a wallet you trust. Requests that redeem an offer are not limited by the list.
+
+The pushed authorization request then creates the issuance session, and the flow continues as with an offer. The wallet selects credentials with `authorization_details`; a request by `scope` alone is limited to no configuration ([rules](../concepts/issuance.md#authorization-servers)) and gets no refresh token with `refreshTokenClaims: "token"`. There are no offer claims, so the claims come from the [attribute provider](attribute-provider.md), which receives the upstream identity or the presented claims, from [claim sources](authentic-sources.md) or from static defaults.
+
+A request belongs to the server that accepted it: the `request_uri`, the authorization code and the refresh token are refused at every other chained or OID4VP server of the tenant, so each server's list only opens that server. Such an issuance has no [notification webhook](../reference/webhooks.md), because the offer names the webhook endpoint; follow it with the [session API](../concepts/sessions.md) instead.
+
+:::caution[Who can get credentials]
+Every user of these wallets who passes the server's login or presentation can then get every enabled configuration that no issuance policy limits. Let the attribute provider decide who may get which credential, or limit configurations with an [issuance policy](issuance-policies.md).
+:::
 
 ## Refresh tokens
 
@@ -145,7 +169,7 @@ With `token.refreshTokenClaims: "token"`, the refresh token itself carries the c
 - **Revoking credentials stops their grant.** Every issuance session of a grant, the first one and each one a refresh created, records the grant (`refreshGrantId`), and so does every status entry issued in it. Before a refresh, EUDIPLO reads the current status of all credentials of the grant: once one is revoked, the refresh is refused with `invalid_grant` for good; while one is suspended, until it is reinstated. This applies to `POST /api/session/revoke`, `POST /api/session/revoke-by-reference`, [bulk revocation](revocation.md#revoke-in-bulk) and the revocation of the wallet unit, also after session retention deleted the sessions. Revocations EUDIPLO makes because a credential was renewed (`activeCredentials`) or its disclosure policy changed do not stop the grant, unless the credential was suspended before; a [reconcile after a restore](../operate/database.md#reconcile-status-lists-after-a-restore) that re-applies them does. Revoking a credential that EUDIPLO already revoked for a renewal changes nothing, so revoke the grant's latest credentials, revoke by reference, or stop the grant below. Credentials without a status cannot stop it this way.
 - **Stop a single grant.** `POST /api/session/{id}/revoke-refresh` (roles `credentials:status` or `issuance:manage`) with any issuance session of the grant stops it on the built-in, chained and OID4VP servers alike: the built-in server deletes the grant record, the chained and OID4VP servers drop the refresh token of their authorization session. Credentials already issued keep their status; revoke them with `POST /api/session/revoke`. The action is recorded in the audit log as `refresh_grant_revoked`. Stopping it again changes nothing. In the web client, use **Stop refresh grant** on the session page ([details](revocation.md#2-revoke-or-suspend)). Deleting a session, by API or by retention, does not stop its grant.
 - **Turning it off stops all tokens.** With `session` again, a sealed refresh token is refused with `invalid_grant`; with refresh tokens disabled, with `unsupported_grant_type`. Changing the key for data at rest invalidates all sealed refresh tokens as well.
-- **Limits.** When a claim source defers, holds the request for review or cannot supply the claims, the subject-binding rule refuses them, or the sealed token would be longer than 64 KiB (for example with large images), the token response has no refresh token; the credential endpoint then resolves the claims again and reports the reason. A granted credential configuration that [requires approval](deferred-issuance.md#approve-before-issuance) gets no refresh token either, because every new batch would wait for an approver again; its credential request waits for approval as usual. A sealed refresh token handed out before its configuration got `approval` is refused with `invalid_grant` while the configuration has `approval`; the wallet goes through issuance again. A chained or OID4VP flow without an offer (no `issuer_state`) gets no refresh token, as there are no claims to seal.
+- **Limits.** When a claim source defers, holds the request for review or cannot supply the claims, the subject-binding rule refuses them, or the sealed token would be longer than 64 KiB (for example with large images), the token response has no refresh token; the credential endpoint then resolves the claims again and reports the reason. A granted credential configuration that [requires approval](deferred-issuance.md#approve-before-issuance) gets no refresh token either, because every new batch would wait for an approver again; its credential request waits for approval as usual. A sealed refresh token handed out before its configuration got `approval` is refused with `invalid_grant` while the configuration has `approval`; the wallet goes through issuance again. A [wallet-initiated request](#wallet-initiated-requests) to a chained or OID4VP server that names no configuration in `authorization_details` gets no refresh token either, as there is no configuration whose claims could be sealed.
 
 ## DPoP
 

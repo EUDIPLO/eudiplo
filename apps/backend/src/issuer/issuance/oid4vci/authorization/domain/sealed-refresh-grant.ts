@@ -64,6 +64,9 @@ export const BUILT_IN_SERVER = "built-in";
 /** Authorization server name of the chained entry in a sealed grant. */
 export const CHAINED_SERVER = "chained";
 
+/** Names an OID4VP-based server in grants and authorization sessions. */
+export const oid4vpServer = (id: string): string => `oid4vp:${id}`;
+
 /**
  * Whether a refresh token has the shape of a sealed token, a compact JWE
  * (five dot-separated parts). Opaque refresh tokens are base64url without

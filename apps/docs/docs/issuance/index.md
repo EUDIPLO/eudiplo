@@ -13,7 +13,7 @@ EUDIPLO issues SD-JWT VC (`dc+sd-jwt`) and mDOC (`mso_mdoc`) credentials over Op
 | Your OAuth server issues the access tokens and can carry the offer's `issuer_state` | `authorization_code` (an offer is required) | [`external`](authorization-servers.md#external) | Offer claims or attribute provider; static defaults are not accepted | [External](authorization-servers.md#external) |
 | The user proves who they are with a PID or another credential | `authorization_code` | [`oid4vp`](authorization-servers.md#oid4vp) | Attribute provider, which receives the presented claims | [OID4VP](authorization-servers.md#oid4vp) |
 | The user completes steps in the wallet (presentation, web form) before issuance; experimental | `authorization_code` | `built-in` with interactive authorization | Attribute provider, which receives the presented claims | [Interactive authorization](interactive-authorization.md) |
-| The wallet starts without an offer | none (wallet-initiated) | `built-in` | Attribute provider or static defaults | [Built-in](authorization-servers.md#built-in) |
+| The wallet starts without an offer | none (wallet-initiated) | `built-in`, or `chained` and `oid4vp` with `walletInitiatedRedirectUris` | Attribute provider, claim sources or static defaults | [Wallet-initiated requests](authorization-servers.md#wallet-initiated-requests) |
 
 Only tokens of an external authorization server need a dynamic claim source (offer claims or an attribute provider); in all other flows, static defaults are accepted, and an attribute provider is the recommended source for user-specific claims. To issue after a manual review, let the attribute provider [defer the credential](deferred-issuance.md).
 

@@ -842,6 +842,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
               type: server.type ?? 'oid4vp',
               enabled: server.enabled ?? true,
               requireDPoP: server.requireDPoP ?? false,
+              walletInitiatedRedirectUris: (server.walletInitiatedRedirectUris ?? []).join('\n'),
               walletAttestationRequired: server.walletAttestationRequired ?? 'inherit',
               walletAttestationStatusCheckMode:
                 server.walletAttestationStatusCheckMode ?? 'inherit',
@@ -1080,6 +1081,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
               type: server.type,
               enabled: server.enabled ?? true,
               requireDPoP: server.requireDPoP ?? false,
+              walletInitiatedRedirectUris: redirectUriList(server.walletInitiatedRedirectUris),
               walletAttestationRequired:
                 typeof server.walletAttestationRequired === 'boolean'
                   ? server.walletAttestationRequired
@@ -1332,6 +1334,10 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       type: [value?.type ?? 'oid4vp', Validators.required],
       enabled: [value?.enabled ?? true],
       requireDPoP: [value?.requireDPoP ?? false],
+      walletInitiatedRedirectUris: [
+        value?.walletInitiatedRedirectUris ?? '',
+        redirectUrisValidator,
+      ],
       ...this.createAuthorizationServerWalletAttestationControls(value),
       oid4vp: this.fb.group({
         presentationConfigId: [value?.oid4vp?.presentationConfigId ?? ''],
@@ -1889,4 +1895,23 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       }
     });
   }
+}
+
+/** The redirect URIs of a text with one per line, or undefined when there is none. */
+function redirectUriList(text: string | null | undefined): string[] | undefined {
+  const uris = (text ?? '').split(/\s+/).filter(Boolean);
+  return uris.length ? uris : undefined;
+}
+
+/**
+ * Each entry is an absolute URI without a fragment, at most 100, as the backend requires. A comma
+ * before another scheme is a wrong separator: the backend would take the text as one URI.
+ */
+function redirectUrisValidator(control: AbstractControl): ValidationErrors | null {
+  const uris = redirectUriList(control.value) ?? [];
+  if (uris.length > 100) return { tooManyRedirectUris: true };
+  const invalid = uris.find(
+    (uri) => !URL.canParse(uri) || uri.includes('#') || /[,;][a-z][a-z\d+.-]*:\//i.test(uri)
+  );
+  return invalid ? { invalidRedirectUri: invalid } : null;
 }

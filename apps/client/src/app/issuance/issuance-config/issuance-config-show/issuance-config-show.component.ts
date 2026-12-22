@@ -79,6 +79,10 @@ interface AuthorizationServerRow {
   tokenLifetime: number;
   refresh: string;
   details: string;
+  /** Whether the server accepts requests without a credential offer; a built-in one always does. */
+  walletInitiated?: boolean;
+  /** The redirect URIs a chained or OID4VP server accepts such requests from. */
+  redirectUris?: string[];
   /**
    * The upstream client secret of a chained server: the secret it names, or a stored value.
    * Unset for a public client and the other server types.
@@ -394,6 +398,9 @@ export class IssuanceConfigShowComponent implements OnInit {
             : isOid4vp
               ? `presentation=${server.presentationConfigId || server.oid4vp?.presentationConfigId || 'n/a'}`
               : `issuer=${server.upstream?.issuer || 'n/a'}, client=${server.upstream?.clientId || 'n/a'}`,
+          walletInitiated:
+            server.enabled !== false && (isBuiltIn || !!server.walletInitiatedRedirectUris?.length),
+          redirectUris: server.walletInitiatedRedirectUris ?? [],
           clientSecret: server?.type === 'chained' ? upstreamClientSecret(server) : undefined,
         };
       });

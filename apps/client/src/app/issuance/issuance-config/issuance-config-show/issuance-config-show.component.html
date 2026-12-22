@@ -245,6 +245,17 @@
                     <th mat-header-cell *matHeaderCellDef>Details</th>
                     <td mat-cell *matCellDef="let row">
                       {{ row.details }}
+                      @if (row.walletInitiated) {
+                        <span class="wallet-initiated"
+                          >Accepts requests without an offer
+                          @if (row.redirectUris?.length) {
+                            from
+                            @for (uri of row.redirectUris; track uri) {
+                              <code>{{ uri }}</code>
+                            }
+                          }
+                        </span>
+                      }
                       @if (row.clientSecret) {
                         <span class="client-secret-ref"
                           >Client secret:

@@ -40,12 +40,19 @@ export class ChainedAsSessionEntity implements ChainedAsSession {
 
     /**
      * ID of the credential offer session that the request's `issuer_state`
-     * names (not the `issuer_state` itself), or a random value without an
-     * offer. Issued tokens carry it as `issuer_state` claim, which links them
-     * to the session.
+     * names (not the `issuer_state` itself), or of the issuance session a
+     * wallet-initiated request started. Issued tokens carry it as
+     * `issuer_state` claim, which links them to the session.
      */
     @Column("varchar")
     issuerState!: string;
+
+    /**
+     * The server that accepted the PAR request (`chained` or `oid4vp:<id>`).
+     * Null on sessions stored before this column existed.
+     */
+    @Column("varchar", { nullable: true })
+    authorizationServer?: string | null;
 
     /**
      * Client ID from the wallet's PAR request.

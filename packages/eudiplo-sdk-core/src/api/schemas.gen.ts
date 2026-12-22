@@ -15754,6 +15754,15 @@ export const Oid4VpAuthorizationServerConfigSchema = {
             description: 'Require DPoP for token requests issued by this authorization server',
             default: false
         },
+        walletInitiatedRedirectUris: {
+            minItems: 1,
+            maxItems: 100,
+            items: {
+                type: 'string'
+            },
+            description: 'Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server\'s presentation with such a wallet can request the enabled credential configurations.',
+            type: 'array'
+        },
         walletAttestationRequired: {
             type: 'boolean',
             description: 'Require wallet attestation for requests to this authorization server. Omit to inherit the issuance default.'
@@ -15982,6 +15991,15 @@ export const ChainedAuthorizationServerConfigSchema = {
             type: 'boolean',
             description: 'Require DPoP for token requests issued by this authorization server',
             default: false
+        },
+        walletInitiatedRedirectUris: {
+            minItems: 1,
+            maxItems: 100,
+            items: {
+                type: 'string'
+            },
+            description: 'Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server\'s login with such a wallet can request the enabled credential configurations.',
+            type: 'array'
         },
         walletAttestationRequired: {
             type: 'boolean',

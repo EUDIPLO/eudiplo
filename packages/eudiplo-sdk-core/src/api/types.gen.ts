@@ -7379,6 +7379,10 @@ export type Oid4VpAuthorizationServerConfig = {
      */
     requireDPoP?: boolean;
     /**
+     * Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's presentation with such a wallet can request the enabled credential configurations.
+     */
+    walletInitiatedRedirectUris?: Array<string>;
+    /**
      * Require wallet attestation for requests to this authorization server. Omit to inherit the issuance default.
      */
     walletAttestationRequired?: boolean;
@@ -7463,6 +7467,10 @@ export type ChainedAuthorizationServerConfig = {
      * Require DPoP for token requests issued by this authorization server
      */
     requireDPoP?: boolean;
+    /**
+     * Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's login with such a wallet can request the enabled credential configurations.
+     */
+    walletInitiatedRedirectUris?: Array<string>;
     /**
      * Require wallet attestation for requests to this authorization server. Omit to inherit the issuance default.
      */

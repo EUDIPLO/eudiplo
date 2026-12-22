@@ -377,6 +377,9 @@ describe("Issuance - Chained AS Flow", () => {
                                 : {}),
                         },
                         requireDPoP: false,
+                        walletInitiatedRedirectUris: [
+                            "http://wallet.example.com/callback",
+                        ],
                     },
                 ],
             })
@@ -437,6 +440,9 @@ describe("Issuance - Chained AS Flow", () => {
                         presentationConfigId: "pid-no-hook",
                         token: { lifetimeSeconds: 3600 },
                         requireDPoP: false,
+                        walletInitiatedRedirectUris: [
+                            "http://wallet.example.com/callback",
+                        ],
                     },
                 ],
             })
@@ -577,6 +583,9 @@ describe("Issuance - Chained AS Flow", () => {
                             },
                             token: { lifetimeSeconds: 3600 },
                             requireDPoP,
+                            walletInitiatedRedirectUris: [
+                                "http://wallet.example.com/callback",
+                            ],
                         },
                         {
                             id: "vp-as",
@@ -584,6 +593,9 @@ describe("Issuance - Chained AS Flow", () => {
                             presentationConfigId: "pid-no-hook",
                             token: { lifetimeSeconds: 3600 },
                             requireDPoP,
+                            walletInitiatedRedirectUris: [
+                                "http://wallet.example.com/callback",
+                            ],
                         },
                     ],
                 })
@@ -1029,6 +1041,9 @@ describe("Issuance - Chained AS Flow", () => {
                                 clientSecret,
                             },
                             requireDPoP: false,
+                            walletInitiatedRedirectUris: [
+                                "http://wallet.example.com/callback",
+                            ],
                         },
                     ],
                 })
@@ -1110,7 +1125,7 @@ describe("Issuance - Chained AS Flow", () => {
         setupUpstreamOidcMocks();
         await configureChainedAs();
 
-        // Submit PAR request (without issuer_state - service generates one)
+        // Submit PAR request (without issuer_state: wallet-initiated)
         const parResponse = await request(app.getHttpServer())
             .post("/issuers/haip/chained-as/par")
             .trustLocalhost()
@@ -1217,6 +1232,9 @@ describe("Issuance - Chained AS Flow", () => {
                         },
                         token: { lifetimeSeconds: 3600 },
                         requireDPoP: false,
+                        walletInitiatedRedirectUris: [
+                            "http://wallet.example.com/callback",
+                        ],
                     },
                     {
                         id: "vp-as",
@@ -1224,6 +1242,9 @@ describe("Issuance - Chained AS Flow", () => {
                         presentationConfigId: "pid-no-hook",
                         token: { lifetimeSeconds: 3600 },
                         requireDPoP: false,
+                        walletInitiatedRedirectUris: [
+                            "http://wallet.example.com/callback",
+                        ],
                     },
                 ],
             })
@@ -2297,6 +2318,9 @@ describe("Issuance - Chained AS Flow", () => {
                           },
                           token: { lifetimeSeconds: 3600 },
                           requireDPoP: false,
+                          walletInitiatedRedirectUris: [
+                              "http://wallet.example.com/callback",
+                          ],
                       }
                     : {
                           id: "vp-as",
@@ -2304,6 +2328,9 @@ describe("Issuance - Chained AS Flow", () => {
                           presentationConfigId: "pid-no-hook",
                           token: { lifetimeSeconds: 3600 },
                           requireDPoP: false,
+                          walletInitiatedRedirectUris: [
+                              "http://wallet.example.com/callback",
+                          ],
                       };
             const currentConfig = await request(app.getHttpServer())
                 .get("/issuer/config")

@@ -147,6 +147,15 @@ describe('sessionResult', () => {
     );
   });
 
+  it('does not speak of an offer when the wallet started the issuance', () => {
+    for (const status of ['expired', 'cancelled'] as const) {
+      const own = sessionResult(session({ status, credentialConfigurationIds: [] }));
+      expect(own?.message).not.toContain('offer');
+      const offered = sessionResult(session({ status, credentialConfigurationIds: ['pid'] }));
+      expect(offered?.message).toContain('offer');
+    }
+  });
+
   it('explains an expiry and names a cancellation', () => {
     expect(sessionResult(session({ status: 'expired', requestId: 'x' }))?.message).toBe(
       'No wallet answered the request before it expired.'

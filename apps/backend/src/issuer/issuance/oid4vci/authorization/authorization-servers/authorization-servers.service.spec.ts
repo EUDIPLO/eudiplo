@@ -76,7 +76,7 @@ function service(
         { publicUrl: "https://issuer.example" } as any,
         keyChainService as any,
         {} as any,
-        {} as any,
+        { getForTenant: vi.fn().mockResolvedValue({}) } as any,
         issuanceService as any,
         walletAttestationService as any,
         {} as any,

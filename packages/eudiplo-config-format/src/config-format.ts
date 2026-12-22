@@ -54,7 +54,7 @@ export const CONFIG_FORMATS = {
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 10,
+        version: 11,
     },
     CredentialConfig: {
         slug: "credential-config",
@@ -239,6 +239,20 @@ function namesRefreshTokenClaims(spec: Record<string, unknown>): boolean {
     );
 }
 
+/** Whether an authorization server entry sets `walletInitiatedRedirectUris` (IssuanceConfig v11). */
+function namesWalletInitiated(spec: Record<string, unknown>): boolean {
+    const servers = spec.authorizationServers;
+    return (
+        Array.isArray(servers) &&
+        servers.some(
+            (server) =>
+                typeof server === "object" &&
+                server !== null &&
+                "walletInitiatedRedirectUris" in server,
+        )
+    );
+}
+
 /**
  * The format version that `eudiplo config upgrade` gives a bare file (a spec
  * without envelope). For every bare file that the import of 10.x could read,
@@ -306,6 +320,7 @@ export function bareFileVersion(
     }
     if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
     if (kind === "IssuanceConfig") {
+        if (namesWalletInitiated(spec)) return 11;
         if (namesRefreshTokenClaims(spec)) return 10;
         if ("authenticSources" in spec) return 9;
         return namesUpstreamSecret(spec) ? 8 : 1;
@@ -1240,6 +1255,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v10 only adds the optional `token.refreshTokenClaims` of the
         // built-in, chained and OID4VP authorization servers: a v9 spec is a
         // valid v10 spec whose refresh tokens resolve claims from the session.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "issuance-config-v11-wallet-initiated",
+        kind: "IssuanceConfig",
+        from: 10,
+        to: 11,
+        // v11 only adds the optional `walletInitiatedRedirectUris` of the chained and
+        // OID4VP authorization servers: a v10 spec is a valid v11 spec whose
+        // servers only accept requests that redeem an offer.
         migrate: (spec) => ({ spec }),
     },
     {
