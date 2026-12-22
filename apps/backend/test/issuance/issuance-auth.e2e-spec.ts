@@ -7,13 +7,14 @@ import {
 import { digest } from "@owf/crypto";
 import { Jwk, type JwsSignerJwk } from "@owf/jose";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
-import { exportJWK, generateKeyPair } from "jose";
+import { decodeJwt, exportJWK, generateKeyPair } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
 import { Agent, fetch, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
     callbacks,
+    createScopedConfiguration,
     getSignJwsCallback,
     IssuanceTestContext,
     issuerStateOf,
@@ -288,7 +289,7 @@ describe("Issuance - Authorization Code Flow", () => {
                 ).body;
             const ignored = await createOffer("authorization_code");
             // An unknown issuer_state starts a wallet-initiated authorization.
-            await authorize(ignored.body.session);
+            await authorize(ignored.body.session, { scope: "pid" });
             const unbound = await offerSession(ignored.body.session);
             expect(unbound.request_uri ?? null).toBeNull();
             expect(unbound.authorization_code ?? null).toBeNull();
@@ -370,6 +371,107 @@ describe("Issuance - Authorization Code Flow", () => {
                     credential_identifiers: ["pid-no-key"],
                 },
             ]);
+        });
+
+        test("limits a token requested by scope to the matching configurations", async () => {
+            const other = "scoped-credential";
+            await createScopedConfiguration(app, authToken, other);
+            const grantedTo = async (code: string) => {
+                const { body } = await token({
+                    grant_type: "authorization_code",
+                    code,
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_verifier: codeVerifier,
+                }).expect(200);
+                const details = decodeJwt(body.access_token)
+                    .authorization_details as {
+                    credential_configuration_id: string;
+                }[];
+                return {
+                    accessToken: body.access_token as string,
+                    scope: body.scope as string | undefined,
+                    ids: details.map(
+                        (detail) => detail.credential_configuration_id,
+                    ),
+                };
+            };
+            const offerBoth = async () => {
+                const offer = await request(app.getHttpServer())
+                    .post("/issuer/offer")
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .send({
+                        response_type: "uri",
+                        credentialConfigurationIds: ["pid-no-key", other],
+                        flow: "authorization_code",
+                    })
+                    .expect(201);
+                return issuerStateOf(offer.body.uri);
+            };
+
+            const byScope = await grantedTo(
+                await authorize(await offerBoth(), {
+                    scope: `openid ${other}`,
+                }),
+            );
+            expect(byScope).toMatchObject({ scope: other, ids: [other] });
+            // The scope and the authorization_details each count.
+            const both = await grantedTo(
+                await authorize(await offerBoth(), {
+                    scope: other,
+                    authorization_details: JSON.stringify([
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "pid-no-key",
+                        },
+                    ]),
+                }),
+            );
+            expect(both.ids).toEqual(["pid-no-key", other]);
+            // Without an offer (the issuer_state names none).
+            const walletInitiated = await grantedTo(
+                await authorize("no-offer", { scope: other }),
+            );
+            expect(walletInitiated.ids).toEqual([other]);
+
+            const refused = await request(app.getHttpServer())
+                .post("/issuers/root/vci/credential")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${walletInitiated.accessToken}`)
+                .send({ credential_configuration_id: "pid-no-key" })
+                .expect(400);
+            expect(refused.body.error_description).toContain(
+                "not authorized for credential_configuration_id 'pid-no-key'",
+            );
+        });
+
+        test("refuses a scope that leaves nothing to grant", async () => {
+            const offer = await createOffer("authorization_code");
+            const par = (extra: Record<string, string>) =>
+                request(app.getHttpServer())
+                    .post("/issuers/root/authorize/par")
+                    .type("form")
+                    .send({
+                        response_type: "code",
+                        client_id: "wallet",
+                        redirect_uri: redirectUri,
+                        code_challenge: codeChallenge,
+                        code_challenge_method: "S256",
+                        ...extra,
+                    });
+            for (const extra of [{}, { scope: "openid" }] as Record<
+                string,
+                string
+            >[]) {
+                const response = await par(extra).expect(400);
+                expect(response.body.error).toBe("invalid_scope");
+            }
+            // Unknown values are ignored, so the offer is granted.
+            await par({
+                issuer_state: issuerStateOf(offer.body.uri),
+                scope: "openid",
+            }).expect(201);
         });
 
         test("refuses authorization_details naming a configuration that is unknown or outside the offer", async () => {

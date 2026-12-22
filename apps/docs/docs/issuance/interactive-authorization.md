@@ -41,10 +41,10 @@ Add `iaeActions` to the [credential configuration](credential-configuration.md).
 
 The wallet completes the actions of every credential configuration the access token will cover:
 
-- the configurations named in the wallet's `authorization_details`, or
-- every configuration of the offer, if the wallet names none (for example when it asks by `scope`).
+- the configurations the wallet names in `authorization_details` or requests by [`scope`](../concepts/issuance.md#requests-by-scope), or
+- every configuration of the offer, if the wallet names none.
 
-EUDIPLO runs the actions of these configurations one after another, in the order of the request or the offer. An action that asks for the same presentation configuration, the same `url` or the same authentic source as an earlier one runs only once, with the first one's `label`. A configuration without actions adds no step, and neither does a configuration of the offer that was deleted since. Only if none of them has actions does EUDIPLO pick one step from the wallet's `interaction_types_supported`: a presentation with the tenant's most recent presentation configuration, otherwise a web step.
+EUDIPLO runs the actions of these configurations one after another, in the order of `authorization_details`, then in the order of the offer for those requested by `scope` or not named at all. An action that asks for the same presentation configuration, the same `url` or the same authentic source as an earlier one runs only once, with the first one's `label`. A configuration without actions adds no step, and neither does a configuration of the offer that was deleted since. Only if none of them has actions does EUDIPLO pick one step from the wallet's `interaction_types_supported`: a presentation with the tenant's most recent presentation configuration, otherwise a web step.
 
 The access token covers the same configurations. Since 11.0, the IAE refuses `authorization_details` it cannot honor with `invalid_authorization_details` (RFC 9396; the reasons are listed under [Errors](#errors)). Before 11.0, EUDIPLO used only the actions of the first entry of `authorization_details`, while the access token covered the whole offer. What changed within 11.x is listed under [Fixes in 11.x](../upgrade/11.x-fixes.md#issuance-authorization_details-are-checked-at-the-authorization-request).
 
@@ -54,7 +54,7 @@ Create an offer with `"flow": "authorization_code"` for the built-in server, see
 
 ## 3. Run the steps
 
-The wallet starts with `client_id`, `interaction_types_supported`, `issuer_state`, `authorization_details` and PKCE. Since 9.0, `code_challenge_method` must be `S256`; `plain` is rejected. EUDIPLO answers with the first step and an `auth_session`, valid for 10 minutes:
+The wallet starts with `client_id`, `interaction_types_supported`, `issuer_state`, `authorization_details` or `scope`, and PKCE. Since 9.0, `code_challenge_method` must be `S256`; `plain` is rejected. EUDIPLO answers with the first step and an `auth_session`, valid for 10 minutes:
 
 ```json
 { "status": "require_interaction", "type": "openid4vp_presentation", "auth_session": "…", "openid4vp_request": { "request": "client_id=…&request_uri=…" } }
@@ -80,7 +80,8 @@ The IAE answers errors with HTTP 400 and `{ "error", "error_description" }`:
 | `error` | Typical cause |
 | --- | --- |
 | `invalid_request` | Missing `client_id`, `interaction_types_supported` or `code_challenge`; method not `S256`; invalid `issuer_state`; unknown, expired or used `auth_session`; reply that does not match the current step; malformed `openid4vp_response`. |
-| `invalid_authorization_details` | `authorization_details` names a configuration outside the offer or an unknown or disabled one, holds an entry that is not an `openid_credential` entry with `credential_configuration_id`, is not a JSON array, or holds more than 64 entries. An empty array names no configuration and covers the offer. Entries may carry further members such as `claims`; EUDIPLO ignores them. A JSON request body whose `authorization_details` is neither an array nor a string, or holds an entry that is not an object or whose `type`, `format`, `vct` or `credential_configuration_id` is not a string (`type` is required), is refused earlier, with a validation error instead. |
+| `invalid_authorization_details` | `authorization_details` names a configuration outside the offer or an unknown or disabled one, holds an entry that is not an `openid_credential` entry with `credential_configuration_id`, is not a JSON array, or holds more than 64 entries. An empty array names no configuration: without a `scope`, the code covers the offer. Entries may carry further members such as `claims`; EUDIPLO ignores them. A JSON request body whose `authorization_details` is neither an array nor a string, or holds an entry that is not an object or whose `type`, `format`, `vct` or `credential_configuration_id` is not a string (`type` is required), is refused earlier, with a validation error instead. |
+| `invalid_scope` | `scope` names only configurations outside the offer. |
 | `access_denied` | The presentation could not be verified, or the web step was not completed. |
 | `invalid_grant` | `code_verifier` does not match the `code_challenge`. |
 | `server_error` | No presentation configuration available, or the presentation request could not be created. |

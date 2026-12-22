@@ -460,6 +460,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
             })
             .expect(201);
         await request(app.getHttpServer())
@@ -697,12 +698,7 @@ describe("Issuance - Chained AS Flow", () => {
                     ),
                     ChainedAsSessionStatus.PENDING_AUTHORIZE,
                 );
-            expect(stored?.authorizationDetails).toEqual([
-                {
-                    ...details("pid-no-key")[0],
-                    credential_identifiers: ["pid-no-key"],
-                },
-            ]);
+            expect(stored?.authorizationDetails).toEqual(details("pid-no-key"));
 
             // A refused request leaves its DPoP proof unused.
             const key = await holderKey();
@@ -745,6 +741,7 @@ describe("Issuance - Chained AS Flow", () => {
                         code_challenge:
                             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                         code_challenge_method: "S256",
+                        scope: "pid",
                     });
                 };
                 const withoutProof = await par().expect(400);
@@ -819,6 +816,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
             })
             .expect(201);
 
@@ -900,6 +898,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
             })
             .expect(201);
         const authorizeResponse = await request(app.getHttpServer())
@@ -1256,6 +1255,7 @@ describe("Issuance - Chained AS Flow", () => {
             redirect_uri: "http://wallet.example.com/callback",
             code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
             code_challenge_method: "S256",
+            scope: "pid",
             state: "wallet-state",
         };
         for (const path of [
@@ -1449,6 +1449,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
             })
             .expect(201);
 
@@ -1493,6 +1494,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
                 state: "wallet-state-123",
             })
             .expect(201);
@@ -1550,6 +1552,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
                 state: "wallet-state",
             })
             .expect(201);
@@ -1713,6 +1716,7 @@ describe("Issuance - Chained AS Flow", () => {
             walletNonce,
             tenantId: "haip",
             status: SessionStatus.Active,
+            credentialConfigurationIds: ["pid-no-key"],
         });
         const par = (issuerState: string) =>
             request(app.getHttpServer())
@@ -2164,6 +2168,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
             })
             .expect(201);
 
@@ -2226,6 +2231,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
                 state: "wallet-state-error",
             })
             .expect(201);
@@ -2423,6 +2429,7 @@ describe("Issuance - Chained AS Flow", () => {
                 redirect_uri: "http://wallet.example.com/callback",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
             });
         };
 

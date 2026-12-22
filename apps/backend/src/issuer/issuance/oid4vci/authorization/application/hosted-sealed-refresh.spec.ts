@@ -283,29 +283,6 @@ describe("HostedSealedRefresh", () => {
         ).not.toHaveProperty("refreshGrantId");
     });
 
-    it("seals nothing for a grant that names no configuration", async () => {
-        const issuance = {
-            id: "issuance-1",
-            tenantId: "tenant-1",
-            credentialConfigurationIds: [],
-        };
-        const { hosted, sealer, claims } = helper({ issuance });
-
-        const token = await hosted.sealFor({
-            tenantId: "tenant-1",
-            server: "chained",
-            session: { ...chained, authorizationDetails: undefined },
-            grantType: "authorization_code",
-            sealedClaims: true,
-            grant: undefined,
-            identity: () => ({ iss: "", sub: "", token_claims: {} }),
-        })!(new Date());
-
-        expect(token).toBeUndefined();
-        expect(claims.execute).not.toHaveBeenCalled();
-        expect(sealer.seal).not.toHaveBeenCalled();
-    });
-
     it("seals nothing without an issuance session, and leaves refreshes of opaque tokens alone", async () => {
         const { hosted } = helper();
         const seal = hosted.sealFor({
