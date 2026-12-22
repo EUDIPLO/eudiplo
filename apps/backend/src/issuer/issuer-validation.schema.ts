@@ -23,7 +23,7 @@ export const ISSUER_VALIDATION_SCHEMA = Joi.object({
         .uri({ scheme: ["http", "https"] })
         .default(defaultInternalUrl)
         .description(
-            "URL the backend uses to reach itself: its authorization server keys (JWKS) and managed trust lists. Without it, these requests use PUBLIC_URL",
+            "URL the backend uses to reach itself, for its managed trust lists. Without it, these requests use PUBLIC_URL. The keys of its own authorization servers are read without a request",
         )
         .meta({
             group: "general",
