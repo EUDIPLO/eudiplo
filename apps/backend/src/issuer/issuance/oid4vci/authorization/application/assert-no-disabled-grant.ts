@@ -2,6 +2,7 @@ import { SessionNotFound } from "../../../../../session/application/session-erro
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import type { DisabledCredentialConfigurations } from "../../ports/disabled-credential-configurations.js";
+import { storedConfigurationIds } from "../domain/authorization-details.js";
 import type { ChainedAsSession } from "../domain/chained-as-session.js";
 import { OAuthError } from "../domain/oauth-error.js";
 
@@ -35,11 +36,7 @@ export async function assertNoDisabledGrant(
     const ids = [
         ...sealedConfigurationIds,
         ...(offer?.credentialConfigurationIds ?? []),
-        ...(session.authorizationDetails ?? []).flatMap((detail) =>
-            typeof detail.credential_configuration_id === "string"
-                ? [detail.credential_configuration_id]
-                : [],
-        ),
+        ...storedConfigurationIds(session.authorizationDetails),
     ];
     const disabled = await ports.disabledConfigurations.disabledAmong(
         tenantId,

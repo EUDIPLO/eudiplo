@@ -33,6 +33,11 @@ import {
     NONE_DISABLED,
 } from "../../ports/disabled-credential-configurations.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
+import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
+import {
+    grantedAuthorizationDetails,
+    namedConfigurationIds,
+} from "../domain/authorization-details.js";
 import { clientAttestationLogDetail } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
@@ -67,7 +72,6 @@ import {
     isTxCodeLocked,
     preAuthorizedCodeExpiresAt,
     refreshTokenExpiresAt,
-    requestedCredentialConfigurationIds,
     resolveRefreshTokenPolicy,
     TX_CODE_LOCKED_DESCRIPTION,
 } from "../domain/token-grant-rules.js";
@@ -86,6 +90,7 @@ import {
     assertRefreshGrantNotStopped,
     NO_REFRESH_GRANT_STATUSES,
 } from "./check-refresh-grant-status.js";
+import { grantRequestedConfigurations } from "./requested-credential-configurations.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
@@ -217,6 +222,7 @@ export class ExchangeAccessToken {
         >,
         private readonly clientAttestation: ClientAttestationVerifier,
         private readonly signingKeys: AccessTokenSigningKeys,
+        private readonly requestableConfigurations: UnknownCredentialConfigurations,
         private readonly settings: Oid4vciSettings,
         private readonly dpopProofs: DpopProofReplayRegistry,
         private readonly events: EventRecorder = NO_EVENTS,
@@ -577,7 +583,9 @@ export class ExchangeAccessToken {
         // authorization_details, which the token would carry.
         // The JWT bounds what the credential endpoint issues. Derived once,
         // here, as it also refuses a request naming none of the offer's.
-        const authorizationDetails = authorizationDetailsForToken(session);
+        const authorizationDetails =
+            authorizationDetailsForToken(session) ??
+            (await this.legacyScopeGrant(tenantId, session));
         const disabled = await this.disabledConfigurations.disabledAmong(
             tenantId,
             [
@@ -613,6 +621,15 @@ export class ExchangeAccessToken {
         // Sections 6.2 and 8.2).
         const responseAuthorizationDetails =
             authorizationDetailsForTokenResponse(session, authorizationDetails);
+        // RFC 6749 Section 5.1. Resolved grants are stored as an array. A
+        // session without one predates the scope resolution (details as the
+        // wallet sent them, a JSON string, or none) and holds the requested
+        // scope, not the granted one.
+        const grantedScope = Array.isArray(
+            session.auth_queries?.authorization_details,
+        )
+            ? session.auth_queries.scope
+            : undefined;
 
         // `refreshTokenClaims: "token"`: the refresh token carries the claims,
         // resolved now; without them (a source deferred) there is none.
@@ -667,16 +684,18 @@ export class ExchangeAccessToken {
                 refreshToken: refreshTokenPolicy.sealedClaims
                     ? (sealedRefresh?.token ?? false)
                     : refreshTokenPolicy.enabled && !isRefreshGrant,
-                additionalAccessTokenPayload: authorizationDetails
-                    ? { authorization_details: authorizationDetails }
-                    : undefined,
-                additionalAccessTokenResponsePayload:
-                    responseAuthorizationDetails
+                additionalAccessTokenPayload: {
+                    authorization_details: authorizationDetails,
+                },
+                additionalAccessTokenResponsePayload: {
+                    ...(responseAuthorizationDetails
                         ? {
                               authorization_details:
                                   responseAuthorizationDetails,
                           }
-                        : undefined,
+                        : {}),
+                    ...(grantedScope ? { scope: grantedScope } : {}),
+                },
             })
             .catch((err) => {
                 throw new OAuthError(
@@ -794,6 +813,31 @@ export class ExchangeAccessToken {
     }
 
     /**
+     * The grant of a wallet-initiated `scope` request that was authorized
+     * before its scope was resolved there: its refresh tokens live on and
+     * would otherwise get tokens for every configuration.
+     *
+     * @throws OAuthError `invalid_grant` when its scope matches nothing
+     */
+    private async legacyScopeGrant(
+        tenantId: string,
+        session: SessionData,
+    ): Promise<Record<string, unknown>[]> {
+        const { ids } = await grantRequestedConfigurations(
+            this.requestableConfigurations,
+            tenantId,
+            { scope: session.auth_queries?.scope },
+            undefined,
+        );
+        if (ids.length === 0)
+            throw new OAuthError(
+                "invalid_grant",
+                "The authorization names no credential configuration",
+            );
+        return grantedAuthorizationDetails(ids);
+    }
+
+    /**
      * Resolves the claims of the granted configurations, records the grant
      * and seals both into a refresh token. `undefined` when a source defers:
      * deferred claims are not known yet, so the token gets no refresh token.
@@ -848,7 +892,7 @@ export class ExchangeAccessToken {
             });
         if (!claims) return undefined;
 
-        const requested = requestedCredentialConfigurationIds(
+        const requested = namedConfigurationIds(
             session.auth_queries?.authorization_details,
         );
         const grant: SealedRefreshGrant = {

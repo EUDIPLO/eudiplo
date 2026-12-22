@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-    authorizedConfigurations,
     boundAuthorizationDetails,
+    namedConfigurationIds,
+    namedConfigurations,
+    storedConfigurationIds,
     unknownConfigurationsDescription,
 } from "./authorization-details.js";
 
@@ -11,29 +13,28 @@ const details = (...ids: string[]) =>
         credential_configuration_id: id,
     }));
 
-describe("authorizedConfigurations", () => {
-    it("covers the requested configurations of the offer", () => {
-        expect(authorizedConfigurations(details("A", "B"), ["A", "B"])).toEqual(
-            { ids: ["A", "B"], requested: ["A", "B"] },
-        );
-        expect(authorizedConfigurations(details("B"), ["A", "B"])).toEqual({
-            ids: ["B"],
-            requested: ["B"],
+describe("namedConfigurations", () => {
+    it("returns the named configurations of the offer", () => {
+        expect(namedConfigurations(details("A", "B"), ["A", "B"])).toEqual({
+            named: ["A", "B"],
+        });
+        expect(namedConfigurations(details("B"), ["A", "B"])).toEqual({
+            named: ["B"],
         });
     });
 
-    it("covers the whole offer when the request names no configuration", () => {
+    it("names none for a missing or empty value", () => {
         for (const authorizationDetails of [undefined, []]) {
             expect(
-                authorizedConfigurations(authorizationDetails, ["A", "B"]),
-            ).toEqual({ ids: ["A", "B"], requested: [] });
+                namedConfigurations(authorizationDetails, ["A", "B"]),
+            ).toEqual({ named: [] });
         }
     });
 
     it("refuses a configuration outside the offer", () => {
         for (const authorizationDetails of [details("Z"), details("A", "Z")]) {
             expect(
-                authorizedConfigurations(authorizationDetails, ["A", "B"]),
+                namedConfigurations(authorizationDetails, ["A", "B"]),
             ).toEqual({
                 error: "authorization_details names a credential configuration that is not in the credential offer: Z",
             });
@@ -58,50 +59,47 @@ describe("authorizedConfigurations", () => {
         ["not json", "must be a JSON array"],
         ['"a string"', "must be an array"],
     ])("refuses the malformed authorization_details %j", (value, message) => {
-        const result = authorizedConfigurations(value, ["A", "B"]);
+        const result = namedConfigurations(value, ["A", "B"]);
         expect(result).toEqual({ error: expect.stringContaining(message) });
     });
 
     it("removes duplicates and keeps the request order", () => {
-        expect(
-            authorizedConfigurations(details("B", "A", "B"), ["A", "B"]),
-        ).toEqual({ ids: ["B", "A"], requested: ["B", "A"] });
+        expect(namedConfigurations(details("B", "A", "B"), ["A", "B"])).toEqual(
+            { named: ["B", "A"] },
+        );
     });
 
-    it("covers the requested configurations without an offer", () => {
-        expect(authorizedConfigurations(details("Z"), undefined)).toEqual({
-            ids: ["Z"],
-            requested: ["Z"],
+    it("returns the named configurations without an offer", () => {
+        expect(namedConfigurations(details("Z"), undefined)).toEqual({
+            named: ["Z"],
         });
     });
 });
 
-describe("authorizedConfigurations, form-encoded", () => {
+describe("namedConfigurations, form-encoded", () => {
     it("parses a JSON string like the array it encodes", () => {
         expect(
-            authorizedConfigurations(JSON.stringify(details("B")), ["A", "B"]),
-        ).toEqual({ ids: ["B"], requested: ["B"] });
+            namedConfigurations(JSON.stringify(details("B")), ["A", "B"]),
+        ).toEqual({ named: ["B"] });
     });
 
     it("treats an empty array, sent either way, like a scope request", () => {
-        expect(authorizedConfigurations("[]", ["A"])).toEqual({
-            ids: ["A"],
-            requested: [],
+        expect(namedConfigurations("[]", ["A"])).toEqual({
+            named: [],
         });
-        expect(authorizedConfigurations([], undefined)).toEqual({
-            ids: [],
-            requested: [],
+        expect(namedConfigurations([], undefined)).toEqual({
+            named: [],
         });
     });
 
     it("refuses more than 64 entries", () => {
         const ids = Array.from({ length: 65 }, (_, index) => `c${index}`);
-        expect(authorizedConfigurations(details(...ids), ids)).toEqual({
+        expect(namedConfigurations(details(...ids), ids)).toEqual({
             error: "authorization_details may hold at most 64 entries",
         });
-        expect(
-            authorizedConfigurations(details(...ids.slice(0, 64)), ids),
-        ).toEqual({ ids: ids.slice(0, 64), requested: ids.slice(0, 64) });
+        expect(namedConfigurations(details(...ids.slice(0, 64)), ids)).toEqual({
+            named: ids.slice(0, 64),
+        });
     });
 });
 
@@ -114,6 +112,29 @@ describe("boundAuthorizationDetails", () => {
 
     it("binds nothing when the request named no configuration", () => {
         expect(boundAuthorizationDetails([])).toBeUndefined();
+    });
+});
+
+describe("stored authorization_details", () => {
+    it("tells configurations the wallet named from those of a scope request", () => {
+        const named = boundAuthorizationDetails(["A"]);
+        const byScope = boundAuthorizationDetails(["A"], false);
+        expect(storedConfigurationIds(named)).toEqual(["A"]);
+        expect(namedConfigurationIds(named)).toEqual(["A"]);
+        expect(storedConfigurationIds(byScope)).toEqual(["A"]);
+        expect(namedConfigurationIds(byScope)).toEqual([]);
+    });
+
+    it("reads a JSON string and any number of entries", () => {
+        const ids = Array.from({ length: 65 }, (_, index) => `c${index}`);
+        expect(storedConfigurationIds(JSON.stringify(details(...ids)))).toEqual(
+            ids,
+        );
+    });
+
+    it("ignores malformed values", () => {
+        for (const value of [undefined, null, "{", {}, [null, { type: "x" }]])
+            expect(storedConfigurationIds(value)).toEqual([]);
     });
 });
 

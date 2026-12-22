@@ -2,8 +2,8 @@ import { v4 } from "uuid";
 import type { CreateSession } from "../../../../../session/application/create-session.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
+import { storedConfigurationIds } from "../domain/authorization-details.js";
 import { OAuthError } from "../domain/oauth-error.js";
-import { requestedCredentialConfigurationIds } from "../domain/token-grant-rules.js";
 
 /**
  * Refuses a pushed authorization request that redeems no offer unless the
@@ -62,7 +62,7 @@ export async function startWalletInitiatedIssuance(
             response_type: "uri",
             flow: "authorization_code",
             credentialConfigurationIds:
-                requestedCredentialConfigurationIds(authorizationDetails),
+                storedConfigurationIds(authorizationDetails),
         },
     });
     return id;

@@ -15,6 +15,7 @@ import { TrustListCreateDto } from "../../src/issuer/trust-list/dto/trust-list-c
 import { Session } from "../../src/session/entities/session.entity.js";
 import {
     callbacks,
+    createScopedConfiguration,
     createTestFetch,
     encryptVpToken,
     getToken,
@@ -1236,6 +1237,62 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
                 error: "invalid_authorization_details",
                 error_description: "authorization_details must be a JSON array",
             });
+        });
+
+        test("limits the steps and the token to the requested scope", async () => {
+            const scoped = "iae-scoped";
+            await createScopedConfiguration(app, authToken, scoped);
+            const offer = await request(app.getHttpServer())
+                .post("/issuer/offer")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    response_type: "uri",
+                    // citizen requires a presentation step.
+                    credentialConfigurationIds: ["citizen", scoped],
+                    flow: "authorization_code",
+                })
+                .expect(201);
+            const interactive = (body: Record<string, string>) =>
+                request(app.getHttpServer())
+                    .post(`/issuers/${tenantId}/authorize/interactive`)
+                    .send(body);
+            const initial = await interactive({
+                response_type: "code",
+                client_id: "test-wallet",
+                interaction_types_supported: "redirect_to_web",
+                issuer_state: issuerStateOf(offer.body.uri)!,
+                scope: `openid ${scoped}`,
+                ...pkce,
+            }).expect(200);
+            expect(initial.body.type).toBe("redirect_to_web");
+            await completeWebAuth(initial.body.auth_session).expect(200);
+            const codeResponse = await interactive({
+                auth_session: initial.body.auth_session,
+                code_verifier: codeVerifier,
+            }).expect(200);
+
+            const token = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/token`)
+                .type("form")
+                .send({
+                    grant_type: "authorization_code",
+                    code: codeResponse.body.code,
+                    client_id: "test-wallet",
+                    code_verifier: codeVerifier,
+                })
+                .expect(200);
+            expect(token.body.scope).toBe(scoped);
+            expect(token.body).not.toHaveProperty("authorization_details");
+            expect(
+                decodeJwt(token.body.access_token).authorization_details,
+            ).toEqual([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: scoped,
+                    credential_identifiers: [scoped],
+                },
+            ]);
         });
 
         test("a token from the generic step of pid-no-key does not cover citizen", async () => {
