@@ -133,6 +133,23 @@ describe("PushAuthorizationRequest DPoP", () => {
     });
 });
 
+describe("PushAuthorizationRequest without a built-in server", () => {
+    it.each([
+        ["disabled", { type: "built-in", id: "built-in", enabled: false }],
+        ["not configured", { type: "oid4vp", id: "vp" }],
+    ])("refuses the request when it is %s", async (_label, entry) => {
+        const { execute, createSession } = pushAuthorizationRequest({
+            authorizationServers: [entry],
+        });
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_request",
+            description: expect.stringContaining("not enabled"),
+        });
+        expect(createSession.execute).not.toHaveBeenCalled();
+    });
+});
+
 describe("PushAuthorizationRequest wallet attestation", () => {
     it("passes the resolved status check mode to the verifier", async () => {
         const { execute, clientAttestation } = pushAuthorizationRequest({
