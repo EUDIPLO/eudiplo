@@ -79,7 +79,7 @@ The IAE answers errors with HTTP 400 and `{ "error", "error_description" }`:
 
 | `error` | Typical cause |
 | --- | --- |
-| `invalid_request` | Missing `client_id`, `interaction_types_supported` or `code_challenge`; method not `S256`; invalid `issuer_state`; unknown, expired or used `auth_session`; reply that does not match the current step; malformed `openid4vp_response`. |
+| `invalid_request` | The built-in server is disabled or not configured; missing `client_id`, `interaction_types_supported` or `code_challenge`; method not `S256`; invalid `issuer_state`; unknown, expired or used `auth_session`; reply that does not match the current step; malformed `openid4vp_response`. |
 | `invalid_authorization_details` | `authorization_details` names a configuration outside the offer or an unknown or disabled one, holds an entry that is not an `openid_credential` entry with `credential_configuration_id`, is not a JSON array, or holds more than 64 entries. An empty array names no configuration: without a `scope`, the code covers the offer. Entries may carry further members such as `claims`; EUDIPLO ignores them. A JSON request body whose `authorization_details` is neither an array nor a string, or holds an entry that is not an object or whose `type`, `format`, `vct` or `credential_configuration_id` is not a string (`type` is required), is refused earlier, with a validation error instead. |
 | `invalid_scope` | `scope` names only configurations outside the offer. |
 | `access_denied` | The presentation could not be verified, or the web step was not completed. |

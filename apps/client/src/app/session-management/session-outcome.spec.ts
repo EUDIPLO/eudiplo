@@ -17,6 +17,79 @@ describe('sessionResult', () => {
     expect(sessionResult(session({ status: 'fetched' }))).toBeNull();
   });
 
+  describe('with a refused credential request', () => {
+    const lastIssuanceError = {
+      credentialConfigurationId: 'membership',
+      error: 'invalid_credential_request',
+      message: 'the webhook answered with HTTP 500',
+      occurredAt: '2026-12-22T18:01:12.000Z',
+    };
+
+    const refusedRequest = {
+      message: 'membership: the webhook answered with HTTP 500',
+      code: 'invalid_credential_request',
+      occurredAt: '2026-12-22T18:01:12.000Z',
+    };
+
+    it.each(['active', 'fetched'] as const)('shows it while the session is %s', (status) => {
+      expect(sessionResult(session({ status, consumed: true, lastIssuanceError }))).toMatchObject({
+        tone: 'error',
+        title: 'The last credential request was refused',
+        message: null,
+        refusedRequest,
+        hint: expect.stringContaining('stays open'),
+        code: null,
+      });
+    });
+
+    it('does not mention an offer the session never had', () => {
+      const hint = (credentialConfigurationIds: string[]) =>
+        sessionResult(session({ status: 'active', credentialConfigurationIds, lastIssuanceError }))
+          ?.hint;
+      expect(hint([])).toContain('start again in the wallet');
+      expect(hint(['membership'])).toContain('create a new offer');
+    });
+
+    it('does not say that the credentials of an expired session were issued', () => {
+      expect(
+        sessionResult(session({ status: 'expired', consumed: true, lastIssuanceError }))
+      ).toMatchObject({
+        title: 'Session expired after a refused credential request',
+        message: null,
+        refusedRequest,
+        hint: null,
+      });
+    });
+
+    it.each([
+      ['completed', 'Credentials issued'],
+      ['failed', 'Issuance failed'],
+      ['cancelled', 'Session cancelled'],
+    ] as const)('keeps it below the result of a %s session', (status, title) => {
+      expect(sessionResult(session({ status, lastIssuanceError }))).toMatchObject({
+        title,
+        refusedRequest,
+      });
+    });
+
+    it('does not say that a cancelled offer was never redeemed', () => {
+      expect(sessionResult(session({ status: 'cancelled', lastIssuanceError }))?.message).toContain(
+        'before the wallet completed the issuance'
+      );
+    });
+
+    it('points to the logs for an unexpected failure', () => {
+      expect(
+        sessionResult(
+          session({
+            status: 'active',
+            lastIssuanceError: { ...lastIssuanceError, message: 'Internal error' },
+          })
+        )?.refusedRequest?.message
+      ).toContain('Logs tab');
+    });
+  });
+
   it("shows the wallet's own text for a wallet error and asks to check the request", () => {
     const result = sessionResult(
       session({

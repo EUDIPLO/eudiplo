@@ -32,6 +32,7 @@ import { AuthorizationIdentity } from "../../../../configuration/credentials/dom
 import { upstreamClientSecretUse } from "../../../../configuration/issuance/domain/upstream-client-secret.js";
 import type { ChainedAsConfig } from "../../../../configuration/issuance/dto/chained-as-config.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
+import { hostedJwksUri } from "../../domain/authorization-server-endpoint.js";
 import {
     tokenErrorResponse,
     toOAuthHttpError,
@@ -1122,7 +1123,7 @@ export class ChainedAsService {
             authorizationEndpoint: `${baseUrl}/authorize`,
             tokenEndpoint: `${baseUrl}/token`,
             pushedAuthorizationRequestEndpoint: `${baseUrl}/par`,
-            jwksUri: `${publicUrl}/.well-known/jwks.json/issuers/${tenantId}/chained-as`,
+            jwksUri: hostedJwksUri({ kind: "chained-as" }, publicUrl, tenantId),
             grantTypesSupported: refreshTokensEnabled
                 ? ["authorization_code", "refresh_token"]
                 : ["authorization_code"],

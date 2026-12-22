@@ -139,6 +139,7 @@ export const SESSION_COLUMNS = {
     errorReason: "export",
     failureCode: "export",
     outcome: "export",
+    lastIssuanceError: "export",
     subjectBindings: "export",
     cancelReason: "export",
     txCodeFailedAttempts: "export",

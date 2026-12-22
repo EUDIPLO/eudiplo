@@ -246,7 +246,7 @@ The target belongs to the tenant and applies to all of its status lists. Today i
 
 | Field | Meaning |
 | --- | --- |
-| `endpoint` | The S3 API. It is checked against the [outbound URL policy](../reference/webhooks.md#redirect-and-limits) when stored and on every push, and every connection checks the address it resolves to, so it cannot reach a private address unless `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allows it. `http:` needs `OUTBOUND_URL_ALLOW_HTTP`. |
+| `endpoint` | The S3 API. It is checked against the [outbound URL policy](../reference/webhooks.md#redirect-and-limits) when stored and on every push, and every connection checks the address it resolves to, so it cannot reach a private address unless `OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allows it. `http:` needs `OUTBOUND_URL_ALLOW_HTTP`. |
 | `region`, `bucket` | Where the objects go. |
 | `prefix` | Key prefix: empty, or path segments ending in `/`; default `status-lists/`. A list's tokens are written to `<prefix><list ID>.jwt` (`application/statuslist+jwt`) and `<prefix><list ID>.cwt` (`application/statuslist+cwt`), with `Cache-Control: public, max-age=<seconds>`: half the `ttl`, when the token is renewed, or less if the token expires sooner. |
 | `forcePathStyle` | `true` for most S3-compatible servers. |

@@ -239,7 +239,8 @@ health. Authenticate it with `auth` of type `bearer`, `oauth2-client-credentials
 or `mtls` (only in the global `kms.json`, [see below](#files-and-aws-credentials-only-in-the-catalogue)). A service without authentication (`none`) serves everyone who
 reaches its address; [tenants are kept from the addresses of your
 network](#servers-in-a-tenant-kmsjson) only while
-`OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` is off. The endpoints your service must
+`OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` is off and
+`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS` does not cover the service. The endpoints your service must
 implement are specified in the
 [reference](../reference/kms-config.md#http-provider-api).
 
@@ -781,7 +782,8 @@ must finish within 30 seconds, and its body and answer are limited to 1 MiB
 each. These requests do not use the proxy in `HTTPS_PROXY`, so the backend must
 reach the server directly. A tenant can therefore not
 name a KMS service, a Vault or a metadata endpoint of your network as a
-provider of its own.
+provider of its own, unless `OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS` or
+`OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allows its address.
 
 `PUT /api/key-chain/providers/config` and the import of a configuration bundle
 answer `400` (plan issue `KMS_SETTING_REFUSED`) for a server the policy
@@ -791,7 +793,7 @@ all key use of that tenant then answers `400`, also for key chains of other
 providers such as `db`, and so does `GET /api/key-chain/providers/config`.
 The backend logs the tenant at startup. Replace the providers with `PUT` or
 remove them with `DELETE`.
-A host name that resolves to a private address passes
+A host name that resolves to a private address that is not allowed passes
 these checks and fails when the provider is used.
 
 With `OUTBOUND_URL_ALLOWED_HOSTS` set, add the hosts of your tenants' KMS
@@ -799,10 +801,11 @@ servers to it. Name the final address of a server: one that answers with a
 redirect, such as a Vault standby node, fails. For a tenant KMS inside your
 network, move the provider to the global `kms.json`, which the policy does not
 apply to but which makes it a provider [every tenant
-shares](#keys-of-a-provider-that-tenants-share), or set
-`OUTBOUND_URL_ALLOW_PRIVATE_NETWORK=true` (and `OUTBOUND_URL_ALLOW_HTTP=true`
-for a server without TLS). The two settings apply to every outbound URL of the
-instance, webhooks included.
+shares](#keys-of-a-provider-that-tenants-share), or list its host in
+`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`
+([services in your network](outbound-requests.md#services-in-your-network))
+and set `OUTBOUND_URL_ALLOW_HTTP=true` for a server without TLS. Both settings
+apply to every outbound URL of the instance, webhooks included.
 
 ### Keys of a provider that tenants share
 
@@ -823,11 +826,12 @@ Every other provider of a tenant `kms.json` is the tenant's own, also an
 `http` provider without authentication. EUDIPLO does not notice two tenant
 files that hold the same credentials: keep those apart yourself.
 
-:::warning A KMS service without authentication, with `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK=true`
+:::warning A KMS service without authentication on an allowed private address
 
 A tenant's administrators choose the `baseUrl` of the `http` providers in
 their `kms.json`. The [outbound URL policy](#servers-in-a-tenant-kmsjson)
-keeps them from the addresses of your network. If you set
+keeps them from the addresses of your network. If you allow the service's
+address with `OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`, or all of them with
 `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK=true`, a KMS service there that does not
 authenticate the backend serves every tenant that names its address, as that
 tenant's own provider, with every key it holds. Give each such service

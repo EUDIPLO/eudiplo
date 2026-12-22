@@ -5735,6 +5735,25 @@ export type SessionOutcomeDto = {
     credentials?: Array<SessionOutcomeCredentialDto>;
 };
 
+export type IssuanceErrorDto = {
+    /**
+     * Credential configuration the wallet requested.
+     */
+    credentialConfigurationId: string;
+    /**
+     * Error code the wallet received.
+     */
+    error: string;
+    /**
+     * Why the request was refused, without claim values; `Internal error` for an unexpected failure, whose details are in the server log.
+     */
+    message: string;
+    /**
+     * Time of the request (ISO 8601).
+     */
+    occurredAt: string;
+};
+
 /**
  * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
  */
@@ -5786,7 +5805,7 @@ export type OfferRequestDto = {
      */
     response_type: 'uri' | 'dc-api' | 'iso-18013-7';
     /**
-     * Authorization server id from issuer configuration. If omitted, the first enabled server is used.
+     * Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.
      */
     authorization_server?: string;
     /**
@@ -5958,6 +5977,10 @@ export type Session = {
      * the session log only.
      */
     outcome?: SessionOutcomeDto | null;
+    /**
+     * Latest refused credential request of an issuance session. The session stays open for another attempt; null once the credential is issued or deferred.
+     */
+    lastIssuanceError?: IssuanceErrorDto | null;
     /**
      * Latest subject-binding check per credential configuration ID, without claim values.
      */

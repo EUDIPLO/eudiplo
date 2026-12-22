@@ -559,7 +559,7 @@ export function buildDisclosureFrame(
 
 /**
  * The fields with `defaultNamespace` given to each top-level field that names
- * no namespace and whose path does not start with one (a one-segment path),
+ * no namespace and whose path does not start with one,
  * so its claims path pointers, and those of its children, have the two
  * components OID4VCI 1.0 Appendix C.2 requires. Metadata, default values
  * and date claims all resolve namespaces this way, so the metadata names the
@@ -572,8 +572,17 @@ function withDefaultNamespace(
     if (!defaultNamespace) {
         return fields;
     }
+    // `["address", "street"]` names the namespace `address`, unless `address`
+    // is a data element itself: described by a field, or an array the path
+    // goes into (`["nationalities", 0]`).
+    const elements = new Set(
+        fields
+            .filter((field) => getFieldNamespace(field) === undefined)
+            .map((field) => field.path[0]),
+    );
     return fields.map((field) =>
-        getFieldNamespace(field) === undefined
+        !field.namespace &&
+        (elements.has(field.path[0]) || typeof field.path[1] !== "string")
             ? { ...field, namespace: defaultNamespace }
             : field,
     );
@@ -662,6 +671,18 @@ function namespaceRelativePath(
         : field.path;
 }
 
+/** The claims of `namespace` in `byNamespace`, added when missing. */
+function namespaceClaims(
+    byNamespace: Record<string, Record<string, unknown>>,
+    namespace: string,
+): Record<string, unknown> {
+    const existing = getOwn<Record<string, unknown>>(byNamespace, namespace);
+    if (existing) return existing;
+    const claims: Record<string, unknown> = {};
+    setOwn(byNamespace, namespace, claims);
+    return claims;
+}
+
 /**
  * The default values of the fields per mdoc namespace.
  * @param defaultNamespace the namespace of fields that name none, as in
@@ -684,14 +705,7 @@ export function buildClaimsByNamespace(
             continue;
         }
 
-        let namespaceTarget = getOwn<Record<string, unknown>>(
-            byNamespace,
-            namespace,
-        );
-        if (!namespaceTarget) {
-            namespaceTarget = {};
-            setOwn(byNamespace, namespace, namespaceTarget);
-        }
+        const namespaceTarget = namespaceClaims(byNamespace, namespace);
 
         const normalizedPath = namespaceRelativePath(field, namespace);
 
@@ -702,6 +716,158 @@ export function buildClaimsByNamespace(
         setValueAtPath(namespaceTarget, normalizedPath, field.defaultValue);
     }
 
+    return byNamespace;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The value at a path without `null` segments, or undefined. */
+function valueAtPath(claims: unknown, path: Segment[]): unknown {
+    return path.reduce<unknown>(
+        (value, segment) =>
+            typeof value === "object" && value !== null
+                ? getOwn(value, segmentToKey(segment))
+                : undefined,
+        claims,
+    );
+}
+
+/** Whether `path` is `prefix` or below it. */
+function startsWithPath(path: Segment[], prefix: Segment[]): boolean {
+    return (
+        path.length >= prefix.length &&
+        prefix.every((segment, index) => path[index] === segment)
+    );
+}
+
+/**
+ * `value` without the holes a split leaves in arrays, which CBOR would encode
+ * as `undefined`: entries without a value for the namespace are left out, so
+ * later ones move up.
+ */
+function withoutHoles(value: unknown): unknown {
+    // filter() skips holes.
+    if (Array.isArray(value)) return value.filter(() => true).map(withoutHoles);
+    if (!isObject(value) || Object.getPrototypeOf(value) !== Object.prototype)
+        return value;
+    const result: Record<string, unknown> = {};
+    for (const [key, member] of Object.entries(value))
+        setOwn(result, key, withoutHoles(member));
+    return result;
+}
+
+/** A data element: where the claims hold it, and the fields that describe it. */
+interface ClaimedElement {
+    source: string[];
+    fields: { namespace: string; field: ClaimFieldDefinition }[];
+}
+
+/** The data elements the fields describe, each once. */
+function claimedElements(
+    fields: ClaimFieldDefinition[],
+    defaultNamespace: string,
+): ClaimedElement[] {
+    const elements = new Map<string, ClaimedElement>();
+    for (const field of flattenFields(
+        withDefaultNamespace(fields, defaultNamespace),
+    )) {
+        const namespace = getFieldNamespace(field) ?? defaultNamespace;
+        const relative = namespaceRelativePath(field, namespace);
+        // An element identifier is a string: an array index names none.
+        if (typeof relative[0] !== "string") continue;
+        const source = field.path
+            .slice(0, field.path.length - relative.length + 1)
+            .map(segmentToKey);
+        const key = JSON.stringify(source);
+        const element = elements.get(key) ?? { source, fields: [] };
+        element.fields.push({ namespace, field });
+        elements.set(key, element);
+    }
+    // An element within another one is issued with it, not twice.
+    const all = [...elements.values()];
+    return all.filter(
+        ({ source }) =>
+            !all.some(
+                (other) =>
+                    other.source.length < source.length &&
+                    startsWithPath(source, other.source),
+            ),
+    );
+}
+
+/**
+ * The claims of one credential per mdoc namespace: each value goes to the
+ * namespace its field has in {@link buildClaimsMetadata}, so the issued data
+ * elements are the ones the issuer metadata names.
+ *
+ * A data element moves as a whole, with members no field describes. Only when
+ * fields put parts of one element in different namespaces does each get just
+ * the values of its own innermost fields; members no field describes have no
+ * namespace then and are left out.
+ */
+export function groupClaimsByNamespace(
+    fields: ClaimFieldDefinition[],
+    claims: Record<string, unknown>,
+    defaultNamespace: string,
+): Record<string, Record<string, unknown>> {
+    const byNamespace: Record<string, Record<string, unknown>> = {};
+    const put = (namespace: string, path: Segment[], value: unknown) => {
+        if (value === undefined) return;
+        setValueAtPath(namespaceClaims(byNamespace, namespace), path, value);
+    };
+
+    const elements = claimedElements(fields, defaultNamespace);
+    for (const { source, fields: described } of elements) {
+        const [{ namespace }] = described;
+        if (described.every((entry) => entry.namespace === namespace)) {
+            put(namespace, source.slice(-1), valueAtPath(claims, source));
+            continue;
+        }
+        const innermost = described.filter(
+            ({ field }) =>
+                !described.some(
+                    ({ field: other }) =>
+                        other.path.length > field.path.length &&
+                        startsWithPath(other.path, field.path),
+                ),
+        );
+        for (const { namespace, field } of innermost)
+            for (const path of concretePaths(field.path, claims))
+                put(
+                    namespace,
+                    namespaceRelativePath({ ...field, path }, namespace),
+                    valueAtPath(claims, path),
+                );
+        const element = source.slice(-1)[0];
+        for (const target of new Set(innermost.map((e) => e.namespace))) {
+            const issued = getOwn<Record<string, unknown>>(byNamespace, target);
+            if (issued && Object.hasOwn(issued, element))
+                setOwn(issued, element, withoutHoles(getOwn(issued, element)));
+        }
+    }
+
+    // Claims no field describes: a configuration without fields, or members
+    // a namespace object's schema allows. They stay in the namespace they are
+    // nested under when a field names it, else go to the default one.
+    const hasField = (...path: string[]) =>
+        elements.some(({ source }) => startsWithPath(path, source));
+    const namespaces = new Set([
+        defaultNamespace,
+        ...flattenFields(fields).flatMap(
+            (field) => getFieldNamespace(field) ?? [],
+        ),
+    ]);
+    for (const [key, value] of Object.entries(claims)) {
+        if (hasField(key)) continue;
+        if (!namespaces.has(key) || !isObject(value)) {
+            put(defaultNamespace, [key], value);
+            continue;
+        }
+        for (const [element, elementValue] of Object.entries(value))
+            if (!hasField(key, element)) put(key, [element], elementValue);
+    }
     return byNamespace;
 }
 

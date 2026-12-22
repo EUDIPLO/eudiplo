@@ -628,6 +628,99 @@ describe("MdocIssuerService date claims", () => {
         ).toBe(true);
     });
 
+    describe("namespaces", () => {
+        const EU = "org.iso.18013.5.1.EU";
+        const pretty = (issuerSigned: IssuerSigned, namespace: string) =>
+            issuerSigned.issuerNamespaces?.issuerNamespaces.has(namespace)
+                ? issuerSigned.getPrettyClaims(namespace)
+                : undefined;
+
+        it("puts each claim in the namespace of its field, over the field's default", async () => {
+            const issuerSigned = await issue(
+                [
+                    { path: ["family_name"], type: "string" },
+                    { namespace: EU, path: ["code"], type: "string" },
+                    {
+                        namespace: EU,
+                        path: ["category"],
+                        type: "string",
+                        defaultValue: "B",
+                    },
+                    {
+                        namespace: EU,
+                        path: ["issued"],
+                        type: "string",
+                        format: "date",
+                        defaultValue: "2000-01-01",
+                    },
+                ],
+                {
+                    family_name: "MUSTERMANN",
+                    code: "95",
+                    category: "C",
+                    issued: "2026-01-02",
+                },
+            );
+
+            expect(pretty(issuerSigned, NAMESPACE)).toEqual({
+                family_name: "MUSTERMANN",
+            });
+            const eu = pretty(issuerSigned, EU)!;
+            expect(eu).toMatchObject({ code: "95", category: "C" });
+            expect(Object.keys(eu)).toHaveLength(3);
+            expect(eu.issued).toEqual(new DateOnly("2026-01-02"));
+        });
+
+        it("keeps the type of a date in an element split over namespaces", async () => {
+            const issuerSigned = await issue(
+                [
+                    {
+                        path: ["license"],
+                        type: "object",
+                        children: [
+                            { path: ["code"], type: "string" },
+                            {
+                                namespace: EU,
+                                path: ["issued"],
+                                type: "string",
+                                format: "date",
+                            },
+                        ],
+                    },
+                ],
+                { license: { code: "95", issued: "2026-01-02" } },
+            );
+
+            expect(pretty(issuerSigned, NAMESPACE)).toEqual({
+                license: new Map([["code", "95"]]),
+            });
+            expect(pretty(issuerSigned, EU)).toEqual({
+                license: new Map([["issued", new DateOnly("2026-01-02")]]),
+            });
+        });
+
+        it("reads claims nested under the namespace, with and without a default", async () => {
+            const issuerSigned = await issue(
+                [
+                    { path: [EU, "code"], type: "string" },
+                    {
+                        namespace: EU,
+                        path: [EU, "category"],
+                        type: "string",
+                        defaultValue: "B",
+                    },
+                ],
+                { [EU]: { code: "95", category: "C" } },
+            );
+
+            expect(pretty(issuerSigned, EU)).toEqual({
+                code: "95",
+                category: "C",
+            });
+            expect(pretty(issuerSigned, NAMESPACE)).toBeUndefined();
+        });
+    });
+
     it("encodes nested and array date claims", async () => {
         const issuerSigned = await issue(
             [

@@ -244,10 +244,19 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             await configure(true);
             const token = await authorize(type, path, requestConfiguration);
 
+            // The backend may not reach its own PUBLIC_URL, so it reads the
+            // keys of its servers from the key chains.
+            const ownJwks = nock(process.env.PUBLIC_URL!, {
+                allowUnmocked: true,
+            })
+                .get(/jwks\.json/)
+                .reply(500);
             const issued = await requestCredential(token.access_token);
             expect(issued.body).toMatchObject({
                 credentials: [{ credential: expect.any(String) }],
             });
+            expect(ownJwks.isDone()).toBe(false);
+            nock.removeInterceptor(ownJwks.interceptors[0]);
             const sessionId = issuanceSessionOf(token.access_token);
             const session = await app
                 .get(SessionStore)

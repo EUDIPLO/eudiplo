@@ -12429,6 +12429,35 @@ export const SessionOutcomeDtoSchema = {
     ]
 } as const;
 
+export const IssuanceErrorDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Credential configuration the wallet requested.'
+        },
+        error: {
+            type: 'string',
+            description: 'Error code the wallet received.',
+            example: 'credential_request_denied'
+        },
+        message: {
+            type: 'string',
+            description: 'Why the request was refused, without claim values; `Internal error` for an unexpected failure, whose details are in the server log.'
+        },
+        occurredAt: {
+            type: 'string',
+            description: 'Time of the request (ISO 8601).'
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'error',
+        'message',
+        'occurredAt'
+    ]
+} as const;
+
 export const SessionDeletionProtectionSchema = {
     type: 'string',
     enum: [
@@ -12568,7 +12597,7 @@ export const OfferRequestDtoSchema = {
             ]
         },
         authorization_server: {
-            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used.',
+            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.',
             type: 'string',
             example: 'issuer-built-in'
         },
@@ -12952,6 +12981,17 @@ export const SessionSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/SessionOutcomeDto'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        lastIssuanceError: {
+            description: 'Latest refused credential request of an issuance session. The session stays open for another attempt; null once the credential is issued or deferred.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/IssuanceErrorDto'
                 },
                 {
                     type: 'null'

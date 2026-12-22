@@ -375,6 +375,27 @@ describe("ExchangeAccessToken", () => {
         expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["disabled", { type: "built-in", id: "built-in", enabled: false }],
+        ["not configured", { type: "oid4vp", id: "vp" }],
+    ])(
+        "serves no grant when the built-in server is %s",
+        async (_label, entry) => {
+            const { execute, server } = exchange(
+                { authorizationServers: [entry] },
+                refreshTokenRequest,
+                issuanceSession({ consumed: true, refresh_token: "refresh" }),
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "unsupported_grant_type",
+                description:
+                    "The built-in authorization server is not enabled for this issuer",
+            });
+            expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+        },
+    );
+
     it("rejects refresh grants when refresh tokens are disabled", async () => {
         const { execute, server } = exchange(
             {
@@ -1024,6 +1045,27 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         });
         return { grant, token: await sealed.sealer.seal(grant) };
     }
+
+    it("refuses a sealed token once the built-in server is disabled", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute } = exchange(
+            {
+                authorizationServers: [
+                    { type: "built-in", id: "built-in", enabled: false },
+                ],
+            },
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "unsupported_grant_type",
+            description: expect.stringContaining("not enabled"),
+        });
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
+    });
 
     it("renews through a new issuance session after the first session is gone", async () => {
         const sealed = sealedPorts(undefined);

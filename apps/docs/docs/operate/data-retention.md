@@ -48,8 +48,8 @@ session itself:
   the plaintext `reference`, `cancelReason`, `credentialConfigurationIds`,
   `credentialConfigVersions` (the [version](../issuance/credential-configuration.md#versions)
   of each credential configuration), `issuancePolicies` (the [issuance policy](../issuance/issuance-policies.md)
-  ID, version and OID per credential configuration) and `credentialLifetimes`
-  (the [credential lifetime](../issuance/credential-offers.md#credential-lifetime)
+  ID, version and OID per credential configuration), `lastIssuanceError` and
+  `credentialLifetimes` (the [credential lifetime](../issuance/credential-offers.md#credential-lifetime)
   the offer set) are kept.
 
 The variables are listed in the [environment reference](../reference/environment-variables.md#session).
@@ -65,7 +65,7 @@ allocated a status list entry for one of its credentials is an issuance record:
 - The maintenance job never deletes it, also in `full` mode. It clears claims
   and evidence when their periods pass, and keeps the status, timestamps,
   `reference`, `credentialConfigurationIds`, `credentialConfigVersions`,
-  `issuancePolicies`, `credentialLifetimes` and `outcome`.
+  `issuancePolicies`, `credentialLifetimes`, `lastIssuanceError` and `outcome`.
 - Its status list entries are never removed by a retention step, so its
   credentials can still be revoked, suspended or reinstated with
   `POST /api/session/revoke` and the Web Client.

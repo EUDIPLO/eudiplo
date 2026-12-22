@@ -236,6 +236,26 @@ describe("eudiplo session", () => {
                 expect(stdout).not.toContain(secret);
         });
 
+        it("prints the last refused credential request", async () => {
+            routes[`GET /api/session/${ID}`] = () =>
+                json(
+                    session({
+                        requestId: null,
+                        status: "active",
+                        lastIssuanceError: {
+                            credentialConfigurationId: "membership",
+                            error: "invalid_credential_request",
+                            message: "the webhook answered with HTTP 500",
+                            occurredAt: "2026-12-01T10:01:00.000Z",
+                        },
+                    }),
+                );
+            await runSessionShow(config, args([ID]), context);
+            expect(stdout).toContain(
+                "membership: the webhook answered with HTTP 500 (invalid_credential_request, 2026-12-01T10:01:00.000Z)",
+            );
+        });
+
         it("prints redacted JSON with --json and the response with --raw", async () => {
             routes[`GET /api/session/${ID}`] = () => json(session());
             await runSessionShow(config, args([ID], { json: true }), context);

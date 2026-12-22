@@ -11,7 +11,10 @@ import { NO_EVENTS } from "../../../event-register/ports/event-recorder.js";
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
-import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
+import {
+    CredentialClaimsResolutionError,
+    CredentialClaimsSourceFailed,
+} from "../../configuration/credentials/domain/credential-claims.js";
 import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
@@ -143,6 +146,7 @@ describe("Oid4vciService credential request error mapping", () => {
         metadata?: unknown;
         decryptJweToJson?: ReturnType<typeof vi.fn>;
         issuancePolicy?: unknown;
+        deferred?: () => Promise<unknown>;
         events?: unknown;
         configuration?: unknown;
         offered?: string[];
@@ -247,6 +251,9 @@ describe("Oid4vciService credential request error mapping", () => {
             sessionStore: {
                 updateForTenant: overrides.updateForTenant ?? vi.fn(),
             },
+            deferredCredentialService: {
+                createDeferredTransaction: overrides.deferred ?? vi.fn(),
+            },
             issuancePolicies: {
                 forConfiguration: vi
                     .fn()
@@ -315,6 +322,247 @@ describe("Oid4vciService credential request error mapping", () => {
                 },
             }),
         );
+    });
+
+    describe("the session's last issuance error", () => {
+        const session = {
+            id: "session",
+            tenantId: "tenant",
+            reference: "order-1",
+            notifications: [],
+        };
+        /** Finds the session, then fails to get its claims. */
+        const failingClaims = (error: Error) =>
+            vi.fn(
+                async (
+                    _tenant: string,
+                    _configuration: string,
+                    _token: unknown,
+                    onSession: (found: unknown) => void,
+                ) => {
+                    onSession(session);
+                    throw error;
+                },
+            ) as never;
+        const failed = {
+            credentialConfigurationId: "pid",
+            error: "invalid_credential_request",
+            message: "the webhook answered with HTTP 500",
+            occurredAt: "2026-01-01T00:00:00.000Z",
+        };
+
+        it("is recorded when the claims cannot be fetched", async () => {
+            const events = recorder();
+            const updateForTenant = vi.fn();
+            const error = await rejection(
+                setup({
+                    events,
+                    updateForTenant,
+                    resolveSession: failingClaims(
+                        new CredentialClaimsSourceFailed(failed.message),
+                    ),
+                }).getCredential(request, "tenant"),
+            );
+            expect(protocolError(error)).toEqual({
+                error: failed.error,
+                error_description: failed.message,
+            });
+            expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+                lastIssuanceError: {
+                    ...failed,
+                    occurredAt: expect.any(String),
+                },
+            });
+            expect(events.recordQuietly).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    type: "issuance.rejected",
+                    sessionId: "session",
+                    reference: "order-1",
+                    reason: failed.message,
+                }),
+            );
+        });
+
+        it("names an unexpected failure only as internal error", async () => {
+            const updateForTenant = vi.fn();
+            await rejection(
+                setup({
+                    updateForTenant,
+                    resolveSession: failingClaims(
+                        new Error("db password=secret"),
+                    ),
+                }).getCredential(request, "tenant"),
+            );
+            expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+                lastIssuanceError: expect.objectContaining({
+                    // As the credential endpoint answers the wallet.
+                    error: "invalid_credential_request",
+                    message: "Internal error",
+                }),
+            });
+        });
+
+        it("is recorded when issuing fails", async () => {
+            const updateForTenant = vi.fn();
+            await rejection(
+                setup({
+                    updateForTenant,
+                    issue: vi
+                        .fn()
+                        .mockRejectedValue(new InvalidCredentialProof("bad")),
+                }).getCredential(request, "tenant"),
+            );
+            expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+                lastIssuanceError: expect.objectContaining({
+                    error: "invalid_proof",
+                    message: "bad",
+                }),
+            });
+        });
+
+        /** Finds the session with the given answer of the claim source. */
+        const found = (claimsResult: unknown, more = {}) =>
+            vi.fn(
+                async (
+                    _tenant: string,
+                    _configuration: string,
+                    _token: unknown,
+                    onSession: (known: unknown) => void,
+                ) => {
+                    const known = { ...session, ...more };
+                    onSession(known);
+                    return { session: known, claimsResult };
+                },
+            ) as never;
+
+        it.each([
+            [
+                "a disabled configuration",
+                { configuration: { id: "pid", disabled: true } },
+                { claims: {} },
+                "unknown_credential_configuration",
+            ],
+            [
+                "the issuance policy",
+                { issuancePolicy: { id: "p", issuanceMode: "immediate" } },
+                { deferred: true },
+                "credential_request_denied",
+            ],
+        ])(
+            "is recorded when %s refuses the request",
+            async (_label, refusing, claimsResult, code) => {
+                const events = recorder();
+                const updateForTenant = vi.fn();
+                await rejection(
+                    setup({
+                        ...refusing,
+                        events,
+                        updateForTenant,
+                        resolveSession: found(claimsResult),
+                    }).getCredential(request, "tenant"),
+                );
+                expect(updateForTenant).toHaveBeenCalledWith(
+                    "tenant",
+                    "session",
+                    {
+                        lastIssuanceError: expect.objectContaining({
+                            error: code,
+                        }),
+                    },
+                );
+                expect(
+                    events.recordQuietly.mock.calls.filter(
+                        ([event]: unknown[]) =>
+                            (event as { type: string }).type ===
+                            "issuance.rejected",
+                    ),
+                ).toHaveLength(1);
+            },
+        );
+
+        it("is recorded when the request cannot be deferred", async () => {
+            const events = recorder();
+            const updateForTenant = vi.fn();
+            const refusal = new CredentialRequestException(
+                "invalid_proof",
+                "Proof signature invalid",
+            );
+            const error = await rejection(
+                setup({
+                    events,
+                    updateForTenant,
+                    resolveSession: found({ deferred: true, interval: 5 }),
+                    deferred: vi.fn().mockRejectedValue(refusal),
+                }).getCredential(request, "tenant"),
+            );
+            expect(error).toBe(refusal);
+            expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+                lastIssuanceError: expect.objectContaining({
+                    error: "invalid_proof",
+                    message: "Proof signature invalid",
+                }),
+            });
+            expect(events.recordQuietly).toHaveBeenCalledWith(
+                expect.objectContaining({ type: "issuance.rejected" }),
+            );
+        });
+
+        it("is cleared once its credential is deferred", async () => {
+            const updateForTenant = vi.fn();
+            await setup({
+                updateForTenant,
+                resolveSession: found(
+                    { deferred: true, interval: 5 },
+                    { lastIssuanceError: failed },
+                ),
+                deferred: vi.fn().mockResolvedValue({ transactionId: "t" }),
+            }).getCredential(request, "tenant");
+            expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+                lastIssuanceError: null,
+            });
+        });
+
+        it("does not change the wallet's answer when it cannot be stored", async () => {
+            const error = await rejection(
+                setup({
+                    updateForTenant: vi
+                        .fn()
+                        .mockRejectedValue(new Error("database down")),
+                    resolveSession: failingClaims(
+                        new CredentialClaimsSourceFailed(failed.message),
+                    ),
+                }).getCredential(request, "tenant"),
+            );
+            expect(protocolError(error)).toMatchObject({
+                error_description: failed.message,
+            });
+        });
+
+        it.each([
+            ["cleared once its credential is issued", "pid", true],
+            ["kept when another credential is issued", "mdl", false],
+        ])("is %s", async (_label, credentialConfigurationId, cleared) => {
+            const updateForTenant = vi.fn();
+            await setup({
+                updateForTenant,
+                resolveSession: vi.fn().mockResolvedValue({
+                    session: {
+                        ...session,
+                        lastIssuanceError: {
+                            ...failed,
+                            credentialConfigurationId,
+                        },
+                    },
+                    claimsResult: { claims: {} },
+                    isExternalAsToken: false,
+                    isChainedAsToken: false,
+                }),
+            }).getCredential(request, "tenant");
+            const updates = updateForTenant.mock.calls.map(([, , u]) => u);
+            const clearing = { lastIssuanceError: null };
+            if (cleared) expect(updates).toContainEqual(clearing);
+            else expect(updates).not.toContainEqual(clearing);
+        });
     });
 
     it("keeps the message of an internal error out of the register", async () => {
@@ -1114,7 +1362,7 @@ describe("Oid4vciService credential request error mapping", () => {
             error_description: message,
         });
 
-        // Other resolution errors keep their mapping.
+        // Faults of the configuration are not the request's.
         const providerRequired = await rejection(
             setup({
                 resolveSession: () =>
@@ -1126,7 +1374,9 @@ describe("Oid4vciService credential request error mapping", () => {
                     ),
             }).getCredential(request, "tenant"),
         );
-        expect(providerRequired).toBeInstanceOf(ConflictException);
+        expect(protocolError(providerRequired)).toMatchObject({
+            error: "invalid_credential_request",
+        });
     });
 
     it("propagates SessionNotFound unchanged for the controller to wrap", async () => {

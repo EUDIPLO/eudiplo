@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { CredentialClaimsSourceFailed } from "../domain/credential-claims.js";
 import type { RemoteCredentialClaimsRequest } from "../ports/remote-credential-claims.js";
 import { WebhookRemoteCredentialClaims } from "./webhook-remote-credential-claims.js";
 
@@ -88,7 +89,12 @@ describe("WebhookRemoteCredentialClaims", () => {
         });
         const error = new Error("delivery failed");
         sendClaimsWebhook.mockRejectedValue(error);
-        await expect(adapter.fetchClaims(request)).rejects.toBe(error);
+        const failure = await adapter.fetchClaims(request).catch((e) => e);
+        expect(failure).toBeInstanceOf(CredentialClaimsSourceFailed);
+        expect(failure).toMatchObject({
+            message: "delivery failed",
+            cause: error,
+        });
     });
 
     it("passes on the session ID the answer names", async () => {

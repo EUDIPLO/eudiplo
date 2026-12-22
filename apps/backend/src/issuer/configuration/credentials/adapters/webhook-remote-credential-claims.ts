@@ -1,6 +1,7 @@
 import type { WebhookService } from "../../../../webhook/webhook.service.js";
 import {
     CredentialClaimsResolutionError,
+    CredentialClaimsSourceFailed,
     DEFAULT_DEFERRED_INTERVAL,
     type RemoteCredentialClaimsResult,
 } from "../domain/credential-claims.js";
@@ -17,7 +18,14 @@ export class WebhookRemoteCredentialClaims implements RemoteCredentialClaims {
     async fetchClaims(
         request: RemoteCredentialClaimsRequest,
     ): Promise<RemoteCredentialClaimsResult> {
-        const response = await this.webhooks.sendClaimsWebhook(request);
+        const response = await this.webhooks
+            .sendClaimsWebhook(request)
+            .catch((error: unknown) => {
+                throw new CredentialClaimsSourceFailed(
+                    error instanceof Error ? error.message : String(error),
+                    { cause: error },
+                );
+            });
         // `session` names the session the answer is for; a claims object under
         // a credential configuration named "session" is not one.
         const session =

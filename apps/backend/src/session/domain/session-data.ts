@@ -6,6 +6,7 @@ import type { VerificationResult } from "@sd-jwt/sd-jwt-vc";
 import type { JWK } from "jose";
 import type { WalletUnitReference } from "../../issuer/status-list/domain/wallet-unit-reference.js";
 import type { WebhookConfiguration } from "../../webhook/domain/webhook-configuration.js";
+import type { IssuanceError } from "./issuance-error.js";
 import type { SessionOutcome } from "./session-outcome.js";
 import type { SessionCleanupMode } from "./session-retention.js";
 import type { SessionStatus } from "./session-state.js";
@@ -209,6 +210,8 @@ export interface SessionData {
     errorReason?: string | null;
     failureCode?: string | null;
     outcome?: SessionOutcome | null;
+    /** Latest refused credential request; null once its credential is issued. */
+    lastIssuanceError?: IssuanceError | null;
     /** Latest subject-binding check per credential configuration ID. */
     subjectBindings?: Record<string, SubjectBindingRecord> | null;
     cancelReason?: string | null;
