@@ -136,6 +136,7 @@ describe("MdocIssuerService date claims", () => {
         claims: Record<string, unknown>,
         lifeTime: number | null = 24 * 3600,
         offerLifetimeSeconds?: number,
+        sourceValidUntil?: Date,
     ): Promise<IssuerSigned> {
         const encoded = await service.issue({
             credentialConfiguration: {
@@ -149,6 +150,7 @@ describe("MdocIssuerService date claims", () => {
             session: { tenantId: "tenant" } as SessionData,
             claims,
             offerLifetimeSeconds,
+            sourceValidUntil,
         });
         return IssuerSigned.fromEncodedForOid4Vci(encoded);
     }
@@ -226,6 +228,20 @@ describe("MdocIssuerService date claims", () => {
             await expect(
                 issue(dateFields, {}, 60 * 24 * 3600),
             ).rejects.toBeInstanceOf(CredentialOutlivesSigningCertificate);
+        });
+
+        it("issues a longer lifetime that the claim source shortens", async () => {
+            const end = new Date(Date.now() + 24 * 3_600_000);
+            const issuerSigned = await issue(
+                dateFields,
+                {},
+                60 * 24 * 3600,
+                undefined,
+                end,
+            );
+            expect(validUntil(issuerSigned).getTime()).toBeLessThanOrEqual(
+                end.getTime(),
+            );
         });
 
         it("caps the default lifetime at a CA certificate that ends before the leaf", async () => {

@@ -29,6 +29,8 @@ export type ClaimSourceAnswer =
           values: Map<string, unknown>;
           /** When the source retrieved the data. */
           retrievedAt: Date;
+          /** When the data stops being valid, if the source says so. */
+          validUntil?: Date;
           /**
            * Session ID the answer carried (attribute providers); undefined
            * when it carried none. A source EUDIPLO itself binds to the

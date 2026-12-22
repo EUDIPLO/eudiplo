@@ -13,6 +13,8 @@ export interface IssueCredentialsForKeysInput {
     holderKeys?: Jwk[];
     session: SessionData;
     claims?: Record<string, unknown>;
+    /** End of validity the source of the claims gave, if any. */
+    validUntil?: Date;
     issuanceSetId: string;
     /** Wallet unit attestation that attested the holder keys, if any. */
     walletUnit?: WalletUnitReference;
@@ -36,6 +38,7 @@ export class IssueCredentialsForKeys {
                     input.issuanceSetId,
                     input.walletUnit,
                     input.issuedStatusEntries,
+                    input.validUntil,
                 ),
             );
         }

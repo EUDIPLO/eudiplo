@@ -45,6 +45,8 @@ export interface SealedRefreshGrant {
     req?: string[];
     /** Claims per credential configuration, as resolved at the first token request. */
     claims: Record<string, Record<string, unknown>>;
+    /** `valid_until` (ISO 8601) of the claims per credential configuration, where the source gave one. */
+    vu?: Record<string, string>;
     /** Presentation configurations completed before issuance, for issuance policies. */
     cpc?: string[];
     /** Credential lifetime in seconds per credential configuration, as offered. */

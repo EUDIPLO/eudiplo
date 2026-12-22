@@ -32,6 +32,7 @@ import {
 } from "../../domain/hosted-vct.js";
 import {
     boundCredentialExpiry,
+    expiryWithinSourceValidity,
     maintenancePeriodEnd,
 } from "../../domain/maintenance-period.js";
 import { credentialExpiryWithinCertificate } from "../../domain/signing-certificate-coverage.js";
@@ -56,6 +57,8 @@ export interface SdJwtVcIssueOptions {
     issuedStatusEntries?: IssuedStatusEntry[];
     /** Credential lifetime the offer set; only shortens `lifeTime`. */
     offerLifetimeSeconds?: number;
+    /** See `CredentialIssuanceContext.sourceValidUntil`. */
+    sourceValidUntil?: Date;
 }
 
 /**
@@ -123,11 +126,15 @@ export class SdjwtvcIssuerService {
             lifetime.seconds ?? 0,
         );
         // Set expiration time if a lifetime applies (the offer's or
-        // lifeTime), ending before the status maintenance period of the
+        // lifeTime) or the claim source set an end of validity, ending
+        // before the status maintenance period of the
         // attestations the credential follows (which also gives one to a
         // credential without lifetime).
         const boundExp = boundCredentialExpiry(
-            lifetime.seconds ? expiresAt : undefined,
+            expiryWithinSourceValidity(
+                lifetime.seconds ? expiresAt : undefined,
+                options.sourceValidUntil,
+            ),
             maintenancePeriodEnd(
                 credentialConfiguration.revokeWithWalletUnit,
                 walletUnit,
@@ -268,6 +275,7 @@ export class SdjwtvcIssuerService {
                             credentialConfiguration.version ?? 1,
                         issuancePolicy: options.issuancePolicy,
                         lifetime,
+                        sourceValidUntil: options.sourceValidUntil,
                         payload,
                         statusList: statusList
                             ? { uri: statusList.uri, index: statusList.idx }

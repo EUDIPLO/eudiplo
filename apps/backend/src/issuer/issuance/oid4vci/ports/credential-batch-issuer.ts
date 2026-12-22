@@ -16,5 +16,7 @@ export interface CredentialBatchIssuer {
         walletUnit?: WalletUnitReference,
         /** See `CredentialIssuanceContext.issuedStatusEntries`. */
         issuedStatusEntries?: IssuedStatusEntry[],
+        /** End of validity the source of the claims gave, if any. */
+        validUntil?: Date,
     ): Promise<string>;
 }

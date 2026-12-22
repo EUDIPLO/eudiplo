@@ -18,6 +18,7 @@ export class CredentialsServiceDeferredCredentialIssuer
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
         issuedStatusEntries?: IssuedStatusEntry[],
+        validUntil?: Date,
     ): Promise<string> {
         return this.credentials.getCredential(
             credentialConfigurationId,
@@ -27,6 +28,7 @@ export class CredentialsServiceDeferredCredentialIssuer
             issuanceSetId,
             walletUnit,
             issuedStatusEntries,
+            validUntil,
         );
     }
 }

@@ -16,6 +16,7 @@ export class CredentialsServiceBatchIssuer implements CredentialBatchIssuer {
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
         issuedStatusEntries?: IssuedStatusEntry[],
+        validUntil?: Date,
     ): Promise<string> {
         return this.credentials.getCredential(
             credentialConfigurationId,
@@ -25,6 +26,7 @@ export class CredentialsServiceBatchIssuer implements CredentialBatchIssuer {
             issuanceSetId,
             walletUnit,
             issuedStatusEntries,
+            validUntil,
         );
     }
 }

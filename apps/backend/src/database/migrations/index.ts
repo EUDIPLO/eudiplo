@@ -117,3 +117,4 @@ export { AddRefreshGrantLinks1789800000000 } from "./1789800000000-AddRefreshGra
 export { AddSessionClaimsExpireAt1789900000000 } from "./1789900000000-AddSessionClaimsExpireAt.js";
 export { AddChainedAsSessionServer1790000000000 } from "./1790000000000-AddChainedAsSessionServer.js";
 export { AddSessionLastIssuanceError1790100000000 } from "./1790100000000-AddSessionLastIssuanceError.js";
+export { AddDeferredClaimsValidUntil1790200000000 } from "./1790200000000-AddDeferredClaimsValidUntil.js";

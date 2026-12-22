@@ -50,6 +50,32 @@ describe("WebhookRemoteCredentialClaims", () => {
         },
     );
 
+    it("passes on when the data stops being valid", async () => {
+        const answer = (
+            valid_until: unknown,
+            credentialConfigurationId = request.credentialConfigurationId,
+        ) =>
+            new WebhookRemoteCredentialClaims({
+                sendClaimsWebhook: vi
+                    .fn()
+                    .mockResolvedValue({ valid_until, pid: { name: "Alice" } }),
+            }).fetchClaims({ ...request, credentialConfigurationId });
+        await expect(
+            answer("2027-01-01T01:00:00+01:00"),
+        ).resolves.toMatchObject({
+            validUntil: new Date("2027-01-01T00:00:00Z"),
+        });
+        for (const invalid of ["2027-01-01", "tomorrow", 1798761600, ["x"], {}])
+            await expect(answer(invalid)).rejects.toMatchObject({
+                code: "valid_until_invalid",
+            });
+        await expect(answer(null)).resolves.not.toHaveProperty("validUntil");
+        // The claims of a configuration of that name.
+        const named = await answer({ name: "Alice" }, "valid_until");
+        expect(named).not.toHaveProperty("validUntil");
+        expect(named).toMatchObject({ claims: { name: "Alice" } });
+    });
+
     it("preserves missing claims and delivery failures", async () => {
         const sendClaimsWebhook = vi.fn().mockResolvedValue({ other: {} });
         const adapter = new WebhookRemoteCredentialClaims({

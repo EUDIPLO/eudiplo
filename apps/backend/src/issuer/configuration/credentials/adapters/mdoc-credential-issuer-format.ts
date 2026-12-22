@@ -25,6 +25,7 @@ export class MdocCredentialIssuerFormat implements CredentialIssuerFormat {
             claims: context.claims,
             issuancePolicy: context.issuancePolicy,
             offerLifetimeSeconds: context.offerLifetimeSeconds,
+            sourceValidUntil: context.sourceValidUntil,
             issuanceSetId: context.issuanceSetId,
             walletUnit: context.walletUnit,
             issuedStatusEntries: context.issuedStatusEntries,

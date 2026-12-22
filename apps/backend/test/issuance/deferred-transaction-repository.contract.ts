@@ -62,6 +62,7 @@ export function deferredTransactionRepositoryContract(
 
         const dataset = {
             claims: { given_name: "Ada" },
+            claimsValidUntil: new Date("2027-06-30T23:59:59Z") as Date | null,
             datasetDigest: "digest-1",
             approvalsRequired: 2,
         };
@@ -108,12 +109,21 @@ export function deferredTransactionRepositoryContract(
                 transactions.find(tenantId, id),
             ).resolves.toMatchObject({
                 claims: { given_name: "Ada" },
+                claimsValidUntil: dataset.claimsValidUntil,
                 approvals: [],
                 revision: 2,
             });
+            // A new dataset without an end of validity drops the earlier one.
+            await transactions.storeDataset(tenantId, id, 2, {
+                ...dataset,
+                claimsValidUntil: null,
+            });
+            expect(
+                (await transactions.find(tenantId, id))?.claimsValidUntil,
+            ).toBeNull();
             // Another tenant's transaction is untouched.
             await expect(
-                transactions.storeDataset(otherTenant, id, 2, dataset),
+                transactions.storeDataset(otherTenant, id, 3, dataset),
             ).resolves.toBe(false);
         });
 
@@ -155,6 +165,7 @@ export function deferredTransactionRepositoryContract(
                 status: DeferredTransactionStatus.Ready,
                 credential: "credential",
                 claims: null,
+                claimsValidUntil: null,
             });
         });
 
@@ -170,6 +181,7 @@ export function deferredTransactionRepositoryContract(
                 status: DeferredTransactionStatus.Failed,
                 errorMessage: "ended",
                 claims: null,
+                claimsValidUntil: null,
             });
         });
 
@@ -194,6 +206,7 @@ export function deferredTransactionRepositoryContract(
                 decidedBy: "user:a",
                 errorMessage: rejection.walletMessage,
                 claims: null,
+                claimsValidUntil: null,
                 revision: 1,
             });
             await expect(

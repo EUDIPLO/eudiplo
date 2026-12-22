@@ -143,7 +143,7 @@ export class HostedSealedRefresh {
         if (!issuance) return undefined;
         // Set for every token request, see hostedAuthorizationDetails.
         const cfg = storedConfigurationIds(session.authorizationDetails);
-        const claims = await this.claims
+        const sealed = await this.claims
             .execute({
                 session: issuance,
                 credentialConfigurationIds: cfg,
@@ -154,9 +154,9 @@ export class HostedSealedRefresh {
                 if (claimsUnavailable(error)) return undefined;
                 throw error;
             });
-        if (!claims) return undefined;
+        if (!sealed) return undefined;
         await this.sessions.updateForTenant(input.tenantId, issuance.id, {
-            credentialPayload: inlineSealedClaims(issuance, claims),
+            credentialPayload: inlineSealedClaims(issuance, sealed),
         });
         const req = namedConfigurationIds(session.authorizationDetails);
         const token = await this.sealer.seal({
@@ -174,7 +174,8 @@ export class HostedSealedRefresh {
             ...(session.dpopJkt ? { dpop_jkt: session.dpopJkt } : {}),
             cfg,
             ...(req.length > 0 ? { req } : {}),
-            claims,
+            claims: sealed.claims,
+            ...(sealed.validUntil ? { vu: sealed.validUntil } : {}),
         });
         if (!fitsTokenRequest(token)) return undefined;
         // The authorization session is the grant record; the credentials

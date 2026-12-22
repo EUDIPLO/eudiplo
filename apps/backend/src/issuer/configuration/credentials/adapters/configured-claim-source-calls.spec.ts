@@ -43,6 +43,7 @@ describe("ConfiguredClaimSourceCalls", () => {
                 },
                 raw: { residence: {} },
                 retrievedAt: new Date("2026-12-12T11:00:00Z"),
+                validUntil: new Date("2027-01-01T00:00:00Z"),
             }),
         );
         const answer = await calls.query(
@@ -63,6 +64,7 @@ describe("ConfiguredClaimSourceCalls", () => {
             status: "answered",
             session: "session-1",
             retrievedAt: new Date("2026-12-12T11:00:00Z"),
+            validUntil: new Date("2027-01-01T00:00:00Z"),
         });
         if (answer.status !== "answered") throw new Error("not answered");
         expect([...answer.values]).toEqual([

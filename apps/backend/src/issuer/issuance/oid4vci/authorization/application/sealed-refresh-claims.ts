@@ -14,7 +14,11 @@ import { boundAuthorizationDetails } from "../domain/authorization-details.js";
 import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 
 /** The claims a sealed refresh token carries, per credential configuration. */
-export type SealedClaims = Record<string, Record<string, unknown>>;
+export interface SealedClaims {
+    claims: Record<string, Record<string, unknown>>;
+    /** `valid_until` (ISO 8601) of the claims, where the source gave one. */
+    validUntil?: Record<string, string>;
+}
 
 export interface ResolveSealedClaimsInput {
     session: SessionData;
@@ -63,7 +67,8 @@ export class ResolveSealedClaims {
             )
         )
             return undefined;
-        const sealed: SealedClaims = {};
+        const claims: SealedClaims["claims"] = {};
+        const validUntil: Record<string, string> = {};
         for (const credentialConfigurationId of credentialConfigurationIds) {
             const resolved = await this.claims.resolveClaims({
                 credentialConfigurationId,
@@ -77,10 +82,16 @@ export class ResolveSealedClaims {
                 resolved,
             );
             if (checked?.deferred) return undefined;
-            if (checked?.claims)
-                sealed[credentialConfigurationId] = checked.claims;
+            if (!checked?.claims) continue;
+            claims[credentialConfigurationId] = checked.claims;
+            if (checked.validUntil)
+                validUntil[credentialConfigurationId] =
+                    checked.validUntil.toISOString();
         }
-        return sealed;
+        return {
+            claims,
+            ...(Object.keys(validUntil).length > 0 ? { validUntil } : {}),
+        };
     }
 
     /**
@@ -130,13 +141,17 @@ export class ResolveSealedClaims {
  */
 export function inlineSealedClaims(
     session: Pick<SessionData, "credentialPayload">,
-    claims: SealedClaims,
+    { claims, validUntil }: SealedClaims,
 ): SessionData["credentialPayload"] | undefined {
     if (Object.keys(claims).length === 0) return session.credentialPayload;
     const payload = session.credentialPayload;
     const sources = { ...payload?.credentialClaims };
     for (const [id, values] of Object.entries(claims))
-        sources[id] = { type: "inline", claims: values };
+        sources[id] = {
+            type: "inline",
+            claims: values,
+            ...validUntilFor(validUntil, id),
+        };
     return {
         response_type: payload?.response_type ?? "uri",
         flow: payload?.flow ?? "authorization_code",
@@ -145,6 +160,16 @@ export function inlineSealedClaims(
             payload?.credentialConfigurationIds ?? Object.keys(claims),
         credentialClaims: sources,
     };
+}
+
+/** An own property only: a configuration ID can be `constructor`. */
+function validUntilFor(
+    validUntil: Record<string, string> | undefined,
+    id: string,
+): { validUntil?: string } {
+    return validUntil && Object.hasOwn(validUntil, id)
+        ? { validUntil: validUntil[id] }
+        : {};
 }
 
 /** Bindings of the wallet a refresh checks and the renewal session keeps. */
@@ -182,7 +207,12 @@ export function renewalSession(
         NonNullable<NewSession["credentialPayload"]>["credentialClaims"]
     > = {};
     for (const [id, claims] of Object.entries(grant.claims))
-        credentialClaims[id] = { type: "inline", claims, sealed: true };
+        credentialClaims[id] = {
+            type: "inline",
+            claims,
+            sealed: true,
+            ...validUntilFor(grant.vu, id),
+        };
     return {
         id: v4(),
         tenantId: grant.tid,

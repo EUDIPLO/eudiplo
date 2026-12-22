@@ -19,6 +19,8 @@ export interface CredentialSigningEvidence {
      * caps of the maintenance period and the signing certificate.
      */
     lifetime?: CredentialLifetime;
+    /** End of validity the claim source gave, one of the caps. */
+    sourceValidUntil?: Date;
     /** What the issuer signs, before signing; only its digest is recorded. */
     payload: unknown;
     statusList?: { uri: string; index: number };
@@ -64,6 +66,7 @@ export async function signWithEvidence(
             statusList: evidence.statusList ?? null,
             lifetimeSeconds: evidence.lifetime?.seconds ?? null,
             lifetimeSource: evidence.lifetime?.source ?? null,
+            sourceValidUntil: evidence.sourceValidUntil?.toISOString() ?? null,
             ...(evidence.issuancePolicy
                 ? { issuancePolicy: evidence.issuancePolicy }
                 : {}),

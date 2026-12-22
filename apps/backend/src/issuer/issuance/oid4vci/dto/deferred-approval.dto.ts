@@ -212,7 +212,7 @@ export class DeferredTransactionDto {
 
     @ApiPropertyOptional({
         description:
-            "SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.",
+            "SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.",
         nullable: true,
     })
     datasetDigest?: string | null;
@@ -269,6 +269,15 @@ export class DeferredTransactionDetailDto extends DeferredTransactionDto {
             "The claims to be issued once approved; null while the transaction waits for claims or after it was decided",
     })
     claims?: Record<string, unknown> | null;
+
+    @ApiPropertyOptional({
+        type: String,
+        format: "date-time",
+        nullable: true,
+        description:
+            "When the claims stop being valid, as the claim source or the completion gave it (`valid_until`); the credential expires then at the latest",
+    })
+    claimsValidUntil?: Date | null;
 
     @ApiPropertyOptional({
         type: () => SubjectBindingRecordDto,

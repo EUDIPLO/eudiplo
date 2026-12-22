@@ -8060,7 +8060,7 @@ export type DeferredTransactionDto = {
      */
     awaitingApproval: boolean;
     /**
-     * SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.
+     * SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.
      */
     datasetDigest?: string | null;
     /**
@@ -8113,7 +8113,7 @@ export type DeferredTransactionDetailDto = {
      */
     awaitingApproval: boolean;
     /**
-     * SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.
+     * SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.
      */
     datasetDigest?: string | null;
     /**
@@ -8143,6 +8143,10 @@ export type DeferredTransactionDetailDto = {
     claims?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * When the claims stop being valid, as the claim source or the completion gave it (`valid_until`); the credential expires then at the latest
+     */
+    claimsValidUntil?: string | null;
     /**
      * The latest subject-binding check of this credential configuration on the session, without claim values. With the action `defer`, the claims wait for approval because of it.
      */
@@ -8178,6 +8182,10 @@ export type CompleteDeferredDto = {
      * Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction's session; required when the credential configuration has a subjectBinding rule.
      */
     session?: string;
+    /**
+     * When the claims stop being valid, as an RFC 3339 date-time that, rounded down to the hour, is in the future. The credential expires then at the latest; it never extends the lifetime of the credential configuration or the offer.
+     */
+    valid_until?: string;
 };
 
 export type DeferredOperationResponse = {
@@ -12920,7 +12928,7 @@ export type DeferredControllerCompleteDeferredData = {
 
 export type DeferredControllerCompleteDeferredErrors = {
     /**
-     * `session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule. The transaction stays pending.
+     * `session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule; or `valid_until`, rounded down to the hour, is not in the future. The transaction stays pending.
      */
     400: unknown;
     /**

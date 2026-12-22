@@ -30,6 +30,7 @@ import {
     ExchangeAccessToken,
     type SealedRefreshTokens,
 } from "./exchange-access-token.js";
+import type { SealedClaims } from "./sealed-refresh-claims.js";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -760,7 +761,10 @@ function sealedPorts(
         findActive: vi.fn(),
     };
     const resolve = {
-        execute: vi.fn(async () => claims),
+        execute: vi.fn(
+            async (): Promise<SealedClaims | undefined> =>
+                claims ? { claims } : undefined,
+        ),
         requiresApproval: vi.fn(async () => false),
     };
     const statuses = {
@@ -822,6 +826,10 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
 
     it("seals the resolved claims into the refresh token and issues the first batch from them", async () => {
         const sealed = sealedPorts({ pid: { given_name: "Erika" } });
+        sealed.resolve.execute.mockResolvedValue({
+            claims: { pid: { given_name: "Erika" } },
+            validUntil: { pid: "2027-06-30T12:00:00.000Z" },
+        });
         const { execute, server, sessions } = exchange(
             SEALED_CONFIG,
             preAuthorizedCodeRequest,
@@ -854,6 +862,7 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             ref: "order-7",
             flow: "pre_authorized_code",
             claims: { pid: { given_name: "Erika" } },
+            vu: { pid: "2027-06-30T12:00:00.000Z" },
             exp: Math.floor((NOW.getTime() + 30 * DAY_MS) / 1000),
         });
         expect(sealed.grants.create).toHaveBeenCalledWith({
@@ -866,7 +875,11 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         // Found by opening it, so no hash is stored on the session.
         expect(update.refresh_token).toBeUndefined();
         expect(update.credentialPayload.credentialClaims).toEqual({
-            pid: { type: "inline", claims: { given_name: "Erika" } },
+            pid: {
+                type: "inline",
+                claims: { given_name: "Erika" },
+                validUntil: "2027-06-30T12:00:00.000Z",
+            },
         });
         // Its credentials are checked before the grant refreshes.
         expect(update.refreshGrantId).toBe(grant.gid);

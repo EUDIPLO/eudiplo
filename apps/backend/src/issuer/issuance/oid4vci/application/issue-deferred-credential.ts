@@ -21,7 +21,7 @@ import {
 /**
  * Issues the credential of a pending transaction with `claims` and marks it
  * ready, or failed when the status maintenance period of its attestations
- * ended while it was pending (OID4VCI 1.0 Section 9.3). Other errors leave
+ * or the validity of its claims (`validUntil`) ended while it was pending (OID4VCI 1.0 Section 9.3). Other errors leave
  * the transaction pending, among them a failed signing call
  * (`CredentialSigningFailed`), so that the credential can be issued again;
  * no status entry is left for a credential that was not stored. The
@@ -47,6 +47,7 @@ export class IssueDeferredCredential {
     async execute(
         transaction: DeferredTransactionData,
         claims: Record<string, unknown>,
+        validUntil?: Date,
     ): Promise<DeferredTransactionData> {
         const session = await this.sessions.getForTenant(
             transaction.tenantId,
@@ -84,6 +85,7 @@ export class IssueDeferredCredential {
                 transaction.issuanceSetId ?? undefined,
                 transaction.walletUnit ?? undefined,
                 issuedStatusEntries,
+                validUntil,
             );
         } catch (error) {
             if (error instanceof CredentialLifetimeExhausted) {
