@@ -3,7 +3,11 @@ import { CorrelateCredentialTokenSession } from "./correlate-credential-token-se
 import { ResolveCredentialSession } from "./resolve-credential-session.js";
 
 function fixture() {
-    const session = { id: "session", tenantId: "tenant" };
+    const session = {
+        id: "session",
+        tenantId: "tenant",
+        credentialConfigurationIds: ["pid"],
+    };
     const sources = {
         tokenIssuers: vi.fn().mockResolvedValue({
             localIssuer: "local",
@@ -246,6 +250,79 @@ describe("ResolveCredentialSession", () => {
         expect(f.claims.resolveClaims).toHaveBeenCalledWith(
             expect.objectContaining({ requireProvider: true }),
         );
+    });
+    describe("external tokens and the offer", () => {
+        const request = (
+            configurationId: string,
+            authorization_details?: unknown,
+        ) => {
+            const f = fixture();
+            const onSession = vi.fn();
+            const result = f.useCase.execute(
+                "tenant",
+                configurationId,
+                {
+                    iss: "external",
+                    sub: "user",
+                    binding: "correlation",
+                    ...(authorization_details === undefined
+                        ? {}
+                        : { authorization_details }),
+                },
+                onSession,
+            );
+            return { f, onSession, result };
+        };
+
+        it.each([undefined, [], "pid"])(
+            "refuses a configuration outside the offer with authorization_details %j",
+            async (details) => {
+                const { f, onSession, result } = request("mdl", details);
+                await expect(result).rejects.toMatchObject({
+                    name: "CredentialAuthorizationError",
+                    code: "invalid_credential_request",
+                });
+                // The refusal is recorded at the session.
+                expect(onSession).toHaveBeenCalledWith(f.session);
+                expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+            },
+        );
+
+        it("leaves a token with authorization_details to their check", async () => {
+            const { f, result } = request("mdl", [
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "mdl",
+                },
+            ]);
+            await result;
+            expect(f.claims.resolveClaims).toHaveBeenCalled();
+        });
+
+        it.each([
+            { iss: "local", sub: "session" },
+            { iss: "chained", sub: "wallet", issuer_state: "session" },
+        ])("does not apply to EUDIPLO's own token %j", async (token) => {
+            const f = fixture();
+            await f.useCase.execute("tenant", "mdl", token, vi.fn());
+            expect(f.claims.resolveClaims).toHaveBeenCalled();
+        });
+
+        it("refuses every configuration when the session names none", async () => {
+            const f = fixture();
+            f.external.execute.mockResolvedValue({
+                id: "session",
+                tenantId: "tenant",
+            });
+            await expect(
+                f.useCase.execute(
+                    "tenant",
+                    "pid",
+                    { iss: "external", sub: "user", binding: "correlation" },
+                    vi.fn(),
+                ),
+            ).rejects.toMatchObject({ code: "invalid_credential_request" });
+        });
     });
     it.each([
         { advertised: false },

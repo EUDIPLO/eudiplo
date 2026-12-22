@@ -15,6 +15,7 @@ import {
     CredentialSessionAuthorizationDenied,
     type VerifiedCredentialToken,
 } from "./correlate-credential-token-session.js";
+import { assertExternalTokenWithinOffer } from "./resolve-authorized-credential-configuration.js";
 
 /** Correlates already verified tokens with a tenant session and resolves its claim source. */
 export class ResolveCredentialSession {
@@ -90,6 +91,13 @@ export class ResolveCredentialSession {
                 );
         }
         onSession(session);
+        // Before the claims: an attribute provider is not asked for them.
+        if (reference.kind === "external")
+            assertExternalTokenWithinOffer(
+                session,
+                token.authorization_details,
+                credentialConfigurationId,
+            );
         // A session of a sealed refresh grant is issued only from the claims
         // the grant sealed. Once they are removed (its access token expired,
         // or retention), it must not fall back to the configuration's own
