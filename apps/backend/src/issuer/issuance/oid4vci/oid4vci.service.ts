@@ -1485,13 +1485,15 @@ function toHttpError(error: unknown): unknown {
  * code of its own as `invalid_credential_request`.
  */
 function walletError(error: unknown): unknown {
-    return error instanceof CredentialRequestException ||
+    if (
+        error instanceof CredentialRequestException ||
         error instanceof CredentialIssuerServerError
-        ? error
-        : new CredentialRequestException(
-              "invalid_credential_request",
-              error instanceof Error ? error.message : String(error),
-          );
+    )
+        return error;
+    return new CredentialRequestException(
+        "invalid_credential_request",
+        error instanceof Error ? error.message : String(error),
+    );
 }
 
 /**
