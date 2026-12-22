@@ -33,7 +33,8 @@ export function mayAuthorizeOffer(
     if (offer?.flow === "pre_authorized_code") return false;
     if (!authorizationServerId) return true;
     if (!offer) return false;
-    // An offer that names its server stores the issuer URL in the session.
+    // Up to 11.3.0, the session of an offer that names its server stored the
+    // issuer URL instead of the entry ID.
     return (offer.authorization_server || authorizationServerId) === serverId;
 }
 

@@ -10,8 +10,8 @@ import { AuthorizationServerNotConfigured } from "../domain/authorization-server
 export interface AuthorizationServerSelection {
     /** Issuer identifier put into the credential offer grant. */
     issuer: string;
-    /** Value stored as the session's `authorizationServerId`. */
-    sessionServerId?: string;
+    /** ID of the selected entry, stored as the session's `authorizationServerId`. */
+    sessionServerId: string;
     /**
      * Whether the offer grant names the server. OID4VCI 1.0 section 4.1.1
      * allows `authorization_server` only when the credential issuer metadata
@@ -67,16 +67,16 @@ export class SelectAuthorizationServer {
                 .filter((server) => server.id === requested)
                 .map(issuerOf)
                 .find(Boolean);
-            // Historical behavior: an explicit selection stores the resolved
-            // issuer URL, not the configured server id.
-            if (issuer) {
-                // All chained entries share one endpoint, which uses the first.
-                const used = enabled.find((s) => issuerOf(s) === issuer);
-                if (used?.type === "chained" && used.id !== requested)
+            // Tokens and the shared chained endpoint resolve an issuer to its
+            // first entry, so that one is stored.
+            const used =
+                issuer && enabled.find((server) => issuerOf(server) === issuer);
+            if (used) {
+                if (used.type === "chained" && used.id !== requested)
                     throw new AuthorizationServerNotConfigured(
                         `Authorization server '${requested}' is not used: only the first enabled chained server, '${used.id}', is`,
                     );
-                return { issuer, sessionServerId: issuer, nameInOffer };
+                return { issuer, sessionServerId: used.id, nameInOffer };
             }
             const otherType = allEnabled.some(
                 (server) => server.id === requested,

@@ -54,17 +54,41 @@ describe("SelectAuthorizationServer", () => {
         ],
     ])("resolves an explicit selection of %o", async (server, issuer) => {
         await expect(
-            select([{ type: "built-in", id: "other" }, server]).execute(
+            select([{ type: "oid4vp", id: "other" }, server]).execute(
                 "tenant",
                 server.id,
                 "authorization_code",
             ),
         ).resolves.toEqual({
             issuer,
-            sessionServerId: issuer,
-            // Two built-in entries share one issuer identifier.
-            nameInOffer: server.type !== "built-in",
+            sessionServerId: server.id,
+            nameInOffer: true,
         });
+    });
+
+    it("stores the entry that tokens of a shared external issuer resolve to", async () => {
+        const external = (id: string) => ({
+            type: "external",
+            id,
+            issuer: "https://as.example",
+        });
+        await expect(
+            select([external("first"), external("second")]).execute(
+                "tenant",
+                "second",
+                "authorization_code",
+            ),
+        ).resolves.toMatchObject({ sessionServerId: "first" });
+    });
+
+    it("does not name an explicitly selected server when it is the only one", async () => {
+        await expect(
+            select([{ type: "built-in", id: "b" }]).execute(
+                "tenant",
+                "b",
+                "authorization_code",
+            ),
+        ).resolves.toMatchObject({ sessionServerId: "b", nameInOffer: false });
     });
 
     it("names the server in the offer only when the metadata lists several", async () => {
@@ -144,7 +168,7 @@ describe("SelectAuthorizationServer", () => {
             ).resolves.toEqual({ ...expected, sessionServerId: "b" });
             await expect(
                 select([vp, builtIn]).execute("tenant", "b", flow),
-            ).resolves.toEqual({ ...expected, sessionServerId: base });
+            ).resolves.toEqual({ ...expected, sessionServerId: "b" });
         });
 
         it("refuses another server and a tenant without an enabled built-in one", async () => {

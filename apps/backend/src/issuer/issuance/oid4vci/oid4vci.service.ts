@@ -409,6 +409,8 @@ export class Oid4vciService {
                     "invalid_credential_request",
                     error.message,
                 );
+            if (error instanceof CredentialAuthorizationError)
+                throw new CredentialRequestException(error.code, error.message);
             if (error instanceof CredentialSessionAuthorizationDenied)
                 throw new CredentialRequestException(
                     "credential_request_denied",
