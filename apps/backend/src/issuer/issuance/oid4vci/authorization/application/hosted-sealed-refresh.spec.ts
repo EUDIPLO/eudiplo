@@ -39,7 +39,10 @@ function helper(
         open: vi.fn(async () => options.opened),
     };
     const claims = {
-        execute: vi.fn(async () => ({ pid: { given_name: "Erika" } })),
+        execute: vi.fn(async () => ({
+            claims: { pid: { given_name: "Erika" } },
+            validUntil: { pid: "2027-01-01T00:00:00.000Z" },
+        })),
         requiresApproval: vi.fn(async () => false),
     };
     const sessions = {
@@ -222,6 +225,7 @@ describe("HostedSealedRefresh", () => {
             req: ["pid"],
             ref: "order-7",
             exp: 2_000_000_000,
+            vu: { pid: "2027-01-01T00:00:00.000Z" },
         });
         expect(sessions.updateForTenant).toHaveBeenCalledWith(
             "tenant-1",
@@ -232,6 +236,7 @@ describe("HostedSealedRefresh", () => {
                         pid: {
                             type: "inline",
                             claims: { given_name: "Erika" },
+                            validUntil: "2027-01-01T00:00:00.000Z",
                         },
                     },
                 }),

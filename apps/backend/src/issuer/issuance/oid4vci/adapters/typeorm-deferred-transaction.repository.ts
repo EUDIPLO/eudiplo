@@ -68,6 +68,7 @@ export class TypeOrmDeferredTransactionRepository
             status: DeferredTransactionStatus.Ready,
             credential,
             claims: null,
+            claimsValidUntil: null,
         });
     }
 
@@ -81,6 +82,7 @@ export class TypeOrmDeferredTransactionRepository
             status: DeferredTransactionStatus.Failed,
             errorMessage,
             claims: null,
+            claimsValidUntil: null,
         });
     }
 
@@ -179,6 +181,7 @@ export class TypeOrmDeferredTransactionRepository
                 claims: dataset.claims as QueryDeepPartialEntity<
                     Record<string, unknown>
                 >,
+                claimsValidUntil: dataset.claimsValidUntil,
                 datasetDigest: dataset.datasetDigest,
                 approvalsRequired: dataset.approvalsRequired,
                 approvals: [],
@@ -228,6 +231,7 @@ export class TypeOrmDeferredTransactionRepository
                 errorMessage: rejection.walletMessage,
                 // The dataset is no longer needed once it will not be issued.
                 claims: null,
+                claimsValidUntil: null,
             },
         );
         return (result.affected ?? 0) > 0;
@@ -279,6 +283,7 @@ export class TypeOrmDeferredTransactionRepository
             expiresAt: transaction.expiresAt,
             createdAt: transaction.createdAt,
             claims: transaction.claims,
+            claimsValidUntil: transaction.claimsValidUntil,
             datasetDigest: transaction.datasetDigest,
             approvalsRequired: transaction.approvalsRequired,
             approvals: transaction.approvals ?? [],

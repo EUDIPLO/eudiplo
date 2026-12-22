@@ -68,6 +68,65 @@ const button = (element: HTMLElement, name: string) =>
 describe('DeferredShowComponent', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('shows until when the data is valid', async () => {
+    const { element } = await render({ ...pending, claimsValidUntil: '2027-06-30T12:00:00Z' }, [
+      'issuance:approve',
+    ]);
+    expect(element.querySelector('[data-testid="deferred-valid-until"]')?.textContent).toContain(
+      '2027'
+    );
+  });
+
+  it('shows no end of validity when the data has none', async () => {
+    const { element } = await render(pending, ['issuance:approve']);
+    expect(element.querySelector('[data-testid="deferred-valid-until"]')).toBeNull();
+  });
+
+  it.each([
+    ['2027-06-30T12:45:00Z', '2027-06-30T12:00:00Z'],
+    ['2027-06-30T23:59:59Z', '2027-06-30T23:59:59Z'],
+  ])('ends data valid until %s at %s', async (claimsValidUntil, end) => {
+    const { element, fixture } = await render({ ...pending, claimsValidUntil }, [
+      'issuance:approve',
+    ]);
+    expect(element.textContent).toContain('expires then at the latest');
+    const component = fixture.componentInstance;
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(Date.parse(end) - 1);
+    expect(component.dataEnded).toBe(false);
+    now.mockReturnValue(Date.parse(end));
+    expect(component.dataEnded).toBe(true);
+    expect(component.busyTooltip('approve')).toContain('no longer valid');
+  });
+
+  it('does not approve data that ends while the confirmation is open', async () => {
+    const { element, service } = await render(
+      { ...pending, claimsValidUntil: '2027-06-30T12:00:00Z' },
+      ['issuance:approve']
+    );
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-06-30T12:00:01Z'));
+      return true;
+    });
+    button(element, 'Approve')!.click();
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
+  it('does not approve data that is no longer valid, and says why', async () => {
+    const { element, service } = await render(
+      { ...pending, claimsValidUntil: '2020-06-30T12:00:00Z' },
+      ['issuance:approve']
+    );
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    expect(element.querySelector('[data-testid="deferred-valid-until"]')?.textContent).toContain(
+      'can no longer be issued'
+    );
+    expect(button(element, 'Approve')!.getAttribute('aria-disabled')).toBe('true');
+    button(element, 'Approve')!.click();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
   it('shows the data and the digest an approver approves', async () => {
     const { element, service } = await render(pending, ['issuance:approve']);
     expect(element.textContent).toContain('"town": "Berlin"');

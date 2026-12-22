@@ -120,8 +120,17 @@ export class DeferredTransactionEntity {
     claims?: Record<string, unknown> | null;
 
     /**
+     * When the data behind `claims` stops being valid (`valid_until` of the
+     * claim source or of `complete`): the credential expires then at the
+     * latest.
+     */
+    @Column({ type: Date, nullable: true })
+    claimsValidUntil?: Date | null;
+
+    /**
      * SHA-256 digest (base64url) of the canonical dataset: credential
-     * configuration, claims and holder key. An approval names it, so the
+     * configuration, claims, their end of validity if they have one, and
+     * holder key. An approval names it, so the
      * data cannot change between review and approval.
      */
     @Column("varchar", { nullable: true })

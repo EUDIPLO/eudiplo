@@ -26,7 +26,10 @@ import { Token, TokenPayload } from "../../../auth/token.decorator.js";
 import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import { SubjectBindingSessionMismatch } from "../../configuration/credentials/domain/subject-binding.js";
-import { CompleteDeferredCredential } from "./application/complete-deferred-credential.js";
+import {
+    CompleteDeferredCredential,
+    CompletedClaimsNoLongerValid,
+} from "./application/complete-deferred-credential.js";
 import {
     ApproveDeferredCredential,
     RejectDeferredCredential,
@@ -135,6 +138,7 @@ export class DeferredController {
         return {
             ...toDto(transaction),
             claims: transaction.claims ?? null,
+            claimsValidUntil: transaction.claimsValidUntil ?? null,
             subjectBinding: transaction.subjectBinding,
         };
     }
@@ -271,7 +275,7 @@ export class DeferredController {
     @ApiResponse({
         status: 400,
         description:
-            "`session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule. The transaction stays pending.",
+            "`session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule; or `valid_until`, rounded down to the hour, is not in the future. The transaction stays pending.",
     })
     @ApiResponse({
         status: 409,
@@ -295,6 +299,9 @@ export class DeferredController {
                 transactionId,
                 claims: body.claims,
                 session: body.session,
+                validUntil: body.valid_until
+                    ? new Date(body.valid_until)
+                    : undefined,
                 allowedCredentialConfigurationIds:
                     user.client?.allowedIssuanceConfigs,
             })
@@ -310,8 +317,12 @@ export class DeferredController {
                     throw new ConflictException(error.message);
                 }
                 // The claims name another session, or none although the
-                // configuration checks the subject binding.
-                if (error instanceof SubjectBindingSessionMismatch) {
+                // configuration checks the subject binding; or they are no
+                // longer valid.
+                if (
+                    error instanceof SubjectBindingSessionMismatch ||
+                    error instanceof CompletedClaimsNoLongerValid
+                ) {
                     throw new BadRequestException(error.message);
                 }
                 throw toSigningFailedHttpError(error);

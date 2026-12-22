@@ -30,6 +30,11 @@ export interface WebhookResponse {
      */
     retrieved_at?: string;
     /**
+     * When the data stops being valid, as an RFC 3339 date-time: the
+     * credential expires then at the latest.
+     */
+    valid_until?: string;
+    /**
      * Claims data keyed by credential configuration ID.
      * Allows dynamic keys for credential configuration IDs.
      */

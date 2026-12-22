@@ -121,6 +121,8 @@ export class ResolveClaimSources {
         let held = false;
         // Session IDs the contributing sources' answers carried.
         const answerSessions: Array<string | undefined> = [];
+        // The earliest end of validity among the contributing answers.
+        let validUntil: Date | undefined;
         for (const rule of rules.claims) {
             const key = claimPathKey(rule.path);
             let found = false;
@@ -140,6 +142,11 @@ export class ResolveClaimSources {
                     continue;
                 values.set(rule, answer.values.get(key));
                 answerSessions.push(answer.session);
+                if (
+                    answer.validUntil &&
+                    (!validUntil || answer.validUntil < validUntil)
+                )
+                    validUntil = answer.validUntil;
                 found = true;
                 break;
             }
@@ -190,6 +197,7 @@ export class ResolveClaimSources {
         return {
             deferred: false,
             claims,
+            ...(validUntil ? { validUntil } : {}),
             remote: true,
             // Every contributing answer must name this session for the
             // subject-binding check to accept the merged claims.

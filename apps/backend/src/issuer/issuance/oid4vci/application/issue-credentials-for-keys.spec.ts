@@ -11,6 +11,7 @@ describe("IssueCredentialsForKeys", () => {
         };
         const session = { id: "session-1", tenantId: "tenant-1" } as any;
         const useCase = new IssueCredentialsForKeys(issuer);
+        const validUntil = new Date("2027-01-01T00:00:00Z");
         const issuedStatusEntries: { uri: string; idx: number }[] = [];
 
         await expect(
@@ -19,6 +20,7 @@ describe("IssueCredentialsForKeys", () => {
                 holderKeys: [{ kid: "one" } as any, { kid: "two" } as any],
                 session,
                 claims: { given_name: "Ada" },
+                validUntil,
                 issuanceSetId: "set-1",
                 issuedStatusEntries,
             }),
@@ -33,6 +35,7 @@ describe("IssueCredentialsForKeys", () => {
                 "set-1",
                 undefined,
                 issuedStatusEntries,
+                validUntil,
             ],
             [
                 "credential-config",
@@ -42,6 +45,7 @@ describe("IssueCredentialsForKeys", () => {
                 "set-1",
                 undefined,
                 issuedStatusEntries,
+                validUntil,
             ],
         ]);
     });
@@ -64,6 +68,7 @@ describe("IssueCredentialsForKeys", () => {
                 session,
                 undefined,
                 "set-1",
+                undefined,
                 undefined,
                 undefined,
             ],

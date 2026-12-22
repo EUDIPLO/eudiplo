@@ -44,7 +44,10 @@ import { CredentialClaimsResolutionError } from "../../configuration/credentials
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
 import { CredentialConfigurationDisabled } from "../../configuration/credentials/domain/credential-configuration.js";
 import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
-import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
+import {
+    assertSourceValidityOpen,
+    CredentialLifetimeExhausted,
+} from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
     SubjectBindingRejected,
@@ -254,7 +257,8 @@ export class Oid4vciService {
             if (
                 (error instanceof CredentialClaimsResolutionError &&
                     (error.code === "claims_missing" ||
-                        error.code === "claims_unavailable")) ||
+                        error.code === "claims_unavailable" ||
+                        error.code === "valid_until_invalid")) ||
                 error instanceof SubjectBindingSessionMismatch ||
                 error instanceof SubjectBindingRejected
             )
@@ -325,10 +329,10 @@ export class Oid4vciService {
                 error.message,
             );
         }
-        // The maintenance period of the attestations the credential follows
-        // has ended. The attestations are valid; the issuer does not accept
-        // them for this credential (OID4VCI 1.0 Section 8.3.1.2), and the
-        // same proof would fail again.
+        // The validity the claim source gave has ended, or the maintenance
+        // period of the attestations the credential follows has: the issuer
+        // refuses this credential (OID4VCI 1.0 Section 8.3.1.2), and the
+        // same request would fail again.
         if (error instanceof CredentialLifetimeExhausted) {
             throw new CredentialRequestException(
                 "credential_request_denied",
@@ -841,6 +845,8 @@ export class Oid4vciService {
                     approvalClaims as Record<string, unknown>,
                     tenantId,
                 );
+                // Nobody should review data that can no longer be issued.
+                assertSourceValidityOpen(claimsResult?.validUntil);
             }
             // Check if the webhook indicated deferred issuance
             // A deferred transaction holds one key: a batch request held
@@ -882,6 +888,7 @@ export class Oid4vciService {
                                       string,
                                       unknown
                                   >,
+                                  validUntil: claimsResult?.validUntil,
                                   approvalsRequired:
                                       approvalsRequired(approvalRule),
                               }
@@ -912,6 +919,7 @@ export class Oid4vciService {
                 session,
                 credentialConfigurationId,
                 claims: claimsResult?.claims,
+                validUntil: claimsResult?.validUntil,
                 issuanceSetId,
                 batchSize: issuanceConfig.batchSize,
                 trustLists: walletAttestationPolicy.walletProviderTrustLists,

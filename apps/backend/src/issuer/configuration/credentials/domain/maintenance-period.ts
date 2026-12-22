@@ -17,17 +17,20 @@ export interface MaintenancePeriodEnd {
     attestation: MaintainedAttestation;
 }
 
+const NO_VALIDITY: Record<MaintainedAttestation | "source", string> = {
+    key: "The status maintenance period of the key attestation (key_storage_status.exp) leaves the credential no validity",
+    wallet: "The status maintenance period of the wallet attestation (client_status.exp) leaves the credential no validity",
+    source: "The claim source's valid_until, rounded down to the hour, leaves the credential no validity",
+};
+
 /**
- * The maintenance period would leave the credential no validity: it has
- * ended, or ends before the credential could be valid for a second.
+ * The maintenance period, or the end of validity the claim source gave,
+ * would leave the credential no validity: it has ended, or ends before the
+ * credential could be valid for a second.
  */
 export class CredentialLifetimeExhausted extends Error {
-    constructor(readonly attestation: MaintainedAttestation) {
-        super(
-            attestation === "key"
-                ? "The status maintenance period of the key attestation (key_storage_status.exp) leaves the credential no validity"
-                : "The status maintenance period of the wallet attestation (client_status.exp) leaves the credential no validity",
-        );
+    constructor(readonly bound: MaintainedAttestation | "source") {
+        super(NO_VALIDITY[bound]);
         this.name = "CredentialLifetimeExhausted";
     }
 }
@@ -104,5 +107,59 @@ export function boundCredentialExpiry(
 ): number | undefined {
     if (!bound) return expiresAt;
     const latest = latestCredentialExpiry(bound, nowSeconds);
+    return expiresAt === undefined ? latest : Math.min(expiresAt, latest);
+}
+
+/** Granularity of the end of validity a claim source gives, in seconds. */
+const SOURCE_VALIDITY_GRANULARITY = 3600;
+
+/**
+ * The latest expiry the end of validity of a claim source (`valid_until`)
+ * allows, in epoch seconds: rounded down to the hour, or to one second before
+ * it for an end such as 23:59:59. Every credential of a batch carries it, so
+ * a value of its own per person or request would link their presentations
+ * (RFC 9901 Section 10.1).
+ */
+function latestSourceExpiry(validUntil: Date): number {
+    const seconds = Math.floor(validUntil.getTime() / 1000);
+    const hour =
+        Math.floor((seconds + 1) / SOURCE_VALIDITY_GRANULARITY) *
+        SOURCE_VALIDITY_GRANULARITY;
+    return Math.min(hour, seconds);
+}
+
+/** Whether the claim source's end of validity, rounded down, is ahead or absent. */
+export function sourceValidityOpen(
+    validUntil: Date | undefined,
+    nowSeconds = Math.floor(Date.now() / 1000),
+): boolean {
+    return !validUntil || latestSourceExpiry(validUntil) > nowSeconds;
+}
+
+/** @throws CredentialLifetimeExhausted unless {@link sourceValidityOpen} */
+export function assertSourceValidityOpen(
+    validUntil: Date | undefined,
+    nowSeconds = Math.floor(Date.now() / 1000),
+): void {
+    if (!sourceValidityOpen(validUntil, nowSeconds))
+        throw new CredentialLifetimeExhausted("source");
+}
+
+/**
+ * A credential's expiry within the end of validity its claim source gave
+ * (`valid_until`), which is rounded down, so the credential never outlives it.
+ *
+ * @param expiresAt The expiry so far, epoch seconds; undefined for a
+ * credential without expiry, which then gets the source's
+ * @throws CredentialLifetimeExhausted when the source's end has passed
+ */
+export function expiryWithinSourceValidity(
+    expiresAt: number | undefined,
+    validUntil: Date | undefined,
+    nowSeconds = Math.floor(Date.now() / 1000),
+): number | undefined {
+    if (!validUntil) return expiresAt;
+    assertSourceValidityOpen(validUntil, nowSeconds);
+    const latest = latestSourceExpiry(validUntil);
     return expiresAt === undefined ? latest : Math.min(expiresAt, latest);
 }

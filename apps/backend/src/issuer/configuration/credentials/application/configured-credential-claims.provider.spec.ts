@@ -28,6 +28,21 @@ describe("ConfiguredCredentialClaimsProvider", () => {
                 }),
             }),
         ).resolves.toEqual({ deferred: false, claims: { town: "Turin" } });
+        // Sealed claims keep the end of validity their source gave.
+        await expect(
+            provider.resolveClaims({
+                credentialConfigurationId: "pid",
+                session: session({
+                    pid: {
+                        type: "inline",
+                        claims: { town: "Turin" },
+                        validUntil: "2027-06-30T12:00:00.000Z",
+                    },
+                }),
+            }),
+        ).resolves.toMatchObject({
+            validUntil: new Date("2027-06-30T12:00:00Z"),
+        });
         expect(credentialConfigs.findForTenant).not.toHaveBeenCalled();
         expect(fetchClaims).not.toHaveBeenCalled();
     });

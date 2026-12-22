@@ -3,6 +3,7 @@ import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
 import { Openid4vciClient } from "@openid4vc/openid4vci";
 import { Jwk, type JwsSignerJwk } from "@owf/jose";
 import { exportJWK, generateKeyPair } from "jose";
+import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
@@ -102,7 +103,11 @@ describe("Issuance - refresh token that carries the claims", () => {
     });
 
     /** Redeem an offer with inline claims; returns what a refresh needs. */
-    async function redeemOffer(reference?: string, configId = CONFIG_ID) {
+    async function redeemOffer(
+        reference?: string,
+        configId = CONFIG_ID,
+        source: object = { type: "inline", claims },
+    ) {
         const offer = await api()
             .post("/issuer/offer", {
                 ...(reference ? { reference } : {}),
@@ -110,7 +115,7 @@ describe("Issuance - refresh token that carries the claims", () => {
                 credentialConfigurationIds: [configId],
                 flow: "pre_authorized_code",
                 credentialClaims: {
-                    [configId]: { type: "inline", claims },
+                    [configId]: source,
                 },
             })
             .expect(201);
@@ -322,6 +327,39 @@ describe("Issuance - refresh token that carries the claims", () => {
             })
             .expect(201);
     }
+
+    test("a renewal keeps the end of validity the claim source gave", async () => {
+        await configure("token");
+        const hour = (Math.floor(Date.now() / 3_600_000) + 2) * 3600;
+        const webhook = nock("http://localhost:8787")
+            .post("/sealed")
+            .once()
+            .reply(200, {
+                valid_until: new Date(hour * 1000).toISOString(),
+                [CONFIG_ID]: claims,
+            });
+        const grant = await redeemOffer(undefined, CONFIG_ID, {
+            type: "webhook",
+            webhook: {
+                url: "http://localhost:8787/sealed",
+                auth: { type: "none" },
+            },
+        });
+        const expiry = (credential: string) =>
+            JSON.parse(
+                Buffer.from(credential.split(".")[1], "base64url").toString(),
+            ).exp;
+        expect(
+            expiry(await grant.issue(grant.accessTokenResponse.access_token)),
+        ).toBe(hour);
+        const renewed = await grant
+            .refresh(grant.accessTokenResponse.refresh_token as string)
+            .expect(200);
+        const refreshed = await grant.issue(renewed.body.access_token);
+        expect(expiry(refreshed)).toBe(hour);
+        expect(disclosed(refreshed)).toContain("SEALEDTOWN");
+        expect(webhook.isDone()).toBe(true);
+    });
 
     test("a configuration that requires approval gets no sealed refresh token", async () => {
         const approvalConfigId = `${CONFIG_ID}-approval`;

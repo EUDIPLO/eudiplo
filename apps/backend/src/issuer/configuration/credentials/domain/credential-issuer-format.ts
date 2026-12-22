@@ -44,6 +44,11 @@ export interface CredentialIssuanceContext {
      * lifetime: see `effectiveCredentialLifetime`.
      */
     offerLifetimeSeconds?: number;
+    /**
+     * When the data of the claim source stops being valid (`valid_until`):
+     * the credential expires then at the latest.
+     */
+    sourceValidUntil?: Date;
 }
 
 export interface CredentialIssuerFormat {

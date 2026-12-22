@@ -7,6 +7,7 @@ const CompleteDeferredSchema = z
     .object({
         claims: z.record(z.string(), z.unknown()),
         session: z.string().min(1).max(256).optional(),
+        valid_until: z.iso.datetime({ offset: true }).optional(),
     })
     .strict();
 
@@ -45,6 +46,18 @@ export class CompleteDeferredDto extends createZodDto(CompleteDeferredSchema) {
         example: "a6318799-dff4-4b60-9d1d-58703611bd23",
     })
     session?: string;
+
+    /**
+     * When the claims stop being valid.
+     */
+    @ApiProperty({
+        description:
+            "When the claims stop being valid, as an RFC 3339 date-time that, rounded down to the hour, is in the future. The credential expires then at the latest; it never extends the lifetime of the credential configuration or the offer.",
+        required: false,
+        format: "date-time",
+        example: "2027-06-30T23:59:59Z",
+    })
+    valid_until?: string;
 }
 
 /**

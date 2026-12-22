@@ -57,6 +57,8 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/complete" \
 
 Unless the configuration has `approval` ([below](#approve-before-issuance)), EUDIPLO signs the credential immediately and answers `200` with `{ "transactionId", "status": "ready", "message" }`. The claims are validated against the configuration's `fields` like every other [claim source](claims.md#validation); `claims` holds the claim values directly, not keyed by configuration ID.
 
+Optionally send `valid_until`, when the claims stop being valid (an RFC 3339 date-time that, rounded down to the hour, is in the future, else `400`): the credential expires then at the latest ([Validity from the attribute provider](attribute-provider.md#validity-from-the-attribute-provider)). With approval, it is part of the dataset: the transaction shows it as `claimsValidUntil` (**Data valid until** in the Web Client, which no longer offers the approval once it has passed), and the digest covers it. If it passes before the credential is issued, the transaction is marked `failed`.
+
 Optionally send `session`, the session ID your attribute provider received: a completion that names another session, or none while the credential configuration has a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule, answers `400` and leaves the transaction pending. With such a rule, the completed claims are compared with the presented credential before signing. With the action `issue` the credential is issued; with `reject` the transaction is marked failed and returned with status `failed` and the `message` `subject_binding_<outcome>: Subject binding <outcome>`, for example `subject_binding_mismatch: Subject binding mismatch`, which the wallet also receives (the differing claims are on the session and in the event register); with `defer` the claims are stored as the dataset of the transaction, which stays `pending` until a person with `issuance:approve` approves or rejects it ([Approve before issuance](#approve-before-issuance)); the transaction then needs at least one approval, also without `approval` on the configuration and also for claims of a later completion that match. A completion is always checked against the rule, so claims that a reviewer accepts despite a mismatch are issued by approving them, not by completing again.
 
 If the credential must not be issued:
@@ -116,7 +118,7 @@ Approving and rejecting needs the `issuance:approve` role, which `issuance:offer
 
 ### Review the dataset
 
-`GET /api/issuer/deferred/{transactionId}` returns the transaction with the `claims` to be issued and its `datasetDigest`: SHA-256 (base64url) over the canonical JSON (keys sorted, no whitespace) of the credential configuration ID, the claims and the holder key. `checks` holds the outcome of the checks before the transaction was deferred:
+`GET /api/issuer/deferred/{transactionId}` returns the transaction with the `claims` to be issued and its `datasetDigest`: SHA-256 (base64url) over the canonical JSON (keys sorted, no whitespace) of the credential configuration ID, the claims and the holder key. When the claims came with `valid_until`, the response also holds `claimsValidUntil`, and the digest covers it as `validUntil` in the same format (UTC with milliseconds, such as `2027-06-30T23:59:59.000Z`). `checks` holds the outcome of the checks before the transaction was deferred:
 
 | Check | Values |
 | --- | --- |
@@ -136,7 +138,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/approve" \
   -d '{ "datasetDigest": "'"$DATASET_DIGEST"'" }'
 ```
 
-The approval names the digest the approver reviewed. The approval that completes the required number (one, or two with `fourEyes`) signs the credential and answers with status `ready`; an earlier one answers with status `pending` and the approvals given. With `revokeWithWalletUnit`, the completing approval answers with status `failed` instead when the status maintenance period of the wallet or key attestation has ended in the meantime, as `complete` does. The response codes:
+The approval names the digest the approver reviewed. The approval that completes the required number (one, or two with `fourEyes`) signs the credential and answers with status `ready`; an earlier one answers with status `pending` and the approvals given. With `revokeWithWalletUnit`, the completing approval answers with status `failed` instead when the status maintenance period of the wallet or key attestation has ended in the meantime, as `complete` does; so does an approval after `claimsValidUntil` has passed. The response codes:
 
 | Status | When |
 | --- | --- |

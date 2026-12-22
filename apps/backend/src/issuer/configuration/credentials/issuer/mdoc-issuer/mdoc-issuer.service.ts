@@ -55,6 +55,7 @@ import {
 import { signingServiceCall } from "../../domain/credential-signing-failed.js";
 import {
     boundCredentialExpiry,
+    expiryWithinSourceValidity,
     maintenancePeriodEnd,
 } from "../../domain/maintenance-period.js";
 import { credentialExpiryWithinCertificate } from "../../domain/signing-certificate-coverage.js";
@@ -152,6 +153,8 @@ export interface MdocIssueOptions {
     issuedStatusEntries?: IssuedStatusEntry[];
     /** Credential lifetime the offer set; only shortens `lifeTime`. */
     offerLifetimeSeconds?: number;
+    /** See `CredentialIssuanceContext.sourceValidUntil`. */
+    sourceValidUntil?: Date;
 }
 
 /**
@@ -288,8 +291,9 @@ export class MdocIssuerService {
         );
 
         // Set validity dates: the offer's lifetime, else lifeTime from the
-        // config, else one year, ending before the status maintenance period
-        // of the attestations the credential follows.
+        // config, else one year, ending with the validity of the claim
+        // source's data and before the status maintenance period of the
+        // attestations the credential follows.
         const lifetime = effectiveCredentialLifetime(
             credentialConfiguration,
             options.offerLifetimeSeconds,
@@ -299,7 +303,10 @@ export class MdocIssuerService {
         );
         const boundExpiry =
             boundCredentialExpiry(
-                rounded.expiresAt,
+                expiryWithinSourceValidity(
+                    rounded.expiresAt,
+                    options.sourceValidUntil,
+                ),
                 maintenancePeriodEnd(
                     credentialConfiguration.revokeWithWalletUnit,
                     walletUnit,
@@ -397,6 +404,7 @@ export class MdocIssuerService {
                             credentialConfiguration.version ?? 1,
                         issuancePolicy: options.issuancePolicy,
                         lifetime,
+                        sourceValidUntil: options.sourceValidUntil,
                         payload: {
                             docType,
                             claims,

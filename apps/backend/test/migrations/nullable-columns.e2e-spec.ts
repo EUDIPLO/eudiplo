@@ -22,6 +22,7 @@ import { AddClaimSources1789100000000 } from "../../src/database/migrations/1789
 import { AddAuthenticSources1789200000000 } from "../../src/database/migrations/1789200000000-AddAuthenticSources.js";
 import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
 import { AddSessionClaimsExpireAt1789900000000 } from "../../src/database/migrations/1789900000000-AddSessionClaimsExpireAt.js";
+import { AddDeferredClaimsValidUntil1790200000000 } from "../../src/database/migrations/1790200000000-AddDeferredClaimsValidUntil.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -446,30 +447,33 @@ describe("Migration tests: nullable-columns", () => {
         "subjectBindings",
     );
 
+    const deferredTransactionEntities = async () => {
+        const [
+            { DeferredTransactionEntity },
+            { TenantEntity },
+            { ClientEntity },
+        ] = await Promise.all([
+            import(
+                "../../src/issuer/issuance/oid4vci/entities/deferred-transaction.entity.js"
+            ),
+            import("../../src/auth/tenant/entities/tenant.entity.js"),
+            import("../../src/auth/client/entities/client.entity.js"),
+        ]);
+        return [DeferredTransactionEntity, TenantEntity, ClientEntity];
+    };
+    const deferredTransactionSeed = [
+        `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+        `INSERT INTO "deferred_transaction_entity" ("transactionId", "tenantId", "sessionId", "credentialConfigurationId", "status", "interval", "expiresAt") VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', 't', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'pid', 'pending', 5, '2030-01-01 00:00:00')`,
+    ];
+
     describeNullableColumn(
         "AddDeferredApproval1788000000000",
         new AddDeferredApproval1788000000000(),
         {
             table: "deferred_transaction_entity",
             column: "revision",
-            entities: async () => {
-                const [
-                    { DeferredTransactionEntity },
-                    { TenantEntity },
-                    { ClientEntity },
-                ] = await Promise.all([
-                    import(
-                        "../../src/issuer/issuance/oid4vci/entities/deferred-transaction.entity.js"
-                    ),
-                    import("../../src/auth/tenant/entities/tenant.entity.js"),
-                    import("../../src/auth/client/entities/client.entity.js"),
-                ]);
-                return [DeferredTransactionEntity, TenantEntity, ClientEntity];
-            },
-            seed: [
-                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
-                `INSERT INTO "deferred_transaction_entity" ("transactionId", "tenantId", "sessionId", "credentialConfigurationId", "status", "interval", "expiresAt") VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', 't', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'pid', 'pending', 5, '2030-01-01 00:00:00')`,
-            ],
+            entities: deferredTransactionEntities,
+            seed: deferredTransactionSeed,
             row: `"transactionId" = '7c9e6679-7425-40de-944b-e07fc1f90ae7'`,
             defaultValue: { sqlite: 0, postgres: 0 },
             // An existing transaction needs no approval and holds no dataset.
@@ -484,6 +488,18 @@ describe("Migration tests: nullable-columns", () => {
                     rejectionReason: null,
                 });
             },
+        },
+    );
+
+    describeNullableColumn(
+        "AddDeferredClaimsValidUntil1790200000000",
+        new AddDeferredClaimsValidUntil1790200000000(),
+        {
+            table: "deferred_transaction_entity",
+            column: "claimsValidUntil",
+            entities: deferredTransactionEntities,
+            seed: deferredTransactionSeed,
+            row: `"transactionId" = '7c9e6679-7425-40de-944b-e07fc1f90ae7'`,
         },
     );
 

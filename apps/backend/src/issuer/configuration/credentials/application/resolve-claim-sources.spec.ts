@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RecordEventInput } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import { claimPathKey } from "../domain/claim-source-values.js";
+import { CredentialClaimsResolutionError } from "../domain/credential-claims.js";
 import { SubjectBindingRejected } from "../domain/subject-binding.js";
 import type {
     ClaimSourceAnswer,
@@ -24,7 +25,7 @@ const NO_MATCH = "http://uri.etsi.org/19478/VerificationResult/NoMatch";
 
 function answered(
     values: Record<string, unknown>,
-    options: { retrievedAt?: Date; session?: string } = {},
+    options: { retrievedAt?: Date; validUntil?: Date; session?: string } = {},
 ): ClaimSourceAnswer {
     return {
         status: "answered",
@@ -35,6 +36,7 @@ function answered(
             ]),
         ),
         retrievedAt: options.retrievedAt ?? NOW,
+        ...(options.validUntil ? { validUntil: options.validUntil } : {}),
         session: "session" in options ? options.session : "session-1",
         raw: values,
     };
@@ -77,6 +79,30 @@ function setup(
 const provider = (id: string) => ({ type: "attributeProvider" as const, id });
 
 describe("ResolveClaimSources", () => {
+    it("takes the earliest end of validity among the sources used", async () => {
+        const at = (day: number) => new Date(Date.UTC(2027, 0, day));
+        const source = (id: string) => ({
+            type: "attributeProvider" as const,
+            id,
+        });
+        const { run } = setup({
+            a: answered({ town: "Berlin" }, { validUntil: at(20) }),
+            b: answered({ zip: "1" }, { validUntil: at(10) }),
+            // Asked for a claim it does not have, so its end does not count.
+            c: answered({}, { validUntil: at(1) }),
+        });
+        const result = await run({
+            claims: [
+                { path: ["town"], sources: [source("c"), source("a")] },
+                { path: ["zip"], sources: [source("b")] },
+            ],
+        } as unknown as ClaimSources);
+        expect(result).toMatchObject({
+            claims: { town: "Berlin", zip: "1" },
+            validUntil: at(10),
+        });
+    });
+
     it("tries the permitted sources in order and calls each source once", async () => {
         const { run, calls, recorded } = setup({
             cases: answered({ address: "Main St 1" }),
@@ -147,6 +173,29 @@ describe("ResolveClaimSources", () => {
         expect(recorded[0]).toMatchObject({
             outcome: "failure",
             reason: "Request to https://cases.example failed",
+            details: { sourceId: "cases", status: "failed" },
+        });
+    });
+
+    it("tries the next source after a malformed valid_until", async () => {
+        const { run, recorded } = setup({
+            cases: new CredentialClaimsResolutionError(
+                "valid_until_invalid",
+                "not an RFC 3339 date-time",
+            ),
+            register: answered({ address: "Main St 1" }),
+        });
+        const result = await run({
+            claims: [
+                {
+                    path: ["address"],
+                    sources: [provider("cases"), provider("register")],
+                },
+            ],
+        });
+        expect(result.claims).toEqual({ address: "Main St 1" });
+        expect(recorded[0]).toMatchObject({
+            outcome: "failure",
             details: { sourceId: "cases", status: "failed" },
         });
     });

@@ -89,6 +89,8 @@ const CHECK_LABELS: {
  * One deferred transaction: the data to be issued with its digest, the checks it passed and the
  * approvals given. An approver approves the digest shown, or rejects with a coded reason.
  */
+const DATA_ENDED = 'The data is no longer valid, so the credential cannot be issued';
+
 @Component({
   selector: 'app-deferred-show',
   imports: [
@@ -180,6 +182,23 @@ export class DeferredShowComponent implements OnInit {
       : '';
   }
 
+  /**
+   * When the data stops being valid, as the backend applies it: rounded down to the hour, while
+   * an end such as 23:59:59 counts as is.
+   */
+  get dataValidUntil(): number | undefined {
+    const validUntil = this.transaction?.claimsValidUntil;
+    if (!validUntil) return undefined;
+    const seconds = Math.floor(new Date(validUntil).getTime() / 1000);
+    return Math.min(seconds, Math.floor((seconds + 1) / 3600) * 3600) * 1000;
+  }
+
+  /** Whether the data stopped being valid; an approval would then fail the transaction. */
+  get dataEnded(): boolean {
+    const end = this.dataValidUntil;
+    return end !== undefined && end <= Date.now();
+  }
+
   /** Why the data card shows no claims. */
   get noDataText(): string {
     switch (this.transaction?.status) {
@@ -227,9 +246,19 @@ export class DeferredShowComponent implements OnInit {
     if (action === 'approve' && this.approvedByCaller) {
       return 'You approved already; a second person has to approve';
     }
+    if (action === 'approve' && this.dataEnded) {
+      return DATA_ENDED;
+    }
     if (!this.deciding) return '';
     if (this.deciding !== action) return 'Wait until the other decision has been sent';
     return action === 'approve' ? 'Approving…' : 'Rejecting…';
+  }
+
+  /** Says that the data ended, for a page or confirmation opened before that. */
+  private refuseEndedData(): boolean {
+    if (!this.dataEnded) return false;
+    this.snackBar.open(DATA_ENDED, 'Close', { duration: 6000 });
+    return true;
   }
 
   async approve(): Promise<void> {
@@ -238,7 +267,8 @@ export class DeferredShowComponent implements OnInit {
       !transaction?.awaitingApproval ||
       !transaction.datasetDigest ||
       this.deciding ||
-      this.approvedByCaller
+      this.approvedByCaller ||
+      this.refuseEndedData()
     ) {
       return;
     }
@@ -252,6 +282,8 @@ export class DeferredShowComponent implements OnInit {
     ) {
       return;
     }
+    // The data can end while the confirmation is open.
+    if (this.refuseEndedData()) return;
     this.deciding = 'approve';
     try {
       const result = await this.deferred.approve(

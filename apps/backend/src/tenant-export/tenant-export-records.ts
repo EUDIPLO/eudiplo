@@ -212,6 +212,7 @@ export const DEFERRED_TRANSACTION_COLUMNS = {
     claims: "export",
     datasetDigest: "export",
     approvalsRequired: "export",
+    claimsValidUntil: "export",
     approvals: "export",
     revision: "export",
     checks: "export",

@@ -60,6 +60,7 @@ function issue(
     lifeTime?: number,
     offerLifetimeSeconds?: number,
     vct: unknown = "urn:example:pid",
+    sourceValidUntil?: Date,
 ) {
     return issuer.issue({
         credentialConfiguration: {
@@ -72,6 +73,7 @@ function issue(
         session: { id: "session", tenantId: "tenant" } as SessionData,
         claims: { given_name: "Erika" },
         offerLifetimeSeconds,
+        sourceValidUntil,
     });
 }
 
@@ -117,6 +119,29 @@ describe("SdjwtvcIssuerService expiry within the signing certificate", () => {
             expect(exp).toBeLessThanOrEqual(now + expected + 3600);
         },
     );
+
+    it("ends the expiry a claim source gives with the certificate chain", async () => {
+        const inDays = (days: number) =>
+            new Date(Date.now() + days * DAY * 1000);
+        const now = Math.floor(Date.now() / 1000);
+        // Without lifeTime, a later end of validity is capped.
+        const capped = payloadOf(
+            await issue(
+                service(30),
+                undefined,
+                undefined,
+                undefined,
+                inDays(60),
+            ),
+        );
+        expect(capped.exp).toBeGreaterThan(now + 29 * DAY);
+        expect(capped.exp).toBeLessThanOrEqual(now + 30 * DAY + 60);
+        // An earlier one makes a lifeTime issuable that the chain would refuse.
+        const shortened = payloadOf(
+            await issue(service(30), 60 * DAY, undefined, undefined, inDays(1)),
+        );
+        expect(shortened.exp).toBeLessThanOrEqual(now + DAY + 60);
+    });
 
     it("refuses an offer lifetime that outlives the certificate chain, also without lifeTime", async () => {
         await expect(

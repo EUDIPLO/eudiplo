@@ -25,6 +25,7 @@ describe("ResolveSealedClaims", () => {
                     : {
                           deferred: false as const,
                           claims: { id: credentialConfigurationId },
+                          validUntil: new Date("2027-01-01T00:00:00Z"),
                           remote: true,
                           session: "session-1",
                       },
@@ -43,7 +44,10 @@ describe("ResolveSealedClaims", () => {
         });
 
         // Without a source, a configuration is issued from its defaults.
-        expect(result).toEqual({ pid: { id: "pid" } });
+        expect(result).toEqual({
+            claims: { pid: { id: "pid" } },
+            validUntil: { pid: "2027-01-01T00:00:00.000Z" },
+        });
         expect(claims.resolveClaims).toHaveBeenCalledWith(
             expect.objectContaining({
                 credentialConfigurationId: "pid",
@@ -147,11 +151,18 @@ describe("inlineSealedClaims", () => {
                     },
                 },
             },
-            { pid: { given_name: "Erika" } },
+            {
+                claims: { pid: { given_name: "Erika" } },
+                validUntil: { pid: "2027-01-01T00:00:00.000Z" },
+            },
         );
 
         expect(payload?.credentialClaims).toEqual({
-            pid: { type: "inline", claims: { given_name: "Erika" } },
+            pid: {
+                type: "inline",
+                claims: { given_name: "Erika" },
+                validUntil: "2027-01-01T00:00:00.000Z",
+            },
             other: { type: "inline", claims: { o: 1 } },
         });
         expect(payload?.credentialConfigurationIds).toEqual(["pid", "other"]);
@@ -172,6 +183,7 @@ describe("renewalSession", () => {
             cfg: ["pid"],
             req: ["pid"],
             claims: { pid: { given_name: "Erika" } },
+            vu: { pid: "2027-01-01T00:00:00.000Z" },
             cpc: ["pres"],
             lt: { pid: 600 },
             wh: "hook",
@@ -217,6 +229,7 @@ describe("renewalSession", () => {
                         type: "inline",
                         claims: { given_name: "Erika" },
                         sealed: true,
+                        validUntil: "2027-01-01T00:00:00.000Z",
                     },
                 },
             },

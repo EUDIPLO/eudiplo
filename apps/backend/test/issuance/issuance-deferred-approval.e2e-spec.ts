@@ -492,10 +492,24 @@ describe("Issuance - deferred issuance with approval", () => {
         ).body;
         expect(first.awaitingApproval).toBe(true);
 
+        // An end of validity in the past, or one that is no date-time, is a
+        // mistake of the caller.
+        for (const valid_until of ["2020-01-01T00:00:00Z", "2099-01-01"])
+            await as(offerOnly)
+                .post(`/issuer/deferred/${deferred.transactionId}/complete`, {
+                    claims: { town: "Dortmund" },
+                    valid_until,
+                })
+                .expect(400);
+
         // Claims changed after review: the reviewed digest is stale.
+        const validUntil = new Date(
+            (Math.floor(Date.now() / 3_600_000) + 2) * 3_600_000,
+        ).toISOString();
         await as(offerOnly)
             .post(`/issuer/deferred/${deferred.transactionId}/complete`, {
                 claims: { town: "Dortmund" },
+                valid_until: validUntil,
             })
             .expect(200);
         await as(approverA)
@@ -510,6 +524,7 @@ describe("Issuance - deferred issuance with approval", () => {
                 .expect(200)
         ).body;
         expect(current.claims).toEqual({ town: "Dortmund" });
+        expect(current.claimsValidUntil).toBe(validUntil);
         await as(approverA)
             .post(`/issuer/deferred/${deferred.transactionId}/approve`, {
                 datasetDigest: current.datasetDigest,
@@ -521,6 +536,51 @@ describe("Issuance - deferred issuance with approval", () => {
             delivered.body.credentials[0].credential as string,
         );
         expect(claims.town).toBe("Dortmund");
+        expect(claims.exp).toBe(Date.parse(validUntil) / 1000);
+    });
+
+    test("valid_until of the claim source is reviewed with the claims and ends the credential", async () => {
+        const hour = (Math.floor(Date.now() / 3_600_000) + 2) * 3_600_000;
+        const answer = (valid_until: string) =>
+            nock("http://localhost:8787")
+                .post("/deferred-approval", () => true)
+                .reply(200, { valid_until, [single]: { town: "Kiel" } });
+
+        answer(new Date(hour).toISOString());
+        const deferred = await requestCredential(single, "webhook");
+        const detail = (
+            await as(approverA)
+                .get(`/issuer/deferred/${deferred.transactionId}`)
+                .expect(200)
+        ).body;
+        expect(detail.claimsValidUntil).toBe(new Date(hour).toISOString());
+        await as(approverA)
+            .post(`/issuer/deferred/${deferred.transactionId}/approve`, {
+                datasetDigest: detail.datasetDigest,
+            })
+            .expect(200);
+        const delivered = await poll(deferred);
+        const claims = await sdjwt.getClaims(
+            delivered.body.credentials[0].credential as string,
+        );
+        expect(claims.exp).toBe(hour / 1000);
+        // Removed with the claims.
+        const issued = await as(approverA)
+            .get(`/issuer/deferred/${deferred.transactionId}`)
+            .expect(200);
+        expect(issued.body.claimsValidUntil).toBeNull();
+
+        // An end that has passed is refused, not put up for review.
+        answer("2020-01-01T00:00:00Z");
+        await expect(
+            requestCredential(single, "webhook"),
+        ).rejects.toMatchObject({
+            response: {
+                credentialErrorResponseResult: {
+                    data: { error: "credential_request_denied" },
+                },
+            },
+        });
     });
 
     test("new claims drop the approvals given, so two approvals of the new dataset are needed", async () => {

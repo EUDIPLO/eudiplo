@@ -57,6 +57,11 @@ export interface SessionOfferRequest {
                * from an offer request.
                */
               sealed?: true;
+              /**
+               * `valid_until` (ISO 8601) of the claim source that answered at
+               * the first token request. Never set from an offer request.
+               */
+              validUntil?: string;
           }
         | { type: "attributeProvider"; attributeProviderId: string }
         | { type: "webhook"; webhook: WebhookConfiguration }

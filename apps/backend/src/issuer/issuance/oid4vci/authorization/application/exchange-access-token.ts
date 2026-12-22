@@ -862,7 +862,7 @@ export class ExchangeAccessToken {
                       : [],
               )
             : offeredConfigurationIds(session);
-        const claims = await this.sealed.claims
+        const sealed = await this.sealed.claims
             .execute({
                 session,
                 credentialConfigurationIds,
@@ -890,7 +890,7 @@ export class ExchangeAccessToken {
                 if (claimsUnavailable(error)) return undefined;
                 throw error;
             });
-        if (!claims) return undefined;
+        if (!sealed) return undefined;
 
         const requested = namedConfigurationIds(
             session.auth_queries?.authorization_details,
@@ -913,7 +913,8 @@ export class ExchangeAccessToken {
                 : {}),
             cfg: credentialConfigurationIds,
             ...(requested.length > 0 ? { req: requested } : {}),
-            claims,
+            claims: sealed.claims,
+            ...(sealed.validUntil ? { vu: sealed.validUntil } : {}),
         };
         const token = await this.sealed.sealer.seal(grant);
         if (!fitsTokenRequest(token)) return undefined;
@@ -923,7 +924,7 @@ export class ExchangeAccessToken {
             tokenIdHash: hashTokenId(grant.jti),
             expiresAt: input.expiresAt,
         });
-        return { token, claims, grantId: grant.gid };
+        return { token, claims: sealed, grantId: grant.gid };
     }
 
     /**

@@ -53,7 +53,7 @@ Add `claimSources` to the [credential configuration](credential-configuration.md
 When the wallet requests the credential, EUDIPLO:
 
 1. calls each source at most once, with the [attribute provider request](../reference/attribute-provider-api.md) it sends today,
-2. per claim, takes the value of the first permitted source that supplies one that is recent enough. A source that errors, times out or is blocked by the outbound URL policy counts as unavailable, and the next one is tried; an attribute provider's deferred answer counts as no value,
+2. per claim, takes the value of the first permitted source that supplies one that is recent enough. A source that errors, times out, is blocked by the outbound URL policy or answers with a malformed `valid_until` counts as unavailable, and the next one is tried; an attribute provider's deferred answer counts as no value,
 3. applies `onMissing` to every claim no source supplied: one `fail` fails the request, otherwise one `defer` defers it. When a holder binding holds the person for review, the request is deferred for review instead, whatever the claims; the review supplies them,
 4. issues the claims over the `defaultValue`s of the configuration's fields. Claims without a rule keep their default; a rule's claim is never taken from the default.
 
