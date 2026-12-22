@@ -12568,7 +12568,7 @@ export const OfferRequestDtoSchema = {
             ]
         },
         authorization_server: {
-            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used.',
+            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.',
             type: 'string',
             example: 'issuer-built-in'
         },

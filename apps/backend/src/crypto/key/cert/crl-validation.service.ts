@@ -823,8 +823,9 @@ export class CrlValidationService {
                     // CRL distribution points are plain HTTP by convention
                     // (RFC 5280, section 4.2.1.13), so HTTP is allowed
                     // regardless of OUTBOUND_URL_ALLOW_HTTP. Private addresses
-                    // stay blocked unless OUTBOUND_URL_ALLOW_PRIVATE_NETWORK,
-                    // except on EUDIPLO's own origins.
+                    // stay blocked unless OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS or
+                    // OUTBOUND_URL_ALLOW_PRIVATE_NETWORK allows them, except
+                    // on EUDIPLO's own origins.
                     allowHttp: true,
                     trustedOrigins: [...this.ownOrigins],
                     // As for trust lists and status lists on these origins:

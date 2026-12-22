@@ -1,3 +1,4 @@
+import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
 import type { IssuanceConfigRepository } from "../../../configuration/issuance/ports/issuance-config.repository.js";
 import {
     advertisedAuthorizationServers,
@@ -22,7 +23,8 @@ export interface AuthorizationServerSelection {
 /**
  * Chooses the authorization server a credential offer points to: the
  * explicitly requested one, or otherwise the first enabled server that can be
- * advertised.
+ * advertised. Pre-authorized codes are redeemed only by the built-in server,
+ * so an offer with one never points to another.
  */
 export class SelectAuthorizationServer {
     constructor(
@@ -35,13 +37,18 @@ export class SelectAuthorizationServer {
 
     async execute(
         tenantId: string,
-        requested?: string,
+        requested: string | undefined,
+        flow: SessionOfferRequest["flow"],
     ): Promise<AuthorizationServerSelection> {
         const config = await this.issuanceConfigs.getForTenant(tenantId);
         const credentialIssuer = `${this.publicUrl}/issuers/${tenantId}`;
-        const enabled = (config.authorizationServers ?? []).filter(
+        const preAuthorized = flow === "pre_authorized_code";
+        const allEnabled = (config.authorizationServers ?? []).filter(
             (server) => server.enabled !== false,
         );
+        const enabled = preAuthorized
+            ? allEnabled.filter((server) => server.type === "built-in")
+            : allEnabled;
         const nameInOffer =
             advertisedAuthorizationServers(
                 config.authorizationServers ?? [],
@@ -62,6 +69,13 @@ export class SelectAuthorizationServer {
                     return { issuer, sessionServerId: issuer, nameInOffer };
                 }
             }
+            if (
+                preAuthorized &&
+                allEnabled.some((server) => server.id === requested)
+            )
+                throw new AuthorizationServerNotConfigured(
+                    `Authorization server '${requested}' cannot redeem pre-authorized codes; only the built-in server can. Name the built-in server, or use the authorization_code flow.`,
+                );
             throw new AuthorizationServerNotConfigured(
                 `Authorization server '${requested}' is not configured or enabled`,
             );
@@ -81,7 +95,9 @@ export class SelectAuthorizationServer {
             }
         }
         throw new AuthorizationServerNotConfigured(
-            "No enabled authorization server configured",
+            preAuthorized && allEnabled.length > 0
+                ? "A pre_authorized_code offer needs an enabled built-in authorization server; the issuance configuration has none. Enable it, or use the authorization_code flow."
+                : "No enabled authorization server configured",
         );
     }
 }

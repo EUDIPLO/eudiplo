@@ -189,7 +189,10 @@ export interface IssuanceOfferOptions {
   txCode?: string;
   /** Flow type (default: 'pre_authorized_code') */
   flow?: 'authorization_code' | 'pre_authorized_code';
-  /** Optional authorization server id from issuer configuration */
+  /**
+   * Optional authorization server id from issuer configuration. The
+   * pre-authorized flow, the default, works with the built-in server only.
+   */
   authorizationServer?: string;
   /**
    * Your own reference (e.g. an order id) to find the session later.

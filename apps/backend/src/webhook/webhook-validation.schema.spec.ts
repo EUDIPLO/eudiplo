@@ -32,6 +32,18 @@ describe("WEBHOOK_VALIDATION_SCHEMA", () => {
         ).toBeDefined();
     });
 
+    it("refuses a private target that is no host, address or range", () => {
+        const validate = (value: string) =>
+            WEBHOOK_VALIDATION_SCHEMA.validate({
+                OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS: value,
+            });
+        const message = validate("a.internal,10.0.0.0/33").error?.message;
+        expect(message).toContain("OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS");
+        expect(message).toContain("10.0.0.0/33");
+        for (const valid of ["", "a.internal,10.0.0.0/8"])
+            expect(validate(valid).error).toBeUndefined();
+    });
+
     it("is part of the combined application schema", () => {
         expect(VALIDATION_SCHEMA.describe().keys).toHaveProperty(
             "WEBHOOK_EVENT_RETENTION",

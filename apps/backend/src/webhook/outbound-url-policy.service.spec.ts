@@ -88,6 +88,73 @@ describe("OutboundUrlPolicyService", () => {
         ).rejects.toBeInstanceOf(BadRequestException);
     });
 
+    describe("with OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS", () => {
+        const { service } = createService({
+            OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS:
+                "attributes.internal,10.20.0.0/16,fd00:1::/32,localhost",
+        });
+        const resolveTo = (address: string) =>
+            vi
+                .mocked(lookup)
+                .mockResolvedValue([{ address, family: 4 }] as never);
+
+        it("allows a listed host name and range only", async () => {
+            resolveTo("172.16.0.9");
+            await service.assertSafeUrl("https://attributes.internal/claims");
+            await service.assertSafeUrl("https://localhost/claims");
+            await service.assertSafeUrl("https://10.20.0.1/claims");
+            await service.assertSafeUrl("https://[fd00:1::9]/claims");
+            await expect(
+                service.assertSafeUrl("https://[fd00:2::9]/claims"),
+            ).rejects.toThrow("private or loopback");
+            await expect(
+                service.assertSafeUrl("https://other.internal/claims"),
+            ).rejects.toThrow("private or loopback");
+            await expect(
+                service.assertSafeUrl("https://10.21.0.1/claims"),
+            ).rejects.toThrow("private or loopback");
+            resolveTo("93.184.216.34");
+            await service.assertSafeUrl("https://public.example/claims");
+        });
+
+        it("still refuses HTTP and hosts outside the allowlist", async () => {
+            await expect(
+                service.assertSafeUrl("http://attributes.internal/claims"),
+            ).rejects.toThrow("HTTPS");
+            const { service: restricted } = createService({
+                OUTBOUND_URL_ALLOWED_HOSTS: "example.com",
+                OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS: "attributes.internal",
+            });
+            await expect(
+                restricted.assertSafeUrl("https://attributes.internal/claims"),
+            ).rejects.toThrow("allowlist");
+        });
+
+        it("checks the connected address of each host", () => {
+            const connect = (hostname: string, addresses: string[]) => {
+                vi.mocked(lookupCallback).mockImplementation(((
+                    _hostname: string,
+                    _options: unknown,
+                    callback: (error: null, addresses: unknown[]) => void,
+                ) =>
+                    callback(
+                        null,
+                        addresses.map((address) => ({ address, family: 4 })),
+                    )) as never);
+                const done = vi.fn();
+                service.safeLookup(hostname, {}, done);
+                return done.mock.calls[0][0];
+            };
+            expect(connect("attributes.internal", ["172.16.0.9"])).toBeNull();
+            expect(connect("x.example", ["10.20.0.1"])).toBeNull();
+            expect(connect("x.example", ["172.16.0.9"])).toBeInstanceOf(Error);
+            // Every address must be allowed, not just one.
+            expect(
+                connect("x.example", ["10.20.0.1", "172.16.0.9"]),
+            ).toBeInstanceOf(Error);
+        });
+    });
+
     it("rejects direct private IP targets", async () => {
         const { service } = createService();
 

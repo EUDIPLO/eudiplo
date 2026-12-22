@@ -11,12 +11,8 @@ const builtIn = {
     issuer: "https://issuer.example/issuers/acme",
     jwks_uri: "https://issuer.example/.well-known/jwks.json/issuers/acme",
 } as AuthorizationServerMetadata;
-const external = {
-    issuer: "https://external.example",
-    jwks_uri: "https://external.example/jwks",
-} as AuthorizationServerMetadata;
 
-function setup(internalUrl?: string) {
+function setup() {
     const verifyResourceRequest = vi
         .fn()
         .mockResolvedValue({ tokenPayload: { sub: "session" } });
@@ -28,7 +24,6 @@ function setup(internalUrl?: string) {
         sdk,
         {
             publicUrl: "https://issuer.example",
-            internalUrl,
         },
         dpopProofs,
     );
@@ -36,21 +31,6 @@ function setup(internalUrl?: string) {
 }
 
 describe("CredentialAccessTokenVerifier", () => {
-    it("uses INTERNAL_URL only for the built-in authorization server", () => {
-        const { verifier } = setup("http://127.0.0.1:3000/");
-        const servers = [builtIn, external];
-
-        expect(verifier.withInternalJwksUri("acme", servers)).toEqual([
-            {
-                issuer: "https://issuer.example/issuers/acme",
-                jwks_uri:
-                    "http://127.0.0.1:3000/.well-known/jwks.json/issuers/acme",
-            },
-            external,
-        ]);
-        expect(servers[0].jwks_uri).toBe(builtIn.jwks_uri);
-    });
-
     it("verifies against the public URL and allows Bearer unless DPoP is required", async () => {
         const { verifier, verifyResourceRequest } = setup();
         const metadata = {

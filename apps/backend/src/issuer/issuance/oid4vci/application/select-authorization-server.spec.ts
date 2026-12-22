@@ -33,7 +33,7 @@ describe("SelectAuthorizationServer", () => {
                 },
                 { type: "chained", id: "incomplete" },
                 { type: "oid4vp", id: "vp" },
-            ]).execute("tenant"),
+            ]).execute("tenant", undefined, "authorization_code"),
         ).resolves.toEqual({
             issuer: `${base}/authorization-servers/vp`,
             // The session keeps the first enabled entry's id.
@@ -58,6 +58,7 @@ describe("SelectAuthorizationServer", () => {
             select([{ type: "built-in", id: "other" }, server]).execute(
                 "tenant",
                 server.id,
+                "authorization_code",
             ),
         ).resolves.toEqual({
             issuer,
@@ -78,13 +79,13 @@ describe("SelectAuthorizationServer", () => {
                 issuer: "https://x",
                 enabled: false,
             },
-        ]).execute("tenant");
+        ]).execute("tenant", undefined, "authorization_code");
         expect(single.nameInOffer).toBe(false);
 
         const several = await select([
             { type: "built-in", id: "a" },
             { type: "external", id: "e", issuer: "https://as.example" },
-        ]).execute("tenant");
+        ]).execute("tenant", undefined, "authorization_code");
         expect(several.nameInOffer).toBe(true);
     });
 
@@ -96,7 +97,9 @@ describe("SelectAuthorizationServer", () => {
             { type: "chained", id: "legacy-vp", vp: { enabled: true } },
         ];
         for (const id of ["missing", "off", "incomplete", "legacy-vp"]) {
-            await expect(select(servers).execute("tenant", id)).rejects.toThrow(
+            await expect(
+                select(servers).execute("tenant", id, "authorization_code"),
+            ).rejects.toThrow(
                 new AuthorizationServerNotConfigured(
                     `Authorization server '${id}' is not configured or enabled`,
                 ),
@@ -104,9 +107,46 @@ describe("SelectAuthorizationServer", () => {
         }
     });
 
+    describe("for a pre-authorized code", () => {
+        const flow = "pre_authorized_code";
+        const vp = { type: "oid4vp", id: "vp" };
+        const builtIn = { type: "built-in", id: "b" };
+
+        it("uses the built-in server wherever it is listed", async () => {
+            const expected = { issuer: base, nameInOffer: true };
+            await expect(
+                select([vp, builtIn]).execute("tenant", undefined, flow),
+            ).resolves.toEqual({ ...expected, sessionServerId: "b" });
+            await expect(
+                select([vp, builtIn]).execute("tenant", "b", flow),
+            ).resolves.toEqual({ ...expected, sessionServerId: base });
+        });
+
+        it("refuses another server and a tenant without an enabled built-in one", async () => {
+            await expect(
+                select([vp, builtIn]).execute("tenant", "vp", flow),
+            ).rejects.toThrow("'vp' cannot redeem pre-authorized codes");
+            for (const servers of [[vp], [vp, { ...builtIn, enabled: false }]])
+                await expect(
+                    select(servers).execute("tenant", undefined, flow),
+                ).rejects.toThrow("needs an enabled built-in");
+            await expect(
+                select([{ ...builtIn, enabled: false }]).execute(
+                    "tenant",
+                    "b",
+                    flow,
+                ),
+            ).rejects.toThrow("'b' is not configured or enabled");
+        });
+    });
+
     it("rejects a configuration without an advertisable server", async () => {
         await expect(
-            select([{ type: "chained", id: "c" }]).execute("tenant"),
+            select([{ type: "chained", id: "c" }]).execute(
+                "tenant",
+                undefined,
+                "authorization_code",
+            ),
         ).rejects.toThrow("No enabled authorization server configured");
     });
 });
