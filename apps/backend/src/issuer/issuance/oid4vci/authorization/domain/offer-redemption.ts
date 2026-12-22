@@ -13,7 +13,10 @@ import { OAuthError, type OAuthErrorCode } from "./oauth-error.js";
  * @throws OAuthError with the given error code
  */
 export function assertOfferRedeemable(
-    session: Pick<SessionData, "status" | "expiresAt">,
+    session: Pick<
+        SessionData,
+        "status" | "expiresAt" | "requestedConfigurationIds"
+    >,
     now: Date,
     code: OAuthErrorCode,
 ): void {
@@ -21,11 +24,15 @@ export function assertOfferRedeemable(
         assertSessionUsable(session, now);
     } catch (error) {
         if (!(error instanceof SessionNotUsable)) throw error;
+        // A wallet that started without an offer never had one.
+        const subject = session.requestedConfigurationIds
+            ? "authorization request"
+            : "credential offer";
         throw new OAuthError(
             code,
             error.reason === SessionStatus.Expired
-                ? "The credential offer has expired"
-                : "The credential offer is no longer valid",
+                ? `The ${subject} has expired`
+                : `The ${subject} is no longer valid`,
         );
     }
 }

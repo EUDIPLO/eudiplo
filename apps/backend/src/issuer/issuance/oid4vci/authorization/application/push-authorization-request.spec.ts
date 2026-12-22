@@ -263,8 +263,18 @@ describe("PushAuthorizationRequest authorization_details", () => {
             body: { authorization_details: details("pid") },
         });
 
+        const before = Date.now();
         await expect(execute()).resolves.toMatchObject({ expires_in: 60 });
-        expect(createSession.execute).toHaveBeenCalled();
+        expect(createSession.execute).toHaveBeenCalledWith(
+            expect.objectContaining({
+                requestedConfigurationIds: ["pid"],
+                expiresAt: expect.any(Date),
+            }),
+        );
+        // Until the request_uri and then the code expire.
+        const { expiresAt } = createSession.execute.mock.calls[0][0];
+        expect(expiresAt.getTime() - before).toBeGreaterThanOrEqual(120_000);
+        expect(expiresAt.getTime() - before).toBeLessThan(125_000);
     });
 
     it("refuses an unknown configuration without an offer", async () => {

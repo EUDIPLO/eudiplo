@@ -117,6 +117,48 @@ describe('SessionManagementShowComponent', () => {
     expect(component.canRecreateOffer()).toBe(false);
   });
 
+  it('shows an issuance the wallet started at the built-in server by its requested configuration', () => {
+    roles = ['issuance:offer', 'issuance:manage'];
+    component.session = {
+      ...issuance,
+      credentialConfigurationIds: null,
+      credentialPayload: null,
+      requestedConfigurationIds: ['loyalty'],
+      createdAt: '2026-10-16T07:04:22.000Z',
+      updatedAt: '2026-10-16T07:04:29.000Z',
+      notifications: [],
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.hero-description')?.textContent).toContain('loyalty');
+    expect(page.textContent).toContain('Started by the wallet');
+    expect(component.cancelLabel).toBe('Cancel Issuance');
+    expect(page.querySelector('.qr-card')).toBeNull();
+  });
+
+  it.each([
+    { consumed: false, shown: true },
+    { consumed: true, shown: false },
+  ])(
+    'shows the expiry of an issuance: $shown when redeemed is $consumed',
+    ({ consumed, shown }) => {
+      roles = ['issuance:offer', 'issuance:manage'];
+      component.session = {
+        ...issuance,
+        consumed,
+        expiresAt: '2026-10-16T07:06:22.000Z',
+        createdAt: '2026-10-16T07:04:22.000Z',
+        updatedAt: '2026-10-16T07:04:29.000Z',
+        notifications: [],
+      } as unknown as Session;
+      fixture.detectChanges();
+
+      const page = fixture.nativeElement as HTMLElement;
+      expect(page.textContent?.includes('Valid until')).toBe(shown);
+    }
+  );
+
   it('keeps the live region for the result in the page before a result arrives', () => {
     roles = ['presentation:request'];
     component.session = {

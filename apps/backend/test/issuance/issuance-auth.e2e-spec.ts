@@ -10,8 +10,11 @@ import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import { decodeJwt, exportJWK, generateKeyPair } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
+import { DataSource } from "typeorm";
 import { Agent, fetch, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { CleanupSessions } from "../../src/session/application/cleanup-sessions.js";
+import { Session } from "../../src/session/entities/session.entity.js";
 import {
     callbacks,
     createScopedConfiguration,
@@ -277,6 +280,53 @@ describe("Issuance - Authorization Code Flow", () => {
                 .post("/issuers/root/authorize/token")
                 .type("form")
                 .send(body);
+
+        test("lists a request without an offer and expires it when abandoned", async () => {
+            const configurationId = "pid-no-key";
+            const listed = async () => {
+                const response = await request(app.getHttpServer())
+                    .get("/session")
+                    .query({
+                        credentialConfigurationId: configurationId,
+                        sortBy: "createdAt",
+                        pageSize: 100,
+                    })
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+                return response.body.items as { id: string; status: string }[];
+            };
+            const before = new Set((await listed()).map(({ id }) => id));
+            await request(app.getHttpServer())
+                .post("/issuers/root/authorize/par")
+                .type("form")
+                .send({
+                    response_type: "code",
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_challenge: codeChallenge,
+                    code_challenge_method: "S256",
+                    authorization_details: JSON.stringify([
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: configurationId,
+                        },
+                    ]),
+                })
+                .expect(201);
+            const [started] = (await listed()).filter(
+                ({ id }) => !before.has(id),
+            );
+            expect(started).toMatchObject({ status: "active" });
+
+            await app
+                .get(DataSource)
+                .getRepository(Session)
+                .update(started.id, { expiresAt: new Date(Date.now() - 1000) });
+            await app.get(CleanupSessions).execute();
+            expect(
+                (await listed()).find(({ id }) => id === started.id),
+            ).toMatchObject({ status: "expired" });
+        });
 
         test("binds an offer to a PAR by its issuer_state, never by its session ID", async () => {
             const offerSession = async (id: string) =>
