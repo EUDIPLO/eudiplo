@@ -125,6 +125,7 @@ const sidebars: SidebarsConfig = {
         'operate/kubernetes',
         'operate/tls',
         'operate/waf',
+        'operate/outbound-requests',
         'operate/cli',
         'operate/configuration-as-code',
         'operate/tenant-folders-in-git',
