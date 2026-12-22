@@ -5,7 +5,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { isNonPublicIp } from "./domain/non-public-ip.js";
+import { isListedHost, PrivateTargets } from "./domain/private-targets.js";
 
 /** Response of {@link OutboundUrlPolicyService.get}; redirects are not followed. */
 export interface OutboundResponse {
@@ -68,7 +68,7 @@ export class OutboundUrlPolicyService {
                 if (
                     !this.allowPrivateNetwork() &&
                     (addresses.length === 0 ||
-                        addresses.some(({ address }) => isNonPublicIp(address)))
+                        !this.allowsAddresses(hostname, addresses))
                 ) {
                     return callback(
                         new OutboundAddressBlockedError(
@@ -243,7 +243,7 @@ export class OutboundUrlPolicyService {
             );
         }
 
-        if (resolved.some((entry) => isNonPublicIp(entry.address))) {
+        if (!this.allowsAddresses(hostname, resolved)) {
             throw new BadRequestException(
                 "Outbound URL target resolves to a private or loopback IP",
             );
@@ -284,9 +284,7 @@ export class OutboundUrlPolicyService {
         const allowlistedHosts = this.allowedHosts();
         if (
             allowlistedHosts.length > 0 &&
-            !allowlistedHosts.some(
-                (entry) => hostname === entry || hostname.endsWith(`.${entry}`),
-            )
+            !isListedHost(hostname, allowlistedHosts)
         ) {
             return "Outbound URL host is not in the allowlist";
         }
@@ -295,13 +293,20 @@ export class OutboundUrlPolicyService {
             return undefined;
         }
 
-        if (this.isReservedHost(hostname)) {
+        const privateTargets = this.privateTargets();
+        if (
+            this.isReservedHost(hostname) &&
+            !privateTargets.allowsHost(hostname)
+        ) {
             return "Outbound URL host is not allowed in this environment";
         }
 
         // URL hostnames carry IPv6 literals in brackets.
         const literal = hostname.replace(/^\[(.*)\]$/, "$1");
-        if (isIP(literal) > 0 && isNonPublicIp(literal)) {
+        if (
+            isIP(literal) > 0 &&
+            !privateTargets.allowsAddress(literal, literal)
+        ) {
             return "Outbound URL target resolves to a private or loopback IP";
         }
         return undefined;
@@ -318,6 +323,27 @@ export class OutboundUrlPolicyService {
 
     private allowPrivateNetwork(): boolean {
         return this.readBoolean("OUTBOUND_URL_ALLOW_PRIVATE_NETWORK", false);
+    }
+
+    /** Whether the policy allows a request to `hostname` on all addresses. */
+    private allowsAddresses(
+        hostname: string,
+        addresses: LookupAddress[],
+    ): boolean {
+        const privateTargets = this.privateTargets();
+        return addresses.every(({ address }) =>
+            privateTargets.allowsAddress(hostname, address),
+        );
+    }
+
+    /** The non-public hosts and ranges the operator allows. */
+    private privateTargets(): PrivateTargets {
+        return PrivateTargets.parse(
+            this.configService.get<string>(
+                "OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS",
+                "",
+            ),
+        );
     }
 
     private readBoolean(key: string, fallback: boolean): boolean {
