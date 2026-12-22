@@ -144,6 +144,27 @@ export function findBuiltInAuthorizationServer(
     );
 }
 
+/**
+ * Refuses requests to the built-in server of a tenant that uses only other
+ * ones: the issuer metadata does not list it, so the credential endpoint
+ * would refuse its access tokens. An empty list, which the management API does
+ * not accept, names no other server and passes.
+ */
+export function assertBuiltInAuthorizationServerEnabled(
+    issuanceConfig: IssuanceAuthorizationSettings,
+    code: "invalid_request" | "unsupported_grant_type",
+): void {
+    if (
+        issuanceConfig.authorizationServers?.length &&
+        !findBuiltInAuthorizationServer(issuanceConfig)
+    ) {
+        throw new OAuthError(
+            code,
+            "The built-in authorization server is not enabled for this issuer",
+        );
+    }
+}
+
 /** Access token settings of the built-in authorization server. */
 export interface BuiltInAccessTokenSettings {
     lifetimeSeconds: number;

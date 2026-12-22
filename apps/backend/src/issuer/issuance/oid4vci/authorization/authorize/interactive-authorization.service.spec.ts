@@ -17,6 +17,7 @@ function interactiveAuthorization(
         presentationConfigService?: Record<string, unknown>;
         credentialsService?: Record<string, unknown>;
         unknownConfigurations?: Record<string, unknown>;
+        issuanceConfig?: unknown;
     } = {},
 ) {
     const authSessionRepository = {
@@ -46,7 +47,10 @@ function interactiveAuthorization(
         {} as any,
         (ports.createSession ?? {}) as any,
         sessionStore as any,
-        {} as any,
+        {
+            getIssuanceConfigurationOrDefault: async () =>
+                ports.issuanceConfig ?? {},
+        } as any,
         (ports.credentialsService ?? {}) as any,
         (ports.oid4vpService ?? {}) as any,
         (ports.presentationConfigService ?? {}) as any,
@@ -70,6 +74,31 @@ const initialRequest = {
     client_id: "wallet",
     interaction_types_supported: "redirect_to_web",
 } as InteractiveAuthorizationRequestDto;
+
+describe("InteractiveAuthorizationService without a built-in server", () => {
+    it.each([
+        ["an initial request", undefined, initialRequest],
+        ["a started session", {}, { auth_session: "auth-session" }],
+    ])("refuses %s", async (_label, storedSession, body) => {
+        const { handle, authSessionRepository } = interactiveAuthorization(
+            storedSession,
+            {
+                issuanceConfig: {
+                    authorizationServers: [{ type: "oid4vp", id: "vp" }],
+                },
+            },
+        );
+
+        await expect(
+            handle(body as InteractiveAuthorizationRequestDto),
+        ).resolves.toMatchObject({
+            error: "invalid_request",
+            error_description: expect.stringContaining("not enabled"),
+        });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+        expect(authSessionRepository.updateForTenant).not.toHaveBeenCalled();
+    });
+});
 
 describe("InteractiveAuthorizationService PKCE", () => {
     it("accepts an S256 challenge", async () => {

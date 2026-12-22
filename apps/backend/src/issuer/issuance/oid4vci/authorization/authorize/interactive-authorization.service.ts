@@ -56,7 +56,10 @@ import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 import { assertS256CodeChallenge, checkS256Pkce } from "../domain/pkce.js";
 import { AUTHORIZATION_CODE_LIFETIME_SECONDS } from "../domain/pushed-authorization-request.js";
-import { hashAuthorizationCode } from "../domain/token-grant-rules.js";
+import {
+    assertBuiltInAuthorizationServerEnabled,
+    hashAuthorizationCode,
+} from "../domain/token-grant-rules.js";
 import {
     INTERACTIVE_AUTH_SESSION_REPOSITORY,
     type InteractiveAuthSessionRepository,
@@ -252,6 +255,16 @@ export class InteractiveAuthorizationService {
         origin: string,
     ): Promise<InteractiveAuthorizationResponse> {
         try {
+            // Checked before anything is presented: the token endpoint would
+            // refuse the code.
+            assertBuiltInAuthorizationServerEnabled(
+                await this.issuanceService.getIssuanceConfigurationOrDefault(
+                    tenantId,
+                    { store: false },
+                ),
+                "invalid_request",
+            );
+
             const parsed = this.parseRequest(body, req, tenantId);
 
             if (parsed.type === InteractiveAuthorizationRequestType.INITIAL) {
@@ -270,6 +283,12 @@ export class InteractiveAuthorizationService {
                 );
             }
         } catch (error) {
+            if (error instanceof OAuthError) {
+                return {
+                    error: error.code,
+                    error_description: error.description,
+                };
+            }
             this.logger.error(
                 "Error handling interactive authorization request:",
                 error,
@@ -318,20 +337,10 @@ export class InteractiveAuthorizationService {
         // PKCE with S256 is mandatory for every interaction (HAIP 1.0
         // Section 4): the token endpoint only redeems the issued code with the
         // matching code_verifier.
-        try {
-            assertS256CodeChallenge(
-                request.code_challenge,
-                request.code_challenge_method,
-            );
-        } catch (error) {
-            if (error instanceof OAuthError) {
-                return {
-                    error: error.code,
-                    error_description: error.description,
-                };
-            }
-            throw error;
-        }
+        assertS256CodeChallenge(
+            request.code_challenge,
+            request.code_challenge_method,
+        );
 
         // The issuer_state is the offer's wallet reference; the auth session
         // keeps the offer's session ID.

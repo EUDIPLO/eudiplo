@@ -53,6 +53,7 @@ import {
     toTokenErrorCode,
 } from "../domain/token-errors.js";
 import {
+    assertBuiltInAuthorizationServerEnabled,
     assertCodeIssuedForGrant,
     assertIssuedToClient,
     authorizationDetailsForToken,
@@ -318,6 +319,10 @@ export class ExchangeAccessToken {
 
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
+        assertBuiltInAuthorizationServerEnabled(
+            issuanceConfig,
+            "unsupported_grant_type",
+        );
         const refreshTokenPolicy = resolveRefreshTokenPolicy(issuanceConfig);
         if (isRefreshGrant && !refreshTokenPolicy.enabled) {
             throw new OAuthError(
@@ -911,6 +916,10 @@ export class ExchangeAccessToken {
         // Turning the setting off stops the grants already handed out.
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
+        assertBuiltInAuthorizationServerEnabled(
+            issuanceConfig,
+            "unsupported_grant_type",
+        );
         const policy = resolveRefreshTokenPolicy(issuanceConfig);
         if (!policy.enabled) {
             throw new OAuthError(

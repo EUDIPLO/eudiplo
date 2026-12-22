@@ -61,6 +61,7 @@ export class CreateCredentialOffer {
         const selection = await this.authorizationServers.execute(
             tenantId,
             request.authorization_server,
+            request.flow,
         );
         const authorizationCode =
             request.flow === "pre_authorized_code" ? this.newId() : undefined;

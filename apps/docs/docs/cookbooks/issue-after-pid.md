@@ -69,7 +69,7 @@ Open **Credential Issuance → Issuer Settings**, choose **Edit** and go to the 
 | Require DPoP           | On                                    |
 | Verification Config ID | `membership-check`                    |
 
-Keep the built-in server first: pre-authorized offers, such as those of the other recipes, need it. Then choose **Save settings**.
+Keep the built-in server enabled: the pre-authorized offers of the other recipes need it. Then choose **Save settings**.
 
 Turn on **Require DPoP** because the issuer setting `dPopRequired`, on by default, makes the credential endpoint accept only DPoP-bound tokens. EUDIPLO requires PAR and PKCE `S256` at this server. Lifetimes and the other fields are in [Authorization servers](../issuance/authorization-servers.md#oid4vp).
 

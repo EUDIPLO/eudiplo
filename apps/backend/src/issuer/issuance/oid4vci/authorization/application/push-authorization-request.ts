@@ -18,7 +18,10 @@ import {
     PAR_REQUEST_URI_LIFETIME_SECONDS,
 } from "../domain/pushed-authorization-request.js";
 import { oauthErrorFromLibrary } from "../domain/token-errors.js";
-import { findBuiltInAuthorizationServer } from "../domain/token-grant-rules.js";
+import {
+    assertBuiltInAuthorizationServerEnabled,
+    findBuiltInAuthorizationServer,
+} from "../domain/token-grant-rules.js";
 import { resolveWalletAttestationPolicy } from "../domain/wallet-attestation-policy.js";
 import type { BuiltInAuthorizationServerConfiguration } from "../ports/built-in-authorization-server-configuration.js";
 import type {
@@ -76,6 +79,10 @@ export class PushAuthorizationRequest {
     }> {
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
+        assertBuiltInAuthorizationServerEnabled(
+            issuanceConfig,
+            "invalid_request",
+        );
         const authorizationServerMetadata =
             await this.metadata.execute(tenantId);
         const builtInServer = findBuiltInAuthorizationServer(issuanceConfig);
