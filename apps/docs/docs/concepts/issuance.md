@@ -75,7 +75,7 @@ If the request sent a `scope`, the token response returns the granted values in 
 
 ### Codes and refresh tokens
 
-Codes work once. With the built-in server, the first successful token request marks the session consumed, so neither its authorization code nor the pre-authorized code can be redeemed again (`invalid_grant`); the chained and OID4VP-based servers track their codes in their own authorization sessions. Refresh tokens stay usable afterwards.
+Codes work once. The first successful token request at the built-in, a chained or an OID4VP-based server also redeems the offer, so none of its codes can be redeemed again (`invalid_grant`), see [Single use](../issuance/credential-offers.md#single-use). Refresh tokens stay usable afterwards.
 
 ### Interactive authorization
 

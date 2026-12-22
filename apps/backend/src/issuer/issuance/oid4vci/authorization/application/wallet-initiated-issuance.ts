@@ -1,7 +1,5 @@
 import { v4 } from "uuid";
 import type { CreateSession } from "../../../../../session/application/create-session.js";
-import { SessionNotFound } from "../../../../../session/application/session-errors.js";
-import type { SessionStore } from "../../../../../session/application/session-store.js";
 import { storedConfigurationIds } from "../domain/authorization-details.js";
 import { OAuthError } from "../domain/oauth-error.js";
 
@@ -66,37 +64,4 @@ export async function startWalletInitiatedIssuance(
         },
     });
     return id;
-}
-
-/**
- * Marks the issuance session of a wallet-initiated request as redeemed when
- * its code is exchanged, as the built-in server does: from then on it can no
- * longer be cancelled. The same conditional update as a cancellation, so
- * exactly one of them wins. Sessions of offers are left as they are.
- *
- * @throws OAuthError `invalid_grant` when the session was cancelled or redeemed
- */
-export async function redeemWalletInitiatedIssuance(
-    sessions: Pick<SessionStore, "getForTenant" | "updateIfUnconsumed">,
-    tenantId: string,
-    sessionId: string,
-): Promise<void> {
-    const issuance = await sessions
-        .getForTenant(tenantId, sessionId)
-        // Deleted meanwhile: the credential request fails on its own.
-        .catch((error: unknown) => {
-            if (error instanceof SessionNotFound) return undefined;
-            throw error;
-        });
-    // Only a wallet-initiated session names no offered configuration.
-    if (issuance?.credentialConfigurationIds?.length !== 0) return;
-    const redeemed = await sessions.updateIfUnconsumed(tenantId, sessionId, {
-        consumed: true,
-        consumedAt: new Date(),
-    });
-    if (!redeemed)
-        throw new OAuthError(
-            "invalid_grant",
-            "The issuance was cancelled or its authorization code was already used",
-        );
 }

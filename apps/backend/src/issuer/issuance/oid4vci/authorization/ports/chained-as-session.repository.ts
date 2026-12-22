@@ -37,11 +37,14 @@ export interface ChainedAsSessionRepository {
         tenantId: string,
         refreshTokenHash: string,
     ): Promise<ChainedAsSession | null>;
-    /** Session that authorizes the tenant's issuance session with this ID (stored as `issuerState`). */
-    findByIssuerState(
+    /**
+     * Sessions with an issued access token for the tenant's issuance session
+     * with this ID (stored as `issuerState`).
+     */
+    findTokenIssued(
         tenantId: string,
         issuerState: string,
-    ): Promise<ChainedAsSession | null>;
+    ): Promise<ChainedAsSession[]>;
     /**
      * Drop the refresh token of the tenant's session with this ID, so that
      * it can no longer refresh; `true` when the session held one.

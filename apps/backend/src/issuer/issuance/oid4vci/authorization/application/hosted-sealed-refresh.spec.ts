@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
-import type { SessionData } from "../../../../../session/domain/session-data.js";
+import type {
+    SessionData,
+    SessionUpdate,
+} from "../../../../../session/domain/session-data.js";
 import type { ChainedAsSession } from "../domain/chained-as-session.js";
 import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 import { HostedSealedRefresh } from "./hosted-sealed-refresh.js";
@@ -50,7 +53,6 @@ function helper(
             if (options.issuance === undefined) throw new SessionNotFound();
             return options.issuance as SessionData;
         }),
-        updateForTenant: vi.fn(async () => undefined),
     };
     const createSession = {
         execute: vi.fn(async (s: any) => s as SessionData),
@@ -196,7 +198,9 @@ describe("HostedSealedRefresh", () => {
                 credentialConfigurationIds: ["pid", "other"],
             },
         };
-        const { hosted, sealer, claims, sessions } = helper({ issuance });
+        const { hosted, sealer, claims } = helper({ issuance });
+        const credentials = [{ id: "pid" }] as any;
+        const redemption: SessionUpdate = { consumed: true, credentials };
         const identity = { iss: "up", sub: "u", token_claims: {} };
 
         const token = await hosted.sealFor({
@@ -206,13 +210,14 @@ describe("HostedSealedRefresh", () => {
             grantType: "authorization_code",
             sealedClaims: true,
             grant: undefined,
+            redemption,
             identity: () => identity,
         })!(new Date(2_000_000_000_000));
 
         expect(token).toMatch(/^sealed:/);
         // The token's authorization_details bound the configurations.
         expect(claims.execute).toHaveBeenCalledWith({
-            session: issuance,
+            session: { ...issuance, consumed: true, credentials },
             credentialConfigurationIds: ["pid"],
             identity,
         });
@@ -227,26 +232,31 @@ describe("HostedSealedRefresh", () => {
             exp: 2_000_000_000,
             vu: { pid: "2027-01-01T00:00:00.000Z" },
         });
-        expect(sessions.updateForTenant).toHaveBeenCalledWith(
-            "tenant-1",
-            "issuance-1",
-            expect.objectContaining({
-                credentialPayload: expect.objectContaining({
-                    credentialClaims: {
-                        pid: {
-                            type: "inline",
-                            claims: { given_name: "Erika" },
-                            validUntil: "2027-01-01T00:00:00.000Z",
-                        },
+        // Stored by the caller, together with the redemption.
+        expect(redemption).toMatchObject({
+            credentials,
+            credentialPayload: {
+                credentialClaims: {
+                    pid: {
+                        type: "inline",
+                        claims: { given_name: "Erika" },
+                        validUntil: "2027-01-01T00:00:00.000Z",
                     },
-                }),
-            }),
-        );
+                },
+            },
+            refreshGrantId: "chained-1",
+        });
     });
 
-    it("links the issuance session to the grant once the token fits", async () => {
+    it("leaves the subject-binding records to the redemption", async () => {
         const issuance = { id: "issuance-1", tenantId: "tenant-1" };
-        const { hosted, sessions } = helper({ issuance });
+        const { hosted, claims } = helper({ issuance });
+        const redemption: SessionUpdate = { consumed: true };
+        const subjectBindings = { pid: { outcome: "match" } };
+        claims.execute.mockImplementation(async ({ session }: any) => {
+            session.subjectBindings = subjectBindings;
+            return undefined;
+        });
 
         await hosted.sealFor({
             tenantId: "tenant-1",
@@ -255,19 +265,17 @@ describe("HostedSealedRefresh", () => {
             grantType: "authorization_code",
             sealedClaims: true,
             grant: undefined,
-            identity: () => ({ iss: "", sub: "", token_claims: {} }),
-        })!(new Date());
+            redemption,
+            identity: () => ({ iss: "up", sub: "u", token_claims: {} }),
+        })!(new Date(2_000_000_000_000));
 
-        expect(sessions.updateForTenant).toHaveBeenLastCalledWith(
-            "tenant-1",
-            "issuance-1",
-            { refreshGrantId: "chained-1" },
-        );
+        expect(redemption).toEqual({ consumed: true, subjectBindings });
     });
 
     it("links no grant when the sealed token would be too long", async () => {
         const issuance = { id: "issuance-1", tenantId: "tenant-1" };
-        const { hosted, sealer, sessions } = helper({ issuance });
+        const { hosted, sealer } = helper({ issuance });
+        const redemption: SessionUpdate = {};
         sealer.seal.mockResolvedValue("x".repeat(64 * 1024 + 1));
 
         const token = await hosted.sealFor({
@@ -277,15 +285,13 @@ describe("HostedSealedRefresh", () => {
             grantType: "authorization_code",
             sealedClaims: true,
             grant: undefined,
+            redemption,
             identity: () => ({ iss: "", sub: "", token_claims: {} }),
         })!(new Date());
 
         expect(token).toBeUndefined();
         // Only the claims are stored inline.
-        expect(sessions.updateForTenant).toHaveBeenCalledTimes(1);
-        expect(
-            (sessions.updateForTenant.mock.calls[0] as unknown[])[2],
-        ).not.toHaveProperty("refreshGrantId");
+        expect(Object.keys(redemption)).toEqual(["credentialPayload"]);
     });
 
     it("seals nothing without an issuance session, and leaves refreshes of opaque tokens alone", async () => {
@@ -297,6 +303,7 @@ describe("HostedSealedRefresh", () => {
             grantType: "authorization_code",
             sealedClaims: true,
             grant: undefined,
+            redemption: {},
             identity: () => ({ iss: "", sub: "", token_claims: {} }),
         });
         await expect(seal!(new Date())).resolves.toBeUndefined();
@@ -309,6 +316,7 @@ describe("HostedSealedRefresh", () => {
                 grantType: "refresh_token",
                 sealedClaims: true,
                 grant: undefined,
+                redemption: {},
                 identity: () => ({ iss: "", sub: "", token_claims: {} }),
             }),
         ).toBeUndefined();
@@ -324,6 +332,7 @@ describe("HostedSealedRefresh", () => {
             grantType: "refresh_token",
             sealedClaims: true,
             grant,
+            redemption: {},
             identity: () => ({ iss: "", sub: "", token_claims: {} }),
         });
         await seal!(new Date());
@@ -341,7 +350,8 @@ describe("HostedSealedRefresh", () => {
         const { CredentialClaimsResolutionError } = await import(
             "../../../../configuration/credentials/domain/credential-claims.js"
         );
-        const { hosted, claims, sessions } = helper({
+        const redemption: SessionUpdate = {};
+        const { hosted, claims } = helper({
             issuance: { id: "issuance-1", tenantId: "tenant-1" },
         });
         claims.execute.mockRejectedValue(
@@ -355,11 +365,12 @@ describe("HostedSealedRefresh", () => {
             grantType: "authorization_code",
             sealedClaims: true,
             grant: undefined,
+            redemption,
             identity: () => ({ iss: "", sub: "", token_claims: {} }),
         })!(new Date());
 
         expect(token).toBeUndefined();
-        expect(sessions.updateForTenant).not.toHaveBeenCalled();
+        expect(redemption).toEqual({});
     });
 
     it("carries the wallet attestation status of the issuance session into renewals", async () => {

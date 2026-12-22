@@ -43,7 +43,8 @@ function pushAuthorizationRequest(
                   }
                 : undefined,
         ),
-        updateForTenant: vi.fn().mockResolvedValue(1),
+        getForTenant: vi.fn(),
+        updateIfUnconsumed: vi.fn().mockResolvedValue(true),
     };
     const createSession = { execute: vi.fn().mockResolvedValue(undefined) };
     const known = options.knownConfigurationIds ?? ["pid"];
@@ -208,7 +209,7 @@ describe("PushAuthorizationRequest authorization_details", () => {
                 description:
                     "authorization_details names a credential configuration that is not in the credential offer: mdl",
             });
-            expect(sessions.updateForTenant).not.toHaveBeenCalled();
+            expect(sessions.updateIfUnconsumed).not.toHaveBeenCalled();
         }
     });
 
@@ -345,7 +346,7 @@ describe("PushAuthorizationRequest authorization_details", () => {
             await expect(execute()).resolves.toMatchObject({
                 expires_in: 60,
             });
-            expect(sessions.updateForTenant).toHaveBeenCalled();
+            expect(sessions.updateIfUnconsumed).toHaveBeenCalled();
         }
     });
 
@@ -356,7 +357,7 @@ describe("PushAuthorizationRequest authorization_details", () => {
             body: { scope: "openid pid" },
         });
         await execute();
-        expect(sessions.updateForTenant).toHaveBeenCalledWith(
+        expect(sessions.updateIfUnconsumed).toHaveBeenCalledWith(
             "tenant-1",
             "offer-session",
             expect.objectContaining({
@@ -410,7 +411,7 @@ describe("PushAuthorizationRequest offer binding", () => {
                 description: "Invalid issuer_state",
             });
             // Neither bound to the offer nor started without one.
-            expect(par.sessions.updateForTenant).not.toHaveBeenCalled();
+            expect(par.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
             expect(par.createSession.execute).not.toHaveBeenCalled();
         },
     );

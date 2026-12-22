@@ -73,15 +73,17 @@ function service(
         verifyWalletAttestation: vi.fn().mockResolvedValue(undefined),
     };
     const offerClaimsRemoved = { execute: vi.fn().mockResolvedValue(false) };
+    const sessionStore = {
+        getForTenant: vi
+            .fn()
+            .mockResolvedValue({ credentialConfigurationIds: offered }),
+        updateIfUnconsumed: vi.fn().mockResolvedValue(true),
+    };
     const authorizationServers = new AuthorizationServersService(
         { publicUrl: "https://issuer.example" } as any,
         keyChainService as any,
         {} as any,
-        {
-            getForTenant: vi
-                .fn()
-                .mockResolvedValue({ credentialConfigurationIds: offered }),
-        } as any,
+        sessionStore as any,
         issuanceService as any,
         walletAttestationService as any,
         {} as any,

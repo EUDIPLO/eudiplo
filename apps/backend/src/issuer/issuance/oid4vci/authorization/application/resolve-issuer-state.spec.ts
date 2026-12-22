@@ -43,6 +43,7 @@ describe("ResolveIssuerState", () => {
     it.each([
         { expiresAt: new Date(Date.now() - 1000) },
         { status: SessionStatus.Completed },
+        { consumed: true },
         { credentialPayload: { flow: "pre_authorized_code" } },
         { authorizationServerId: "other", credentialPayload: {} },
     ])("rejects an offer that can no longer be used: %j", async (session) => {

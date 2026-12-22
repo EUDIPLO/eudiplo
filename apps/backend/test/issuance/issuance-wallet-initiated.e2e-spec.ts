@@ -514,7 +514,7 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             const refused = await redeem(path, code).expect(400);
             expect(refused.body).toMatchObject({
                 error: "invalid_grant",
-                error_description: expect.stringContaining("was cancelled"),
+                error_description: "The credential offer is no longer valid",
             });
         });
 

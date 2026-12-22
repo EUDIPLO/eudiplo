@@ -58,6 +58,39 @@ export interface ChainedAsSession {
     expiresAt: Date;
 }
 
+/** Claims of a chained access token that tell which login it comes from. */
+export interface AccessTokenOrigin {
+    jti?: unknown;
+    upstream_iss?: unknown;
+    upstream_sub?: unknown;
+}
+
+/**
+ * The session an access token was issued for, among the `sessions` that name
+ * the same issuance session. An offer redeemed before the token endpoint
+ * redeemed it only once can have several, each of another person.
+ *
+ * A session keeps the ID of its latest token only. A token that a refresh
+ * replaced is valid until it expires, so it is matched by the person it names.
+ */
+export function sessionOfAccessToken(
+    sessions: readonly ChainedAsSession[],
+    token: AccessTokenOrigin,
+): ChainedAsSession | undefined {
+    return (
+        sessions.find(
+            ({ accessTokenJti }) =>
+                accessTokenJti !== undefined && accessTokenJti === token.jti,
+        ) ??
+        sessions.find(
+            ({ upstreamIdTokenClaims: person }) =>
+                typeof token.upstream_sub === "string" &&
+                person?.sub === token.upstream_sub &&
+                person.iss === token.upstream_iss,
+        )
+    );
+}
+
 /**
  * Whether `server` accepted the pushed authorization request of `session`.
  * The hosted servers of a tenant share one store, but each applies its own

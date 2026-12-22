@@ -1,4 +1,5 @@
 import type { AuthorizationIdentity } from "../../../configuration/credentials/domain/authorization-identity.js";
+import type { AccessTokenOrigin } from "../authorization/domain/chained-as-session.js";
 
 interface CredentialTokenIssuers {
     localIssuer: string;
@@ -19,9 +20,11 @@ export interface CredentialAuthorizationSources {
         advertised: boolean;
         configuration?: ExternalCredentialAuthorizationServer;
     }>;
+    /** Upstream identity of the login the verified access token comes from. */
     upstreamIdentity(
         tenantId: string,
         issuerState: string,
+        token: AccessTokenOrigin,
     ): Promise<AuthorizationIdentity | undefined>;
 }
 export const CREDENTIAL_AUTHORIZATION_SOURCES = Symbol(

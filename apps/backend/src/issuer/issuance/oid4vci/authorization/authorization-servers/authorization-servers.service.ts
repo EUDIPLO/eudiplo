@@ -19,6 +19,7 @@ import {
 import { CreateSession } from "../../../../../session/application/create-session.js";
 import { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
+import type { SessionUpdate } from "../../../../../session/domain/session-data.js";
 import {
     isTerminalStatus,
     SessionStatus,
@@ -54,13 +55,17 @@ import {
 import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import {
+    presentedCredentials,
+    redeemableIssuance,
+    updateRedeemableIssuance,
+} from "../application/redeem-offer.js";
+import {
     checkedPushedAuthorizationOffer,
     hostedAuthorizationDetails,
 } from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import {
     assertWalletInitiatedAllowed,
-    redeemWalletInitiatedIssuance,
     startWalletInitiatedIssuance,
 } from "../application/wallet-initiated-issuance.js";
 import { heldByAuthorizationServer } from "../domain/chained-as-session.js";
@@ -587,16 +592,8 @@ export class AuthorizationServersService {
             );
         }
 
-        if (session.issuerState && verifierSession.credentials) {
-            await this.sessionStore.updateForTenant(
-                session.tenantId,
-                session.issuerState,
-                {
-                    credentials: verifierSession.credentials as any,
-                },
-            );
-        }
-
+        // The credentials stay with the verifier session until the code is
+        // redeemed: someone else may present for the same offer meanwhile.
         const authorizationCode = randomBytes(32).toString("base64url");
         session.status = ChainedAsSessionStatus.AUTHORIZED;
         session.authorizationCode = hashAuthorizationCode(authorizationCode);
@@ -696,6 +693,31 @@ export class AuthorizationServersService {
             session,
             request,
         );
+
+        // Written to the issuance session when the code is redeemed.
+        const redemption: SessionUpdate = {
+            consumed: true,
+            consumedAt: new Date(),
+        };
+        if (request.grant_type === "authorization_code") {
+            try {
+                await redeemableIssuance(
+                    this.sessionStore,
+                    tenantId,
+                    session.issuerState,
+                    "invalid_grant",
+                );
+                redemption.credentials = await presentedCredentials(
+                    this.sessionStore,
+                    tenantId,
+                    // The verifier session has the ID of this session.
+                    session.id,
+                    "invalid_grant",
+                );
+            } catch (error) {
+                throw toOAuthHttpError(error, this.logger);
+            }
+        }
 
         const refreshTokens = refreshTokenPolicy(config.token);
         // A sealed refresh token carries its grant (`refreshTokenClaims: "token"`).
@@ -803,6 +825,7 @@ export class AuthorizationServersService {
                       grantType: request.grant_type,
                       sealedClaims: refreshTokens.sealedClaims,
                       grant: sealedGrant,
+                      redemption,
                       // As the credential endpoint sees this access token.
                       identity: () => ({
                           iss: tokenPayload.iss as string,
@@ -820,10 +843,13 @@ export class AuthorizationServersService {
         );
 
         if (request.grant_type === "authorization_code")
-            await redeemWalletInitiatedIssuance(
+            // Of all requests for codes of this offer, one gets a token.
+            await updateRedeemableIssuance(
                 this.sessionStore,
                 tenantId,
                 session.issuerState,
+                redemption,
+                "invalid_grant",
             ).catch((error) => {
                 throw toOAuthHttpError(error, this.logger);
             });

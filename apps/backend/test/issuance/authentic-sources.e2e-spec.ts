@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { INestApplication } from "@nestjs/common";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
@@ -26,7 +26,9 @@ import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.j
 import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
 import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
 import { IssuanceConfig } from "../../src/issuer/configuration/issuance/entities/issuance-config.entity.js";
-import { SessionStore } from "../../src/session/application/session-store.js";
+import { InteractiveAuthSessionEntity } from "../../src/issuer/issuance/oid4vci/entities/interactive-auth-session.entity.js";
+import { CreateSession } from "../../src/session/application/create-session.js";
+import { SessionStatus } from "../../src/session/domain/session-state.js";
 import {
     callbacks,
     getSignJwsCallback,
@@ -180,14 +182,6 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 credentialConfigurationIds: ["citizen"],
             })
             .expect(201);
-        // The PID the wallet presented in an earlier step of the session.
-        await app
-            .get(SessionStore)
-            .updateForTenant(tenantId, response.body.session, {
-                credentials: [
-                    { id: "pid", values: [{ family_name: "Rossi" }] },
-                ] as never,
-            });
         return response.body as { uri: string; session: string };
     }
 
@@ -213,6 +207,27 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
             status: "require_interaction",
             type: "redirect_to_web",
         });
+        // The PID the wallet presented in an earlier step of this authorization.
+        const presentationSessionId = randomUUID();
+        await app.get(CreateSession).execute({
+            id: presentationSessionId,
+            tenantId,
+            status: SessionStatus.Completed,
+            credentials: [
+                { id: "pid", values: [{ family_name: "Rossi" }] },
+            ] as never,
+        });
+        await app
+            .get(DataSource)
+            .getRepository(InteractiveAuthSessionEntity)
+            .update(
+                { tenantId, authSession: response.body.auth_session },
+                {
+                    completedStepsData: JSON.stringify([
+                        { presentationSessionId, presentationConfigId: "pid" },
+                    ]),
+                },
+            );
         return response.body as { auth_session: string; request_uri: string };
     }
 

@@ -41,7 +41,10 @@ function interactiveAuthorization(
         updateForTenant: vi.fn().mockResolvedValue(true),
         delete: vi.fn(),
     };
-    const sessionStore = { updateForTenant: vi.fn(), ...ports.sessionStore };
+    const sessionStore = {
+        updateIfUnconsumed: vi.fn().mockResolvedValue(true),
+        ...ports.sessionStore,
+    };
     const service = new InteractiveAuthorizationService(
         { publicUrl: "https://issuer.example" } as any,
         {} as any,
@@ -207,7 +210,7 @@ describe("InteractiveAuthorizationService PKCE", () => {
             code_verifier: CODE_VERIFIER,
         } as InteractiveAuthorizationRequestDto);
 
-        expect(sessionStore.updateForTenant).toHaveBeenCalledWith(
+        expect(sessionStore.updateIfUnconsumed).toHaveBeenCalledWith(
             "tenant-1",
             "offer-1",
             {
@@ -218,9 +221,12 @@ describe("InteractiveAuthorizationService PKCE", () => {
                     code_challenge_method: "S256",
                     authorization_details: authorizationDetails,
                 },
+                // Not those another authorization of the offer left.
+                credentials: null,
+                completedPresentationConfigIds: null,
             },
         );
-        const [, , update] = sessionStore.updateForTenant.mock.calls[0];
+        const [, , update] = sessionStore.updateIfUnconsumed.mock.calls[0];
         expect(
             update.authorization_code_expires_at.getTime() - Date.now(),
         ).toBeLessThanOrEqual(60_000);
@@ -412,7 +418,7 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
     });
 
     it("gives a second presentation step a new verifier session", async () => {
-        const updateForTenant = vi.fn();
+        const updateIfUnconsumed = vi.fn().mockResolvedValue(true);
         const execute = vi.fn().mockResolvedValue(undefined);
         const createRequest = vi.fn().mockResolvedValue({ uri: "request" });
         const { handle, authSessionRepository } = interactiveAuthorization(
@@ -434,10 +440,8 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
                     getForTenant: presentation(
                         { status: "completed" },
                         { status: "completed" },
-                        // The issuance session the step is recorded on.
-                        { completedPresentationConfigIds: null },
                     ),
-                    updateForTenant,
+                    updateIfUnconsumed,
                 },
                 oid4vpService: { getResponse: vi.fn(), createRequest },
                 createSession: { execute },
@@ -450,11 +454,19 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
             status: "require_interaction",
             type: "openid4vp_presentation",
         });
-        // The verified step is recorded on the issuance session, for an
-        // issuance policy that requires the presentation.
-        expect(updateForTenant).toHaveBeenCalledWith("tenant-1", "offer-1", {
-            completedPresentationConfigIds: ["pid"],
-        });
+        // Another person can run an authorization for the same offer, so
+        // the step stays with this one until its code is issued.
+        expect(updateIfUnconsumed).not.toHaveBeenCalled();
+        const [, { completedStepsData }] =
+            authSessionRepository.update.mock.calls.find(
+                ([, update]: any[]) => update.completedStepsData,
+            )!;
+        expect(JSON.parse(completedStepsData)).toMatchObject([
+            {
+                presentationSessionId: "presentation-1",
+                presentationConfigId: "pid",
+            },
+        ]);
         const [{ id: nextPresentationSessionId }] = execute.mock.calls[0];
         expect(nextPresentationSessionId).not.toBe("presentation-1");
         expect(nextPresentationSessionId).not.toBe("auth-session");
@@ -523,7 +535,7 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
             "wallet-nonce",
         );
         expect(authSessionRepository.update).not.toHaveBeenCalled();
-        expect(sessionStore.updateForTenant).not.toHaveBeenCalled();
+        expect(sessionStore.updateIfUnconsumed).not.toHaveBeenCalled();
     });
 
     it("completes the step with a verified presentation and forwards its credentials", async () => {
@@ -535,6 +547,7 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
                 sessionStore: {
                     getForTenant: presentation(
                         { status: "fetched" },
+                        { status: "completed", credentials },
                         { status: "completed", credentials },
                     ),
                 },
@@ -549,11 +562,115 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
             { response: "jwe" },
             "wallet-nonce",
         );
-        expect(sessionStore.updateForTenant).toHaveBeenCalledWith(
+        expect(sessionStore.updateIfUnconsumed).toHaveBeenCalledWith(
             "tenant-1",
             "offer-1",
-            { credentials },
+            expect.objectContaining({
+                credentials,
+                authorization_code: expect.any(String),
+            }),
         );
+    });
+
+    it("keeps the credentials of an offer that was redeemed during the step", async () => {
+        const { handle, authSessionRepository } = interactiveAuthorization(
+            presentationStep,
+            {
+                sessionStore: {
+                    getForTenant: presentation(
+                        { status: "completed" },
+                        { status: "completed", credentials: [{ id: "pid" }] },
+                        { status: "completed", credentials: [{ id: "pid" }] },
+                        { status: "active", consumed: true },
+                    ),
+                    updateIfUnconsumed: vi.fn().mockResolvedValue(false),
+                },
+            },
+        );
+
+        await expect(
+            handle(presentationResponse('{"response":"jwe"}')),
+        ).resolves.toEqual({
+            error: "invalid_request",
+            error_description: "The credential offer has already been used",
+        });
+        expect(authSessionRepository.update).not.toHaveBeenCalledWith(
+            "id-1",
+            expect.objectContaining({ status: "code_issued" }),
+        );
+    });
+
+    /** The second of two presentation steps, the first of which is done. */
+    const lastStep = (secondConfigId: string) => ({
+        ...presentationStep,
+        currentStepIndex: 1,
+        presentationSessionId: "presentation-2",
+        iaeActions: JSON.stringify(
+            ["pid", secondConfigId].map((presentationConfigId) => ({
+                type: "openid4vp_presentation",
+                presentationConfigId,
+            })),
+        ),
+        completedStepsData: JSON.stringify([
+            {
+                stepIndex: 0,
+                type: "openid4vp_presentation",
+                presentationSessionId: "presentation-1",
+                presentationConfigId: "pid",
+            },
+        ]),
+    });
+
+    it.each([
+        ["address", ["pid", "address"]],
+        ["pid", ["pid"]],
+    ])(
+        "stores all presentations and the credentials of the last one (%s) with the code",
+        async (secondConfigId, completedPresentationConfigIds) => {
+            const getForTenant = vi.fn(async (_tenant: string, id: string) => ({
+                id,
+                status: "completed",
+                credentials: [{ id }],
+            }));
+            const { handle, sessionStore } = interactiveAuthorization(
+                lastStep(secondConfigId),
+                { sessionStore: { getForTenant } },
+            );
+
+            await expect(
+                handle(presentationResponse('{"response":"jwe"}')),
+            ).resolves.toMatchObject({ status: "ok" });
+            expect(
+                sessionStore.updateIfUnconsumed,
+            ).toHaveBeenCalledExactlyOnceWith(
+                "tenant-1",
+                "offer-1",
+                expect.objectContaining({
+                    credentials: [{ id: "presentation-2" }],
+                    completedPresentationConfigIds,
+                }),
+            );
+        },
+    );
+
+    it("issues no code once the presentation was deleted", async () => {
+        const { handle, sessionStore } = interactiveAuthorization(
+            presentationStep,
+            {
+                sessionStore: {
+                    getForTenant: presentation(
+                        { status: "completed" },
+                        { status: "completed" },
+                        new SessionNotFound(),
+                    ),
+                },
+            },
+        );
+
+        await expect(
+            handle(presentationResponse('{"response":"jwe"}')),
+        ).resolves.toMatchObject({ error: "invalid_request" });
+        expect(sessionStore.updateIfUnconsumed).not.toHaveBeenCalled();
     });
 
     it("accepts a presentation the wallet already posted to the response_uri", async () => {
@@ -561,6 +678,7 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
         const { handle } = interactiveAuthorization(presentationStep, {
             sessionStore: {
                 getForTenant: presentation(
+                    { status: "completed" },
                     { status: "completed" },
                     { status: "completed" },
                 ),
@@ -1025,7 +1143,7 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
             code_verifier: CODE_VERIFIER,
         } as InteractiveAuthorizationRequestDto);
 
-        expect(sessionStore.updateForTenant).toHaveBeenCalledWith(
+        expect(sessionStore.updateIfUnconsumed).toHaveBeenCalledWith(
             "tenant-1",
             "offer-1",
             expect.objectContaining({
@@ -1068,9 +1186,6 @@ describe("InteractiveAuthorizationService combined steps", () => {
         internals.handleOpenid4vpResponse = vi
             .fn()
             .mockResolvedValue({ success: true });
-        internals.recordCompletedPresentation = vi
-            .fn()
-            .mockResolvedValue(undefined);
 
         const response = await handle({
             auth_session: "auth-session",

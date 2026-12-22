@@ -39,15 +39,21 @@ export function mayAuthorizeOffer(
 
 /**
  * Rejects redeeming a credential offer (PAR with `issuer_state`, the
- * authorization endpoint, the code exchange) once the offer lifetime passed or
- * the session is finished. Tokens already issued are not affected.
+ * authorization endpoint, the code exchange) once a wallet redeemed it, the
+ * offer lifetime passed or the session is finished. Tokens already issued are
+ * not affected.
  * @throws OAuthError with the given error code
  */
 export function assertOfferRedeemable(
-    session: Pick<SessionData, "status" | "expiresAt">,
+    session: Pick<SessionData, "status" | "expiresAt" | "consumed">,
     now: Date,
     code: OAuthErrorCode,
 ): void {
+    if (session.consumed)
+        throw new OAuthError(
+            code,
+            "The credential offer has already been used",
+        );
     try {
         assertSessionUsable(session, now);
     } catch (error) {

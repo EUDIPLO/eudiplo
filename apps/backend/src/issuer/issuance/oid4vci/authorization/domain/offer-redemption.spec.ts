@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SessionOfferRequest } from "../../../../../session/domain/session-data.js";
-import { mayAuthorizeOffer } from "./offer-redemption.js";
+import { SessionStatus } from "../../../../../session/domain/session-state.js";
+import {
+    assertOfferRedeemable,
+    mayAuthorizeOffer,
+} from "./offer-redemption.js";
 
 const offer = (request: Partial<SessionOfferRequest> = {}) => ({
     response_type: "uri" as const,
@@ -70,6 +74,32 @@ describe("mayAuthorizeOffer", () => {
         expect(mayAuthorizeOffer({}, "login")).toBe(true);
         expect(mayAuthorizeOffer({ credentialPayload: offer() }, "login")).toBe(
             true,
+        );
+    });
+});
+
+describe("assertOfferRedeemable", () => {
+    const now = new Date();
+    const open = { status: SessionStatus.Active, consumed: false };
+
+    it("accepts an open offer", () => {
+        expect(() =>
+            assertOfferRedeemable(open, now, "invalid_grant"),
+        ).not.toThrow();
+    });
+
+    it.each([
+        [{ consumed: true }, "The credential offer has already been used"],
+        [{ expiresAt: now }, "The credential offer has expired"],
+        [
+            { status: SessionStatus.Cancelled },
+            "The credential offer is no longer valid",
+        ],
+    ])("refuses an offer with %j", (change, description) => {
+        expect(() =>
+            assertOfferRedeemable({ ...open, ...change }, now, "invalid_grant"),
+        ).toThrow(
+            expect.objectContaining({ code: "invalid_grant", description }),
         );
     });
 });

@@ -26,6 +26,11 @@ export interface CheckSubjectBindingInput {
      * carried, possibly undefined. Absent for claims of the offer itself.
      */
     sourceAnswer?: { session: string | undefined };
+    /**
+     * Only sets the record on `session`, for a caller that stores it with its
+     * own update of the session.
+     */
+    storedByCaller?: boolean;
 }
 
 /**
@@ -91,11 +96,14 @@ export class CheckSubjectBinding {
         );
         const subjectBindings = {
             ...current.subjectBindings,
+            // Those of earlier checks are not stored yet.
+            ...(input.storedByCaller ? session.subjectBindings : {}),
             [credentialConfigurationId]: record,
         };
-        await this.sessions.updateForTenant(session.tenantId, session.id, {
-            subjectBindings,
-        });
+        if (!input.storedByCaller)
+            await this.sessions.updateForTenant(session.tenantId, session.id, {
+                subjectBindings,
+            });
         session.subjectBindings = subjectBindings;
 
         // A refused issuance must not be hidden by a register error; an

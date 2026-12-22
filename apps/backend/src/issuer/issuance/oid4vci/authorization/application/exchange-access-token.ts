@@ -299,16 +299,9 @@ export class ExchangeAccessToken {
             reference: session.reference ?? null,
         };
 
-        // Single use: sessions consumed by the token or credential endpoint
-        // cannot be redeemed again. Refresh tokens remain usable.
-        if (!isRefreshGrant && session.consumed) {
-            throw new OAuthError(
-                "invalid_grant",
-                "The credential offer has already been used",
-            );
-        }
-        // The offer lifetime limits redeeming the code only; refresh tokens
-        // keep their own lifetime after the session is fetched or completed.
+        // Single use, within the offer lifetime. Both limit redeeming the code
+        // only; refresh tokens stay usable and keep their own lifetime after
+        // the session is fetched or completed.
         if (!isRefreshGrant) {
             assertOfferRedeemable(session, new Date(), "invalid_grant");
             assertCodeIssuedForGrant(
@@ -727,6 +720,15 @@ export class ExchangeAccessToken {
                 session.id,
                 {
                     consumed: true,
+                    // As presented for this code: another authorization of
+                    // the offer may have replaced them since it was read.
+                    credentials: session.credentials,
+                    completedPresentationConfigIds:
+                        session.completedPresentationConfigIds,
+                    // Of the claims resolved for a sealed refresh token.
+                    ...(session.subjectBindings
+                        ? { subjectBindings: session.subjectBindings }
+                        : {}),
                     dpop_jkt: dpop?.jwkThumbprint ?? session.dpop_jkt,
                     client_key_jkt: clientKeyJkt,
                     // Credentials of the session follow this wallet instance.

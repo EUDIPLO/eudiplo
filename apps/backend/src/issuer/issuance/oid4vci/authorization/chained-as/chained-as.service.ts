@@ -24,6 +24,7 @@ import {
 import { CreateSession } from "../../../../../session/application/create-session.js";
 import { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
+import type { SessionUpdate } from "../../../../../session/domain/session-data.js";
 import { FederationTrustService } from "../../../../../trust/federation-trust.service.js";
 import { FederationTrustSource } from "../../../../../trust/types.js";
 import { WalletAttestationService } from "../../../../../trust/wallet-attestation.service.js";
@@ -57,16 +58,23 @@ import {
 import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import {
+    redeemableIssuance,
+    updateRedeemableIssuance,
+} from "../application/redeem-offer.js";
+import {
     checkedPushedAuthorizationOffer,
     hostedAuthorizationDetails,
 } from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import {
     assertWalletInitiatedAllowed,
-    redeemWalletInitiatedIssuance,
     startWalletInitiatedIssuance,
 } from "../application/wallet-initiated-issuance.js";
-import { heldByAuthorizationServer } from "../domain/chained-as-session.js";
+import {
+    type AccessTokenOrigin,
+    heldByAuthorizationServer,
+    sessionOfAccessToken,
+} from "../domain/chained-as-session.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { CHAINED_SERVER, looksSealed } from "../domain/sealed-refresh-grant.js";
@@ -933,6 +941,24 @@ export class ChainedAsService {
             request,
         );
 
+        // Written to the issuance session when the code is redeemed.
+        const redemption: SessionUpdate = {
+            consumed: true,
+            consumedAt: new Date(),
+        };
+        if (request.grant_type === "authorization_code") {
+            try {
+                await redeemableIssuance(
+                    this.sessionStore,
+                    tenantId,
+                    session.issuerState,
+                    "invalid_grant",
+                );
+            } catch (error) {
+                throw toOAuthHttpError(error, this.logger);
+            }
+        }
+
         const refreshTokens = refreshTokenPolicy(config.token);
         // A sealed refresh token carries its grant (`refreshTokenClaims: "token"`).
         const sealedGrant =
@@ -1034,6 +1060,7 @@ export class ChainedAsService {
                       grantType: request.grant_type,
                       sealedClaims: refreshTokens.sealedClaims,
                       grant: sealedGrant,
+                      redemption,
                       identity: () =>
                           upstreamIdentity(session) ?? {
                               iss: chainedAsUrl,
@@ -1057,10 +1084,13 @@ export class ChainedAsService {
         );
 
         if (request.grant_type === "authorization_code")
-            await redeemWalletInitiatedIssuance(
+            // Of all requests for codes of this offer, one gets a token.
+            await updateRedeemableIssuance(
                 this.sessionStore,
                 tenantId,
                 session.issuerState,
+                redemption,
+                "invalid_grant",
             ).catch((error) => {
                 throw toOAuthHttpError(error, this.logger);
             });
@@ -1140,20 +1170,22 @@ export class ChainedAsService {
     }
 
     /**
-     * Get upstream identity claims by issuer state.
+     * Upstream identity of the person whose login an access token comes from.
      * Used to retrieve the upstream OIDC provider's claims for webhook calls.
      *
      * @param tenantId Tenant of the issuance session
      * @param issuerState ID of the issuance session (the chained token's `issuer_state` claim)
+     * @param token Claims of the verified access token
      * @returns Upstream identity with issuer, subject, and all token claims, or undefined if not found
      */
-    async getUpstreamIdentityByIssuerState(
+    async getUpstreamIdentity(
         tenantId: string,
         issuerState: string,
+        token: AccessTokenOrigin,
     ): Promise<AuthorizationIdentity | undefined> {
-        const chainedSession = await this.sessionRepository.findByIssuerState(
-            tenantId,
-            issuerState,
+        const chainedSession = sessionOfAccessToken(
+            await this.sessionRepository.findTokenIssued(tenantId, issuerState),
+            token,
         );
 
         return chainedSession ? upstreamIdentity(chainedSession) : undefined;

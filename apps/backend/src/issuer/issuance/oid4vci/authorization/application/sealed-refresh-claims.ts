@@ -47,6 +47,9 @@ export class ResolveSealedClaims {
     ) {}
 
     /**
+     * Subject-binding records are only set on `session`: the caller stores
+     * them once the request redeemed its code.
+     *
      * @returns the claims per configuration, without those of configurations
      * that have no source (they are issued from their fields' defaults), or
      * `undefined` when a granted configuration requires approval or a source
@@ -124,6 +127,7 @@ export class ResolveSealedClaims {
             credentialConfigurationId,
             claims: result?.claims,
             stage: "credential_request",
+            storedByCaller: true,
             ...(result?.remote
                 ? { sourceAnswer: { session: result.session } }
                 : {}),

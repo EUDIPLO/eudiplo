@@ -14,6 +14,7 @@ export class CredentialSessionAuthorizationDenied extends Error {
 export interface VerifiedCredentialToken extends Record<string, unknown> {
     iss: string;
     sub: string;
+    jti?: string;
 }
 
 /** The session an access token claims to belong to, and how it was derived. */
