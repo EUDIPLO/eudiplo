@@ -8,8 +8,7 @@ export type HostedAuthorizationServer =
 
 /** An authorization server entry that can be advertised to wallets. */
 export type AuthorizationServerEndpoint =
-    | { kind: "external"; issuer: string }
-    | HostedAuthorizationServer;
+    { kind: "external"; issuer: string } | HostedAuthorizationServer;
 
 type ConfiguredServer = ManagedAuthorizationServerData & {
     issuer?: unknown;

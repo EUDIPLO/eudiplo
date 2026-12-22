@@ -20,8 +20,7 @@ export type DirectoryResourceDefinition = {
 };
 
 export type TenantResourceDefinition =
-    | FixedFileResourceDefinition
-    | DirectoryResourceDefinition;
+    FixedFileResourceDefinition | DirectoryResourceDefinition;
 
 export interface ValidationIssue {
     file: string;

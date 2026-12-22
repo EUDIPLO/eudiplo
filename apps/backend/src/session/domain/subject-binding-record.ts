@@ -12,10 +12,7 @@ export type SubjectBindingStage =
     | "authentic_source";
 
 export type SubjectBindingFieldResult =
-    | "match"
-    | "mismatch"
-    | "missing_presented"
-    | "missing_source";
+    "match" | "mismatch" | "missing_presented" | "missing_source";
 
 /**
  * One compared claim pair. Values are kept as digests only: the event

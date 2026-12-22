@@ -89,9 +89,7 @@ type MdocSessionDataIso18013 = {
 };
 
 export type MdocSessionData =
-    | MdocSessionDataOid4vp
-    | MdocSessionDataDcApi
-    | MdocSessionDataIso18013;
+    MdocSessionDataOid4vp | MdocSessionDataDcApi | MdocSessionDataIso18013;
 
 export type RequestedMdocClaimPath = string[];
 

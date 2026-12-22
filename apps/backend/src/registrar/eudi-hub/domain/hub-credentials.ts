@@ -55,8 +55,7 @@ export function hubCredentialsForDcql(
 }
 
 type Checked<T> =
-    | { value: T; problem?: undefined }
-    | { value?: undefined; problem: string };
+    { value: T; problem?: undefined } | { value?: undefined; problem: string };
 
 /** The `vct` or `docType` of a credential query, the only meta it may have. */
 function hubType(query: Record<string, any>, name: string): Checked<string> {
