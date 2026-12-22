@@ -55,45 +55,34 @@ export class SelectAuthorizationServer {
                 credentialIssuer,
             ).length > 1;
 
+        const issuerOf = (server: (typeof enabled)[number]) => {
+            const endpoint = toAuthorizationServerEndpoint(server);
+            return endpoint
+                ? authorizationServerIssuer(endpoint, credentialIssuer)
+                : undefined;
+        };
+
         if (requested) {
-            for (const server of enabled) {
-                if (server.id !== requested) continue;
-                const endpoint = toAuthorizationServerEndpoint(server);
-                if (endpoint) {
-                    const issuer = authorizationServerIssuer(
-                        endpoint,
-                        credentialIssuer,
-                    );
-                    // Historical behavior: an explicit selection stores the
-                    // resolved issuer URL, not the configured server id.
-                    return { issuer, sessionServerId: issuer, nameInOffer };
-                }
-            }
-            if (
-                preAuthorized &&
-                allEnabled.some((server) => server.id === requested)
-            )
-                throw new AuthorizationServerNotConfigured(
-                    `Authorization server '${requested}' cannot redeem pre-authorized codes; only the built-in server can. Name the built-in server, or use the authorization_code flow.`,
-                );
+            const issuer = enabled
+                .filter((server) => server.id === requested)
+                .map(issuerOf)
+                .find(Boolean);
+            // Historical behavior: an explicit selection stores the resolved
+            // issuer URL, not the configured server id.
+            if (issuer) return { issuer, sessionServerId: issuer, nameInOffer };
+            const otherType = allEnabled.some(
+                (server) => server.id === requested,
+            );
             throw new AuthorizationServerNotConfigured(
-                `Authorization server '${requested}' is not configured or enabled`,
+                preAuthorized && otherType
+                    ? `Authorization server '${requested}' cannot redeem pre-authorized codes; only the built-in server can. Name the built-in server, or use the authorization_code flow.`
+                    : `Authorization server '${requested}' is not configured or enabled`,
             );
         }
 
-        for (const server of enabled) {
-            const endpoint = toAuthorizationServerEndpoint(server);
-            if (endpoint) {
-                return {
-                    issuer: authorizationServerIssuer(
-                        endpoint,
-                        credentialIssuer,
-                    ),
-                    sessionServerId: enabled[0]?.id,
-                    nameInOffer,
-                };
-            }
-        }
+        const issuer = enabled.map(issuerOf).find(Boolean);
+        if (issuer)
+            return { issuer, sessionServerId: enabled[0]?.id, nameInOffer };
         throw new AuthorizationServerNotConfigured(
             preAuthorized && allEnabled.length > 0
                 ? "A pre_authorized_code offer needs an enabled built-in authorization server; the issuance configuration has none. Enable it, or use the authorization_code flow."
