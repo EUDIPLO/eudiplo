@@ -160,6 +160,12 @@ mat-card-content h3 {
 }
 
 // The secret a chained server names, on its own line below the issuer and client
-.client-secret-ref {
+.client-secret-ref,
+.wallet-initiated {
   display: block;
+}
+
+.wallet-initiated code {
+  display: block;
+  overflow-wrap: anywhere;
 }

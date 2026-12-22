@@ -6,7 +6,6 @@ import { stubSecretReferences } from "../../../../../../test/secrets/secret-test
 import { memorySecretStore } from "../../../../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../../../../platform/secrets/application/secret-references.js";
 import { SecretFieldValues } from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
-import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { TypeOrmChainedAsSessionRepository } from "../adapters/typeorm-chained-as-session.repository.js";
 import { ChainedAsSessionStatus } from "../domain/chained-as-session.js";
 import { hashRefreshToken } from "../domain/token-grant-rules.js";
@@ -420,105 +419,6 @@ describe("ChainedAsService upstream client secret", () => {
     });
 });
 
-describe("ChainedAsService disabled credential configurations", () => {
-    const service = (
-        disabled: string[],
-        getForTenant: ReturnType<typeof vi.fn>,
-    ): {
-        check: (
-            session: Record<string, unknown>,
-            grant: "refresh_token" | "code",
-        ) => Promise<void>;
-        disabledAmong: ReturnType<typeof vi.fn>;
-    } => {
-        const disabledAmong = vi.fn(
-            async (_tenantId: string, ids: readonly string[]) =>
-                ids.filter((id) => disabled.includes(id)),
-        );
-        const instance = Object.assign(
-            Object.create(ChainedAsService.prototype) as ChainedAsService,
-            {
-                sessionStore: { getForTenant },
-                disabledConfigurations: { disabledAmong },
-                logger: { warn: vi.fn(), error: vi.fn() },
-            },
-        ) as unknown as {
-            assertNoDisabledConfiguration: (
-                tenantId: string,
-                session: Record<string, unknown>,
-                grant: "refresh_token" | "code",
-            ) => Promise<void>;
-        };
-        return {
-            check: (session, grant) =>
-                instance.assertNoDisabledConfiguration("t", session, grant),
-            disabledAmong,
-        };
-    };
-
-    it("refuses a refresh with invalid_grant when the offer of the session names a disabled configuration", async () => {
-        const { check } = service(
-            ["pid"],
-            vi.fn().mockResolvedValue({ credentialConfigurationIds: ["pid"] }),
-        );
-        const error = await check(
-            { issuerState: "offer-session" },
-            "refresh_token",
-        ).catch((e: unknown) => e);
-        expect(error).toMatchObject({
-            response: {
-                error: "invalid_grant",
-                error_description:
-                    "The refresh_token cannot be used: credential configuration 'pid' is disabled",
-            },
-        });
-    });
-
-    it("also counts the configurations of authorization_details, and the code grant", async () => {
-        const { check, disabledAmong } = service(
-            ["mdl"],
-            vi.fn().mockRejectedValue(new SessionNotFound()),
-        );
-        await expect(
-            check(
-                {
-                    issuerState: "unknown",
-                    authorizationDetails: [
-                        { credential_configuration_id: "mdl" },
-                    ],
-                },
-                "code",
-            ),
-        ).rejects.toMatchObject({
-            response: {
-                error_description:
-                    "The authorization grant cannot be used: credential configuration 'mdl' is disabled",
-            },
-        });
-        expect(disabledAmong).toHaveBeenCalledWith("t", ["mdl"]);
-    });
-
-    it("lets other lookup failures through instead of skipping the check", async () => {
-        const { check } = service(
-            [],
-            vi.fn().mockRejectedValue(new Error("database down")),
-        );
-        await expect(
-            check({ issuerState: "offer-session" }, "refresh_token"),
-        ).rejects.toThrow("database down");
-    });
-
-    it("passes when nothing is disabled", async () => {
-        const { check } = service(
-            [],
-            vi.fn().mockResolvedValue({ credentialConfigurationIds: ["pid"] }),
-        );
-        await expect(
-            check({ issuerState: "offer-session" }, "refresh_token"),
-        ).resolves.toBeUndefined();
-    });
-});
-
 describe("ChainedAsService refresh token rotation", () => {
     let db: DataSource;
 
@@ -561,7 +461,8 @@ describe("ChainedAsService refresh token rotation", () => {
             {
                 settings: { publicUrl: "https://issuer.example" },
                 getChainedAsConfig: vi.fn().mockResolvedValue({}),
-                assertNoDisabledConfiguration: vi.fn(),
+                sessionStore: { getForTenant: vi.fn().mockResolvedValue({}) },
+                disabledConfigurations: { disabledAmong: async () => [] },
                 issuanceService: {
                     getIssuanceConfiguration: vi.fn().mockResolvedValue({}),
                 },
@@ -664,7 +565,10 @@ describe("ChainedAsService refresh token rotation", () => {
                     getChainedAsConfig: vi
                         .fn()
                         .mockResolvedValue(token ? { token } : {}),
-                    assertNoDisabledConfiguration: vi.fn(),
+                    sessionStore: {
+                        getForTenant: vi.fn().mockResolvedValue({}),
+                    },
+                    disabledConfigurations: { disabledAmong: async () => [] },
                     issuanceService: {
                         getIssuanceConfiguration: vi.fn().mockResolvedValue({}),
                     },

@@ -6,6 +6,7 @@ import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-regi
 import {
     type ChainedAsSession,
     ChainedAsSessionStatus,
+    heldByAuthorizationServer,
 } from "../domain/chained-as-session.js";
 import { OAuthError, type OAuthErrorCode } from "../domain/oauth-error.js";
 import {
@@ -111,6 +112,7 @@ export async function resolveSessionForTokenRequest(
         "findByRefreshToken" | "findAuthorizedByCode"
     >,
     tenantId: string,
+    server: string,
     request: ChainedAsTokenRequestDto,
     refreshTokens: RefreshTokenPolicy,
 ): Promise<ChainedAsSession> {
@@ -134,7 +136,7 @@ export async function resolveSessionForTokenRequest(
             hashRefreshToken(request.refresh_token),
         );
 
-        if (!session) {
+        if (!session || !heldByAuthorizationServer(session, server)) {
             tokenError("invalid_grant", "Invalid or expired refresh_token");
         }
 
@@ -164,7 +166,7 @@ export async function resolveSessionForTokenRequest(
         hashAuthorizationCode(request.code),
     );
 
-    if (!session) {
+    if (!session || !heldByAuthorizationServer(session, server)) {
         tokenError("invalid_grant", "Invalid authorization code");
     }
 

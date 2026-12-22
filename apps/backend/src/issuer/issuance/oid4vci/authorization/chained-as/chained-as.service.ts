@@ -21,8 +21,8 @@ import {
     SECRET_FIELD_VALUES,
     type SecretFieldValues,
 } from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { CreateSession } from "../../../../../session/application/create-session.js";
 import { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
-import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import { FederationTrustService } from "../../../../../trust/federation-trust.service.js";
 import { FederationTrustSource } from "../../../../../trust/types.js";
@@ -32,7 +32,6 @@ import { AuthorizationIdentity } from "../../../../configuration/credentials/dom
 import { upstreamClientSecretUse } from "../../../../configuration/issuance/domain/upstream-client-secret.js";
 import type { ChainedAsConfig } from "../../../../configuration/issuance/dto/chained-as-config.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
-import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import {
     tokenErrorResponse,
     toOAuthHttpError,
@@ -54,9 +53,16 @@ import {
     UNKNOWN_CREDENTIAL_CONFIGURATIONS,
     type UnknownCredentialConfigurations,
 } from "../../ports/unknown-credential-configurations.js";
+import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
+import {
+    assertWalletInitiatedAllowed,
+    redeemWalletInitiatedIssuance,
+    startWalletInitiatedIssuance,
+} from "../application/wallet-initiated-issuance.js";
+import { heldByAuthorizationServer } from "../domain/chained-as-session.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { CHAINED_SERVER, looksSealed } from "../domain/sealed-refresh-grant.js";
@@ -103,6 +109,11 @@ import {
     OIDC_TOKEN_EXCHANGER,
     type OidcTokenExchanger,
 } from "./ports/oidc-token-exchanger.js";
+
+/** The chained server entry of the issuance configuration, as this service uses it. */
+type HostedChainedAsConfig = ChainedAsConfig & {
+    walletInitiatedRedirectUris?: string[];
+};
 
 /**
  * Service implementing Chained Authorization Server functionality.
@@ -155,6 +166,7 @@ export class ChainedAsService {
         @Inject(OIDC_TOKEN_EXCHANGER)
         private readonly oidcTokenExchanger: OidcTokenExchanger,
         private readonly keyChainService: KeyChainService,
+        private readonly createSession: CreateSession,
         private readonly sessionStore: SessionStore,
         private readonly issuanceService: IssuanceService,
         private readonly federationTrustService: FederationTrustService,
@@ -228,7 +240,7 @@ export class ChainedAsService {
      * Get the Chained AS configuration for a tenant.
      * @throws NotFoundException if chained AS is not configured or not enabled
      */
-    async getChainedAsConfig(tenantId: string): Promise<ChainedAsConfig> {
+    async getChainedAsConfig(tenantId: string): Promise<HostedChainedAsConfig> {
         const issuanceConfig =
             await this.issuanceService.getIssuanceConfiguration(tenantId);
 
@@ -239,6 +251,7 @@ export class ChainedAsService {
             upstream: ChainedAsConfig["upstream"];
             token?: NonNullable<ChainedAsConfig["token"]>;
             requireDPoP?: NonNullable<ChainedAsConfig["requireDPoP"]>;
+            walletInitiatedRedirectUris?: string[];
             walletAttestationRequired?: NonNullable<
                 ChainedAsConfig["walletAttestationRequired"]
             >;
@@ -267,13 +280,15 @@ export class ChainedAsService {
                 upstream: chainedServer.upstream,
                 token: chainedServer.token,
                 requireDPoP: chainedServer.requireDPoP,
+                walletInitiatedRedirectUris:
+                    chainedServer.walletInitiatedRedirectUris,
                 walletAttestationRequired:
                     chainedServer.walletAttestationRequired,
                 walletProviderTrustLists:
                     chainedServer.walletProviderTrustLists,
                 walletAttestationStatusCheckMode:
                     chainedServer.walletAttestationStatusCheckMode,
-            } as ChainedAsConfig;
+            } as HostedChainedAsConfig;
         }
 
         throw new NotFoundException(
@@ -460,6 +475,7 @@ export class ChainedAsService {
             ReturnType<typeof checkedPushedAuthorizationOffer>
         >;
         try {
+            assertWalletInitiatedAllowed(config, request);
             checked = await checkedPushedAuthorizationOffer(
                 this.sessionStore,
                 this.unknownConfigurations,
@@ -473,9 +489,6 @@ export class ChainedAsService {
                 );
             throw toOAuthHttpError(error, this.logger);
         }
-        // A wallet-initiated request gets an issuer_state of its own.
-        const issuerState = checked.offerId ?? v4();
-
         // RFC 9449 Section 10: a valid DPoP proof binds the code to its key.
         const dpopJkt = await verifyChainedAsDpopProof(
             this.dpopVerification(tenantId),
@@ -483,6 +496,15 @@ export class ChainedAsService {
             dpopJwt,
             { required: !!config.requireDPoP },
         );
+
+        // A wallet-initiated request gets an issuance session of its own.
+        const issuerState =
+            checked.offerId ??
+            (await startWalletInitiatedIssuance(
+                this.createSession,
+                tenantId,
+                checked.authorizationDetails,
+            ));
 
         // Create the session
         const sessionId = v4();
@@ -495,6 +517,7 @@ export class ChainedAsService {
             tenantId,
             status: ChainedAsSessionStatus.PENDING_AUTHORIZE,
             issuerState,
+            authorizationServer: CHAINED_SERVER,
             clientId: request.client_id,
             redirectUri: request.redirect_uri,
             codeChallenge: request.code_challenge,
@@ -557,7 +580,7 @@ export class ChainedAsService {
             ChainedAsSessionStatus.PENDING_AUTHORIZE,
         );
 
-        if (!session) {
+        if (!session || !heldByAuthorizationServer(session, CHAINED_SERVER)) {
             throw new BadRequestException("Invalid or expired request_uri");
         }
 
@@ -882,6 +905,7 @@ export class ChainedAsService {
         const session = await resolveSessionForTokenRequest(
             this.sessionRepository,
             tenantId,
+            CHAINED_SERVER,
             request,
             refreshTokenPolicy(config.token),
         );
@@ -926,12 +950,18 @@ export class ChainedAsService {
 
         // After the grant is checked, so that a code alone does not tell
         // which configurations are disabled.
-        await this.assertNoDisabledConfiguration(
+        await assertNoDisabledGrant(
+            {
+                sessions: this.sessionStore,
+                disabledConfigurations: this.disabledConfigurations,
+            },
             tenantId,
             session,
             request.grant_type === "refresh_token" ? "refresh_token" : "code",
             sealedGrant?.cfg,
-        );
+        ).catch((error) => {
+            throw toOAuthHttpError(error, this.logger);
+        });
 
         const { tokenType, dpopJkt } = await resolveTokenBinding(
             this.dpopVerification(tenantId),
@@ -1010,6 +1040,14 @@ export class ChainedAsService {
             new Date(Date.now() + tokenLifetime * 1000),
         );
 
+        if (request.grant_type === "authorization_code")
+            await redeemWalletInitiatedIssuance(
+                this.sessionStore,
+                tenantId,
+                session.issuerState,
+            ).catch((error) => {
+                throw toOAuthHttpError(error, this.logger);
+            });
         await persistTokenRequestSession(
             this.sessionRepository,
             session,
@@ -1039,56 +1077,6 @@ export class ChainedAsService {
                 }),
             ...(refreshToken && { refresh_token: refreshToken }),
         };
-    }
-
-    /**
-     * Refuses the token request (`invalid_grant`) while a credential
-     * configuration the session authorized is disabled: the published
-     * metadata no longer lists it, which an offer must match (OID4VCI 1.0
-     * Section 4.1.1), and a refresh would issue new credentials of it. The
-     * configurations are those of the offer the session belongs to and of
-     * its `authorization_details`.
-     */
-    private async assertNoDisabledConfiguration(
-        tenantId: string,
-        session: ChainedAsSession,
-        grant: "refresh_token" | "code",
-        sealedConfigurationIds: readonly string[] = [],
-    ): Promise<void> {
-        const offer = session.issuerState
-            ? await this.sessionStore
-                  .getForTenant(tenantId, session.issuerState)
-                  // A wallet-initiated session names no offer; any other
-                  // failure must not skip the check.
-                  .catch((error: unknown) => {
-                      if (error instanceof SessionNotFound) return undefined;
-                      throw error;
-                  })
-            : undefined;
-        const ids = [
-            ...sealedConfigurationIds,
-            ...(offer?.credentialConfigurationIds ?? []),
-            ...(session.authorizationDetails ?? []).flatMap((detail) =>
-                typeof detail.credential_configuration_id === "string"
-                    ? [detail.credential_configuration_id]
-                    : [],
-            ),
-        ];
-        const disabled = await this.disabledConfigurations.disabledAmong(
-            tenantId,
-            ids,
-        );
-        if (disabled.length > 0) {
-            // Through the OAuth error mapping, which keeps error_description
-            // within the characters RFC 6749 allows.
-            throw toOAuthHttpError(
-                new OAuthError(
-                    "invalid_grant",
-                    disabledGrantDescription(grant, disabled),
-                ),
-                this.logger,
-            );
-        }
     }
 
     /**

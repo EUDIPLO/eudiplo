@@ -38,6 +38,11 @@ import {
     type Oid4vciSettings,
 } from "../../oid4vci-settings.js";
 import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+    NONE_DISABLED,
+} from "../../ports/disabled-credential-configurations.js";
+import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
 } from "../../ports/dpop-proof-replay-registry.js";
@@ -45,11 +50,19 @@ import {
     UNKNOWN_CREDENTIAL_CONFIGURATIONS,
     type UnknownCredentialConfigurations,
 } from "../../ports/unknown-credential-configurations.js";
+import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
+import {
+    assertWalletInitiatedAllowed,
+    redeemWalletInitiatedIssuance,
+    startWalletInitiatedIssuance,
+} from "../application/wallet-initiated-issuance.js";
+import { heldByAuthorizationServer } from "../domain/chained-as-session.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
+import { oid4vpServer } from "../domain/sealed-refresh-grant.js";
 import {
     hashAuthorizationCode,
     hostedAccessTokenLifetimeSeconds,
@@ -91,6 +104,7 @@ type Oid4VpManagedAuthorizationServerConfig =
         presentationConfigId: string;
         token?: ChainedAsTokenConfig;
         requireDPoP?: boolean;
+        walletInitiatedRedirectUris?: string[];
         walletAttestationRequired?: boolean;
         walletProviderTrustLists?: TrustListRef[];
     };
@@ -145,6 +159,8 @@ export class AuthorizationServersService {
         private readonly events: EventRecorder = NO_EVENTS,
         private readonly hostedSealedRefresh: HostedSealedRefresh,
         private readonly offerClaimsRemoved: OfferClaimsRemoved,
+        @Inject(DISABLED_CREDENTIAL_CONFIGURATIONS)
+        private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
     ) {}
 
     getAuthorizationServerBaseUrl(
@@ -349,6 +365,7 @@ export class AuthorizationServersService {
             ReturnType<typeof checkedPushedAuthorizationOffer>
         >;
         try {
+            assertWalletInitiatedAllowed(config, request);
             checked = await checkedPushedAuthorizationOffer(
                 this.sessionStore,
                 this.unknownConfigurations,
@@ -362,9 +379,6 @@ export class AuthorizationServersService {
                 );
             throw toOAuthHttpError(error, this.logger);
         }
-        // A wallet-initiated request gets an issuer_state of its own.
-        const issuerState = checked.offerId ?? v4();
-
         // RFC 9449 Section 10: a valid DPoP proof binds the code to its key.
         const dpopJkt = await verifyChainedAsDpopProof(
             this.dpopVerification(tenantId, authorizationServerId),
@@ -372,6 +386,15 @@ export class AuthorizationServersService {
             dpopJwt,
             { required: !!config.requireDPoP },
         );
+
+        // A wallet-initiated request gets an issuance session of its own.
+        const issuerState =
+            checked.offerId ??
+            (await startWalletInitiatedIssuance(
+                this.createSession,
+                tenantId,
+                checked.authorizationDetails,
+            ));
 
         const sessionId = v4();
         const expiresAt = new Date(
@@ -383,6 +406,7 @@ export class AuthorizationServersService {
             tenantId,
             status: ChainedAsSessionStatus.PENDING_AUTHORIZE,
             issuerState,
+            authorizationServer: oid4vpServer(authorizationServerId),
             clientId: request.client_id,
             redirectUri: request.redirect_uri,
             codeChallenge: request.code_challenge,
@@ -434,7 +458,13 @@ export class AuthorizationServersService {
             ChainedAsSessionStatus.PENDING_AUTHORIZE,
         );
 
-        if (!session) {
+        if (
+            !session ||
+            !heldByAuthorizationServer(
+                session,
+                oid4vpServer(authorizationServerId),
+            )
+        ) {
             throw new BadRequestException("Invalid or expired request_uri");
         }
 
@@ -506,7 +536,13 @@ export class AuthorizationServersService {
             ChainedAsSessionStatus.PENDING_VP_CALLBACK,
         );
 
-        if (!session) {
+        if (
+            !session ||
+            !heldByAuthorizationServer(
+                session,
+                oid4vpServer(authorizationServerId),
+            )
+        ) {
             throw new BadRequestException(
                 "Invalid or expired callback session",
             );
@@ -641,9 +677,11 @@ export class AuthorizationServersService {
             throw toOAuthHttpError(error, this.logger);
         });
 
+        const server = oid4vpServer(authorizationServerId);
         const session = await resolveSessionForTokenRequest(
             this.sessionRepository,
             tenantId,
+            server,
             request,
             refreshTokenPolicy(config.token),
         );
@@ -654,7 +692,6 @@ export class AuthorizationServersService {
         );
 
         const refreshTokens = refreshTokenPolicy(config.token);
-        const server = `oid4vp:${authorizationServerId}`;
         // A sealed refresh token carries its grant (`refreshTokenClaims: "token"`).
         const sealedGrant =
             request.grant_type === "refresh_token" && request.refresh_token
@@ -677,6 +714,22 @@ export class AuthorizationServersService {
             request,
             Boolean(sealedGrant),
         );
+        // A refresh would issue new credentials of a disabled configuration.
+        // A code is not refused here: the credential endpoint refuses its
+        // disabled configurations.
+        if (request.grant_type === "refresh_token")
+            await assertNoDisabledGrant(
+                {
+                    sessions: this.sessionStore,
+                    disabledConfigurations: this.disabledConfigurations,
+                },
+                tenantId,
+                session,
+                "refresh_token",
+                sealedGrant?.cfg,
+            ).catch((error) => {
+                throw toOAuthHttpError(error, this.logger);
+            });
 
         const { tokenType, dpopJkt } = await resolveTokenBinding(
             this.dpopVerification(tenantId, authorizationServerId),
@@ -753,6 +806,14 @@ export class AuthorizationServersService {
             new Date(Date.now() + tokenLifetime * 1000),
         );
 
+        if (request.grant_type === "authorization_code")
+            await redeemWalletInitiatedIssuance(
+                this.sessionStore,
+                tenantId,
+                session.issuerState,
+            ).catch((error) => {
+                throw toOAuthHttpError(error, this.logger);
+            });
         await persistTokenRequestSession(
             this.sessionRepository,
             session,

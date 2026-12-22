@@ -54,7 +54,7 @@ EUDIPLO sends `POST <url>` with `Content-Type: application/json` and, for `apiKe
 
 | Field | Present | Description |
 | --- | --- | --- |
-| `session` | always | Issuance session ID. It equals the `session` returned when the offer was created. |
+| `session` | always | Issuance session ID. It equals the `session` returned when the offer was created. For a [wallet-initiated request](../issuance/authorization-servers.md#wallet-initiated-requests) there is no offer and your backend has not seen this ID: identify the user by `identity` or `credentials`. |
 | `reference` | when set | Your [reference](../issuance/credential-offers.md#your-own-reference) of the offer. |
 | `credential_configuration_id` | always | Credential configuration the wallet requested. |
 | `identity` | always | `iss`, `sub` and `token_claims` of the authorization behind the wallet's access token. What they contain per flow is listed in [Claims](../issuance/claims.md#identity-passed-to-attribute-providers). |

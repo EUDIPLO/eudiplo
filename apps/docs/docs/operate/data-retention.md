@@ -29,7 +29,7 @@ from the time of each entry):
 | Deferred transactions | The claims waiting for [approval](../issuance/deferred-issuance.md#recorded-decisions) (encrypted, removed once the transaction is decided), the approvers and the rejection text; the session's `createdBy` (who created the offer) stays with the session | deleted 24 hours after the transaction was created | none |
 | Event register | The hash-chained [event register](../concepts/event-register.md#retention) of issuance steps | kept without limit: deleting events would break the hash chain | none |
 
-The chained server clears the upstream claims of an authorization without an issuance session (a pushed authorization request without a known `issuer_state`, or a session that was already deleted) once its own authorization session is older than the claim period. No credential request reaches them in the meantime: it fails without a session.
+The chained server clears the upstream claims of an authorization whose issuance session was already deleted once its own authorization session is older than the claim period. No credential request reaches them in the meantime: it fails without a session.
 
 With `token.refreshTokenClaims: "session"` (the default), a refresh token stops working with the claims of its session: the built-in server's is cleared with them, and the chained and OID4VP servers refuse a refresh with `invalid_grant` once the claims are due for removal and drop the token. After the session is deleted, they still accept the refresh, and the credential request fails.
 

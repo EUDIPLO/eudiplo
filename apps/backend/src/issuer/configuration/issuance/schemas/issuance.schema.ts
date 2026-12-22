@@ -8,6 +8,7 @@ import {
 } from "../domain/own-federation-entity.js";
 import { REMOVED_CHAINED_VP_MESSAGE } from "../domain/removed-authorization-servers.js";
 import { AuthenticSourcesSchema } from "./authentic-source.schema.js";
+import { WalletInitiatedRedirectUrisSchema } from "./wallet-initiated-redirect-uris.schema.js";
 
 const ChainedAsTokenConfigSchema = z
     .object({
@@ -197,6 +198,10 @@ const Oid4VpAuthorizationServerConfigSchema = z
             .boolean()
             .optional()
             .describe("Require DPoP proofs for token/credential requests."),
+        walletInitiatedRedirectUris:
+            WalletInitiatedRedirectUrisSchema.optional().describe(
+                "Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's presentation with such a wallet can request the enabled credential configurations.",
+            ),
         ...WalletAttestationAuthorizationServerSchema,
         label: z
             .string()
@@ -227,6 +232,10 @@ const ChainedAuthorizationServerConfigSchema = z
                 .boolean()
                 .optional()
                 .describe("Require DPoP proofs for token/credential requests."),
+            walletInitiatedRedirectUris:
+                WalletInitiatedRedirectUrisSchema.optional().describe(
+                    "Redirect URIs of wallets that may start without a credential offer (wallet-initiated), compared exactly. Unset: only requests that redeem an offer are accepted. Every user who passes this server's login with such a wallet can request the enabled credential configurations.",
+                ),
             ...WalletAttestationAuthorizationServerSchema,
             label: z
                 .string()

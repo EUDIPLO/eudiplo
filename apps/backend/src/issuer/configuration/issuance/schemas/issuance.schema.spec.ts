@@ -268,4 +268,42 @@ describe("IssuanceConfigSchema", () => {
             "refreshTokenClaims",
         ]);
     });
+
+    it.each([
+        {
+            type: "chained",
+            upstream: { issuer: "https://up.example", clientId: "c" },
+        },
+        { type: "oid4vp", presentationConfigId: "pid" },
+    ])(
+        "accepts only absolute redirect URIs without a fragment on $type",
+        (server) => {
+            const parse = (walletInitiatedRedirectUris: string[]) =>
+                IssuanceConfigSchema.safeParse({
+                    authorizationServers: [
+                        { id: "as", ...server, walletInitiatedRedirectUris },
+                    ],
+                });
+
+            expect(
+                parse(["https://wallet.example/cb", "eu.wallet:/cb"]).success,
+            ).toBe(true);
+            for (const refused of [
+                [],
+                ["/callback"],
+                ["https://wallet.example/cb#x"],
+                Array.from(
+                    { length: 101 },
+                    (_, i) => `https://w${i}.example/cb`,
+                ),
+            ])
+                expect(
+                    parse(refused).error?.issues[0]?.path.slice(0, 3),
+                ).toEqual([
+                    "authorizationServers",
+                    0,
+                    "walletInitiatedRedirectUris",
+                ]);
+        },
+    );
 });

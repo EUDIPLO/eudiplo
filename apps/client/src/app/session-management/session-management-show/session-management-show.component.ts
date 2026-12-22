@@ -62,6 +62,7 @@ import { LoadErrorComponent } from '../../common/load-error.component';
 import { copyToClipboard } from '../../utils/copy-to-clipboard';
 import {
   isFinishedSession,
+  isWalletInitiatedSession,
   sessionResult,
   sessionStatusClass,
   sessionStatusLabel,
@@ -109,9 +110,14 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
   canRecreateOffer(): boolean {
     if (!this.session || !this.jwtService.hasRole(sessionOfferRole(this.session))) return false;
     if (this.isIssuanceSession()) {
-      return !!this.session?.credentialPayload;
+      return !!this.session.credentialPayload && !this.isWalletInitiated();
     }
     return !!this.session?.requestId;
+  }
+
+  /** Whether the wallet started this issuance itself, so there is no offer to show. */
+  isWalletInitiated(): boolean {
+    return !!this.session && isWalletInitiatedSession(this.session);
   }
 
   /** The tooltip of Recreate Offer / Recreate Request. */
@@ -198,8 +204,18 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     return !!this.session && isCancellable(this.session) && this.canSeeOffer();
   }
 
+  get cancelLabel(): string {
+    if (this.isWalletInitiated()) return 'Cancel Issuance';
+    return this.isIssuanceSession() ? 'Cancel Offer' : 'Cancel Request';
+  }
+
   /** Cancel stays focusable while the cancellation runs, so its tooltip says why it waits. */
   get cancelTooltip(): string {
+    if (this.isWalletInitiated()) {
+      return this.cancelling
+        ? 'Cancelling this issuance…'
+        : 'Cancel this issuance, so the wallet can no longer complete it';
+    }
     if (this.isIssuanceSession()) {
       return this.cancelling
         ? 'Cancelling this offer…'
@@ -221,7 +237,9 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
         {
           data: isPresentationSession(session)
             ? { offers: 0, requests: 1 }
-            : { offers: 1, requests: 0 },
+            : isWalletInitiatedSession(session)
+              ? { offers: 1, requests: 0, walletInitiated: true }
+              : { offers: 1, requests: 0 },
           width: '480px',
         }
       )
@@ -236,7 +254,11 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
           if (!(await this.loadSession(session.id))) this.updatesPaused = true;
           void this.loadSessionLogs(session.id);
           this.snackBar.open(
-            isPresentationSession(session) ? 'Request cancelled' : 'Offer cancelled',
+            isPresentationSession(session)
+              ? 'Request cancelled'
+              : isWalletInitiatedSession(session)
+                ? 'Issuance cancelled'
+                : 'Offer cancelled',
             'Close',
             { duration: 3000 }
           );
@@ -454,8 +476,10 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
   configurationIds(): string[] {
     if (!this.session) return [];
     if (!this.isIssuanceSession()) return this.session.requestId ? [this.session.requestId] : [];
+    const offered = this.session.credentialConfigurationIds;
+    // A session the wallet started has no offered configurations, only requested ones.
     return (
-      this.session.credentialConfigurationIds ??
+      (offered?.length ? offered : undefined) ??
       this.session.credentialPayload?.credentialConfigurationIds ??
       []
     );

@@ -117,9 +117,10 @@ export class HostedSealedRefresh {
      * The refresh token of a first token request: the claims of the
      * granted configurations, resolved now and stored inline on the
      * issuance session for the first batch, sealed with the grant.
-     * `undefined` when there is no issuance session, a granted configuration
-     * requires approval or a source defers; the
-     * token then gets no refresh token.
+     * `undefined` when there is no issuance session, no configuration is
+     * named (a wallet-initiated `scope` request), a granted configuration
+     * requires approval or a source defers; the token then gets no refresh
+     * token.
      *
      * @throws OAuthError `invalid_grant` when the claims cannot be resolved
      */
@@ -133,7 +134,7 @@ export class HostedSealedRefresh {
         const { session } = input;
         const issuance = await this.sessions
             .getForTenant(input.tenantId, session.issuerState)
-            // A wallet-initiated request names no issuance session.
+            // The issuance session was deleted meanwhile.
             .catch((error: unknown) => {
                 if (error instanceof SessionNotFound) return undefined;
                 throw error;
@@ -149,6 +150,9 @@ export class HostedSealedRefresh {
             requested.length > 0
                 ? requested
                 : offeredConfigurationIds(issuance);
+        // A wallet-initiated `scope` request names no configuration whose
+        // claims could be sealed.
+        if (cfg.length === 0) return undefined;
         const claims = await this.claims
             .execute({
                 session: issuance,

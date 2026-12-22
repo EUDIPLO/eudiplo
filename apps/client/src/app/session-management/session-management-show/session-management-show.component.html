@@ -85,7 +85,7 @@
             [matTooltip]="cancelTooltip"
           >
             <mat-icon>cancel</mat-icon>
-            {{ isIssuanceSession() ? 'Cancel Offer' : 'Cancel Request' }}
+            {{ cancelLabel }}
           </button>
         }
         @if (grafanaEnabled) {
@@ -217,6 +217,19 @@
                 ? 'The credentials were issued. Waiting for the wallet to confirm them.'
                 : 'A wallet fetched the request. Waiting for its answer.'
             }}
+          </p>
+        </mat-card-content>
+      </mat-card>
+    } @else if (!result() && isWalletInitiated()) {
+      <mat-card appearance="outlined" class="waiting-card">
+        <mat-card-header>
+          <mat-icon mat-card-avatar aria-hidden="true">hourglass_top</mat-icon>
+          <h2 mat-card-title>Started by the wallet</h2>
+        </mat-card-header>
+        <mat-card-content>
+          <p class="muted">
+            The wallet requested the credentials without an offer. Waiting for it to complete the
+            issuance.
           </p>
         </mat-card-content>
       </mat-card>

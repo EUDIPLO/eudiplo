@@ -177,6 +177,7 @@ describe("resolveSessionForTokenRequest with authorization_code", () => {
             resolveSessionForTokenRequest(
                 repository,
                 "tenant-1",
+                "chained",
                 {
                     grant_type: "authorization_code",
                     code: "wallet-code",
@@ -190,6 +191,33 @@ describe("resolveSessionForTokenRequest with authorization_code", () => {
         );
     });
 
+    it.each([
+        ["authorization_code", { code: "wallet-code" }],
+        ["refresh_token", { refresh_token: "refresh" }],
+    ])(
+        "refuses a %s of another server's session",
+        async (grant_type, value) => {
+            const session = chainedSession({
+                authorizationServer: "oid4vp:pid",
+            });
+            await expectTokenError(
+                resolveSessionForTokenRequest(
+                    {
+                        findByRefreshToken: vi.fn().mockResolvedValue(session),
+                        findAuthorizedByCode: vi
+                            .fn()
+                            .mockResolvedValue(session),
+                    },
+                    "tenant-1",
+                    "chained",
+                    { grant_type, ...value } as ChainedAsTokenRequestDto,
+                    refreshTokenPolicy({ refreshTokenEnabled: true }),
+                ),
+                "invalid_grant",
+            );
+        },
+    );
+
     it("answers invalid_grant for an unknown code", async () => {
         await expectTokenError(
             resolveSessionForTokenRequest(
@@ -198,6 +226,7 @@ describe("resolveSessionForTokenRequest with authorization_code", () => {
                     findAuthorizedByCode: vi.fn().mockResolvedValue(null),
                 },
                 "tenant-1",
+                "chained",
                 {
                     grant_type: "authorization_code",
                     code: "unknown",
@@ -213,6 +242,7 @@ describe("resolveSessionForTokenRequest with authorization_code", () => {
             resolveSessionForTokenRequest(
                 { findByRefreshToken: vi.fn(), findAuthorizedByCode: vi.fn() },
                 "tenant-1",
+                "chained",
                 {
                     grant_type: "authorization_code",
                 } as ChainedAsTokenRequestDto,
@@ -307,6 +337,7 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             resolveSessionForTokenRequest(
                 repository(session),
                 "tenant-1",
+                "chained",
                 request,
                 refreshTokenPolicy(undefined),
             ),
@@ -319,6 +350,7 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
         const result = resolveSessionForTokenRequest(
             sessions,
             "tenant-1",
+            "chained",
             request,
             refreshTokenPolicy({ refreshTokenEnabled: false }),
         );
@@ -332,6 +364,7 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             resolveSessionForTokenRequest(
                 repository(null),
                 "tenant-1",
+                "chained",
                 { grant_type: "refresh_token" } as ChainedAsTokenRequestDto,
                 refreshTokenPolicy(undefined),
             ),
@@ -344,6 +377,7 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             resolveSessionForTokenRequest(
                 repository(null),
                 "tenant-1",
+                "chained",
                 request,
                 refreshTokenPolicy(undefined),
             ),
@@ -361,6 +395,7 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             resolveSessionForTokenRequest(
                 repository(session),
                 "tenant-1",
+                "chained",
                 request,
                 refreshTokenPolicy(undefined),
             ),
@@ -378,6 +413,7 @@ describe("resolveSessionForTokenRequest with refresh_token", () => {
             resolveSessionForTokenRequest(
                 repository(session),
                 "tenant-1",
+                "chained",
                 request,
                 refreshTokenPolicy(undefined),
             ),
