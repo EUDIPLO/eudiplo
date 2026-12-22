@@ -258,7 +258,13 @@ export class TypeOrmSessionRepository implements SessionRepository {
             status: SessionStatus.Active,
         };
         const existing = await this.findSession(where);
-        if (!existing) return null;
+        // A pre-authorized offer is redeemed with its code and tx_code only. One
+        // created up to 11.3.0 may name an external server.
+        if (
+            !existing ||
+            existing.credentialPayload?.flow === "pre_authorized_code"
+        )
+            return null;
         await this.sessions.update(
             { id: existing.id, tenantId: binding.tenantId },
             {
@@ -457,7 +463,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             });
         if (query.credentialConfigurationId)
             qb.andWhere(
-                ...this.offersCredentialConfiguration(
+                ...this.namesCredentialConfiguration(
                     query.credentialConfigurationId,
                 ),
             );
@@ -527,17 +533,23 @@ export class TypeOrmSessionRepository implements SessionRepository {
               ];
     }
 
-    /** JSON array membership; neither dialect can index it, the tenant scope bounds it. */
-    private offersCredentialConfiguration(
+    /**
+     * The session offers the configuration, or the wallet requested it
+     * without an offer.
+     *
+     * JSON array membership; neither dialect can index it, the tenant scope
+     * bounds it.
+     */
+    private namesCredentialConfiguration(
         id: string,
     ): [string, { credentialConfigurationId: string }] {
         return this.sessions.manager.connection.options.type === "postgres"
             ? [
-                  "CAST(s.credentialConfigurationIds AS jsonb) @> CAST(:credentialConfigurationId AS jsonb)",
+                  "(CAST(s.credentialConfigurationIds AS jsonb) @> CAST(:credentialConfigurationId AS jsonb) OR CAST(s.requestedConfigurationIds AS jsonb) @> CAST(:credentialConfigurationId AS jsonb))",
                   { credentialConfigurationId: JSON.stringify([id]) },
               ]
             : [
-                  "EXISTS (SELECT 1 FROM json_each(s.credentialConfigurationIds) WHERE json_each.value = :credentialConfigurationId)",
+                  "(EXISTS (SELECT 1 FROM json_each(s.credentialConfigurationIds) WHERE json_each.value = :credentialConfigurationId) OR EXISTS (SELECT 1 FROM json_each(s.requestedConfigurationIds) WHERE json_each.value = :credentialConfigurationId))",
                   { credentialConfigurationId: id },
               ];
     }

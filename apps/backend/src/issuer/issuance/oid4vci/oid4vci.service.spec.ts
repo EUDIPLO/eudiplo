@@ -383,6 +383,37 @@ describe("Oid4vciService credential request error mapping", () => {
             );
         });
 
+        it("names the configuration outside the offer of an external token", async () => {
+            const events = recorder();
+            const updateForTenant = vi.fn();
+            const message = "its credential offer does not name it";
+            const error = await rejection(
+                setup({
+                    events,
+                    updateForTenant,
+                    resolveSession: failingClaims(
+                        new CredentialAuthorizationError(
+                            "invalid_credential_request",
+                            message,
+                        ),
+                    ),
+                }).getCredential(request, "tenant"),
+            );
+            expect(protocolError(error)).toEqual({
+                error: "invalid_credential_request",
+                error_description: message,
+            });
+            expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+                lastIssuanceError: expect.objectContaining({ message }),
+            });
+            expect(events.recordQuietly).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    type: "issuance.rejected",
+                    reason: message,
+                }),
+            );
+        });
+
         it("names an unexpected failure only as internal error", async () => {
             const updateForTenant = vi.fn();
             await rejection(

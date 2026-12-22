@@ -110,6 +110,7 @@ export const SESSION_COLUMNS = {
     offerUrl: "omit",
     credentialPayload: "export",
     credentialConfigurationIds: "export",
+    requestedConfigurationIds: "export",
     issuancePolicies: "export",
     completedPresentationConfigIds: "export",
     webhookEndpointId: "export",

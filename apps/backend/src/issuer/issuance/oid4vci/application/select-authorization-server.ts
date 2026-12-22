@@ -10,8 +10,8 @@ import { AuthorizationServerNotConfigured } from "../domain/authorization-server
 export interface AuthorizationServerSelection {
     /** Issuer identifier put into the credential offer grant. */
     issuer: string;
-    /** Value stored as the session's `authorizationServerId`. */
-    sessionServerId?: string;
+    /** ID of the selected entry, stored as the session's `authorizationServerId`. */
+    sessionServerId: string;
     /**
      * Whether the offer grant names the server. OID4VCI 1.0 section 4.1.1
      * allows `authorization_server` only when the credential issuer metadata
@@ -67,9 +67,17 @@ export class SelectAuthorizationServer {
                 .filter((server) => server.id === requested)
                 .map(issuerOf)
                 .find(Boolean);
-            // Historical behavior: an explicit selection stores the resolved
-            // issuer URL, not the configured server id.
-            if (issuer) return { issuer, sessionServerId: issuer, nameInOffer };
+            // Tokens and the shared chained endpoint resolve an issuer to its
+            // first entry, so that one is stored.
+            const used =
+                issuer && enabled.find((server) => issuerOf(server) === issuer);
+            if (used) {
+                if (used.type === "chained" && used.id !== requested)
+                    throw new AuthorizationServerNotConfigured(
+                        `Authorization server '${requested}' is not used: only the first enabled chained server, '${used.id}', is`,
+                    );
+                return { issuer, sessionServerId: used.id, nameInOffer };
+            }
             const otherType = allEnabled.some(
                 (server) => server.id === requested,
             );
@@ -80,9 +88,9 @@ export class SelectAuthorizationServer {
             );
         }
 
-        const issuer = enabled.map(issuerOf).find(Boolean);
-        if (issuer)
-            return { issuer, sessionServerId: enabled[0]?.id, nameInOffer };
+        const first = enabled.find(issuerOf);
+        const issuer = first && issuerOf(first);
+        if (issuer) return { issuer, sessionServerId: first.id, nameInOffer };
         throw new AuthorizationServerNotConfigured(
             preAuthorized && allEnabled.length > 0
                 ? "A pre_authorized_code offer needs an enabled built-in authorization server; the issuance configuration has none. Enable it, or use the authorization_code flow."

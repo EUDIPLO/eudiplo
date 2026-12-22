@@ -648,6 +648,12 @@ export class IssuanceOfferComponent implements OnInit {
         .filter((server) => server?.enabled !== false)
         // Only the built-in server redeems pre-authorized codes.
         .filter((server) => (server?.type === 'built-in') === (flow === 'pre_authorized_code'))
+        // Only the first enabled chained server is used; the API refuses others.
+        .filter(
+          (server, _, enabled) =>
+            server?.type !== 'chained' ||
+            server === enabled.find((candidate) => candidate?.type === 'chained')
+        )
         .map((server) => {
           if (server?.type === 'external' && typeof server?.issuer === 'string') {
             return {
@@ -1193,9 +1199,11 @@ export class IssuanceOfferComponent implements OnInit {
       });
 
       // Configs with IAE used the built-in server, which may be gone or renamed since, unless the
-      // offer names one of the external flow's servers.
-      const usesOtherServer = this.authCodeAuthorizationServerOptions.some(
-        (server) => server.value === offer.authorization_server
+      // offer names another server. That one need not be selectable any more: the user then
+      // chooses the login, instead of getting the steps of the built-in server.
+      const servers = ((this.issuanceConfig as any)?.authorizationServers ?? []) as any[];
+      const usesOtherServer = servers.some(
+        (server) => server?.type !== 'built-in' && server?.id === offer.authorization_server
       );
       if (hasIae && !usesOtherServer) {
         formFlow = 'authorization_code_iae';

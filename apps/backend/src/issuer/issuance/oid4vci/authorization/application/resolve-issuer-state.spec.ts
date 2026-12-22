@@ -23,7 +23,7 @@ describe("ResolveIssuerState", () => {
     it("answers the offer's session ID and configurations for its wallet reference", async () => {
         const f = fixture({ credentialConfigurationIds: ["pid"] });
         await expect(
-            f.useCase.execute("tenant", "wallet-ref"),
+            f.useCase.execute("tenant", "wallet-ref", "login"),
         ).resolves.toEqual({ id: "session", configurationIds: ["pid"] });
         expect(
             f.sessions.getIssuanceForWalletReference,
@@ -36,17 +36,19 @@ describe("ResolveIssuerState", () => {
             new SessionNotFound(),
         );
         await expect(
-            f.useCase.execute("tenant", "session"),
+            f.useCase.execute("tenant", "session", "login"),
         ).rejects.toBeInstanceOf(InvalidIssuerState);
     });
 
     it.each([
         { expiresAt: new Date(Date.now() - 1000) },
         { status: SessionStatus.Completed },
+        { credentialPayload: { flow: "pre_authorized_code" } },
+        { authorizationServerId: "other", credentialPayload: {} },
     ])("rejects an offer that can no longer be used: %j", async (session) => {
         const f = fixture(session);
         await expect(
-            f.useCase.execute("tenant", "wallet-ref"),
+            f.useCase.execute("tenant", "wallet-ref", "login"),
         ).rejects.toBeInstanceOf(InvalidIssuerState);
     });
 
@@ -54,8 +56,8 @@ describe("ResolveIssuerState", () => {
         const f = fixture();
         const failure = new Error("database unavailable");
         f.sessions.getIssuanceForWalletReference.mockRejectedValue(failure);
-        await expect(f.useCase.execute("tenant", "wallet-ref")).rejects.toBe(
-            failure,
-        );
+        await expect(
+            f.useCase.execute("tenant", "wallet-ref", "login"),
+        ).rejects.toBe(failure);
     });
 });

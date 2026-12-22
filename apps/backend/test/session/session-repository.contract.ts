@@ -573,6 +573,18 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             await adapter.updateForTenant("tenant-a", sessionId, {
                 status: SessionStatus.Active,
             });
+            // A pre-authorized offer needs its code and tx_code.
+            const offer = {
+                response_type: "uri" as const,
+                credentialConfigurationIds: ["pid"],
+            };
+            await adapter.updateForTenant("tenant-a", sessionId, {
+                credentialPayload: { ...offer, flow: "pre_authorized_code" },
+            });
+            expect(await adapter.bindExternalAuthorization(binding)).toBeNull();
+            await adapter.updateForTenant("tenant-a", sessionId, {
+                credentialPayload: { ...offer, flow: "authorization_code" },
+            });
             const before = await adapter.bindExternalAuthorization(binding);
             expect(before).toMatchObject({
                 id: sessionId,
@@ -1140,6 +1152,19 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     total: 1,
                     ids: [ids.pidOffer],
                 });
+                // A session without an offer matches by what the wallet asked for.
+                await getDataSource()
+                    .getRepository(Session)
+                    .update(ids.mdlOffer, {
+                        credentialConfigurationIds: [],
+                        requestedConfigurationIds: ["loyalty"],
+                    });
+                expect(
+                    await list({ credentialConfigurationId: "loyalty" }),
+                ).toEqual({ total: 1, ids: [ids.mdlOffer] });
+                expect(
+                    await list({ credentialConfigurationId: "mdl" }),
+                ).toEqual({ total: 0, ids: [] });
                 // Only whole configuration ids match.
                 expect(await list({ credentialConfigurationId: "pi" })).toEqual(
                     {

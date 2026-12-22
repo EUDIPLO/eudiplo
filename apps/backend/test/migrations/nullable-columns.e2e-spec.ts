@@ -24,6 +24,7 @@ import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/17
 import { AddSessionClaimsExpireAt1789900000000 } from "../../src/database/migrations/1789900000000-AddSessionClaimsExpireAt.js";
 import { AddSessionLastIssuanceError1790100000000 } from "../../src/database/migrations/1790100000000-AddSessionLastIssuanceError.js";
 import { AddDeferredClaimsValidUntil1790200000000 } from "../../src/database/migrations/1790200000000-AddDeferredClaimsValidUntil.js";
+import { AddSessionRequestedConfigurationIds1790300000000 } from "../../src/database/migrations/1790300000000-AddSessionRequestedConfigurationIds.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -607,6 +608,12 @@ describe("Migration tests: nullable-columns", () => {
         "AddSessionLastIssuanceError1790100000000",
         new AddSessionLastIssuanceError1790100000000(),
         "lastIssuanceError",
+    );
+
+    describeNullableSessionColumn(
+        "AddSessionRequestedConfigurationIds1790300000000",
+        new AddSessionRequestedConfigurationIds1790300000000(),
+        "requestedConfigurationIds",
     );
 
     describeNullableColumn(

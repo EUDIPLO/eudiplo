@@ -171,6 +171,8 @@ export interface SessionData {
     credentialPayload?: SessionOfferRequest;
     /** Plaintext copy of the offered credential configuration ids. */
     credentialConfigurationIds?: string[] | null;
+    /** Configurations a wallet requested without an offer; unset for an offer. */
+    requestedConfigurationIds?: string[] | null;
     /** Issuance policies of the session's credential configurations. */
     issuancePolicies?: SessionIssuancePolicy[] | null;
     /** Versions of the session's credential configurations. */

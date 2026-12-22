@@ -224,6 +224,9 @@ describe('sessionResult', () => {
     for (const status of ['expired', 'cancelled'] as const) {
       const own = sessionResult(session({ status, credentialConfigurationIds: [] }));
       expect(own?.message).not.toContain('offer');
+      // The built-in server records only what the wallet requested.
+      const builtIn = sessionResult(session({ status, requestedConfigurationIds: ['pid'] }));
+      expect(builtIn?.message).toBe(own?.message);
       const offered = sessionResult(session({ status, credentialConfigurationIds: ['pid'] }));
       expect(offered?.message).toContain('offer');
     }

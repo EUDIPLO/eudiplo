@@ -12946,6 +12946,16 @@ export const SessionSchema = {
             ],
             type: 'string'
         },
+        requestedConfigurationIds: {
+            description: 'Credential configuration ids a wallet requested without an offer; unset for the session of an offer.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string'
+            }
+        },
         issuancePolicies: {
             description: 'Issuance policy (ID, version and OID) of each credential configuration\nof the session that references one. Recorded when the offer is created\nand updated with the version that applied when a credential is issued.',
             type: [

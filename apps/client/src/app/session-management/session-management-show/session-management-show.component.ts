@@ -489,6 +489,7 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     // A session the wallet started has no offered configurations, only requested ones.
     return (
       (offered?.length ? offered : undefined) ??
+      this.session.requestedConfigurationIds ??
       this.session.credentialPayload?.credentialConfigurationIds ??
       []
     );

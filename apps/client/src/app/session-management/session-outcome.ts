@@ -48,17 +48,22 @@ type ResultSession = Pick<
   | 'requestId'
   | 'consumed'
   | 'credentialConfigurationIds'
+  | 'requestedConfigurationIds'
   | 'lastIssuanceError'
 >;
 
 /**
- * Whether the wallet started the issuance at a chained or OID4VP server, without an offer. Such a
- * session records an empty list of offered configurations; an offer always names one.
+ * Whether the wallet started the issuance without an offer. Such a session records what the wallet
+ * requested. Older ones of a chained or OID4VP server only have an empty list of offered
+ * configurations; an offer always names one.
  */
 export function isWalletInitiatedSession(
-  session: Pick<Session, 'requestId' | 'credentialConfigurationIds'>
+  session: Pick<Session, 'requestId' | 'credentialConfigurationIds' | 'requestedConfigurationIds'>
 ): boolean {
-  return !isPresentationSession(session) && session.credentialConfigurationIds?.length === 0;
+  return (
+    !isPresentationSession(session) &&
+    (!!session.requestedConfigurationIds || session.credentialConfigurationIds?.length === 0)
+  );
 }
 
 /** Titles for presentation failures the wallet reported, by failure code. */
