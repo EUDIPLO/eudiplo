@@ -2,6 +2,11 @@ import { Injectable } from "@nestjs/common";
 import { id_ce_issuerAltName } from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import type { JWK } from "jose";
+import {
+    type CertificateSubjectDefaults,
+    DEFAULT_CERTIFICATE_SUBJECT,
+} from "../domain/certificate-subject-defaults.js";
+import { generatedSubject } from "../domain/generated-certificate-subject.js";
 import { signingAlgForJwk, signingAlgSpec } from "../domain/signing-algs.js";
 import {
     documentSignerSubject,
@@ -51,11 +56,18 @@ export function certificateNotBefore(now: Date = new Date()): Date {
  * CRLDistributionPoints extension. Self-signed certificates and the other
  * profiles carry none: no CRL covers them.
  *
+ * Subjects name the country and organization given to the constructor and the
+ * common name; a document signer takes its country from the CA.
+ *
  * `publicUrl` is EUDIPLO's `PUBLIC_URL`: its host becomes the dNSName of
  * the SubjectAlternativeName, the URL itself the IssuerAlternativeName.
  */
 @Injectable()
 export class CertificateBuilderService {
+    constructor(
+        private readonly subjectDefaults: CertificateSubjectDefaults = DEFAULT_CERTIFICATE_SUBJECT,
+    ) {}
+
     /**
      * A self-signed root CA in the IACA profile (ISO/IEC 18013-5 Annex
      * B.1.2): random serial number, key usage keyCertSign and cRLSign only,
@@ -72,11 +84,12 @@ export class CertificateBuilderService {
     ): Promise<string> {
         const publicKey = await importPublicCryptoKey(ref.publicJwk, ref.alg);
         const signingKey = makeKmsSigningKey(adapter, ref, ref.alg);
+        const subject = generatedSubject(this.subjectDefaults, subjectCN);
 
         const cert = await x509.X509CertificateGenerator.create({
             serialNumber: this.generateSerialNumber(),
-            subject: `C=DE, CN=${subjectCN}`,
-            issuer: `C=DE, CN=${subjectCN}`,
+            subject,
+            issuer: subject,
             notBefore,
             notAfter,
             signingAlgorithm: signatureAlgFor(ref.alg),
@@ -109,11 +122,12 @@ export class CertificateBuilderService {
             opts;
         const publicKey = await importPublicCryptoKey(ref.publicJwk, ref.alg);
         const signingKey = makeKmsSigningKey(adapter, ref, ref.alg);
+        const subject = generatedSubject(this.subjectDefaults, subjectCN);
 
         const cert = await x509.X509CertificateGenerator.create({
             serialNumber: this.generateSerialNumber(),
-            subject: `C=DE, CN=${subjectCN}`,
-            issuer: `C=DE, CN=${subjectCN}`,
+            subject,
+            issuer: subject,
             notBefore,
             notAfter,
             signingAlgorithm: signatureAlgFor(ref.alg),
@@ -201,8 +215,12 @@ export class CertificateBuilderService {
             serialNumber: this.generateSerialNumber(),
             subject:
                 profile === "documentSigner"
-                    ? documentSignerSubject(caCert.subjectName, subjectCN)
-                    : `C=DE, CN=${subjectCN}`,
+                    ? documentSignerSubject(
+                          caCert.subjectName,
+                          subjectCN,
+                          this.subjectDefaults,
+                      )
+                    : generatedSubject(this.subjectDefaults, subjectCN),
             issuer: issuerName,
             notBefore,
             notAfter,

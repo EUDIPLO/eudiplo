@@ -632,3 +632,93 @@ describe("CertificateBuilderService CRLs (ISO/IEC 18013-5 Annex B)", () => {
         );
     });
 });
+
+describe("subject of generated certificates", () => {
+    beforeAll(() => {
+        x509.cryptoProvider.set(new KmsCryptoProvider());
+    });
+
+    const names = { country: "AT", organization: 'Agency, "A" #1' };
+    const text = (name: x509.Name) =>
+        ["C", "ST", "O", "CN"].map((type) => name.getField(type));
+
+    /** The certificates of an internal chain and a self-signed one. */
+    async function certificates(
+        builder: CertificateBuilderService,
+        profile: SigningCertificateProfile,
+        commonName: string,
+    ) {
+        const adapter = new DbKmsAdapter("db");
+        const { ref } = await adapter.generateKey({ kid: "k", alg: "ES256" });
+        const notBefore = new Date(Date.now() - 60_000);
+        const notAfter = new Date(Date.now() + 86_400_000);
+        const ca = await builder.createSelfSignedCaCert(
+            adapter,
+            ref,
+            `${commonName} Root CA`,
+            PUBLIC_URL,
+            notBefore,
+            notAfter,
+        );
+        const common = { publicUrl: PUBLIC_URL, notBefore, notAfter, profile };
+        const leaf = await builder.createCaSignedCert({
+            ...common,
+            caAdapter: adapter,
+            caRef: ref,
+            caCertPem: ca,
+            subjectPublicJwk: ref.publicJwk,
+            subjectCN: commonName,
+        });
+        const selfSigned = await builder.createSelfSignedCert({
+            ...common,
+            adapter,
+            ref,
+            subjectCN: commonName,
+        });
+        return [ca, leaf.cert, selfSigned].map(
+            (pem) => new x509.X509Certificate(pem).subjectName,
+        );
+    }
+
+    it.each(["default", "documentSigner"] as const)(
+        "names the configured country and organization literally (%s)",
+        async (profile) => {
+            // A comma, quotes or # in a name must not start another attribute.
+            const cn = "ACME, O=Other";
+            const [ca, leaf, selfSigned] = await certificates(
+                new CertificateBuilderService(names),
+                profile,
+                cn,
+            );
+            expect(text(ca)).toEqual([
+                ["AT"],
+                [],
+                [names.organization],
+                [`${cn} Root CA`],
+            ]);
+            for (const name of [leaf, selfSigned])
+                expect(text(name)).toEqual([
+                    ["AT"],
+                    [],
+                    [names.organization],
+                    [cn],
+                ]);
+        },
+    );
+
+    it("encodes the default subject as before", async () => {
+        const [ca, leaf] = await certificates(
+            new CertificateBuilderService(),
+            "default",
+            "Tenant",
+        );
+        expect(Buffer.from(ca.toArrayBuffer())).toEqual(
+            Buffer.from(
+                new x509.Name("C=DE, CN=Tenant Root CA").toArrayBuffer(),
+            ),
+        );
+        expect(Buffer.from(leaf.toArrayBuffer())).toEqual(
+            Buffer.from(new x509.Name("C=DE, CN=Tenant").toArrayBuffer()),
+        );
+    });
+});
