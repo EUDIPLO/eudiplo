@@ -5735,6 +5735,25 @@ export type SessionOutcomeDto = {
     credentials?: Array<SessionOutcomeCredentialDto>;
 };
 
+export type IssuanceErrorDto = {
+    /**
+     * Credential configuration the wallet requested.
+     */
+    credentialConfigurationId: string;
+    /**
+     * Error code the wallet received.
+     */
+    error: string;
+    /**
+     * Why the request was refused, without claim values; `Internal error` for an unexpected failure, whose details are in the server log.
+     */
+    message: string;
+    /**
+     * Time of the request (ISO 8601).
+     */
+    occurredAt: string;
+};
+
 /**
  * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
  */
@@ -5786,7 +5805,7 @@ export type OfferRequestDto = {
      */
     response_type: 'uri' | 'dc-api' | 'iso-18013-7';
     /**
-     * Authorization server id from issuer configuration. If omitted, the first enabled server is used.
+     * Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.
      */
     authorization_server?: string;
     /**
@@ -5958,6 +5977,10 @@ export type Session = {
      * the session log only.
      */
     outcome?: SessionOutcomeDto | null;
+    /**
+     * Latest refused credential request of an issuance session. The session stays open for another attempt; null once the credential is issued or deferred.
+     */
+    lastIssuanceError?: IssuanceErrorDto | null;
     /**
      * Latest subject-binding check per credential configuration ID, without claim values.
      */
@@ -8037,7 +8060,7 @@ export type DeferredTransactionDto = {
      */
     awaitingApproval: boolean;
     /**
-     * SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.
+     * SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.
      */
     datasetDigest?: string | null;
     /**
@@ -8090,7 +8113,7 @@ export type DeferredTransactionDetailDto = {
      */
     awaitingApproval: boolean;
     /**
-     * SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.
+     * SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.
      */
     datasetDigest?: string | null;
     /**
@@ -8120,6 +8143,10 @@ export type DeferredTransactionDetailDto = {
     claims?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * When the claims stop being valid, as the claim source or the completion gave it (`valid_until`); the credential expires then at the latest
+     */
+    claimsValidUntil?: string | null;
     /**
      * The latest subject-binding check of this credential configuration on the session, without claim values. With the action `defer`, the claims wait for approval because of it.
      */
@@ -8155,6 +8182,10 @@ export type CompleteDeferredDto = {
      * Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction's session; required when the credential configuration has a subjectBinding rule.
      */
     session?: string;
+    /**
+     * When the claims stop being valid, as an RFC 3339 date-time that, rounded down to the hour, is in the future. The credential expires then at the latest; it never extends the lifetime of the credential configuration or the offer.
+     */
+    valid_until?: string;
 };
 
 export type DeferredOperationResponse = {
@@ -12897,7 +12928,7 @@ export type DeferredControllerCompleteDeferredData = {
 
 export type DeferredControllerCompleteDeferredErrors = {
     /**
-     * `session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule. The transaction stays pending.
+     * `session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule; or `valid_until`, rounded down to the hour, is not in the future. The transaction stays pending.
      */
     400: unknown;
     /**

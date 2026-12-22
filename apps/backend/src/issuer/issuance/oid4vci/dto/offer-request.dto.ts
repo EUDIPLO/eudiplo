@@ -96,7 +96,7 @@ export class OfferRequestDto
      */
     @ApiPropertyOptional({
         description:
-            "Authorization server id from issuer configuration. If omitted, the first enabled server is used.",
+            "Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.",
         example: "issuer-built-in",
     })
     authorization_server?: string;

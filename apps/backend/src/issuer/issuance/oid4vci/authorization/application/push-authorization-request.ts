@@ -18,7 +18,10 @@ import {
     PAR_REQUEST_URI_LIFETIME_SECONDS,
 } from "../domain/pushed-authorization-request.js";
 import { oauthErrorFromLibrary } from "../domain/token-errors.js";
-import { findBuiltInAuthorizationServer } from "../domain/token-grant-rules.js";
+import {
+    assertBuiltInAuthorizationServerEnabled,
+    findBuiltInAuthorizationServer,
+} from "../domain/token-grant-rules.js";
 import { resolveWalletAttestationPolicy } from "../domain/wallet-attestation-policy.js";
 import type { BuiltInAuthorizationServerConfiguration } from "../ports/built-in-authorization-server-configuration.js";
 import type {
@@ -28,7 +31,7 @@ import type {
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
-import { requestedCredentialConfigurations } from "./requested-credential-configurations.js";
+import { grantPushedRequest } from "./requested-credential-configurations.js";
 
 export interface PushedAuthorizationRequest {
     tenantId: string;
@@ -44,7 +47,7 @@ export interface PushedAuthorizationRequest {
  * attestation, validates the FAPI 2.0 parameters and the DPoP proof (required
  * when the built-in entry sets `requireDPoP`), refuses `authorization_details`
  * that name an unknown configuration or one outside the offer (RFC 9396
- * Section 5), and binds a short-lived `request_uri` to the issuance session.
+ * Section 5) and a request whose `scope` leaves nothing to grant, and binds a short-lived `request_uri` to the issuance session.
  */
 export class PushAuthorizationRequest {
     constructor(
@@ -76,6 +79,10 @@ export class PushAuthorizationRequest {
     }> {
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
+        assertBuiltInAuthorizationServerEnabled(
+            issuanceConfig,
+            "invalid_request",
+        );
         const authorizationServerMetadata =
             await this.metadata.execute(tenantId);
         const builtInServer = findBuiltInAuthorizationServer(issuanceConfig);
@@ -115,13 +122,15 @@ export class PushAuthorizationRequest {
 
         // The token covers the configurations named here, so a request that
         // names one the wallet may not get is refused now, not narrowed or
-        // replaced by the offer later. Both checks come before the DPoP proof
+        // replaced by the offer later. Its scope is resolved now as well: a
+        // later change of a configuration's scope does not widen the grant.
+        // Both checks come before the DPoP proof
         // is verified, which records its jti: a refused request leaves the
         // proof unused.
-        await requestedCredentialConfigurations(
+        const granted = await grantPushedRequest(
             this.unknownConfigurations,
             tenantId,
-            body.authorization_details,
+            body,
             offerSession ? offeredConfigurationIds(offerSession) : undefined,
         );
 
@@ -154,7 +163,11 @@ export class PushAuthorizationRequest {
             request_uri_expires_at: new Date(
                 Date.now() + PAR_REQUEST_URI_LIFETIME_SECONDS * 1000,
             ),
-            auth_queries: body,
+            auth_queries: {
+                ...body,
+                scope: granted.scope,
+                authorization_details: granted.authorizationDetails,
+            },
             dpop_jkt: dpop?.jwkThumbprint,
         };
 

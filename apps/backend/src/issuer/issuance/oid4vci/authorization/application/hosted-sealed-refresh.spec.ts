@@ -39,7 +39,10 @@ function helper(
         open: vi.fn(async () => options.opened),
     };
     const claims = {
-        execute: vi.fn(async () => ({ pid: { given_name: "Erika" } })),
+        execute: vi.fn(async () => ({
+            claims: { pid: { given_name: "Erika" } },
+            validUntil: { pid: "2027-01-01T00:00:00.000Z" },
+        })),
         requiresApproval: vi.fn(async () => false),
     };
     const sessions = {
@@ -222,6 +225,7 @@ describe("HostedSealedRefresh", () => {
             req: ["pid"],
             ref: "order-7",
             exp: 2_000_000_000,
+            vu: { pid: "2027-01-01T00:00:00.000Z" },
         });
         expect(sessions.updateForTenant).toHaveBeenCalledWith(
             "tenant-1",
@@ -232,6 +236,7 @@ describe("HostedSealedRefresh", () => {
                         pid: {
                             type: "inline",
                             claims: { given_name: "Erika" },
+                            validUntil: "2027-01-01T00:00:00.000Z",
                         },
                     },
                 }),
@@ -281,29 +286,6 @@ describe("HostedSealedRefresh", () => {
         expect(
             (sessions.updateForTenant.mock.calls[0] as unknown[])[2],
         ).not.toHaveProperty("refreshGrantId");
-    });
-
-    it("seals nothing for a grant that names no configuration", async () => {
-        const issuance = {
-            id: "issuance-1",
-            tenantId: "tenant-1",
-            credentialConfigurationIds: [],
-        };
-        const { hosted, sealer, claims } = helper({ issuance });
-
-        const token = await hosted.sealFor({
-            tenantId: "tenant-1",
-            server: "chained",
-            session: { ...chained, authorizationDetails: undefined },
-            grantType: "authorization_code",
-            sealedClaims: true,
-            grant: undefined,
-            identity: () => ({ iss: "", sub: "", token_claims: {} }),
-        })!(new Date());
-
-        expect(token).toBeUndefined();
-        expect(claims.execute).not.toHaveBeenCalled();
-        expect(sealer.seal).not.toHaveBeenCalled();
     });
 
     it("seals nothing without an issuance session, and leaves refreshes of opaque tokens alone", async () => {

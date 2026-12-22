@@ -8,6 +8,7 @@ import {
 } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
+import { sourceValidityOpen } from "../../../configuration/credentials/domain/maintenance-period.js";
 import {
     assertSourceSession,
     SubjectBindingRejected,
@@ -32,6 +33,8 @@ export interface CompleteDeferredCredentialInput {
     tenantId: string;
     transactionId: string;
     claims: Record<string, unknown>;
+    /** When the claims stop being valid; the credential expires then at the latest. */
+    validUntil?: Date;
     /**
      * Session ID the caller names for the claims. Refused when it is not the
      * transaction's session; required when the credential configuration has
@@ -44,6 +47,14 @@ export interface CompleteDeferredCredentialInput {
      * missing. Null or absent is no limit; an empty list allows none.
      */
     allowedCredentialConfigurationIds?: ConfigAllowList;
+}
+
+/** The `valid_until` of a completion has passed: a mistake of the caller. */
+export class CompletedClaimsNoLongerValid extends Error {
+    constructor() {
+        super("valid_until, rounded down to the hour, must be in the future");
+        this.name = "CompletedClaimsNoLongerValid";
+    }
 }
 
 /**
@@ -84,6 +95,9 @@ export class CompleteDeferredCredential {
             )
         )
             return null;
+        // Refused before anything is stored; the transaction stays pending.
+        if (!sourceValidityOpen(input.validUntil))
+            throw new CompletedClaimsNoLongerValid();
 
         const session = await this.sessions.getForTenant(
             transaction.tenantId,
@@ -127,7 +141,11 @@ export class CompleteDeferredCredential {
             record?.action === "defer" ? 1 : 0,
         );
         if (required === 0)
-            return this.issue.execute(transaction, input.claims);
+            return this.issue.execute(
+                transaction,
+                input.claims,
+                input.validUntil,
+            );
 
         // Checked now rather than at the last approval, so approvers only
         // review data that can be issued.
@@ -139,6 +157,7 @@ export class CompleteDeferredCredential {
         const digest = datasetDigest({
             credentialConfigurationId: transaction.credentialConfigurationId,
             claims: input.claims,
+            validUntil: input.validUntil,
             holderCnf: transaction.holderCnf,
         });
         const stored = await this.transactions.storeDataset(
@@ -147,6 +166,7 @@ export class CompleteDeferredCredential {
             transaction.revision ?? 0,
             {
                 claims: input.claims,
+                claimsValidUntil: input.validUntil ?? null,
                 datasetDigest: digest,
                 approvalsRequired: required,
             },

@@ -101,8 +101,10 @@ describe("ApproveDeferredCredential", () => {
     });
 
     it("issues with the stored claims on the last approval", async () => {
+        const claimsValidUntil = new Date("2027-01-01T00:00:00Z");
         const { approve, issue, decisions } = setup({
             ...pending,
+            claimsValidUntil,
             approvals: [
                 {
                     approver: "user:a",
@@ -118,9 +120,11 @@ describe("ApproveDeferredCredential", () => {
             actor: actor("b"),
         });
         expect(result?.status).toBe(DeferredTransactionStatus.Ready);
-        expect(issue.execute).toHaveBeenCalledWith(expect.anything(), {
-            given_name: "Ada",
-        });
+        expect(issue.execute).toHaveBeenCalledWith(
+            expect.anything(),
+            { given_name: "Ada" },
+            claimsValidUntil,
+        );
         // The completing approval is recorded, after the credential was issued.
         expect(decisions.record).toHaveBeenCalledWith(
             expect.objectContaining({

@@ -55,7 +55,13 @@ export class ConfiguredCredentialClaimsProvider
             ];
 
         if (source?.type === "inline") {
-            return { deferred: false, claims: source.claims };
+            return {
+                deferred: false,
+                claims: source.claims,
+                ...(source.validUntil
+                    ? { validUntil: new Date(source.validUntil) }
+                    : {}),
+            };
         }
 
         let webhook: WebhookConfiguration | undefined;

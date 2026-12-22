@@ -892,6 +892,29 @@ export async function setupIssuanceTestApp({
 }
 
 /**
+ * Adds a copy of the `pid-no-key` configuration with its ID as its own
+ * `scope`; the fixtures with a scope all share `pid`.
+ */
+export async function createScopedConfiguration(
+    app: INestApplication<App>,
+    authToken: string,
+    id: string,
+): Promise<void> {
+    const base = readConfig<CredentialConfigCreate>(
+        resolve(
+            __dirname,
+            "fixtures/haip/issuance/credentials/pid-no-key.json",
+        ),
+    );
+    await request(app.getHttpServer())
+        .post("/issuer/credentials")
+        .trustLocalhost()
+        .set("Authorization", `Bearer ${authToken}`)
+        .send({ ...base, id, config: { ...base.config, scope: id } })
+        .expect(201);
+}
+
+/**
  * `trusted_authorities` of a DCQL credential query that accepts the test
  * issuer (attestation key chain), listed in the fixture trust list
  * `haip/trust-lists/pid-tl.json`.

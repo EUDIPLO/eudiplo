@@ -28,6 +28,7 @@ Expiry is enforced when a wallet uses the session: a presentation request or res
 | `outcome`          | Structured result, see below. Set on `completed` and `failed`, for issuance once the wallet sent a notification.                                                                                                                              |
 | `failureCode`      | Stable code of a classified failure, see [failure codes](#failure-codes). Absent or `null` otherwise.                                                                                        |
 | `errorReason`      | Short, display-safe description of the failure.                                                                                                                                             |
+| `lastIssuanceError` | Issuance only: the latest refused credential request, see [Failed credential requests](#failed-credential-requests); `null` when there is none. |
 | `cancelReason`     | The `reason` given when the session was [cancelled](../concepts/sessions.md#cancelling-an-offer); `null` when none was given or the session was cancelled before 10.0.                                                                |
 | `responseCode`     | One-time code of a completed OpenID4VP or ISO 18013-7 presentation; compare it with the `response_code` of a [same-device redirect](../presentation/receive-results.md#same-device-redirect). Left out for callers that read the session only through `sessions:read`. |
 | `consumedAt`       | When the presentation completed.                                                                                                                                                            |
@@ -102,6 +103,23 @@ The messages name the credential query, the claim paths and the accepted types f
 ### Wallet error responses
 
 When the wallet answers with an OAuth error instead of a presentation, for example because the user declined, EUDIPLO records the wallet's code as `failureCode` (`access_denied`, `invalid_request`, `vp_formats_not_supported`, `wallet_unavailable`, ...). `errorReason` and `outcome.message` read `Wallet error: <error>: <error_description>`; `outcome.source` is `wallet` and `outcome.description` holds the wallet's `error_description` on its own. The wallet gets HTTP `200`, as OpenID4VP 1.0 §8.2 requires, with a `redirect_uri` carrying `error` and `error_description` if a redirect is configured. EUDIPLO accepts the error both as form parameters and inside an encrypted `direct_post.jwt` response.
+
+### Failed credential requests
+
+A refused credential request does not end an issuance session, because the wallet can send it again: with the same access token while that is valid, or after a token refresh. The status does not change: it usually stays `active`, or `fetched` when another credential of the session was issued. `lastIssuanceError` says what went wrong. The Web Client shows it on the session page and `eudiplo session show` prints it. Typical causes are an attribute provider that does not answer, claims that do not match the credential configuration, an invalid key proof or a failed signature.
+
+```json
+{
+    "lastIssuanceError": {
+        "credentialConfigurationId": "membership",
+        "error": "invalid_credential_request",
+        "message": "Error sending claims webhook: the webhook answered with HTTP 500",
+        "occurredAt": "2026-12-22T18:01:12.000Z"
+    }
+}
+```
+
+`error` is the code the wallet received. `message` never holds claim values; an unexpected failure is recorded as `Internal error`, with the details in the server log. A failed signature and a signing certificate that ends before the credential would are recorded with the general text the wallet gets; the server log names the cause ([troubleshooting](../troubleshooting.md), [when signing fails](../operate/kms.md#when-signing-fails)). Only the latest failure is kept: a later one replaces it, and it becomes `null` once a credential of the same configuration is issued or deferred in this session. A refresh token that [carries the claims](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims) continues in a new session, so the earlier one keeps its error. The [event register](event-register.md) lists every refusal as `issuance.rejected`. Requests refused before EUDIPLO knows the session, for example with an invalid access token or without a key proof, are not recorded on it.
 
 ### Issuance notifications
 

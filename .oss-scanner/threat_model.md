@@ -254,7 +254,8 @@ These are documented decisions, not findings:
 - `MASTER_SECRET`, `AUTH_CLIENT_SECRET` and other values from `.env.example`,
   the dev container and the test configuration are placeholders.
 - `OUTBOUND_URL_ALLOW_HTTP` and `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` switch
-  the outbound URL policy off on purpose. Lists and keys on EUDIPLO's own
+  the outbound URL policy off on purpose, and
+  `OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS` opens it for the listed targets. Lists and keys on EUDIPLO's own
   `PUBLIC_URL` or `INTERNAL_URL` origin skip the policy, and CRL distribution
   points may use plain HTTP.
 - KMS providers are called without the outbound URL policy, including those

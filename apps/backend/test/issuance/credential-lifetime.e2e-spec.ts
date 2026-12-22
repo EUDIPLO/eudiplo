@@ -8,10 +8,11 @@ import type { Jwk, JwsSignerJwk } from "@owf/jose";
 import { IssuerSigned } from "@owf/mdoc";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import { exportJWK, generateKeyPair } from "jose";
+import nock from "nock";
 import request from "supertest";
 import type { App } from "supertest/types";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import {
     callbacks,
@@ -216,6 +217,115 @@ describe("Credential lifetime per offer", () => {
             ).toMatchObject({
                 lifetimeSeconds: WEEK,
                 lifetimeSource: "configuration",
+            });
+        });
+    });
+
+    describe("valid_until of the claim source", () => {
+        const webhookOffer = (configurationId: string) =>
+            api().post("/issuer/offer", {
+                response_type: "uri",
+                credentialConfigurationIds: [configurationId],
+                flow: "pre_authorized_code",
+                credentialClaims: {
+                    [configurationId]: {
+                        type: "webhook",
+                        webhook: {
+                            url: "http://localhost:8787/lifetime",
+                            auth: { type: "none" },
+                        },
+                    },
+                },
+            });
+        /** Answers with the configuration's own default values. */
+        const answer = (configurationId: string, valid_until: string) => {
+            const { fields } = readConfig<{
+                fields: {
+                    path: string[];
+                    namespace?: string;
+                    defaultValue?: unknown;
+                }[];
+            }>(
+                resolve(
+                    __dirname,
+                    "../fixtures/haip/issuance/credentials",
+                    `${configurationId}.json`,
+                ),
+            );
+            const claims: Record<string, any> = {};
+            for (const field of fields) {
+                if (field.defaultValue === undefined) continue;
+                let target = claims;
+                for (const key of field.path.slice(0, -1))
+                    target = target[key] ??= {};
+                target[field.path.at(-1)!] = field.defaultValue;
+            }
+            nock("http://localhost:8787")
+                .post("/lifetime")
+                .reply(200, { valid_until, [configurationId]: claims });
+        };
+
+        afterEach(() => {
+            nock.cleanAll();
+        });
+
+        test.each([
+            [SD_JWT, "sd-jwt"],
+            [MDOC, "mdoc"],
+        ] as const)(
+            "%s expires then, rounded down to the hour",
+            async (configurationId, format) => {
+                // In two to three hours, at half past.
+                const hour = (Math.floor(Date.now() / 3_600_000) + 2) * 3600;
+                const validUntil = hour + 1800;
+                const created = await webhookOffer(configurationId).expect(201);
+                answer(
+                    configurationId,
+                    new Date(validUntil * 1000).toISOString(),
+                );
+                const valid = await secondsValid(
+                    format,
+                    await redeem(created.body.uri, configurationId),
+                );
+                expect(Math.round(valid + Date.now() / 1000)).toBe(hour);
+                expect(
+                    (await preparedEvent(created.body.session))?.details,
+                ).toMatchObject({
+                    lifetimeSeconds: WEEK,
+                    sourceValidUntil: new Date(validUntil * 1000).toISOString(),
+                });
+            },
+        );
+
+        test("never extends lifeTime", async () => {
+            const created = await webhookOffer(SD_JWT).expect(201);
+            answer(SD_JWT, "2099-01-01T00:00:00Z");
+            const valid = await secondsValid(
+                "sd-jwt",
+                await redeem(created.body.uri, SD_JWT),
+            );
+            expect(valid).toBeGreaterThan(WEEK - 60);
+            expect(valid).toBeLessThanOrEqual(WEEK + 3600);
+        });
+
+        test.each([
+            ["in the past", "2020-01-01T00:00:00Z"],
+            ["not a date-time", "2099-01-01"],
+        ])("refuses a value %s", async (_label, value) => {
+            const created = await webhookOffer(SD_JWT).expect(201);
+            answer(SD_JWT, value);
+            await expect(
+                redeem(created.body.uri, SD_JWT),
+            ).rejects.toMatchObject({
+                response: {
+                    credentialErrorResponseResult: {
+                        data: {
+                            error: "credential_request_denied",
+                            error_description:
+                                expect.stringContaining("valid_until"),
+                        },
+                    },
+                },
             });
         });
     });

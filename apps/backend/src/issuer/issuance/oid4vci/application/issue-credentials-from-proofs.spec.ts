@@ -412,7 +412,7 @@ describe("IssueCredentialsFromProofs", () => {
 
                 await expect(result).rejects.toMatchObject({
                     name: "CredentialLifetimeExhausted",
-                    attestation,
+                    bound: attestation,
                 });
                 expect(issue).not.toHaveBeenCalled();
             },

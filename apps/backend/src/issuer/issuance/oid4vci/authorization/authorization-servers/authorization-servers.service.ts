@@ -29,6 +29,7 @@ import type { TrustListRef } from "../../../../../verifier/presentations/entitie
 import { ManagedAuthorizationServerConfig } from "../../../../configuration/issuance/dto/authorization-server-config.dto.js";
 import { ChainedAsTokenConfig } from "../../../../configuration/issuance/dto/chained-as-config.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
+import { hostedJwksUri } from "../../domain/authorization-server-endpoint.js";
 import {
     tokenErrorResponse,
     toOAuthHttpError,
@@ -52,7 +53,10 @@ import {
 } from "../../ports/unknown-credential-configurations.js";
 import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
-import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
+import {
+    checkedPushedAuthorizationOffer,
+    hostedAuthorizationDetails,
+} from "../application/requested-credential-configurations.js";
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import {
     assertWalletInitiatedAllowed,
@@ -88,6 +92,7 @@ import {
     ChainedAsTokenRequestDto,
     ChainedAsTokenResponseDto,
     DEFAULT_DPOP_SIGNING_ALG_VALUES_SUPPORTED,
+    grantedTokenResponse,
     issueRefreshTokenIfEnabled,
     persistTokenRequestSession,
     resolveSessionForTokenRequest,
@@ -412,7 +417,7 @@ export class AuthorizationServersService {
             codeChallenge: request.code_challenge,
             codeChallengeMethod: request.code_challenge_method,
             walletState: request.state,
-            scope: request.scope,
+            scope: checked.scope,
             authorizationDetails: checked.authorizationDetails,
             dpopJkt,
             expiresAt,
@@ -747,6 +752,13 @@ export class AuthorizationServersService {
                 session,
                 tokenLifetime,
             );
+        session.authorizationDetails = await hostedAuthorizationDetails(
+            this.sessionStore,
+            tenantId,
+            session,
+        ).catch((error) => {
+            throw toOAuthHttpError(error, this.logger);
+        });
 
         const jti = v4();
         const tokenPayload = buildAccessTokenPayload({
@@ -835,11 +847,7 @@ export class AuthorizationServersService {
             access_token: accessToken,
             token_type: tokenType,
             expires_in: tokenLifetime,
-            scope: session.scope,
-            ...(Array.isArray(session.authorizationDetails) &&
-                session.authorizationDetails.length > 0 && {
-                    authorization_details: session.authorizationDetails,
-                }),
+            ...grantedTokenResponse(session),
             ...(refreshToken && { refresh_token: refreshToken }),
         };
     }
@@ -870,7 +878,11 @@ export class AuthorizationServersService {
             authorizationEndpoint: `${baseUrl}/authorize`,
             tokenEndpoint: `${baseUrl}/token`,
             pushedAuthorizationRequestEndpoint: `${baseUrl}/par`,
-            jwksUri: `${publicUrl}/.well-known/jwks.json/issuers/${tenantId}/authorization-servers/${authorizationServerId}`,
+            jwksUri: hostedJwksUri(
+                { kind: "oid4vp", id: authorizationServerId },
+                publicUrl,
+                tenantId,
+            ),
             grantTypesSupported: refreshTokensEnabled
                 ? ["authorization_code", "refresh_token"]
                 : ["authorization_code"],

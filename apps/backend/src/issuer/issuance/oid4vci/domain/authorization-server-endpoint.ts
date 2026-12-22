@@ -63,6 +63,39 @@ export function authorizationServerIssuer(
     }
 }
 
+/** Where EUDIPLO publishes the keys of an authorization server it hosts. */
+export function hostedJwksUri(
+    endpoint: HostedAuthorizationServer,
+    publicUrl: string,
+    tenantId: string,
+): string {
+    // The JWKS paths mirror the issuer identifiers below the well-known path.
+    return authorizationServerIssuer(
+        endpoint,
+        `${publicUrl}/.well-known/jwks.json/issuers/${tenantId}`,
+    );
+}
+
+/** The enabled hosted server of the tenant whose keys are at `jwksUri`. */
+export function findHostedServerByJwksUri<
+    T extends ManagedAuthorizationServerData,
+>(
+    servers: readonly T[],
+    jwksUri: string,
+    publicUrl: string,
+    tenantId: string,
+): T | undefined {
+    return servers.find((server) => {
+        if (server.enabled === false) return false;
+        const endpoint = toAuthorizationServerEndpoint(server);
+        return (
+            endpoint !== undefined &&
+            endpoint.kind !== "external" &&
+            hostedJwksUri(endpoint, publicUrl, tenantId) === jwksUri
+        );
+    });
+}
+
 /** An authorization server as the credential issuer metadata lists it. */
 export interface AdvertisedAuthorizationServer {
     issuer: string;

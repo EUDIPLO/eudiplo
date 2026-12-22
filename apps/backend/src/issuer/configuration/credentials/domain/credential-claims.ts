@@ -20,6 +20,11 @@ export interface CredentialClaimsResult {
     remote?: boolean;
     /** Session ID the remote source's answer carried in `session`, if any. */
     session?: string;
+    /**
+     * When the data the claims rest on stops being valid (`valid_until` of
+     * the answer): the credential expires then at the latest.
+     */
+    validUntil?: Date;
     /** Deferred by the subject-binding check, not by the source. */
     heldForReview?: boolean;
 }
@@ -44,7 +49,9 @@ export type CredentialClaimsResolutionErrorCode =
     /** A dynamic source answered without claims for the configuration. */
     | "claims_missing"
     /** Claim source rules found no usable value for a required claim. */
-    | "claims_unavailable";
+    | "claims_unavailable"
+    /** The source's `valid_until` is not an RFC 3339 time. */
+    | "valid_until_invalid";
 
 export class CredentialClaimsResolutionError extends Error {
     constructor(
@@ -53,6 +60,17 @@ export class CredentialClaimsResolutionError extends Error {
     ) {
         super(message);
         this.name = "CredentialClaimsResolutionError";
+    }
+}
+
+/**
+ * The attribute provider or offer webhook did not answer usably. The message
+ * names no host and is meant for the wallet and the operator.
+ */
+export class CredentialClaimsSourceFailed extends Error {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
+        this.name = "CredentialClaimsSourceFailed";
     }
 }
 

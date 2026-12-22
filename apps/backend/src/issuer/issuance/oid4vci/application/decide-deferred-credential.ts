@@ -122,6 +122,7 @@ export class ApproveDeferredCredential {
             issued = await this.issue.execute(
                 updated,
                 transaction.claims ?? {},
+                transaction.claimsValidUntil ?? undefined,
             );
         } catch (error) {
             // Not issued, for example because the signing certificate ends

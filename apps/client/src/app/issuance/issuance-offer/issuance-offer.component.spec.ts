@@ -63,7 +63,9 @@ describe('IssuanceOfferComponent', () => {
         {
           provide: IssuanceConfigService,
           useValue: {
-            getConfig: vi.fn().mockResolvedValue(undefined),
+            getConfig: vi.fn().mockResolvedValue({
+              authorizationServers: [{ type: 'built-in', id: 'issuer-built-in' }],
+            }),
             getOffer: vi.fn().mockResolvedValue({ session: 'session-id', uri: 'uri' }),
           },
         },
@@ -287,6 +289,9 @@ describe('IssuanceOfferComponent', () => {
     const config = buildMdocConfig() as any;
     component.credentialConfigs = [config];
 
+    component.issuanceConfig = {
+      authorizationServers: [{ type: 'built-in', id: 'issuer-built-in' }],
+    } as any;
     await component.setClaimFormFields(['pid']);
 
     expect(component.fields).toHaveLength(1);
@@ -373,7 +378,7 @@ describe('IssuanceOfferComponent', () => {
     expect(name.validators?.['claimFormat']).toBeUndefined();
   });
 
-  it('includes configured authorization server options in order for pre-authorized flow', () => {
+  it('offers only the built-in server for the pre-authorized flow', () => {
     component.issuanceConfig = {
       authorizationServers: [
         { type: 'oid4vp', id: 'pid-auth', label: 'PID Auth Server', enabled: true },
@@ -394,31 +399,20 @@ describe('IssuanceOfferComponent', () => {
     } as any;
 
     expect(component.preAuthAuthorizationServerOptions).toEqual([
+      { value: 'issuer-built-in', label: 'Issuer Local AS' },
+    ]);
+    expect(component.authCodeAuthorizationServerOptions).toEqual([
       { value: 'pid-auth', label: 'PID Auth Server' },
       { value: 'ext-auth', label: 'ext-auth' },
       { value: 'chained-auth', label: 'Chained Authorization Server' },
-      { value: 'issuer-built-in', label: 'Issuer Local AS' },
     ]);
   });
 
-  it('defaults pre-authorized flow authorization server to first configured server', () => {
+  it('defaults pre-authorized flow to the built-in server when another is listed first', () => {
     component.issuanceConfig = {
       authorizationServers: [
         { type: 'external', id: 'ext-auth', issuer: 'https://auth.example.com', enabled: true },
         { type: 'built-in', id: 'issuer-built-in', enabled: true },
-      ],
-    } as any;
-
-    const defaultServer = (component as any).getDefaultAuthServerForFlow('pre_authorized_code');
-
-    expect(defaultServer).toBe('ext-auth');
-  });
-
-  it('defaults pre-authorized flow to a built-in server when it is first configured', () => {
-    component.issuanceConfig = {
-      authorizationServers: [
-        { type: 'built-in', id: 'issuer-built-in', enabled: true },
-        { type: 'external', id: 'ext-auth', issuer: 'https://auth.example.com', enabled: true },
       ],
     } as any;
 
@@ -482,7 +476,7 @@ describe('IssuanceOfferComponent', () => {
       ],
     } as any;
 
-    (component as any).syncAuthorizationServerControl('pre_authorized_code');
+    (component as any).syncAuthorizationServerControl('authorization_code_external');
 
     expect(component.configStepForm.get('authorization_server')?.value).toBe('');
     expect(component.configStepForm.get('authorization_server')?.invalid).toBe(true);
@@ -505,18 +499,18 @@ describe('IssuanceOfferComponent', () => {
     expect(component.configStepForm.get('authorization_server')?.value).toBe('external-auth');
   });
 
-  it('submits the selected authorization server identifier', async () => {
+  it('submits the built-in server for a pre-authorized offer', async () => {
     component.issuanceConfig = {
       authorizationServers: [
-        { type: 'external', id: 'first-auth', issuer: 'https://first.example.com' },
-        { type: 'oid4vp', id: 'second-auth' },
+        { type: 'oid4vp', id: 'pid-login' },
+        { type: 'built-in', id: 'issuer-built-in' },
       ],
     } as any;
     component.credentialConfigs = [buildMdocConfig() as any];
     await component.setClaimFormFields(['pid']);
     component.credentialStepForm.patchValue({ credentialConfigurationIds: ['pid'] });
+    (component as any).syncAuthorizationServerControl('pre_authorized_code');
     component.configStepForm.patchValue({
-      authorization_server: 'second-auth',
       claims: { pid: { given_name: 'Ada', family_name: 'Lovelace' } },
     });
 
@@ -524,8 +518,84 @@ describe('IssuanceOfferComponent', () => {
 
     const issuanceConfigService = TestBed.inject(IssuanceConfigService) as any;
     expect(issuanceConfigService.getOffer.mock.lastCall[0].authorization_server).toBe(
-      'second-auth'
+      'issuer-built-in'
     );
+  });
+
+  it.each([
+    ['only for the flows that need it', [{ type: 'oid4vp', id: 'pid-login' }], true],
+    ['for a disabled one', [{ type: 'built-in', id: 'b', enabled: false }], true],
+    ['not with an enabled one', [{ type: 'built-in', id: 'b' }], false],
+  ])('says that the built-in server is missing: %s', async (_, authorizationServers, missing) => {
+    vi.mocked(TestBed.inject(IssuanceConfigService).getConfig).mockResolvedValue({
+      authorizationServers,
+    } as any);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    for (const [flow, needed] of [
+      ['pre_authorized_code', true],
+      ['authorization_code_iae', true],
+      ['authorization_code_external', false],
+    ] as const) {
+      component.flowStepForm.patchValue({ flow });
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.textContent.includes('needs the built-in authorization server'),
+        flow
+      ).toBe(missing && needed);
+    }
+  });
+
+  it.each([
+    ['issuance:manage', true],
+    ['issuance:offer', false],
+  ])('tells %s how to get the missing built-in server', async (role, manages) => {
+    vi.mocked(TestBed.inject(JwtService).hasRole).mockReturnValue(manages);
+    vi.mocked(TestBed.inject(IssuanceConfigService).getConfig).mockResolvedValue({
+      authorizationServers: [{ type: 'oid4vp', id: 'pid-login' }],
+    } as any);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component.flowStepForm.patchValue({ flow: 'authorization_code_iae' });
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(!!page.querySelector('[role="note"] a[href="/issuance-config"]')).toBe(manages);
+    expect(page.textContent!.includes('Someone with the issuance:manage role has to enable')).toBe(
+      !manages
+    );
+    expect(page.textContent).not.toContain('To issue without it');
+    expect(page.textContent).not.toContain('Ready to create offer');
+  });
+
+  it('submits the chosen server of several in the external flow', async () => {
+    vi.mocked(TestBed.inject(IssuanceConfigService).getConfig).mockResolvedValue({
+      authorizationServers: [
+        { type: 'external', id: 'first-auth', issuer: 'https://first.example.com' },
+        { type: 'oid4vp', id: 'second-auth' },
+      ],
+    } as any);
+    vi.mocked(TestBed.inject(AttributeProviderService).getAll).mockResolvedValue([
+      { id: 'provider-one' },
+    ] as any);
+    vi.mocked(TestBed.inject(CredentialConfigService).loadConfigurations).mockResolvedValue([
+      { ...buildMdocConfig(), attributeProviderId: 'provider-one' },
+    ] as any);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component.flowStepForm.patchValue({ flow: 'authorization_code_external' });
+    component.credentialStepForm.patchValue({ credentialConfigurationIds: ['pid'] });
+    await fixture.whenStable();
+    component.configStepForm.patchValue({ authorization_server: 'second-auth' });
+
+    await component.onSubmit();
+
+    const service = TestBed.inject(IssuanceConfigService) as any;
+    expect(service.getOffer.mock.lastCall[0]).toMatchObject({
+      flow: 'authorization_code',
+      authorization_server: 'second-auth',
+    });
   });
 
   describe('credential config picker', () => {
@@ -848,11 +918,11 @@ describe('IssuanceOfferComponent', () => {
     expect(fixture.nativeElement.querySelectorAll('formly-form input').length).toBe(2);
   });
 
-  it('lets the IAE flow generate an offer when several authorization servers are configured', async () => {
+  it('names the built-in server in an IAE offer when another is listed first', async () => {
     component.issuanceConfig = {
       authorizationServers: [
         { type: 'external', id: 'first-auth', issuer: 'https://first.example.com' },
-        { type: 'oid4vp', id: 'second-auth' },
+        { type: 'built-in', id: 'issuer-built-in' },
       ],
     } as any;
     component.credentialConfigs = [{ id: 'login', iaeActions: [{}] } as any];
@@ -870,7 +940,31 @@ describe('IssuanceOfferComponent', () => {
       flow: 'authorization_code',
       credentialConfigurationIds: ['login'],
     });
-    expect(offerRequest.authorization_server).toBeUndefined();
+    expect(offerRequest.authorization_server).toBe('issuer-built-in');
+  });
+
+  it.each([
+    ['issuer-built-in', 'authorization_code', 'authorization_code_iae', 'issuer-built-in'],
+    ['renamed-since', 'authorization_code', 'authorization_code_iae', 'issuer-built-in'],
+    ['first-auth', 'authorization_code', 'authorization_code_external', 'first-auth'],
+    ['first-auth', 'pre_authorized_code', 'pre_authorized_code', 'issuer-built-in'],
+  ])('recreates an offer that names %s (%s) as %s at %s', async (named, stored, flow, server) => {
+    component.issuanceConfig = {
+      authorizationServers: [
+        { type: 'external', id: 'first-auth', issuer: 'https://first.example.com' },
+        { type: 'built-in', id: 'issuer-built-in' },
+      ],
+    } as any;
+    component.credentialConfigs = [{ id: 'login', iaeActions: [{}] } as any];
+
+    await (component as any).prefillFromOffer({
+      flow: stored,
+      credentialConfigurationIds: ['login'],
+      authorization_server: named,
+    });
+
+    expect(component.selectedFlow).toBe(flow);
+    expect(component.configStepForm.value.authorization_server).toBe(server);
   });
 
   describe('Next and Generate Offer', () => {
@@ -888,7 +982,7 @@ describe('IssuanceOfferComponent', () => {
         (setup.configs ?? [{ id: 'pid' }, { id: 'mdl' }]) as any
       );
       vi.mocked(TestBed.inject(IssuanceConfigService).getConfig).mockResolvedValue({
-        authorizationServers: setup.servers ?? [],
+        authorizationServers: setup.servers ?? [{ type: 'built-in', id: 'issuer-built-in' }],
       } as any);
       const getAll = vi.mocked(TestBed.inject(AttributeProviderService).getAll);
       if (setup.providers === 'failed') getAll.mockRejectedValue(new Error('offline'));
@@ -1124,6 +1218,22 @@ describe('IssuanceOfferComponent', () => {
       expect(component.stepper.selectedIndex).toBe(2);
       expect(getOffer()).not.toHaveBeenCalled();
     });
+
+    it.each(['pre_authorized_code', 'authorization_code_iae'])(
+      'says why Generate Offer cannot be used for %s without the built-in server',
+      async (flow) => {
+        await render({ servers: [{ type: 'oid4vp', id: 'pid-login' }] });
+        component.flowStepForm.patchValue({ flow });
+        await fixture.whenStable();
+        openLastStep();
+
+        expectUnavailable(fixture, generate(), 'The built-in authorization server is not enabled.');
+        generate().click();
+        fixture.detectChanges();
+
+        expect(getOffer()).not.toHaveBeenCalled();
+      }
+    );
 
     it('says why Generate Offer cannot be used when no attribute provider exists', async () => {
       await render({

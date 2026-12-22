@@ -1,11 +1,19 @@
+import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
 import {
-    authorizedConfigurations,
-    grantedAuthorizationDetails,
+    boundAuthorizationDetails,
+    namedConfigurations,
+    storedConfigurationIds,
     unknownConfigurationsDescription,
 } from "../domain/authorization-details.js";
+import type { ChainedAsSession } from "../domain/chained-as-session.js";
 import { OAuthError } from "../domain/oauth-error.js";
+import {
+    type GrantedConfigurations,
+    grantedConfigurations,
+} from "../domain/requested-scope.js";
 import { ResolveIssuerState } from "./resolve-issuer-state.js";
 
 /**
@@ -14,7 +22,7 @@ import { ResolveIssuerState } from "./resolve-issuer-state.js";
  * the token never covers a configuration the wallet may not get: each entry
  * must be well formed, name a configuration of the offer (`offerIds`, when
  * the request redeems one) and one the tenant has enabled. Empty when the
- * request names none (a `scope` request).
+ * request names none.
  *
  * @throws OAuthError `invalid_authorization_details` (RFC 9396 Section 5)
  */
@@ -24,13 +32,13 @@ export async function requestedCredentialConfigurations(
     authorizationDetails: unknown,
     offerIds: readonly string[] | undefined,
 ): Promise<string[]> {
-    const authorized = authorizedConfigurations(authorizationDetails, offerIds);
-    if ("error" in authorized) {
-        throw new OAuthError("invalid_authorization_details", authorized.error);
+    const checked = namedConfigurations(authorizationDetails, offerIds);
+    if ("error" in checked) {
+        throw new OAuthError("invalid_authorization_details", checked.error);
     }
     const unknown = await unknownConfigurations.unknownAmong(
         tenantId,
-        authorized.requested,
+        checked.named,
     );
     if (unknown.length > 0) {
         throw new OAuthError(
@@ -38,51 +46,142 @@ export async function requestedCredentialConfigurations(
             unknownConfigurationsDescription(unknown),
         );
     }
-    return authorized.requested;
+    return checked.named;
+}
+
+/** The configurations an authorization request is granted, ready to store. */
+export interface GrantedAuthorization extends GrantedConfigurations {
+    /** Stored with the authorization (see `boundAuthorizationDetails`). */
+    authorizationDetails?: Record<string, unknown>[];
+}
+
+/**
+ * What an authorization request is granted by its `authorization_details` and
+ * its `scope` (see {@link grantedConfigurations}). `ids` is empty for a
+ * request without an offer that asks for nothing the tenant issues.
+ *
+ * @throws OAuthError `invalid_authorization_details`, or `invalid_scope` when
+ * the request asks only for scopes the offer does not contain
+ */
+export async function grantRequestedConfigurations(
+    configurations: UnknownCredentialConfigurations,
+    tenantId: string,
+    request: { authorization_details?: unknown; scope?: string },
+    offerIds: readonly string[] | undefined,
+): Promise<GrantedAuthorization> {
+    const named = await requestedCredentialConfigurations(
+        configurations,
+        tenantId,
+        request.authorization_details,
+        offerIds,
+    );
+    const granted = grantedConfigurations(
+        { named, scope: request.scope, offerIds },
+        request.scope ? await configurations.scopes(tenantId) : [],
+    );
+    if (offerIds?.length && granted.ids.length === 0)
+        throw new OAuthError(
+            "invalid_scope",
+            "scope names no credential configuration of the credential offer",
+        );
+    return {
+        ...granted,
+        authorizationDetails: boundAuthorizationDetails(
+            granted.ids,
+            named.length > 0,
+        ),
+    };
+}
+
+/**
+ * {@link grantRequestedConfigurations} for a pushed authorization request,
+ * which must ask for something: a token without configurations would not be
+ * limited at the credential endpoint. RFC 6749 Section 3.3 leaves a request
+ * without a usable scope to a default or to `invalid_scope`; only an offer is
+ * a default.
+ *
+ * @throws OAuthError `invalid_authorization_details` or `invalid_scope`
+ */
+export async function grantPushedRequest(
+    ...input: Parameters<typeof grantRequestedConfigurations>
+): Promise<GrantedAuthorization> {
+    const granted = await grantRequestedConfigurations(...input);
+    if (granted.ids.length === 0)
+        throw new OAuthError(
+            "invalid_scope",
+            "The request names no credential configuration: send authorization_details or a scope of the issuer metadata",
+        );
+    return granted;
 }
 
 /**
  * The offer a pushed authorization request of the chained or OID4VP-based
- * authorization server redeems (by its `issuer_state`), with the request's
- * `authorization_details` checked against it by
- * {@link requestedCredentialConfigurations}. Returns the offer's session ID
- * (`undefined` for a wallet-initiated request without `issuer_state`) and
- * the `authorization_details` the token grants: one entry with
- * `credential_identifiers` per checked configuration, `undefined` when the
- * request named none.
+ * authorization server redeems (by its `issuer_state`), with the request
+ * checked against it by {@link grantPushedRequest}. Returns the offer's
+ * session ID (`undefined` for a wallet-initiated request without
+ * `issuer_state`) and what the token grants.
  *
  * Callers run it before they verify the DPoP proof, which records the
  * proof's jti: a refused request leaves the proof unused.
  *
  * @throws InvalidIssuerState when `issuer_state` names no usable offer
- * @throws OAuthError `invalid_authorization_details`
+ * @throws OAuthError `invalid_authorization_details` or `invalid_scope`
  */
 export async function checkedPushedAuthorizationOffer(
     sessions: Pick<SessionStore, "getIssuanceForWalletReference">,
-    unknownConfigurations: UnknownCredentialConfigurations,
+    configurations: UnknownCredentialConfigurations,
     tenantId: string,
-    request: { issuer_state?: string; authorization_details?: unknown },
-): Promise<{
-    offerId?: string;
-    authorizationDetails?: Record<string, unknown>[];
-}> {
+    request: {
+        issuer_state?: string;
+        authorization_details?: unknown;
+        scope?: string;
+    },
+): Promise<Omit<GrantedAuthorization, "ids"> & { offerId?: string }> {
     const offer = request.issuer_state
         ? await new ResolveIssuerState(sessions).execute(
               tenantId,
               request.issuer_state,
           )
         : undefined;
-    const requested = await requestedCredentialConfigurations(
-        unknownConfigurations,
+    const { scope, authorizationDetails } = await grantPushedRequest(
+        configurations,
         tenantId,
-        request.authorization_details,
+        request,
         offer?.configurationIds,
     );
-    return {
-        offerId: offer?.id,
-        authorizationDetails:
-            requested.length > 0
-                ? grantedAuthorizationDetails(requested)
-                : undefined,
-    };
+    return { offerId: offer?.id, scope, authorizationDetails };
+}
+
+/**
+ * The stored `authorization_details` of a chained or OID4VP session. One
+ * authorized before they were stored for every request has none: its token
+ * is limited to the configurations of its issuance session.
+ *
+ * @throws OAuthError `invalid_grant` when that names none either
+ */
+export async function hostedAuthorizationDetails(
+    sessions: Pick<SessionStore, "getForTenant">,
+    tenantId: string,
+    session: Pick<ChainedAsSession, "issuerState" | "authorizationDetails">,
+): Promise<Record<string, unknown>[] | undefined> {
+    if (storedConfigurationIds(session.authorizationDetails).length > 0)
+        return session.authorizationDetails;
+    const issuance = await sessions
+        .getForTenant(tenantId, session.issuerState)
+        .catch((error: unknown) => {
+            // Without its issuance session, the token gets no credential.
+            if (error instanceof SessionNotFound) return undefined;
+            throw error;
+        });
+    if (!issuance) return undefined;
+    const details = boundAuthorizationDetails(
+        offeredConfigurationIds(issuance),
+        false,
+    );
+    if (!details)
+        throw new OAuthError(
+            "invalid_grant",
+            "The authorization names no credential configuration",
+        );
+    return details;
 }

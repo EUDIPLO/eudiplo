@@ -59,6 +59,8 @@ export function approvalsRequired(approval: {
 export interface DeferredDataset {
     credentialConfigurationId: string;
     claims: Record<string, unknown>;
+    /** End of validity the source of the claims gave, if any. */
+    validUntil?: Date | null;
     /** The holder key the credential is bound to, if any. */
     holderCnf: Record<string, unknown> | null;
 }
@@ -74,6 +76,10 @@ export function datasetDigest(dataset: DeferredDataset): string {
             canonicalJson({
                 credentialConfigurationId: dataset.credentialConfigurationId,
                 claims: dataset.claims,
+                // Left out when absent: digests of datasets without it stay.
+                ...(dataset.validUntil
+                    ? { validUntil: dataset.validUntil.toISOString() }
+                    : {}),
                 holderCnf: dataset.holderCnf,
             }),
         )

@@ -543,6 +543,82 @@ describe('SessionManagementShowComponent', () => {
     expect(fixture.nativeElement.querySelector('.qr-card')).toBeNull();
   });
 
+  it('shows the refused credential request of an open session', () => {
+    roles = ['issuance:offer'];
+    component.session = {
+      id: 'issuance-1',
+      status: 'active',
+      credentialConfigurationIds: ['membership'],
+      createdAt: '2026-12-22T18:00:00.000Z',
+      updatedAt: '2026-12-22T18:01:12.000Z',
+      notifications: [],
+      lastIssuanceError: {
+        credentialConfigurationId: 'membership',
+        error: 'invalid_credential_request',
+        message: 'the webhook answered with HTTP 500',
+        occurredAt: '2026-12-22T18:01:12.000Z',
+      },
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    const card: HTMLElement = fixture.nativeElement.querySelector(
+      '[aria-live="polite"] .result-card'
+    );
+    expect(card.classList).toContain('result-error');
+    expect(card.textContent).toContain('membership: the webhook answered with HTTP 500');
+    expect(card.textContent).toContain('invalid_credential_request');
+    expect(card.textContent).toContain('the wallet can request the credential again');
+    expect(card.textContent).toContain(component.formatDate('2026-12-22T18:01:12.000Z'));
+    expect(card.querySelector('.result-code-link')).toBeNull();
+    expect(component.isOfferOpen()).toBe(true);
+    expect(fixture.nativeElement.querySelector('.qr-card')).not.toBeNull();
+  });
+
+  it('hides a redeemed offer after a refused credential request', () => {
+    component.session = {
+      id: 'issuance-1',
+      status: 'active',
+      consumed: true,
+      credentialConfigurationIds: ['membership'],
+      createdAt: '2026-12-22T18:00:00.000Z',
+      updatedAt: '2026-12-22T18:01:12.000Z',
+      notifications: [],
+      lastIssuanceError: {
+        credentialConfigurationId: 'membership',
+        error: 'invalid_credential_request',
+        message: 'the webhook answered with HTTP 500',
+        occurredAt: '2026-12-22T18:01:12.000Z',
+      },
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    // No other wallet can use the offer.
+    expect(component.isOfferOpen()).toBe(false);
+    expect(fixture.nativeElement.querySelector('.qr-card')).toBeNull();
+  });
+
+  it('does not claim that every credential was issued after a refused request', () => {
+    component.session = {
+      id: 'issuance-1',
+      status: 'fetched',
+      credentialConfigurationIds: ['pid', 'membership'],
+      createdAt: '2026-12-22T18:00:00.000Z',
+      updatedAt: '2026-12-22T18:01:12.000Z',
+      notifications: [],
+      lastIssuanceError: {
+        credentialConfigurationId: 'membership',
+        error: 'invalid_credential_request',
+        message: 'the webhook answered with HTTP 500',
+        occurredAt: '2026-12-22T18:01:12.000Z',
+      },
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.waiting-card').textContent).toContain(
+      'At least one credential was issued'
+    );
+  });
+
   it('shows the reason the operator gave for a cancelled request', () => {
     component.session = {
       ...presentation,

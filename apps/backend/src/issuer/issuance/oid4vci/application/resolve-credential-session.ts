@@ -39,6 +39,8 @@ export class ResolveCredentialSession {
         tenantId: string,
         credentialConfigurationId: string,
         token: VerifiedCredentialToken,
+        /** Told the token's session before its claims are resolved. */
+        onSession: (session: SessionData) => void,
     ): Promise<{
         session: SessionData;
         claimsResult?: CredentialClaimsResult;
@@ -87,6 +89,7 @@ export class ResolveCredentialSession {
                     "The access token is not associated with a valid session",
                 );
         }
+        onSession(session);
         // A session of a sealed refresh grant is issued only from the claims
         // the grant sealed. Once they are removed (its access token expired,
         // or retention), it must not fall back to the configuration's own

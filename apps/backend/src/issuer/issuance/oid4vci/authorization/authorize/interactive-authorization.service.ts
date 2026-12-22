@@ -43,10 +43,9 @@ import {
 } from "../../ports/unknown-credential-configurations.js";
 import type { Oid4vciRequestContext } from "../../request-context.js";
 import {
-    authorizedConfigurations,
-    boundAuthorizationDetails,
-    unknownConfigurationsDescription,
-} from "../domain/authorization-details.js";
+    type GrantedAuthorization,
+    grantRequestedConfigurations,
+} from "../application/requested-credential-configurations.js";
 import { combineIaeSteps } from "../domain/iae-steps.js";
 import {
     type InteractiveAuthSession,
@@ -56,7 +55,10 @@ import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 import { assertS256CodeChallenge, checkS256Pkce } from "../domain/pkce.js";
 import { AUTHORIZATION_CODE_LIFETIME_SECONDS } from "../domain/pushed-authorization-request.js";
-import { hashAuthorizationCode } from "../domain/token-grant-rules.js";
+import {
+    assertBuiltInAuthorizationServerEnabled,
+    hashAuthorizationCode,
+} from "../domain/token-grant-rules.js";
 import {
     INTERACTIVE_AUTH_SESSION_REPOSITORY,
     type InteractiveAuthSessionRepository,
@@ -68,9 +70,6 @@ import {
     type InteractiveAuthorizationResponse,
     type Openid4vpRequestDto,
 } from "./dto/interactive-authorization.dto.js";
-
-/** RFC 9396 Section 5 error for `authorization_details` the AS refuses. */
-const INVALID_AUTHORIZATION_DETAILS = "invalid_authorization_details";
 
 /**
  * Initial interactive authorization request from wallet.
@@ -252,6 +251,16 @@ export class InteractiveAuthorizationService {
         origin: string,
     ): Promise<InteractiveAuthorizationResponse> {
         try {
+            // Checked before anything is presented: the token endpoint would
+            // refuse the code.
+            assertBuiltInAuthorizationServerEnabled(
+                await this.issuanceService.getIssuanceConfigurationOrDefault(
+                    tenantId,
+                    { store: false },
+                ),
+                "invalid_request",
+            );
+
             const parsed = this.parseRequest(body, req, tenantId);
 
             if (parsed.type === InteractiveAuthorizationRequestType.INITIAL) {
@@ -270,6 +279,12 @@ export class InteractiveAuthorizationService {
                 );
             }
         } catch (error) {
+            if (error instanceof OAuthError) {
+                return {
+                    error: error.code,
+                    error_description: error.description,
+                };
+            }
             this.logger.error(
                 "Error handling interactive authorization request:",
                 error,
@@ -293,7 +308,7 @@ export class InteractiveAuthorizationService {
      * Creates an auth session and returns the appropriate interaction response.
      *
      * The steps are the `iaeActions` of every credential configuration the
-     * issued code will authorize (see {@link authorizedConfigurations}).
+     * issued code will authorize (see {@link grantRequestedConfigurations}).
      * If none of them has actions, one step is picked from the
      * wallet-supported interaction types.
      */
@@ -318,20 +333,10 @@ export class InteractiveAuthorizationService {
         // PKCE with S256 is mandatory for every interaction (HAIP 1.0
         // Section 4): the token endpoint only redeems the issued code with the
         // matching code_verifier.
-        try {
-            assertS256CodeChallenge(
-                request.code_challenge,
-                request.code_challenge_method,
-            );
-        } catch (error) {
-            if (error instanceof OAuthError) {
-                return {
-                    error: error.code,
-                    error_description: error.description,
-                };
-            }
-            throw error;
-        }
+        assertS256CodeChallenge(
+            request.code_challenge,
+            request.code_challenge_method,
+        );
 
         // The issuer_state is the offer's wallet reference; the auth session
         // keeps the offer's session ID.
@@ -356,27 +361,24 @@ export class InteractiveAuthorizationService {
 
         // The code is redeemed for a token covering every configuration
         // computed here, so the steps of every one of them are required.
-        const authorized = authorizedConfigurations(
-            request.authorization_details,
-            offerConfigurationIds,
-        );
-        if ("error" in authorized) {
-            return {
-                error: INVALID_AUTHORIZATION_DETAILS,
-                error_description: authorized.error,
-            };
-        }
-        // As at the PAR endpoints: a configuration the wallet names must
-        // exist and be enabled.
-        const unknown = await this.unknownConfigurations.unknownAmong(
-            tenantId,
-            authorized.requested,
-        );
-        if (unknown.length > 0) {
-            return {
-                error: INVALID_AUTHORIZATION_DETAILS,
-                error_description: unknownConfigurationsDescription(unknown),
-            };
+        // Resolved as at the PAR endpoints. Without an offer it may cover
+        // none: such a request leads to no issuance session.
+        let authorized: GrantedAuthorization;
+        try {
+            authorized = await grantRequestedConfigurations(
+                this.unknownConfigurations,
+                tenantId,
+                request,
+                offerConfigurationIds,
+            );
+        } catch (error) {
+            if (error instanceof OAuthError) {
+                return {
+                    error: error.code,
+                    error_description: error.description,
+                };
+            }
+            throw error;
         }
         const actionLists: IaeAction[][] = [];
         for (const credentialConfigId of authorized.ids) {
@@ -395,9 +397,6 @@ export class InteractiveAuthorizationService {
         }
         const combinedActions = combineIaeSteps(actionLists);
         const iaeActions = combinedActions.length ? combinedActions : undefined;
-        const codeAuthorizationDetails = boundAuthorizationDetails(
-            authorized.requested,
-        );
         if (iaeActions) {
             this.logger.debug(
                 `Loaded ${iaeActions.length} IAE actions for credentials ${authorized.ids.join(", ")}`,
@@ -414,13 +413,13 @@ export class InteractiveAuthorizationService {
             tenantId,
             clientId: request.client_id,
             redirectUri: request.redirect_uri,
-            scope: request.scope,
+            scope: authorized.scope,
             codeChallenge: request.code_challenge,
             codeChallengeMethod: request.code_challenge_method,
             issuerState: offerSessionId,
             state: request.state,
-            authorizationDetails: codeAuthorizationDetails
-                ? JSON.stringify(codeAuthorizationDetails)
+            authorizationDetails: authorized.authorizationDetails
+                ? JSON.stringify(authorized.authorizationDetails)
                 : undefined,
             interactionTypesSupported: request.interaction_types_supported,
             dpopJwk: dpop?.jwk ? JSON.stringify(dpop.jwk) : undefined,
@@ -1197,11 +1196,16 @@ export class InteractiveAuthorizationService {
                         // It also derives the token's authorization_details
                         // from the request's; the steps covered all of them.
                         auth_queries: {
+                            scope: authSession.scope,
                             code_challenge: authSession.codeChallenge,
                             code_challenge_method:
                                 authSession.codeChallengeMethod,
                             authorization_details:
-                                authSession.authorizationDetails,
+                                authSession.authorizationDetails
+                                    ? JSON.parse(
+                                          authSession.authorizationDetails,
+                                      )
+                                    : undefined,
                         },
                     },
                 );

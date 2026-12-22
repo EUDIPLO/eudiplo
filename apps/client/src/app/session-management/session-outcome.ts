@@ -9,7 +9,14 @@ export function isFinishedSession(status: string | null | undefined): boolean {
   return !!status && FINISHED_STATUSES.has(status);
 }
 
-/** What the session details page says about how a session ended. */
+interface RefusedRequest {
+  message: string;
+  /** Error code the wallet received. */
+  code: string;
+  occurredAt: string;
+}
+
+/** What the session details page says about how a session ended or what went wrong so far. */
 export interface SessionResultSummary {
   tone: 'success' | 'error' | 'neutral';
   icon: string;
@@ -22,6 +29,10 @@ export interface SessionResultSummary {
   cancelReason: string | null;
   /** Machine-readable failure code, for failed sessions. */
   code: string | null;
+  /** The last credential request EUDIPLO refused, while no later one of that configuration succeeded. */
+  refusedRequest: RefusedRequest | null;
+  /** What can happen next, for a session that is still open. */
+  hint: string | null;
   /** The wallet refused a presentation request, likely because of how it was built. */
   checkRequest: boolean;
   credentials: SessionOutcomeCredentialDto[];
@@ -37,6 +48,7 @@ type ResultSession = Pick<
   | 'requestId'
   | 'consumed'
   | 'credentialConfigurationIds'
+  | 'lastIssuanceError'
 >;
 
 /**
@@ -55,8 +67,8 @@ const WALLET_FAILURE_TITLES: Record<string, string> = {
 };
 
 /**
- * How a finished session ended, from its status and `outcome`. Null while the
- * session is still pending.
+ * How a finished session ended, from its status and `outcome`. For a pending
+ * issuance, its last refused credential request, or null when there is none.
  */
 export function sessionResult(session: ResultSession): SessionResultSummary | null {
   const outcome = session.outcome ?? null;
@@ -66,6 +78,8 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
     walletDescription: null,
     cancelReason: null,
     code: null,
+    refusedRequest: refusedRequest(session),
+    hint: null,
     checkRequest: false,
     credentials: outcome?.credentials ?? [],
   };
@@ -82,6 +96,15 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
         message: null,
       };
     case 'expired':
+      if (session.lastIssuanceError) {
+        return {
+          ...base,
+          tone: 'error',
+          icon: 'error',
+          message: null,
+          title: 'Session expired after a refused credential request',
+        };
+      }
       // An issuance whose offer was redeemed got its credentials; only the
       // wallet's optional confirmation is missing.
       if (!presentation && session.consumed) {
@@ -107,11 +130,12 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
       };
     case 'cancelled': {
       const cancelReason = session.cancelReason || null;
-      const before = presentation
-        ? 'It was cancelled before a wallet answered the request.'
-        : isWalletInitiatedSession(session)
-          ? 'It was cancelled before the wallet completed the issuance.'
-          : 'It was cancelled before a wallet redeemed the offer.';
+      let before = 'It was cancelled before a wallet redeemed the offer.';
+      if (presentation) {
+        before = 'It was cancelled before a wallet answered the request.';
+      } else if (isWalletInitiatedSession(session) || session.lastIssuanceError) {
+        before = 'It was cancelled before the wallet completed the issuance.';
+      }
       return {
         ...base,
         tone: 'neutral',
@@ -123,8 +147,31 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
       };
     }
     default:
-      return null;
+      return session.lastIssuanceError
+        ? {
+            ...base,
+            tone: 'error',
+            icon: 'error',
+            message: null,
+            title: 'The last credential request was refused',
+            hint: `The session stays open: the wallet can request the credential again while its access is valid. Otherwise fix the cause and ${isWalletInitiatedSession(session) ? 'have the user start again in the wallet' : 'create a new offer'}.`,
+          }
+        : null;
   }
+}
+
+function refusedRequest({ lastIssuanceError: error }: ResultSession): RefusedRequest | null {
+  if (!error) return null;
+  // The backend keeps the details of an unexpected failure out of the session.
+  const details =
+    error.message === 'Internal error'
+      ? '. See the server log for details, or the Logs tab if this session has one.'
+      : '';
+  return {
+    message: `${error.credentialConfigurationId}: ${error.message}${details}`,
+    code: error.error,
+    occurredAt: error.occurredAt,
+  };
 }
 
 function failedResult(

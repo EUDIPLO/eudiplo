@@ -55,12 +55,14 @@ import {
 import { signingServiceCall } from "../../domain/credential-signing-failed.js";
 import {
     boundCredentialExpiry,
+    expiryWithinSourceValidity,
     maintenancePeriodEnd,
 } from "../../domain/maintenance-period.js";
 import { credentialExpiryWithinCertificate } from "../../domain/signing-certificate-coverage.js";
 import { formattedClaimFields } from "../../utils/derive.js";
 import {
     buildClaimsByNamespace,
+    groupClaimsByNamespace,
     mdocDefaultNamespace,
 } from "../../utils/index.js";
 import {
@@ -152,6 +154,8 @@ export interface MdocIssueOptions {
     issuedStatusEntries?: IssuedStatusEntry[];
     /** Credential lifetime the offer set; only shortens `lifeTime`. */
     offerLifetimeSeconds?: number;
+    /** See `CredentialIssuanceContext.sourceValidUntil`. */
+    sourceValidUntil?: Date;
 }
 
 /**
@@ -288,8 +292,9 @@ export class MdocIssuerService {
         );
 
         // Set validity dates: the offer's lifetime, else lifeTime from the
-        // config, else one year, ending before the status maintenance period
-        // of the attestations the credential follows.
+        // config, else one year, ending with the validity of the claim
+        // source's data and before the status maintenance period of the
+        // attestations the credential follows.
         const lifetime = effectiveCredentialLifetime(
             credentialConfiguration,
             options.offerLifetimeSeconds,
@@ -299,7 +304,10 @@ export class MdocIssuerService {
         );
         const boundExpiry =
             boundCredentialExpiry(
-                rounded.expiresAt,
+                expiryWithinSourceValidity(
+                    rounded.expiresAt,
+                    options.sourceValidUntil,
+                ),
                 maintenancePeriodEnd(
                     credentialConfiguration.revokeWithWalletUnit,
                     walletUnit,
@@ -397,6 +405,7 @@ export class MdocIssuerService {
                             credentialConfiguration.version ?? 1,
                         issuancePolicy: options.issuancePolicy,
                         lifetime,
+                        sourceValidUntil: options.sourceValidUntil,
                         payload: {
                             docType,
                             claims,
@@ -480,10 +489,10 @@ export class MdocIssuerService {
     }
 
     /**
-     * Adds the claims per namespace. Claims of fields with a `format` are
-     * encoded as `full-date` (tag 1004), `tdate` (tag 0) or a byte string
-     * (`byte`); fields without one keep their JSON value, so a date stays a
-     * text string.
+     * Adds the claims to the namespaces the issuer metadata names for their
+     * fields. Claims of fields with a `format` are encoded as `full-date`
+     * (tag 1004), `tdate` (tag 0) or a byte string (`byte`); fields without
+     * one keep their JSON value, so a date stays a text string.
      * @throws InvalidCredentialClaims when a date claim is not a valid date,
      * or an image element (`portrait`, see `MDOC_IMAGE_ELEMENTS`) would be
      * issued as anything but a byte string
@@ -525,36 +534,19 @@ export class MdocIssuerService {
                 }
             }
         }
-        const namespaceNames = new Set(Object.keys(claimsByNamespace));
-        const defaultNamespaceClaims =
-            claims && typeof claims === "object" && !Array.isArray(claims)
-                ? Object.fromEntries(
-                      Object.entries(claims).filter(
-                          ([key]) => !namespaceNames.has(key),
-                      ),
-                  )
-                : {};
-
-        // Merge claims per namespace first, then add each namespace once.
-        // This avoids duplicate issuer-signed items when fallback claims map
-        // to the same default namespace already populated from field defaults.
-        const mergedClaimsByNamespace: Record<
-            string,
-            Record<string, unknown>
-        > = {};
-
-        for (const [ns, nsClaims] of Object.entries(claimsByNamespace)) {
+        // Each namespace is added once, its field defaults replaced by the
+        // claims: adding it twice would duplicate issuer-signed items.
+        const mergedClaimsByNamespace = { ...claimsByNamespace };
+        for (const [ns, nsClaims] of Object.entries(
+            groupClaimsByNamespace(
+                fields ?? [],
+                claims ?? {},
+                defaultNamespace,
+            ),
+        )) {
             mergedClaimsByNamespace[ns] = {
+                ...mergedClaimsByNamespace[ns],
                 ...nsClaims,
-            };
-        }
-
-        if (Object.keys(defaultNamespaceClaims).length > 0) {
-            const existingDefaultNamespaceClaims =
-                mergedClaimsByNamespace[defaultNamespace] ?? {};
-            mergedClaimsByNamespace[defaultNamespace] = {
-                ...existingDefaultNamespaceClaims,
-                ...defaultNamespaceClaims,
             };
         }
 

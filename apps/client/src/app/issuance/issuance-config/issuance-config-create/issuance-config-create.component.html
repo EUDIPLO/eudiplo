@@ -164,7 +164,9 @@
                 authorization server when your use case needs it.
               </p>
               <p>
-                The first enabled server is preferred. Review each server before changing its order.
+                The first enabled server is preferred; pre-authorized and IAE offers always use the
+                built-in server. While it is disabled, they cannot be redeemed and its refresh
+                tokens are refused. Review each server before changing its order.
               </p>
               <!-- Authorization Servers Card -->
               <mat-card appearance="outlined">
@@ -174,7 +176,7 @@
                   <mat-card-subtitle
                     >Configure external, hosted, chained, and built-in authorization servers in one
                     place. The first enabled server in this list is treated as the default
-                    (preferred) server.</mat-card-subtitle
+                    (preferred) server, except for pre-authorized and IAE offers.</mat-card-subtitle
                   >
                 </mat-card-header>
                 <mat-card-content class="fx-col gap-16">

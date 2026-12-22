@@ -103,6 +103,7 @@ export class ConfiguredClaimSourceCalls implements ClaimSourceCalls {
             retrievedAt:
                 result.retrievedAt ??
                 (result.invalidRetrievedAt ? new Date(0) : answeredAt),
+            ...(result.validUntil ? { validUntil: result.validUntil } : {}),
             session: result.session,
             raw: result.raw,
         };

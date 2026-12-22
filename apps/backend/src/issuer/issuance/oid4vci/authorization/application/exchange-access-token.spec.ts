@@ -30,6 +30,7 @@ import {
     ExchangeAccessToken,
     type SealedRefreshTokens,
 } from "./exchange-access-token.js";
+import type { SealedClaims } from "./sealed-refresh-claims.js";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -61,6 +62,7 @@ function issuanceSession(overrides: Partial<SessionData> = {}): SessionData {
         createdAt: new Date(NOW.getTime() - DAY_MS),
         authorization_code: hashAuthorizationCode("code"),
         credentialPayload: { flow: "pre_authorized_code" },
+        credentialConfigurationIds: ["pid"],
         ...overrides,
     } as SessionData;
 }
@@ -76,6 +78,8 @@ function exchange(
         verifyClientAttestation?: () => Promise<void>;
         disabled?: string[];
         sealed?: SealedRefreshTokens;
+        /** Enabled configurations with their scopes. */
+        scopes?: { id: string; scope: string }[];
     } = {},
 ) {
     const server = {
@@ -138,6 +142,10 @@ function exchange(
             ),
         },
         signingKeys,
+        {
+            unknownAmong: vi.fn().mockResolvedValue([]),
+            scopes: vi.fn().mockResolvedValue(options.scopes ?? []),
+        },
         { publicUrl: "https://issuer.example" } as Oid4vciSettings,
         { register: vi.fn().mockResolvedValue(true) },
         events,
@@ -367,6 +375,27 @@ describe("ExchangeAccessToken", () => {
         expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["disabled", { type: "built-in", id: "built-in", enabled: false }],
+        ["not configured", { type: "oid4vp", id: "vp" }],
+    ])(
+        "serves no grant when the built-in server is %s",
+        async (_label, entry) => {
+            const { execute, server } = exchange(
+                { authorizationServers: [entry] },
+                refreshTokenRequest,
+                issuanceSession({ consumed: true, refresh_token: "refresh" }),
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "unsupported_grant_type",
+                description:
+                    "The built-in authorization server is not enabled for this issuer",
+            });
+            expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+        },
+    );
+
     it("rejects refresh grants when refresh tokens are disabled", async () => {
         const { execute, server } = exchange(
             {
@@ -437,6 +466,117 @@ describe("ExchangeAccessToken", () => {
 
         await expect(execute()).rejects.toMatchObject({
             code: "invalid_grant",
+        });
+    });
+
+    describe("a scope request", () => {
+        const config = {
+            authorizationServers: [{ type: "built-in", id: "built-in" }],
+        };
+        const refreshable = (
+            auth_queries: SessionData["auth_queries"],
+            offered: string[],
+        ) =>
+            issuanceSession({
+                consumed: true,
+                refresh_token: hashRefreshToken("refresh"),
+                credentialPayload: undefined,
+                credentialConfigurationIds: offered,
+                auth_queries,
+            });
+        const pidGrant = [
+            {
+                type: "openid_credential",
+                credential_configuration_id: "pid",
+                credential_identifiers: ["pid"],
+            },
+        ];
+
+        it("limits the token to the stored grant and returns the granted scope", async () => {
+            const { execute, server } = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable(
+                    {
+                        scope: "pid",
+                        authorization_details: [
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "pid",
+                                granted_by: "scope",
+                            },
+                        ],
+                    },
+                    ["pid", "mdl"],
+                ),
+            );
+            await execute();
+            expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    additionalAccessTokenPayload: {
+                        authorization_details: pidGrant,
+                    },
+                    additionalAccessTokenResponsePayload: { scope: "pid" },
+                }),
+            );
+        });
+
+        it("does not return the requested scope of a session of an older version as granted", async () => {
+            const { execute, server } = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable(
+                    {
+                        scope: "openid",
+                        authorization_details: JSON.stringify([
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "pid",
+                            },
+                        ]),
+                    },
+                    ["pid"],
+                ),
+            );
+            await execute();
+            expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    additionalAccessTokenResponsePayload: {
+                        authorization_details: pidGrant,
+                    },
+                }),
+            );
+        });
+
+        it("resolves the scope of a wallet-initiated session of an older version", async () => {
+            const scopes = [{ id: "pid", scope: "pid" }];
+            const known = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable({ scope: "openid pid" }, []),
+                { scopes },
+            );
+            await known.execute();
+            expect(known.server.createAccessTokenResponse).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    additionalAccessTokenPayload: {
+                        authorization_details: pidGrant,
+                    },
+                }),
+            );
+
+            const unknown = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable({ scope: "openid" }, []),
+                { scopes },
+            );
+            await expect(unknown.execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+            expect(
+                unknown.server.createAccessTokenResponse,
+            ).not.toHaveBeenCalled();
         });
     });
 
@@ -621,7 +761,10 @@ function sealedPorts(
         findActive: vi.fn(),
     };
     const resolve = {
-        execute: vi.fn(async () => claims),
+        execute: vi.fn(
+            async (): Promise<SealedClaims | undefined> =>
+                claims ? { claims } : undefined,
+        ),
         requiresApproval: vi.fn(async () => false),
     };
     const statuses = {
@@ -683,6 +826,10 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
 
     it("seals the resolved claims into the refresh token and issues the first batch from them", async () => {
         const sealed = sealedPorts({ pid: { given_name: "Erika" } });
+        sealed.resolve.execute.mockResolvedValue({
+            claims: { pid: { given_name: "Erika" } },
+            validUntil: { pid: "2027-06-30T12:00:00.000Z" },
+        });
         const { execute, server, sessions } = exchange(
             SEALED_CONFIG,
             preAuthorizedCodeRequest,
@@ -715,6 +862,7 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             ref: "order-7",
             flow: "pre_authorized_code",
             claims: { pid: { given_name: "Erika" } },
+            vu: { pid: "2027-06-30T12:00:00.000Z" },
             exp: Math.floor((NOW.getTime() + 30 * DAY_MS) / 1000),
         });
         expect(sealed.grants.create).toHaveBeenCalledWith({
@@ -727,7 +875,11 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         // Found by opening it, so no hash is stored on the session.
         expect(update.refresh_token).toBeUndefined();
         expect(update.credentialPayload.credentialClaims).toEqual({
-            pid: { type: "inline", claims: { given_name: "Erika" } },
+            pid: {
+                type: "inline",
+                claims: { given_name: "Erika" },
+                validUntil: "2027-06-30T12:00:00.000Z",
+            },
         });
         // Its credentials are checked before the grant refreshes.
         expect(update.refreshGrantId).toBe(grant.gid);
@@ -893,6 +1045,27 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         });
         return { grant, token: await sealed.sealer.seal(grant) };
     }
+
+    it("refuses a sealed token once the built-in server is disabled", async () => {
+        const sealed = sealedPorts(undefined);
+        const { token } = await sealedToken(sealed);
+        const { execute } = exchange(
+            {
+                authorizationServers: [
+                    { type: "built-in", id: "built-in", enabled: false },
+                ],
+            },
+            sealedRefreshRequest(token),
+            issuanceSession(),
+            { sealed: sealed.ports },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "unsupported_grant_type",
+            description: expect.stringContaining("not enabled"),
+        });
+        expect(sealed.createSession.execute).not.toHaveBeenCalled();
+    });
 
     it("renews through a new issuance session after the first session is gone", async () => {
         const sealed = sealedPorts(undefined);

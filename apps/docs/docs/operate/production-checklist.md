@@ -85,8 +85,10 @@ again after major upgrades. Each item links to the guide that explains it.
       `kms.json` then need public HTTPS targets; CRLs
       may use HTTP.
       `OUTBOUND_URL_ALLOWED_HOSTS` additionally limits them to the listed
-      hosts; it does not exempt a host from either check, so a webhook on a
-      private address still needs `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK=true`.
+      hosts; it does not exempt a host from either check. For a webhook or
+      attribute provider on a private address, list its host or range in
+      `OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`
+      ([services in your network](outbound-requests.md#services-in-your-network)).
 - [ ] Egress is restricted at the network level if EUDIPLO must not reach
       internal services: the KMS providers of the global `kms.json` are
       called without the outbound URL policy

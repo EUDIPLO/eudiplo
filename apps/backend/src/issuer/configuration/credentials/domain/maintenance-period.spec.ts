@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     boundCredentialExpiry,
     CredentialLifetimeExhausted,
+    expiryWithinSourceValidity,
     maintenancePeriodEnd,
 } from "./maintenance-period.js";
 
@@ -84,6 +85,46 @@ describe("boundCredentialExpiry", () => {
             }
         })();
         expect(error).toBeInstanceOf(CredentialLifetimeExhausted);
-        expect((error as CredentialLifetimeExhausted).attestation).toBe("key");
+        expect((error as CredentialLifetimeExhausted).bound).toBe("key");
     });
+});
+
+describe("expiryWithinSourceValidity", () => {
+    const at = (time: string) => Date.parse(`2027-06-30T${time}Z`) / 1000;
+    const until = (time: string) => new Date(`2027-06-30T${time}Z`);
+    const now = at("10:15:00");
+
+    it.each([
+        ["shortens a longer lifetime", "20:00:00", "12:00:00", "12:00:00"],
+        ["never extends the lifetime", "12:00:00", "20:00:00", "12:00:00"],
+        ["rounds down to the hour", "20:00:00", "12:34:56", "12:00:00"],
+        [
+            "keeps the last second of an hour",
+            "20:00:00",
+            "12:59:59",
+            "12:59:59",
+        ],
+    ])("%s", (_label, lifetime, source, expected) => {
+        expect(
+            expiryWithinSourceValidity(at(lifetime), until(source), now),
+        ).toBe(at(expected));
+    });
+
+    it("gives a credential without lifetime an expiry", () => {
+        expect(
+            expiryWithinSourceValidity(undefined, until("12:00:00"), now),
+        ).toBe(at("12:00:00"));
+        expect(
+            expiryWithinSourceValidity(undefined, undefined, now),
+        ).toBeUndefined();
+    });
+
+    it.each(["10:15:00", "09:00:00", "10:45:00"])(
+        "refuses an end at %s, which has passed or rounds to a time that has",
+        (source) => {
+            expect(() =>
+                expiryWithinSourceValidity(at("20:00:00"), until(source), now),
+            ).toThrow("valid_until");
+        },
+    );
 });

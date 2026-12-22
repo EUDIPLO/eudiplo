@@ -40,6 +40,8 @@ export class IssueCredential {
         holderKey?: Jwk;
         session: SessionData;
         preloadedClaims?: Record<string, unknown>;
+        /** End of validity the source of the claims gave. */
+        validUntil?: Date;
         issuanceSetId?: string;
         walletUnit?: WalletUnitReference;
         /** See `CredentialIssuanceContext.issuedStatusEntries`. */
@@ -95,6 +97,9 @@ export class IssueCredential {
                 ...(offerLifetimeSeconds === undefined
                     ? {}
                     : { offerLifetimeSeconds }),
+                ...(command.validUntil
+                    ? { sourceValidUntil: command.validUntil }
+                    : {}),
             });
         await this.versions.record(
             session,

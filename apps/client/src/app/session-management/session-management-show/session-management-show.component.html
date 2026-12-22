@@ -110,7 +110,7 @@
       </div>
     </mat-card>
 
-    <!-- How the session ended; announced when polling picks up the change -->
+    <!-- How the session ended, or its last refused credential request; announced when polling picks up the change -->
     <div class="live-region" aria-live="polite">
       @if (result(); as result) {
         <mat-card appearance="outlined" class="result-card" [class]="'result-' + result.tone">
@@ -144,6 +144,19 @@
                       >Show sessions with this failure</a
                     >
                   </p>
+                }
+                @if (result.refusedRequest; as refused) {
+                  <p class="result-message">
+                    <span class="result-label">Refused credential request:</span>
+                    {{ refused.message }}
+                  </p>
+                  <p class="result-code">
+                    Error code: <code>{{ refused.code }}</code>
+                    <span>{{ formatDate(refused.occurredAt) }}</span>
+                  </p>
+                }
+                @if (result.hint) {
+                  <p class="result-hint">{{ result.hint }}</p>
                 }
                 @if (result.checkRequest) {
                   <p class="result-hint">
@@ -212,11 +225,13 @@
         </mat-card-header>
         <mat-card-content>
           <p class="muted">
-            {{
-              isIssuanceSession()
-                ? 'The credentials were issued. Waiting for the wallet to confirm them.'
-                : 'A wallet fetched the request. Waiting for its answer.'
-            }}
+            @if (!isIssuanceSession()) {
+              A wallet fetched the request. Waiting for its answer.
+            } @else if (session.lastIssuanceError) {
+              At least one credential was issued. Waiting for the wallet to confirm it.
+            } @else {
+              The credentials were issued. Waiting for the wallet to confirm them.
+            }
           </p>
         </mat-card-content>
       </mat-card>
@@ -233,7 +248,7 @@
           </p>
         </mat-card-content>
       </mat-card>
-    } @else if (!result()) {
+    } @else if (isOfferOpen()) {
       @if (canSeeOffer()) {
         <mat-card appearance="outlined" class="qr-card">
           <mat-card-header>

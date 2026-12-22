@@ -19,7 +19,10 @@ import {
     type DeferredTransactionEvents,
     NO_DEFERRED_TRANSACTION_EVENTS,
 } from "../ports/deferred-transaction-events.js";
-import { CompleteDeferredCredential } from "./complete-deferred-credential.js";
+import {
+    CompleteDeferredCredential,
+    CompletedClaimsNoLongerValid,
+} from "./complete-deferred-credential.js";
 import { FailDeferredCredential } from "./fail-deferred-credential.js";
 import { IssueDeferredCredential } from "./issue-deferred-credential.js";
 
@@ -101,6 +104,7 @@ describe("deferred credential lifecycle", () => {
                 tenantId: "tenant-1",
                 transactionId: "transaction-1",
                 claims: { given_name: "Ada" },
+                validUntil: new Date("2027-06-30T12:00:00Z"),
             },
         );
 
@@ -113,6 +117,7 @@ describe("deferred credential lifecycle", () => {
             undefined,
             transaction.walletUnit,
             [],
+            new Date("2027-06-30T12:00:00Z"),
         );
         expect(markReady).toHaveBeenCalledWith(
             "tenant-1",
@@ -192,6 +197,7 @@ describe("deferred credential lifecycle", () => {
             undefined,
             undefined,
             [],
+            undefined,
         );
         expect(markReady).toHaveBeenCalledWith(
             "tenant-1",
@@ -561,6 +567,31 @@ describe("deferred credential lifecycle in the event register", () => {
         });
     });
 
+    it("refuses claims that are no longer valid and leaves the transaction pending", async () => {
+        const markFailed = vi.fn();
+        const issue = vi.fn();
+        await expect(
+            completeWith(
+                {
+                    findPending: vi.fn(async () => transaction),
+                    markReady: vi.fn(),
+                    markFailed,
+                },
+                { getForTenant: vi.fn(async () => session) },
+                { issue },
+                noSubjectBinding,
+                recorder(),
+            ).execute({
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: {},
+                validUntil: new Date("2020-01-01T00:00:00Z"),
+            }),
+        ).rejects.toBeInstanceOf(CompletedClaimsNoLongerValid);
+        expect(issue).not.toHaveBeenCalled();
+        expect(markFailed).not.toHaveBeenCalled();
+    });
+
     it("records a transaction that failed because the attestations ended", async () => {
         const events = recorder();
         await completeWith(
@@ -572,7 +603,7 @@ describe("deferred credential lifecycle in the event register", () => {
             { getForTenant: vi.fn(async () => session) },
             {
                 issue: vi.fn(async () => {
-                    throw new CredentialLifetimeExhausted(new Date(0));
+                    throw new CredentialLifetimeExhausted("key");
                 }),
             },
             noSubjectBinding,
@@ -585,6 +616,37 @@ describe("deferred credential lifecycle in the event register", () => {
         expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
                 type: "deferred.failed",
+                outcome: "failure",
+                details,
+            }),
+        );
+    });
+
+    it("records a transaction that failed because the data is no longer valid", async () => {
+        const events = recorder();
+        await completeWith(
+            {
+                findPending: vi.fn(async () => transaction),
+                markReady: vi.fn(),
+                markFailed: vi.fn(async () => transaction),
+            },
+            { getForTenant: vi.fn(async () => session) },
+            {
+                issue: vi.fn(async () => {
+                    throw new CredentialLifetimeExhausted("source");
+                }),
+            },
+            noSubjectBinding,
+            events,
+        ).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: {},
+        });
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                type: "deferred.failed",
+                reason: expect.stringContaining("valid_until"),
                 outcome: "failure",
                 details,
             }),
@@ -764,7 +826,7 @@ describe("deferred credential lifecycle reported to webhooks", () => {
 
     it("reports a transaction that failed because the attestations ended, not as completed", async () => {
         const transactionEvents = notifier();
-        const exhausted = new CredentialLifetimeExhausted(new Date(0));
+        const exhausted = new CredentialLifetimeExhausted("key");
         await completeWith(
             {
                 findPending: vi.fn(async () => transaction),

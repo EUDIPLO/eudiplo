@@ -528,6 +528,7 @@ export class CredentialsService {
      * @param preloadedClaims Claims resolved from the session's claim source; without them, the static defaults are issued
      * @param issuanceSetId Opaque identifier grouping credentials issued with one access token
      * @param walletUnit Wallet unit attestation that attested `holderCnf`, if any
+     * @param validUntil End of validity the source of the claims gave, if any
      * @returns
      */
     async getCredential(
@@ -538,6 +539,7 @@ export class CredentialsService {
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
         issuedStatusEntries?: IssuedStatusEntry[],
+        validUntil?: Date,
     ) {
         return this.issueCredential
             .execute({
@@ -548,6 +550,7 @@ export class CredentialsService {
                 issuanceSetId,
                 walletUnit,
                 issuedStatusEntries,
+                validUntil,
             })
             .catch((error: unknown) => {
                 throw toInvalidClaimsException(error);

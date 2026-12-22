@@ -46,6 +46,10 @@ describe("datasetDigest", () => {
 
     it("changes with any claim, the configuration or the holder key", () => {
         const base = datasetDigest(dataset);
+        expect(datasetDigest({ ...dataset, validUntil: null })).toBe(base);
+        expect(datasetDigest({ ...dataset, validUntil: new Date(0) })).not.toBe(
+            base,
+        );
         expect(
             datasetDigest({
                 ...dataset,

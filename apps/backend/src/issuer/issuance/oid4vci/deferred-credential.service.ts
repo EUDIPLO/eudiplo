@@ -98,6 +98,8 @@ export interface CreateDeferredTransactionParams {
      */
     approval?: {
         claims: Record<string, unknown>;
+        /** End of validity the source of the claims gave, if any. */
+        validUntil?: Date;
         approvalsRequired: number;
     };
 }
@@ -193,10 +195,12 @@ export class DeferredCredentialService {
             ...(approval
                 ? {
                       claims: approval.claims,
+                      claimsValidUntil: approval.validUntil ?? null,
                       approvalsRequired: approval.approvalsRequired,
                       datasetDigest: datasetDigest({
                           credentialConfigurationId,
                           claims: approval.claims,
+                          validUntil: approval.validUntil,
                           holderCnf: holderCnf as Record<
                               string,
                               unknown

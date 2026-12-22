@@ -69,7 +69,7 @@ Open **Credential Issuance → Issuer Settings**, choose **Edit** and go to the 
 | Require DPoP           | On                                    |
 | Verification Config ID | `membership-check`                    |
 
-Keep the built-in server first: pre-authorized offers, such as those of the other recipes, need it. Then choose **Save settings**.
+Keep the built-in server enabled: the pre-authorized offers of the other recipes need it. Then choose **Save settings**.
 
 Turn on **Require DPoP** because the issuer setting `dPopRequired`, on by default, makes the credential endpoint accept only DPoP-bound tokens. EUDIPLO requires PAR and PKCE `S256` at this server. Lifetimes and the other fields are in [Authorization servers](../issuance/authorization-servers.md#oid4vp).
 
@@ -206,7 +206,6 @@ Issuer trust decides who can obtain the new credential: a query that accepts any
 | **Authorization Server** in the offer form does not list `Membership presentation` | The entry was not saved, or the offer uses another flow | Check the entry under **Issuer Settings** and choose **Authorization Code (External AS)** in the offer. |
 | The wallet fails at the authorization request | The wallet does not use PAR, sends no `S256` code challenge or no DPoP proof | Use a wallet that supports PAR, PKCE `S256` and DPoP. |
 | The authorization page answers `Session expired` or `Invalid or expired request_uri` | The authorization request expired, or the page was opened a second time | Scan a new offer. |
-| The wallet fails at the token request after the presentation, with `Unrecognized key: "resource"` or on `"scope": null` | The token endpoint of an `oid4vp` server refuses the RFC 8707 `resource` parameter, and answers `"scope": null` when the authorization request had no `scope` | Use a wallet that sends a `scope` and no `resource` in these requests. |
 | The wallet finds no credential to present | The membership credential expired after 1 day, or it does not match `membership-check` | Issue a new membership credential as in [chapter 2](first-credential.md#step-5-send-an-offer-to-the-wallet). |
 | The wallet shows an error after the presentation | The presentation failed verification | Open the presentation session under **Sessions** and read its failure code ([Troubleshooting](../troubleshooting.md#presentation)). |
 | Credential request fails, attribute provider logs nothing | The outbound URL policy blocks the provider, or the host is unreachable | Set the two `OUTBOUND_URL_*` variables, run `eudiplo up --instance cookbook`, and check the provider URL. |

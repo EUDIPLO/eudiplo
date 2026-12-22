@@ -69,7 +69,19 @@ export class KeyModule {
                 KmsProviderMoveService,
                 KmsTenantProviderStore,
                 KmsTenantImportGate,
-                CertificateBuilderService,
+                {
+                    provide: CertificateBuilderService,
+                    inject: [ConfigService],
+                    useFactory: (config: ConfigService) =>
+                        new CertificateBuilderService({
+                            country: config.getOrThrow<string>(
+                                "CERTIFICATE_SUBJECT_COUNTRY",
+                            ),
+                            organization: config.get<string>(
+                                "CERTIFICATE_SUBJECT_ORGANIZATION",
+                            ),
+                        }),
+                },
                 KeyChainCrlService,
                 KeyChainSigningService,
                 KeyChainImportService,

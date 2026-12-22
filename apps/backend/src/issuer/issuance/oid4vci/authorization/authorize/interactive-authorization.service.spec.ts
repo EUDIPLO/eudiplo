@@ -17,6 +17,7 @@ function interactiveAuthorization(
         presentationConfigService?: Record<string, unknown>;
         credentialsService?: Record<string, unknown>;
         unknownConfigurations?: Record<string, unknown>;
+        issuanceConfig?: unknown;
     } = {},
 ) {
     const authSessionRepository = {
@@ -46,13 +47,17 @@ function interactiveAuthorization(
         {} as any,
         (ports.createSession ?? {}) as any,
         sessionStore as any,
-        {} as any,
+        {
+            getIssuanceConfigurationOrDefault: async () =>
+                ports.issuanceConfig ?? {},
+        } as any,
         (ports.credentialsService ?? {}) as any,
         (ports.oid4vpService ?? {}) as any,
         (ports.presentationConfigService ?? {}) as any,
         authSessionRepository,
         (ports.unknownConfigurations ?? {
             unknownAmong: async () => [],
+            scopes: async () => [],
         }) as any,
     );
     const handle = (body: InteractiveAuthorizationRequestDto) =>
@@ -70,6 +75,31 @@ const initialRequest = {
     client_id: "wallet",
     interaction_types_supported: "redirect_to_web",
 } as InteractiveAuthorizationRequestDto;
+
+describe("InteractiveAuthorizationService without a built-in server", () => {
+    it.each([
+        ["an initial request", undefined, initialRequest],
+        ["a started session", {}, { auth_session: "auth-session" }],
+    ])("refuses %s", async (_label, storedSession, body) => {
+        const { handle, authSessionRepository } = interactiveAuthorization(
+            storedSession,
+            {
+                issuanceConfig: {
+                    authorizationServers: [{ type: "oid4vp", id: "vp" }],
+                },
+            },
+        );
+
+        await expect(
+            handle(body as InteractiveAuthorizationRequestDto),
+        ).resolves.toMatchObject({
+            error: "invalid_request",
+            error_description: expect.stringContaining("not enabled"),
+        });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+        expect(authSessionRepository.updateForTenant).not.toHaveBeenCalled();
+    });
+});
 
 describe("InteractiveAuthorizationService PKCE", () => {
     it("accepts an S256 challenge", async () => {
@@ -162,14 +192,14 @@ describe("InteractiveAuthorizationService PKCE", () => {
     });
 
     it("binds the issued code to the PKCE challenge and expires it like PAR codes", async () => {
-        const authorizationDetails = JSON.stringify([
+        const authorizationDetails = [
             { type: "openid_credential", credential_configuration_id: "pid" },
-        ]);
+        ];
         const { handle, sessionStore } = interactiveAuthorization({
             codeChallenge: CODE_CHALLENGE,
             codeChallengeMethod: "S256",
             issuerState: "offer-1",
-            authorizationDetails,
+            authorizationDetails: JSON.stringify(authorizationDetails),
         });
 
         await handle({
@@ -718,6 +748,12 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
                 unknownAmong: vi.fn(async (_tenant: string, ids: string[]) =>
                     ids.filter((id) => !configs[id] || configs[id].disabled),
                 ),
+                scopes: vi.fn(async () =>
+                    ["A", "B", "Z"].map((id) => ({
+                        id,
+                        scope: id.toLowerCase(),
+                    })),
+                ),
             },
             createSession: { execute: vi.fn().mockResolvedValue(undefined) },
             oid4vpService: { createRequest },
@@ -730,8 +766,10 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
         handle: ReturnType<typeof withOffer>["handle"],
         authorizationDetails: string[] | undefined,
         interactionTypes = "redirect_to_web",
+        scope?: string,
     ) =>
         handle({
+            scope,
             ...initialRequest,
             interaction_types_supported: interactionTypes,
             issuer_state: "wallet-reference",
@@ -786,6 +824,36 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
             );
         },
     );
+
+    it("limits the steps and the grant to the requested scope", async () => {
+        const { handle, authSessionRepository } = withOffer();
+        const byScope = (scope: string) =>
+            start(handle, undefined, "redirect_to_web", scope);
+
+        // A has no actions, so the step of B is not required.
+        await expect(byScope("openid a")).resolves.toMatchObject({
+            type: "redirect_to_web",
+        });
+        const session = authSessionRepository.create.mock.calls.at(-1)?.[0];
+        expect(session.scope).toBe("a");
+        expect(JSON.parse(session.authorizationDetails)).toEqual([
+            {
+                type: "openid_credential",
+                credential_configuration_id: "A",
+                granted_by: "scope",
+            },
+        ]);
+
+        await expect(byScope("b")).resolves.toMatchObject({
+            error: "invalid_request",
+        });
+        authSessionRepository.create.mockClear();
+        // Z exists, but the offer does not contain it.
+        await expect(byScope("z")).resolves.toMatchObject({
+            error: "invalid_scope",
+        });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+    });
 
     it.each([[["Z"]], [["A", "Z"]]])(
         "refuses authorization_details %j naming a configuration outside the offer",
@@ -940,15 +1008,16 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
         );
     });
 
-    it("hands the bound authorization_details to the token endpoint", async () => {
-        const bound = JSON.stringify([
+    it("hands the granted scope and configurations to the token endpoint", async () => {
+        const bound = [
             { type: "openid_credential", credential_configuration_id: "A" },
-        ]);
+        ];
         const { handle, sessionStore } = interactiveAuthorization({
             codeChallenge: CODE_CHALLENGE,
             codeChallengeMethod: "S256",
             issuerState: "offer-1",
-            authorizationDetails: bound,
+            scope: "a",
+            authorizationDetails: JSON.stringify(bound),
         });
 
         await handle({
@@ -961,6 +1030,7 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
             "offer-1",
             expect.objectContaining({
                 auth_queries: {
+                    scope: "a",
                     code_challenge: CODE_CHALLENGE,
                     code_challenge_method: "S256",
                     authorization_details: bound,

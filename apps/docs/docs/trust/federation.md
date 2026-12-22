@@ -290,7 +290,7 @@ Common reasons:
 
 | Symptom                                                  | Fix                                                                                                                      |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `could not fetch federation statements`                  | Check that the entity configurations and fetch endpoints are reachable over HTTPS with a valid certificate on a public address, and answer with `application/entity-statement+jwt`. |
+| `could not fetch federation statements`                  | Check that the entity configurations and fetch endpoints are reachable over HTTPS with a valid certificate on a public address, or one the [outbound URL policy](../operate/outbound-requests.md#services-in-your-network) allows, and answer with `application/entity-statement+jwt`. |
 | `not signed with a configured key` or `... with a pinned key` | Compare the trust anchor's published keys with the registered `jwks` through a channel you trust, and update the registration. |
 | `does not chain to a configured trust anchor`            | Check the trust anchor entity IDs, compared exactly, and the entity's `authority_hints`.                                  |
 | `failed with status 404` from a fetch endpoint           | The superior does not list the entity as its subordinate; register the entity there.                                     |

@@ -1,4 +1,5 @@
 import type { AuthorizationServerMetadata } from "@openid4vc/oauth2";
+import { hostedJwksUri } from "../../domain/authorization-server-endpoint.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
 import {
     findBuiltInAuthorizationServer,
@@ -51,7 +52,11 @@ export class BuildBuiltInAuthorizationServerMetadata {
             authorizationEndpoint: `${authServer}/authorize`,
             tokenEndpoint: `${authServer}/authorize/token`,
             pushedAuthorizationRequestEndpoint: `${authServer}/authorize/par`,
-            jwksUri: `${this.settings.publicUrl}/.well-known/jwks.json/issuers/${tenantId}`,
+            jwksUri: hostedJwksUri(
+                { kind: "built-in" },
+                this.settings.publicUrl,
+                tenantId,
+            ),
             grantTypesSupported: refreshTokenPolicy.enabled
                 ? [
                       "authorization_code",

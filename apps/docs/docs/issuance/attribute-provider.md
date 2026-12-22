@@ -4,7 +4,7 @@ title: Attribute providers
 
 Fetch claim values from your backend at the moment the wallet requests a credential. An attribute provider is a tenant resource with your endpoint's URL and authentication; credential configurations and offers reference it by ID. The request and response format is specified in the [Attribute provider API](../reference/attribute-provider-api.md).
 
-**Prerequisites:** a client with the `issuance:manage` role and an HTTPS endpoint in your backend. For local development against HTTP or private addresses, set `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK`.
+**Prerequisites:** a client with the `issuance:manage` role and an HTTPS endpoint in your backend. For a backend on a private address, such as one in the same cluster, list its host or range in [`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`](../operate/outbound-requests.md#services-in-your-network); for plain HTTP, set `OUTBOUND_URL_ALLOW_HTTP`.
 
 ## 1. Implement the endpoint
 
@@ -71,9 +71,28 @@ To use a different source for a single offer, set `credentialClaims` in the [off
 
 An offer can also define a one-off `webhook` source with the same contract. Offer sources take precedence over the configuration's provider; see [Claims](claims.md#sources-and-priority).
 
-**Check:** issue a credential through an [offer](credential-offers.md) and inspect the request your endpoint received. A failing or unreachable endpoint makes the wallet's credential request fail with `invalid_credential_request`.
+**Check:** issue a credential through an [offer](credential-offers.md) and inspect the request your endpoint received. A failing or unreachable endpoint makes the wallet's credential request fail with `invalid_credential_request`. The session stays open for another attempt and shows the reason in [`lastIssuanceError`](../reference/session-outcome.md#failed-credential-requests) and on its page in the web client.
 
 Attribute providers only supply claims. To learn whether the wallet stored the credential, use [notifications](notifications.md).
+
+## Validity from the attribute provider
+
+When the data itself stops being valid, for example a student status at the end of the semester, answer with `valid_until` next to the claims:
+
+```json
+{
+    "valid_until": "2027-06-30T23:59:59Z",
+    "student-card": { "given_name": "Erika" }
+}
+```
+
+The credential expires then at the latest. The value only shortens the validity: `lifeTime` of the credential configuration, the lifetime of the offer and the other limits still apply when they end earlier. An SD-JWT VC of a configuration without `lifeTime` gets this `exp`. The same field works for the claims webhook of an offer and for [completing a deferred issuance](deferred-issuance.md). With [claim source rules](authentic-sources.md), the earliest `valid_until` of the sources whose values are used counts.
+
+The value is rounded down to the hour, so that credentials cannot be linked by an expiry of their own; an end such as `23:59:59` keeps its last second. Still prefer a time that many holders share, such as the end of a day.
+
+A value that is not an RFC 3339 date-time, or one that has passed once rounded, refuses the credential request with `credential_request_denied`, so that no credential is issued with a longer validity than you meant. With claim source rules, a malformed value makes that source unavailable instead, so the next permitted source is tried and `onMissing` applies.
+
+Refresh tokens that [carry the claims](authorization-servers.md#refresh-tokens-that-carry-the-claims) keep the value; once it has passed, the wallet gets no new credentials from them.
 
 ## Check that the claims belong to the presented person
 

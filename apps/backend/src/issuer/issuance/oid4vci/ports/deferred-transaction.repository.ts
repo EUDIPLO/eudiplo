@@ -32,6 +32,8 @@ export interface DeferredTransactionData {
     createdAt?: Date;
     /** The dataset waiting for approval; null while claims are missing. */
     claims?: Record<string, unknown> | null;
+    /** End of validity the source of the claims gave, if any. */
+    claimsValidUntil?: Date | null;
     datasetDigest?: string | null;
     /** 0 = no approval, 1, or 2 with the four-eyes rule. */
     approvalsRequired?: number;
@@ -61,6 +63,7 @@ export interface DeferredTransactionFilter {
 /** A dataset stored on a pending transaction. */
 export interface DeferredDatasetUpdate {
     claims: Record<string, unknown>;
+    claimsValidUntil: Date | null;
     datasetDigest: string;
     approvalsRequired: number;
 }
@@ -158,5 +161,7 @@ export interface DeferredCredentialIssuer {
         walletUnit?: WalletUnitReference,
         /** See `CredentialBatchIssuer.issue`. */
         issuedStatusEntries?: IssuedStatusEntry[],
+        /** End of validity the source of the claims gave, if any. */
+        validUntil?: Date,
     ): Promise<string>;
 }

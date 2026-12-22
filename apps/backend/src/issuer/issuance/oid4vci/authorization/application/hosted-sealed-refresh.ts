@@ -2,7 +2,10 @@ import type { CreateSession } from "../../../../../session/application/create-se
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { AuthorizationIdentity } from "../../../../configuration/credentials/domain/authorization-identity.js";
-import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
+import {
+    namedConfigurationIds,
+    storedConfigurationIds,
+} from "../domain/authorization-details.js";
 import type { ChainedAsSession } from "../domain/chained-as-session.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import {
@@ -10,7 +13,6 @@ import {
     newTokenId,
     type SealedRefreshGrant,
 } from "../domain/sealed-refresh-grant.js";
-import { requestedCredentialConfigurationIds } from "../domain/token-grant-rules.js";
 import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-credential-status.js";
 import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
 import {
@@ -117,10 +119,9 @@ export class HostedSealedRefresh {
      * The refresh token of a first token request: the claims of the
      * granted configurations, resolved now and stored inline on the
      * issuance session for the first batch, sealed with the grant.
-     * `undefined` when there is no issuance session, no configuration is
-     * named (a wallet-initiated `scope` request), a granted configuration
-     * requires approval or a source defers; the token then gets no refresh
-     * token.
+     * `undefined` when there is no issuance session, a granted
+     * configuration requires approval or a source defers; the token then gets
+     * no refresh token.
      *
      * @throws OAuthError `invalid_grant` when the claims cannot be resolved
      */
@@ -140,20 +141,9 @@ export class HostedSealedRefresh {
                 throw error;
             });
         if (!issuance) return undefined;
-        const requested = (session.authorizationDetails ?? []).flatMap(
-            (detail) =>
-                typeof detail.credential_configuration_id === "string"
-                    ? [detail.credential_configuration_id]
-                    : [],
-        );
-        const cfg =
-            requested.length > 0
-                ? requested
-                : offeredConfigurationIds(issuance);
-        // A wallet-initiated `scope` request names no configuration whose
-        // claims could be sealed.
-        if (cfg.length === 0) return undefined;
-        const claims = await this.claims
+        // Set for every token request, see hostedAuthorizationDetails.
+        const cfg = storedConfigurationIds(session.authorizationDetails);
+        const sealed = await this.claims
             .execute({
                 session: issuance,
                 credentialConfigurationIds: cfg,
@@ -164,13 +154,11 @@ export class HostedSealedRefresh {
                 if (claimsUnavailable(error)) return undefined;
                 throw error;
             });
-        if (!claims) return undefined;
+        if (!sealed) return undefined;
         await this.sessions.updateForTenant(input.tenantId, issuance.id, {
-            credentialPayload: inlineSealedClaims(issuance, claims),
+            credentialPayload: inlineSealedClaims(issuance, sealed),
         });
-        const req = requestedCredentialConfigurationIds(
-            session.authorizationDetails,
-        );
+        const req = namedConfigurationIds(session.authorizationDetails);
         const token = await this.sealer.seal({
             v: 1,
             gid: session.id,
@@ -186,7 +174,8 @@ export class HostedSealedRefresh {
             ...(session.dpopJkt ? { dpop_jkt: session.dpopJkt } : {}),
             cfg,
             ...(req.length > 0 ? { req } : {}),
-            claims,
+            claims: sealed.claims,
+            ...(sealed.validUntil ? { vu: sealed.validUntil } : {}),
         });
         if (!fitsTokenRequest(token)) return undefined;
         // The authorization session is the grant record; the credentials

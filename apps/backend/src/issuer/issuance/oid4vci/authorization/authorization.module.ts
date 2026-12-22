@@ -55,7 +55,10 @@ import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
 } from "../ports/dpop-proof-replay-registry.js";
-import { UNKNOWN_CREDENTIAL_CONFIGURATIONS } from "../ports/unknown-credential-configurations.js";
+import {
+    UNKNOWN_CREDENTIAL_CONFIGURATIONS,
+    type UnknownCredentialConfigurations,
+} from "../ports/unknown-credential-configurations.js";
 import {
     ConfiguredBuiltInAuthorizationServerConfiguration,
     CryptoOAuthAuthorizationServerFactory,
@@ -265,6 +268,7 @@ export const builtInAuthorizationServerProviders = [
             BuildBuiltInAuthorizationServerMetadata,
             CLIENT_ATTESTATION_VERIFIER,
             ACCESS_TOKEN_SIGNING_KEYS,
+            UNKNOWN_CREDENTIAL_CONFIGURATIONS,
             OID4VCI_SETTINGS,
             DPOP_PROOF_REPLAY_REGISTRY,
             EVENT_RECORDER,
@@ -283,6 +287,7 @@ export const builtInAuthorizationServerProviders = [
             metadata: BuildBuiltInAuthorizationServerMetadata,
             clientAttestation: ClientAttestationVerifier,
             signingKeys: AccessTokenSigningKeys,
+            requestableConfigurations: UnknownCredentialConfigurations,
             settings: Oid4vciSettings,
             dpopProofs: DpopProofReplayRegistry,
             events: EventRecorder,
@@ -301,6 +306,7 @@ export const builtInAuthorizationServerProviders = [
                 metadata,
                 clientAttestation,
                 signingKeys,
+                requestableConfigurations,
                 settings,
                 dpopProofs,
                 events,

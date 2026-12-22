@@ -12429,6 +12429,35 @@ export const SessionOutcomeDtoSchema = {
     ]
 } as const;
 
+export const IssuanceErrorDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Credential configuration the wallet requested.'
+        },
+        error: {
+            type: 'string',
+            description: 'Error code the wallet received.',
+            example: 'credential_request_denied'
+        },
+        message: {
+            type: 'string',
+            description: 'Why the request was refused, without claim values; `Internal error` for an unexpected failure, whose details are in the server log.'
+        },
+        occurredAt: {
+            type: 'string',
+            description: 'Time of the request (ISO 8601).'
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'error',
+        'message',
+        'occurredAt'
+    ]
+} as const;
+
 export const SessionDeletionProtectionSchema = {
     type: 'string',
     enum: [
@@ -12568,7 +12597,7 @@ export const OfferRequestDtoSchema = {
             ]
         },
         authorization_server: {
-            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used.',
+            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.',
             type: 'string',
             example: 'issuer-built-in'
         },
@@ -12952,6 +12981,17 @@ export const SessionSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/SessionOutcomeDto'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        lastIssuanceError: {
+            description: 'Latest refused credential request of an issuance session. The session stays open for another attempt; null once the credential is issued or deferred.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/IssuanceErrorDto'
                 },
                 {
                     type: 'null'
@@ -17220,7 +17260,7 @@ export const DeferredTransactionDtoSchema = {
                 'string',
                 'null'
             ],
-            description: 'SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.'
+            description: 'SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.'
         },
         approvalsRequired: {
             type: 'number',
@@ -17355,7 +17395,7 @@ export const DeferredTransactionDetailDtoSchema = {
                 'string',
                 'null'
             ],
-            description: 'SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.'
+            description: 'SHA-256 (base64url) of the canonical dataset: configuration, claims, their end of validity when one was given, and holder key. Approve with this value.'
         },
         approvalsRequired: {
             type: 'number',
@@ -17428,6 +17468,14 @@ export const DeferredTransactionDetailDtoSchema = {
             ],
             additionalProperties: true,
             description: 'The claims to be issued once approved; null while the transaction waits for claims or after it was decided'
+        },
+        claimsValidUntil: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'When the claims stop being valid, as the claim source or the completion gave it (`valid_until`); the credential expires then at the latest'
         },
         subjectBinding: {
             description: 'The latest subject-binding check of this credential configuration on the session, without claim values. With the action `defer`, the claims wait for approval because of it.',
@@ -17519,6 +17567,13 @@ export const CompleteDeferredDtoSchema = {
             maxLength: 256,
             description: 'Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction\'s session; required when the credential configuration has a subjectBinding rule.',
             example: 'a6318799-dff4-4b60-9d1d-58703611bd23'
+        },
+        valid_until: {
+            type: 'string',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$',
+            description: 'When the claims stop being valid, as an RFC 3339 date-time that, rounded down to the hour, is in the future. The credential expires then at the latest; it never extends the lifetime of the credential configuration or the offer.',
+            example: '2027-06-30T23:59:59Z'
         }
     },
     required: [

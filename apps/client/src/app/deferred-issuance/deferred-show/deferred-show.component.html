@@ -41,7 +41,7 @@
             matButton="filled"
             type="button"
             (click)="approve()"
-            [disabled]="!!deciding || approvedByCaller"
+            [disabled]="!!deciding || approvedByCaller || dataEnded"
             disabledInteractive
             [matTooltip]="busyTooltip('approve')"
             [appRequiresRole]="approveRoles"
@@ -77,6 +77,25 @@
           }
           @if (transaction.datasetDigest) {
             <dl class="details">
+              @if (dataValidUntil; as validUntil) {
+                <div class="detail">
+                  <dt>Data valid until</dt>
+                  <dd data-testid="deferred-valid-until">
+                    {{ validUntil | date: 'medium' }}
+                    @if (pending) {
+                      <div class="muted">
+                        @if (dataEnded) {
+                          Ended, so the credential can no longer be issued from this data. Your
+                          systems can complete the transaction again with current data, or you can
+                          reject it.
+                        } @else {
+                          The credential expires then at the latest.
+                        }
+                      </div>
+                    }
+                  </dd>
+                </div>
+              }
               <div class="detail">
                 <dt>Digest (SHA-256)</dt>
                 <dd>

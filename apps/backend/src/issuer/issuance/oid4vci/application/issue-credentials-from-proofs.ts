@@ -40,6 +40,8 @@ export interface IssueCredentialsFromProofsCommand {
     session: SessionData;
     credentialConfigurationId: string;
     claims?: Record<string, unknown>;
+    /** End of validity the source of the claims gave, if any. */
+    validUntil?: Date;
     issuanceSetId: string;
     batchSize?: number;
     trustLists: TrustListRef[];
@@ -173,6 +175,7 @@ export class IssueCredentialsFromProofs {
             | "credentialConfigurationId"
             | "session"
             | "claims"
+            | "validUntil"
             | "issuanceSetId"
             | "onIssued"
             | "issuedStatusEntries"
@@ -189,6 +192,7 @@ export class IssueCredentialsFromProofs {
                 holderKeys,
                 session: command.session,
                 claims: command.claims,
+                validUntil: command.validUntil,
                 issuanceSetId: command.issuanceSetId,
                 walletUnit,
                 issuedStatusEntries: command.issuedStatusEntries,
