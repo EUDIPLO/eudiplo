@@ -211,6 +211,9 @@ describe("ChainedAsService metadata", () => {
             withToken().getMetadata("tenant-1"),
         ).resolves.toMatchObject({
             grant_types_supported: ["authorization_code", "refresh_token"],
+            jwks_uri: expect.stringMatching(
+                /\/\.well-known\/jwks\.json\/issuers\/tenant-1\/chained-as$/,
+            ),
         });
         await expect(
             withToken({ refreshTokenEnabled: false }).getMetadata("tenant-1"),

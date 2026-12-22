@@ -53,10 +53,14 @@ function factory(
                 if (issuanceConfig instanceof Error) throw issuanceConfig;
                 return issuanceConfig;
             }),
+            getIssuanceConfigurationOrDefault: vi.fn(async () => {
+                if (issuanceConfig instanceof Error) throw issuanceConfig;
+                return issuanceConfig;
+            }),
         } as any,
         outboundUrlPolicy,
         new HttpService(axios.create()),
-        { publicUrl },
+        { publicUrl, internalUrl: "http://127.0.0.1:3000" },
     );
     const resolveLocalJwks = (jwksUri: string) =>
         (sdk as any).resolveLocalJwks("tenant-1", jwksUri);
@@ -91,14 +95,75 @@ describe("Oid4vciSdkFactory local JWKS", () => {
         ).resolves.toEqual({
             keys: [{ kty: "EC", kid: "authorization-server", lifetime: 300 }],
         });
-        await expect(
-            factory(new Error("not configured")).resolveLocalJwks(LOCAL_JWKS),
-        ).resolves.toEqual({
-            keys: [{ kty: "EC", kid: "authorization-server", lifetime: 300 }],
-        });
     });
 
+    it.each([
+        ["chained-as", "chained-key", 600],
+        ["authorization-servers/pid-login", "vp-key", 3600],
+    ])(
+        "reads the keys of the hosted server at %s",
+        async (path, kid, lifetime) => {
+            const { resolveLocalJwks } = factory({
+                authorizationServers: [
+                    {
+                        type: "built-in",
+                        id: "built-in",
+                        token: { signingKeyId: "as-key" },
+                    },
+                    {
+                        type: "chained",
+                        id: "off",
+                        enabled: false,
+                        upstream: {},
+                        token: { signingKeyId: "off" },
+                    },
+                    {
+                        type: "chained",
+                        id: "sso",
+                        upstream: {},
+                        token: {
+                            signingKeyId: "chained-key",
+                            lifetimeSeconds: 600,
+                        },
+                    },
+                    {
+                        type: "oid4vp",
+                        id: "pid-login",
+                        token: { signingKeyId: "vp-key" },
+                    },
+                ],
+            });
+
+            await expect(
+                resolveLocalJwks(`${LOCAL_JWKS}/${path}`),
+            ).resolves.toEqual({ keys: [{ kty: "EC", kid, lifetime }] });
+        },
+    );
+
+    it.each(["", "/chained-as"])(
+        "reports a failed configuration read for the keys at issuers/tenant-1%s",
+        async (path) => {
+            await expect(
+                factory(new Error("database down")).resolveLocalJwks(
+                    `${LOCAL_JWKS}${path}`,
+                ),
+            ).rejects.toThrow("database down");
+        },
+    );
+
     it("leaves foreign JWKS URIs to the library", async () => {
+        const { resolveLocalJwks } = factory({
+            authorizationServers: [
+                { type: "oid4vp", id: "off", enabled: false },
+            ],
+        });
+        for (const uri of [
+            `${LOCAL_JWKS}/authorization-servers/off`,
+            `${LOCAL_JWKS}/authorization-servers/unknown`,
+            `${LOCAL_JWKS}-other/chained-as`,
+            "https://external.example/.well-known/jwks.json/issuers/tenant-1",
+        ])
+            await expect(resolveLocalJwks(uri)).resolves.toBeUndefined();
         await expect(
             factory({}).resolveLocalJwks("https://external.example/jwks"),
         ).resolves.toBeUndefined();
@@ -218,18 +283,40 @@ describe("Oid4vciSdkFactory resource server requests", () => {
         expect(requests).toMatchObject([{ method: "GET", url: "/jwks" }]);
     });
 
-    it("exempts JWKS on EUDIPLO's own origin, as of the chained authorization server", async () => {
+    it("exempts JWKS on EUDIPLO's own origin, as of another tenant's chained authorization server", async () => {
         const { sdk } = factory({}, policy(), localhost);
-        const jwksUri = `${localhost}/.well-known/jwks.json/issuers/tenant-1/chained-as`;
+        const jwksUri = `${localhost}/.well-known/jwks.json/issuers/tenant-2/chained-as`;
         await expect(
             verify(sdk, accessToken, { jwks_uri: jwksUri }),
         ).rejects.toThrow();
         expect(requests).toMatchObject([
             {
                 method: "GET",
-                url: "/.well-known/jwks.json/issuers/tenant-1/chained-as",
+                url: "/.well-known/jwks.json/issuers/tenant-2/chained-as",
             },
         ]);
+    });
+
+    it("reads the keys of its own chained server without a request", async () => {
+        const { sdk, keyChainService } = factory(
+            {
+                authorizationServers: [
+                    { type: "chained", id: "sso", upstream: {} },
+                ],
+            },
+            policy(),
+            localhost,
+        );
+        // The key does not match the token; what counts is where it is from.
+        await expect(
+            verify(sdk, accessToken, {
+                jwks_uri: `${localhost}/.well-known/jwks.json/issuers/tenant-1/chained-as`,
+            }),
+        ).rejects.toThrow();
+        expect(
+            keyChainService.getAccessTokenVerificationKeys,
+        ).toHaveBeenCalled();
+        expect(requests).toEqual([]);
     });
 
     it("sends token introspection requests under the policy", async () => {

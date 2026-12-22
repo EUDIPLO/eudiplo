@@ -218,6 +218,9 @@ describe("AuthorizationServersService refresh tokens", () => {
             ),
         ).resolves.toMatchObject({
             grant_types_supported: ["authorization_code", "refresh_token"],
+            jwks_uri: expect.stringMatching(
+                /\/\.well-known\/jwks\.json\/issuers\/tenant-1\/authorization-servers\/pid-auth$/,
+            ),
         });
         await expect(
             service(

@@ -308,7 +308,7 @@ export function mdocDefaultNamespace(docType: string): string {
 
 /**
  * The fields with `defaultNamespace` given to each top-level field that names
- * no namespace and whose path does not start with one (a one-segment path),
+ * no namespace and whose path does not start with one,
  * so its claims path pointers, and those of its children, have the two
  * components OID4VCI 1.0 Appendix C.2 requires. Metadata and default values
  * resolve namespaces this way, as in the backend.
@@ -320,8 +320,17 @@ function withDefaultNamespace(
   if (!defaultNamespace) {
     return fields;
   }
+  // `["address", "street"]` names the namespace `address`, unless `address`
+  // is a data element itself: described by a field, or an array the path
+  // goes into (`["nationalities", 0]`).
+  const elements = new Set(
+    fields
+      .filter((field) => getFieldNamespace(field) === undefined)
+      .map((field) => field.path[0]),
+  );
   return fields.map((field) =>
-    getFieldNamespace(field) === undefined
+    !field.namespace &&
+    (elements.has(field.path[0]) || typeof field.path[1] !== "string")
       ? { ...field, namespace: defaultNamespace }
       : field,
   );
