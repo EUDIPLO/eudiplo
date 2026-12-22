@@ -13,7 +13,15 @@ import {
     authorizationServerFetch,
     getAuthorizationServerJson,
 } from "./adapters/authorization-server-http.js";
-import { builtInAccessTokenSettings } from "./authorization/domain/token-grant-rules.js";
+import {
+    type AuthorizationServerTokenSettings,
+    builtInAccessTokenSettings,
+    hostedAccessTokenLifetimeSeconds,
+} from "./authorization/domain/token-grant-rules.js";
+import {
+    findHostedServerByJwksUri,
+    hostedJwksUri,
+} from "./domain/authorization-server-endpoint.js";
 import { OID4VCI_SETTINGS, type Oid4vciSettings } from "./oid4vci-settings.js";
 
 /**
@@ -22,6 +30,7 @@ import { OID4VCI_SETTINGS, type Oid4vciSettings } from "./oid4vci-settings.js";
  */
 @Injectable()
 export class Oid4vciSdkFactory {
+    private readonly publicUrl: string;
     private readonly ownOrigins: string[];
     private readonly fetch: typeof fetch;
 
@@ -32,6 +41,7 @@ export class Oid4vciSdkFactory {
         http: HttpService,
         @Inject(OID4VCI_SETTINGS) settings: Oid4vciSettings,
     ) {
+        this.publicUrl = settings.publicUrl;
         this.ownOrigins = [settings.publicUrl, settings.internalUrl].filter(
             (url): url is string => Boolean(url),
         );
@@ -57,10 +67,11 @@ export class Oid4vciSdkFactory {
     }
 
     /**
-     * Resource server for access-token checks. JWKS of the built-in
-     * authorization server are read from the local key chain, so no loopback
-     * HTTP call to our own JWKS endpoint is needed. Other JWKS and token
-     * introspection requests go through the outbound URL policy.
+     * Resource server for access-token checks. JWKS of the tenant's hosted
+     * authorization servers (built-in, chained and OID4VP) are read from the
+     * local key chains, so the backend need not reach its own `PUBLIC_URL`.
+     * Other JWKS and token introspection requests go through the outbound URL
+     * policy.
      */
     resourceServer(tenantId: string, sessionId?: string): Oauth2ResourceServer {
         return new Oauth2ResourceServer({
@@ -77,8 +88,8 @@ export class Oid4vciSdkFactory {
 
     /**
      * JWKS of the other authorization servers. EUDIPLO's own origins skip the
-     * outbound URL policy: the chained and OID4VP-based authorization servers
-     * publish their keys under `PUBLIC_URL`.
+     * outbound URL policy: a tenant can name the hosted server of another
+     * tenant as an external one.
      */
     private fetchJwks(jwksUri: string): Promise<{ keys: Jwk[] }> {
         return getAuthorizationServerJson(this.outboundUrlPolicy, jwksUri, {
@@ -87,25 +98,47 @@ export class Oid4vciSdkFactory {
         });
     }
 
-    /** Returns undefined for foreign JWKS URIs. */
+    /** Returns undefined for JWKS URIs of no hosted server of the tenant. */
     private async resolveLocalJwks(tenantId: string, jwksUri: string) {
-        if (!jwksUri.endsWith(`/.well-known/jwks.json/issuers/${tenantId}`)) {
-            return undefined;
-        }
-
-        const issuanceConfig = await this.issuanceService
-            .getIssuanceConfiguration(tenantId)
-            .catch(() => null);
-        const { signingKeyId, lifetimeSeconds } = builtInAccessTokenSettings(
-            issuanceConfig ?? {},
-        );
+        const token =
+            jwksUri ===
+            hostedJwksUri({ kind: "built-in" }, this.publicUrl, tenantId)
+                ? builtInAccessTokenSettings(
+                      await this.issuanceService.getIssuanceConfigurationOrDefault(
+                          tenantId,
+                          { store: false },
+                      ),
+                  )
+                : await this.hostedTokenSettings(tenantId, jwksUri);
+        if (!token) return undefined;
         const keys =
             await this.cryptoService.keyChainService.getAccessTokenVerificationKeys(
                 tenantId,
-                signingKeyId,
-                lifetimeSeconds,
+                token.signingKeyId,
+                token.lifetimeSeconds,
             );
 
         return { keys: keys as Jwk[] };
+    }
+
+    /** Token settings of the chained or OID4VP server with its keys at `jwksUri`. */
+    private async hostedTokenSettings(tenantId: string, jwksUri: string) {
+        if (!jwksUri.startsWith(`${this.publicUrl}/`)) return undefined;
+        const { authorizationServers } =
+            await this.issuanceService.getIssuanceConfiguration(tenantId);
+        const server = findHostedServerByJwksUri(
+            authorizationServers ?? [],
+            jwksUri,
+            this.publicUrl,
+            tenantId,
+        );
+        if (!server) return undefined;
+        const { token } = server as {
+            token?: AuthorizationServerTokenSettings;
+        };
+        return {
+            signingKeyId: token?.signingKeyId,
+            lifetimeSeconds: hostedAccessTokenLifetimeSeconds(token),
+        };
     }
 }
