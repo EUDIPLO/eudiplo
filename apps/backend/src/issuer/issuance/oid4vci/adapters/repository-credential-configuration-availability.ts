@@ -1,10 +1,11 @@
 import type { CredentialConfigurationRepository } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
+import type { CredentialConfigurationScope } from "../authorization/domain/requested-scope.js";
 import type { DisabledCredentialConfigurations } from "../ports/disabled-credential-configurations.js";
 import type { UnknownCredentialConfigurations } from "../ports/unknown-credential-configurations.js";
 
 /**
- * Which of a tenant's credential configurations are disabled, and which IDs
- * name no enabled configuration, from one lookup of the named IDs.
+ * Which of a tenant's credential configurations are disabled, which IDs name
+ * no enabled configuration, and which scopes the enabled ones have.
  */
 export class RepositoryCredentialConfigurationAvailability
     implements DisabledCredentialConfigurations, UnknownCredentialConfigurations
@@ -37,6 +38,14 @@ export class RepositoryCredentialConfigurationAvailability
                 .map((configuration) => configuration.id),
         );
         return unique.filter((id) => !known.has(id));
+    }
+
+    async scopes(tenantId: string): Promise<CredentialConfigurationScope[]> {
+        const configurations =
+            await this.configurations.listForTenant(tenantId);
+        return configurations.flatMap(({ id, disabled, config }) =>
+            !disabled && config.scope ? [{ id, scope: config.scope }] : [],
+        );
     }
 
     private async lookUp(tenantId: string, ids: readonly string[]) {

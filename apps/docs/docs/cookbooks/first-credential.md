@@ -146,6 +146,7 @@ EUDIPLO takes the claims from the static defaults of step 4, as no offer supplie
 | Wallet shows other claim values                | The offer overrode the defaults, or the credential is an older one | Generate a new offer with the default values; a wallet keeps the claims it was issued with.                                                                                                                                                                                 |
 | Variant: the wallet finds no issuer or lists no `Membership` | Wrong issuer URL, or `membership` is disabled                | Enter `https://YOUR-HTTPS-HOST/issuers/membership-demo` exactly; check that `https://YOUR-HTTPS-HOST/.well-known/openid-credential-issuer/issuers/membership-demo` lists `membership`. A disabled configuration is left out of the metadata. |
 | Variant: authorization fails with `invalid_authorization_details` | The wallet named a configuration the tenant does not have or has disabled | Pick `Membership` from the wallet's list instead of an older entry; enable `membership`. |
+| Variant: authorization fails with `invalid_scope` | The wallet named no credential: it sent neither `authorization_details` nor the `scope` of a configuration, and `membership` has none | Enter a **Scope** in the `membership` configuration, for example `membership`, or use a wallet that sends `authorization_details`. |
 
 Wallet connection, certificate and metadata errors are covered in [Troubleshooting](../troubleshooting.md).
 

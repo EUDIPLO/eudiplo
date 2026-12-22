@@ -12,16 +12,10 @@
  */
 const MAX_AUTHORIZATION_DETAILS_ENTRIES = 64;
 
-export type AuthorizedConfigurations =
+export type NamedConfigurations =
     | {
-          /** Every configuration the authorization covers. */
-          ids: string[];
-          /**
-           * The configurations the request named, without duplicates. Empty
-           * when it named none: the authorization then covers the whole
-           * offer, which `ids` already is.
-           */
-          requested: string[];
+          /** The configurations the request named, without duplicates. */
+          named: string[];
       }
     | { error: string };
 
@@ -91,48 +85,41 @@ function requestedCredentialConfigurationIds(
 }
 
 /**
- * The credential configurations an authorization covers:
- *
- * - with an offer (`offerIds`), the requested configurations, else (none
- *   requested) the whole offer. A request that names a configuration outside
- *   the offer is refused, so the token never covers a configuration the
- *   wallet was not offered;
- * - without an offer, the requested configurations.
+ * The credential configurations the `authorization_details` of a request
+ * name. With an offer (`offerIds`), a configuration outside it is refused, so
+ * the token never covers one the wallet was not offered.
  *
  * An empty array names no configuration, like a request without
- * `authorization_details` (a `scope` request): RFC 9396 does not forbid it,
- * and the authorization covers the offer, never more.
+ * `authorization_details`: RFC 9396 does not forbid it. What such a request
+ * and the `scope` parameter are granted is decided by
+ * `grantedConfigurations`.
  *
- * Duplicates are removed; the order of the request (or the offer) is kept.
- * An error is answered as `invalid_authorization_details` (RFC 9396
- * Section 5). Whether the configurations exist is for the caller to check.
+ * Duplicates are removed; the order of the request is kept. An error is
+ * answered as `invalid_authorization_details` (RFC 9396 Section 5). Whether
+ * the configurations exist is for the caller to check.
  */
-export function authorizedConfigurations(
+export function namedConfigurations(
     authorizationDetails: unknown,
     offerIds: readonly string[] | undefined,
-): AuthorizedConfigurations {
+): NamedConfigurations {
     const parsed = parseAuthorizationDetails(authorizationDetails);
     if ("error" in parsed) {
         return parsed;
     }
-    const named = requestedCredentialConfigurationIds(parsed.value);
-    if ("error" in named) {
-        return named;
+    const requested = requestedCredentialConfigurationIds(parsed.value);
+    if ("error" in requested) {
+        return requested;
     }
-    const requested = [...new Set(named.ids)];
-    if (offerIds === undefined) {
-        return { ids: requested, requested };
-    }
-    const outside = requested.filter((id) => !offerIds.includes(id));
+    const named = [...new Set(requested.ids)];
+    const outside = offerIds
+        ? named.filter((id) => !offerIds.includes(id))
+        : [];
     if (outside.length > 0) {
         return {
             error: `authorization_details names a credential configuration that is not in the credential offer: ${outside.join(", ")}`,
         };
     }
-    return {
-        ids: requested.length > 0 ? requested : [...new Set(offerIds)],
-        requested,
-    };
+    return { named };
 }
 
 /** `error_description` for requested IDs the tenant has no enabled configuration for. */
@@ -143,21 +130,69 @@ export function unknownConfigurationsDescription(
 }
 
 /**
- * The `authorization_details` bound to an authorization: one
- * `openid_credential` entry per requested configuration, or `undefined` when
- * the request named none. Only these normalized entries are stored, never
- * the wallet's own (which may still be a form-encoded string), so the token
- * covers exactly the checked configurations.
+ * The `authorization_details` stored with an authorization: one
+ * `openid_credential` entry per granted configuration, never the wallet's own
+ * entries (which may still be a form-encoded string), so the token covers
+ * exactly the checked configurations. When the request named none itself, the
+ * entries are marked `granted_by: "scope"`: they limit the token, but the
+ * token response does not return them (see {@link namedConfigurationIds}).
  */
 export function boundAuthorizationDetails(
-    requested: readonly string[],
+    ids: readonly string[],
+    named = true,
 ): Record<string, unknown>[] | undefined {
-    return requested.length > 0
-        ? requested.map((id) => ({
+    return ids.length > 0
+        ? ids.map((id) => ({
               type: "openid_credential",
               credential_configuration_id: id,
+              ...(named ? {} : { granted_by: "scope" }),
           }))
         : undefined;
+}
+
+/**
+ * The configurations of stored `authorization_details` that come from a
+ * request with `authorization_details` of its own; empty for a request by
+ * `scope` or one that got the whole offer.
+ */
+export function namedConfigurationIds(stored: unknown): string[] {
+    return openidCredentialEntries(stored)
+        .filter((entry) => entry.granted_by !== "scope")
+        .map((entry) => entry.credential_configuration_id);
+}
+
+/** Every configuration stored `authorization_details` grant. */
+export function storedConfigurationIds(stored: unknown): string[] {
+    return openidCredentialEntries(stored).map(
+        (entry) => entry.credential_configuration_id,
+    );
+}
+
+/**
+ * The `openid_credential` entries with a `credential_configuration_id`.
+ * Malformed input is ignored: sessions of older versions hold the wallet's
+ * own value, which may be a JSON string.
+ */
+function openidCredentialEntries(
+    raw: unknown,
+): (Record<string, unknown> & { credential_configuration_id: string })[] {
+    let entries = raw;
+    if (typeof raw === "string") {
+        try {
+            entries = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+    }
+    if (!Array.isArray(entries)) return [];
+    return entries.filter(
+        (entry) =>
+            typeof entry === "object" &&
+            entry !== null &&
+            entry.type === "openid_credential" &&
+            typeof entry.credential_configuration_id === "string" &&
+            entry.credential_configuration_id.length > 0,
+    );
 }
 
 /**

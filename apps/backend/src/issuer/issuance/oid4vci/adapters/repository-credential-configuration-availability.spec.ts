@@ -3,7 +3,11 @@ import { RepositoryCredentialConfigurationAvailability } from "./repository-cred
 
 describe("RepositoryCredentialConfigurationAvailability", () => {
     const adapterWith = (
-        configurations: { id: string; disabled: boolean }[],
+        configurations: {
+            id: string;
+            disabled: boolean;
+            config?: { scope?: string };
+        }[],
     ) => {
         const listForTenant = vi.fn().mockResolvedValue(configurations);
         return {
@@ -13,6 +17,17 @@ describe("RepositoryCredentialConfigurationAvailability", () => {
             }),
         };
     };
+
+    it("returns the scopes of the enabled configurations", async () => {
+        const { adapter } = adapterWith([
+            { id: "pid", disabled: false, config: { scope: "pid" } },
+            { id: "old", disabled: true, config: { scope: "pid" } },
+            { id: "mdl", disabled: false, config: {} },
+        ]);
+        await expect(adapter.scopes("t")).resolves.toEqual([
+            { id: "pid", scope: "pid" },
+        ]);
+    });
 
     it("returns the disabled ones among the IDs", async () => {
         const { adapter, listForTenant } = adapterWith([

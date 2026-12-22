@@ -12,6 +12,7 @@ import {
 import {
     assertRefreshKeepsIssuanceClaims,
     assertTokenRequestSessionValid,
+    grantedTokenResponse,
     issueRefreshTokenIfEnabled,
     persistTokenRequestSession,
     resolveSessionForTokenRequest,
@@ -571,5 +572,32 @@ describe("retainSessionForIssuedTokens", () => {
         retainSessionForIssuedTokens(session, NOW);
 
         expect(session.expiresAt).toEqual(expiresAt);
+    });
+});
+
+describe("grantedTokenResponse", () => {
+    const entry = {
+        type: "openid_credential",
+        credential_configuration_id: "A",
+    };
+
+    it("returns authorization_details only when the wallet sent some", () => {
+        expect(
+            grantedTokenResponse({
+                scope: "a",
+                authorizationDetails: [{ ...entry, granted_by: "scope" }],
+            }),
+        ).toEqual({ scope: "a" });
+        expect(grantedTokenResponse({ authorizationDetails: [entry] })).toEqual(
+            {
+                authorization_details: [
+                    { ...entry, credential_identifiers: ["A"] },
+                ],
+            },
+        );
+    });
+
+    it("leaves out an unset scope, which is null in the database", () => {
+        expect(grantedTokenResponse({ scope: null as never })).toEqual({});
     });
 });

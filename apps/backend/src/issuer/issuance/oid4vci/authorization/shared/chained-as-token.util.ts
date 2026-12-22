@@ -4,6 +4,11 @@ import type { OfferClaimsRemoved } from "../../../../../session/application/offe
 import { tokenErrorResponse } from "../../exceptions/token-error.exception.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import {
+    grantedAuthorizationDetails,
+    namedConfigurationIds,
+    storedConfigurationIds,
+} from "../domain/authorization-details.js";
+import {
     type ChainedAsSession,
     ChainedAsSessionStatus,
     heldByAuthorizationServer,
@@ -96,14 +101,34 @@ export function buildAccessTokenPayload({
     if (dpopJkt) {
         payload.cnf = { jkt: dpopJkt };
     }
-    if (
-        Array.isArray(session.authorizationDetails) &&
-        session.authorizationDetails.length > 0
-    ) {
-        payload.authorization_details = session.authorizationDetails;
+    const granted = storedConfigurationIds(session.authorizationDetails);
+    if (granted.length > 0) {
+        payload.authorization_details = grantedAuthorizationDetails(granted);
     }
 
     return payload;
+}
+
+/**
+ * What the token response tells about the grant: the granted `scope`
+ * (RFC 6749 Section 5.1), and the `authorization_details` when the wallet
+ * sent some (OID4VCI 1.0 Section 6.2). Otherwise the wallet requests by
+ * `credential_configuration_id`, as at the built-in server.
+ */
+export function grantedTokenResponse(
+    session: Pick<ChainedAsSession, "scope" | "authorizationDetails">,
+): { scope?: string; authorization_details?: Record<string, unknown>[] } {
+    const { scope, authorizationDetails } = session;
+    return {
+        ...(scope ? { scope } : {}),
+        ...(namedConfigurationIds(authorizationDetails).length > 0
+            ? {
+                  authorization_details: grantedAuthorizationDetails(
+                      storedConfigurationIds(authorizationDetails),
+                  ),
+              }
+            : {}),
+    };
 }
 
 export async function resolveSessionForTokenRequest(

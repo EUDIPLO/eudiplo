@@ -61,6 +61,7 @@ function issuanceSession(overrides: Partial<SessionData> = {}): SessionData {
         createdAt: new Date(NOW.getTime() - DAY_MS),
         authorization_code: hashAuthorizationCode("code"),
         credentialPayload: { flow: "pre_authorized_code" },
+        credentialConfigurationIds: ["pid"],
         ...overrides,
     } as SessionData;
 }
@@ -76,6 +77,8 @@ function exchange(
         verifyClientAttestation?: () => Promise<void>;
         disabled?: string[];
         sealed?: SealedRefreshTokens;
+        /** Enabled configurations with their scopes. */
+        scopes?: { id: string; scope: string }[];
     } = {},
 ) {
     const server = {
@@ -138,6 +141,10 @@ function exchange(
             ),
         },
         signingKeys,
+        {
+            unknownAmong: vi.fn().mockResolvedValue([]),
+            scopes: vi.fn().mockResolvedValue(options.scopes ?? []),
+        },
         { publicUrl: "https://issuer.example" } as Oid4vciSettings,
         { register: vi.fn().mockResolvedValue(true) },
         events,
@@ -437,6 +444,117 @@ describe("ExchangeAccessToken", () => {
 
         await expect(execute()).rejects.toMatchObject({
             code: "invalid_grant",
+        });
+    });
+
+    describe("a scope request", () => {
+        const config = {
+            authorizationServers: [{ type: "built-in", id: "built-in" }],
+        };
+        const refreshable = (
+            auth_queries: SessionData["auth_queries"],
+            offered: string[],
+        ) =>
+            issuanceSession({
+                consumed: true,
+                refresh_token: hashRefreshToken("refresh"),
+                credentialPayload: undefined,
+                credentialConfigurationIds: offered,
+                auth_queries,
+            });
+        const pidGrant = [
+            {
+                type: "openid_credential",
+                credential_configuration_id: "pid",
+                credential_identifiers: ["pid"],
+            },
+        ];
+
+        it("limits the token to the stored grant and returns the granted scope", async () => {
+            const { execute, server } = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable(
+                    {
+                        scope: "pid",
+                        authorization_details: [
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "pid",
+                                granted_by: "scope",
+                            },
+                        ],
+                    },
+                    ["pid", "mdl"],
+                ),
+            );
+            await execute();
+            expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    additionalAccessTokenPayload: {
+                        authorization_details: pidGrant,
+                    },
+                    additionalAccessTokenResponsePayload: { scope: "pid" },
+                }),
+            );
+        });
+
+        it("does not return the requested scope of a session of an older version as granted", async () => {
+            const { execute, server } = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable(
+                    {
+                        scope: "openid",
+                        authorization_details: JSON.stringify([
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "pid",
+                            },
+                        ]),
+                    },
+                    ["pid"],
+                ),
+            );
+            await execute();
+            expect(server.createAccessTokenResponse).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    additionalAccessTokenResponsePayload: {
+                        authorization_details: pidGrant,
+                    },
+                }),
+            );
+        });
+
+        it("resolves the scope of a wallet-initiated session of an older version", async () => {
+            const scopes = [{ id: "pid", scope: "pid" }];
+            const known = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable({ scope: "openid pid" }, []),
+                { scopes },
+            );
+            await known.execute();
+            expect(known.server.createAccessTokenResponse).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    additionalAccessTokenPayload: {
+                        authorization_details: pidGrant,
+                    },
+                }),
+            );
+
+            const unknown = exchange(
+                config,
+                refreshTokenRequest,
+                refreshable({ scope: "openid" }, []),
+                { scopes },
+            );
+            await expect(unknown.execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+            expect(
+                unknown.server.createAccessTokenResponse,
+            ).not.toHaveBeenCalled();
         });
     });
 
