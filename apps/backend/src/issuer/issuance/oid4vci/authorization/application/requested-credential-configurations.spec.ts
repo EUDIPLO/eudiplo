@@ -80,6 +80,7 @@ describe("checkedPushedAuthorizationOffer", () => {
                 sessions({ id: "offer", credentialConfigurationIds: ["A"] }),
                 knowing("A"),
                 "t",
+                "login",
                 {
                     issuer_state: "ref",
                     // Form-encoded, with a member EUDIPLO does not act on.
@@ -105,6 +106,7 @@ describe("checkedPushedAuthorizationOffer", () => {
                 }),
                 knowing("A", "B"),
                 "t",
+                "login",
                 { issuer_state: "ref", scope: "B openid" },
             ),
         ).resolves.toEqual({
@@ -123,6 +125,7 @@ describe("checkedPushedAuthorizationOffer", () => {
                 }),
                 knowing("A"),
                 "t",
+                "login",
                 { issuer_state: "ref", scope: "off" },
             ),
         ).resolves.toMatchObject({
@@ -139,6 +142,7 @@ describe("checkedPushedAuthorizationOffer", () => {
                 sessions({ id: "offer", credentialConfigurationIds: ["A"] }),
                 knowing("A", "B"),
                 "t",
+                "login",
                 { issuer_state: "ref", scope: "B" },
             ),
         ).rejects.toMatchObject({ code: "invalid_scope" });
@@ -151,6 +155,7 @@ describe("checkedPushedAuthorizationOffer", () => {
                     sessions(),
                     knowing("A"),
                     "t",
+                    "login",
                     request,
                 ),
             ).rejects.toMatchObject({ code: "invalid_scope" });
@@ -158,9 +163,15 @@ describe("checkedPushedAuthorizationOffer", () => {
 
     it("refuses an issuer_state that names no offer", async () => {
         await expect(
-            checkedPushedAuthorizationOffer(sessions(), knowing("A"), "t", {
-                issuer_state: "ref",
-            }),
+            checkedPushedAuthorizationOffer(
+                sessions(),
+                knowing("A"),
+                "t",
+                "login",
+                {
+                    issuer_state: "ref",
+                },
+            ),
         ).rejects.toBeInstanceOf(InvalidIssuerState);
     });
 
@@ -170,6 +181,7 @@ describe("checkedPushedAuthorizationOffer", () => {
                 sessions({ id: "offer", credentialConfigurationIds: ["A"] }),
                 knowing("A", "B"),
                 "t",
+                "login",
                 { issuer_state: "ref", authorization_details: details("B") },
             ),
         ).rejects.toMatchObject({ code: "invalid_authorization_details" });

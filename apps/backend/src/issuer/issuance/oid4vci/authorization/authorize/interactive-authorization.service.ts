@@ -52,11 +52,15 @@ import {
     InteractiveAuthSessionStatus,
 } from "../domain/interactive-auth-session.js";
 import { OAuthError } from "../domain/oauth-error.js";
-import { assertOfferRedeemable } from "../domain/offer-redemption.js";
+import {
+    assertOfferRedeemable,
+    mayAuthorizeOffer,
+} from "../domain/offer-redemption.js";
 import { assertS256CodeChallenge, checkS256Pkce } from "../domain/pkce.js";
 import { AUTHORIZATION_CODE_LIFETIME_SECONDS } from "../domain/pushed-authorization-request.js";
 import {
     assertBuiltInAuthorizationServerEnabled,
+    findBuiltInAuthorizationServer,
     hashAuthorizationCode,
 } from "../domain/token-grant-rules.js";
 import {
@@ -927,8 +931,8 @@ export class InteractiveAuthorizationService {
      * The authorization code offer that `issuer_state` names, or the error
      * response when it names none that can still be redeemed. The issued
      * code, its PKCE binding and the verified credentials are bound to that
-     * offer, so a pre-authorized offer (redeemable with its tx_code only) is
-     * rejected as well.
+     * offer, so a pre-authorized offer (redeemable with its tx_code only) and
+     * an offer of another authorization server are rejected as well.
      */
     private async redeemableOffer(
         tenantId: string,
@@ -942,7 +946,13 @@ export class InteractiveAuthorizationService {
                 if (error instanceof SessionNotFound) return undefined;
                 throw error;
             });
-        if (!offer || offer.credentialPayload?.flow === "pre_authorized_code") {
+        const builtInServer = findBuiltInAuthorizationServer(
+            await this.issuanceService.getIssuanceConfigurationOrDefault(
+                tenantId,
+                { store: false },
+            ),
+        );
+        if (!offer || !mayAuthorizeOffer(offer, builtInServer?.id)) {
             return {
                 error: {
                     error: Oauth2ErrorCodes.InvalidRequest,

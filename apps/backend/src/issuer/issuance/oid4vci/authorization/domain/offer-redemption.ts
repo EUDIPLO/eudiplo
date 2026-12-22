@@ -7,6 +7,37 @@ import {
 import { OAuthError, type OAuthErrorCode } from "./oauth-error.js";
 
 /**
+ * Whether an authorization request at the EUDIPLO authorization server entry
+ * `serverId` may redeem the offer. Every endpoint that accepts an
+ * `issuer_state` checks it: the value is part of the offer URI, so whoever
+ * sees the URI can send it to any server of the tenant.
+ *
+ * - A pre-authorized offer is redeemed only with its code and `tx_code`,
+ *   whatever server its session names (up to 11.3.0 that could be another than
+ *   the built-in one).
+ * - Any other offer is redeemed at its own server, whose login or
+ *   presentation it asks for. Entry IDs are compared, not issuer URLs, which
+ *   all chained entries share. An entry that was renamed or removed since
+ *   matches none.
+ * - An offer whose request was removed with the session's claims no longer
+ *   says which of the two it is.
+ *
+ * A session that names no server is not bound to one: it is older than the
+ * binding.
+ */
+export function mayAuthorizeOffer(
+    session: Pick<SessionData, "authorizationServerId" | "credentialPayload">,
+    serverId: string | undefined,
+): boolean {
+    const { authorizationServerId, credentialPayload: offer } = session;
+    if (offer?.flow === "pre_authorized_code") return false;
+    if (!authorizationServerId) return true;
+    if (!offer) return false;
+    // An offer that names its server stores the issuer URL in the session.
+    return (offer.authorization_server || authorizationServerId) === serverId;
+}
+
+/**
  * Rejects redeeming a credential offer (PAR with `issuer_state`, the
  * authorization endpoint, the code exchange) once the offer lifetime passed or
  * the session is finished. Tokens already issued are not affected.

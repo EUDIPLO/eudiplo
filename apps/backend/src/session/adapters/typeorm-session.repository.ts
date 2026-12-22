@@ -258,7 +258,13 @@ export class TypeOrmSessionRepository implements SessionRepository {
             status: SessionStatus.Active,
         };
         const existing = await this.findSession(where);
-        if (!existing) return null;
+        // A pre-authorized offer is redeemed with its code and tx_code only. One
+        // created up to 11.3.0 may name an external server.
+        if (
+            !existing ||
+            existing.credentialPayload?.flow === "pre_authorized_code"
+        )
+            return null;
         await this.sessions.update(
             { id: existing.id, tenantId: binding.tenantId },
             {
