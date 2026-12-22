@@ -23,10 +23,12 @@ import {
     SESSION_REPOSITORY,
     type SessionRepository,
 } from "../../src/session/ports/session.repository.js";
-import { setupIssuanceTestApp } from "../utils.js";
+import { createScopedConfiguration, setupIssuanceTestApp } from "../utils.js";
 
 const UPSTREAM = "http://mock-keycloak:8080/realms/test";
 const CONFIG_ID = "pid-no-key";
+/** Same credential as CONFIG_ID, with a scope of its own. */
+const OTHER_ID = "other-credential";
 const REDIRECT_URI = "http://wallet.example.com/callback";
 const CODE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CODE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -46,6 +48,7 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
         app = ctx.app;
         authToken = ctx.authToken;
         tenantId = "root";
+        await createScopedConfiguration(app, authToken, OTHER_ID);
     });
 
     beforeEach(() => {
@@ -137,10 +140,12 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             redirect_uri: REDIRECT_URI,
             code_challenge: CODE_CHALLENGE,
             code_challenge_method: "S256",
+            scope: OTHER_ID,
             ...body,
         });
 
     const requestConfiguration = {
+        scope: undefined,
         authorization_details: [
             {
                 type: "openid_credential",
@@ -207,7 +212,10 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
         return new URL(callback.headers.location).searchParams.get("code")!;
     }
 
-    async function requestCredential(accessToken: string) {
+    async function requestCredential(
+        accessToken: string,
+        configurationId = CONFIG_ID,
+    ) {
         const nonce = await post("/issuers/root/vci/nonce").expect(200);
         const key = await generateKeyPair("ES256", { extractable: true });
         const proof = await new SignJWT({ nonce: nonce.body.c_nonce })
@@ -220,7 +228,7 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             .setIssuedAt()
             .sign(key.privateKey);
         return post("/issuers/root/vci/credential", {
-            credential_configuration_id: CONFIG_ID,
+            credential_configuration_id: configurationId,
             proofs: { jwt: [proof] },
         }).set("Authorization", `Bearer ${accessToken}`);
     }
@@ -300,15 +308,76 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             });
         });
 
-        test("issues for a request without authorization_details", async () => {
+        test("limits a request by scope to the matching configuration, also after a refresh", async () => {
             await configure(true);
-            const token = await authorize(type, path, {});
+            const token = await authorize(type, path, {
+                scope: `openid ${OTHER_ID}`,
+            });
+            expect(token).toMatchObject({ scope: OTHER_ID });
+            expect(token).not.toHaveProperty("authorization_details");
+            const renewed = await post(`${path}/token`, {
+                grant_type: "refresh_token",
+                refresh_token: token.refresh_token,
+            }).expect(200);
 
-            const issued = await requestCredential(token.access_token);
-            expect(issued.body.credentials).toHaveLength(1);
+            for (const { access_token } of [token, renewed.body]) {
+                const refused = await requestCredential(access_token);
+                expect(refused.status).toBe(400);
+                expect(refused.body.error_description).toContain(
+                    `not authorized for credential_configuration_id '${CONFIG_ID}'`,
+                );
+                const issued = await requestCredential(access_token, OTHER_ID);
+                expect(issued.body.credentials).toHaveLength(1);
+            }
         });
 
-        test("seals the claims of a named configuration, and none without one", async () => {
+        test("refuses a request without an offer that names no configuration", async () => {
+            await configure(true);
+            const before = await sessionCount();
+            for (const scope of [undefined, "openid"]) {
+                const refused = await par(path, { scope }).expect(400);
+                expect(refused.body.error).toBe("invalid_scope");
+            }
+            expect(await sessionCount()).toBe(before);
+        });
+
+        test("limits a request that redeems an offer to its scope and to the offer", async () => {
+            await configure(false);
+            const offer = async () => {
+                const walletNonce = randomUUID();
+                await app.get(CreateSession).execute({
+                    id: randomUUID(),
+                    walletNonce,
+                    tenantId,
+                    status: SessionStatus.Active,
+                    credentialConfigurationIds: [CONFIG_ID, "citizen"],
+                });
+                return walletNonce;
+            };
+            const granted = async (scope?: string) => {
+                const { access_token } = await authorize(type, path, {
+                    issuer_state: await offer(),
+                    scope,
+                });
+                return (
+                    decodeJwt(access_token).authorization_details as {
+                        credential_configuration_id: string;
+                    }[]
+                ).map((detail) => detail.credential_configuration_id);
+            };
+            // Other configurations share the scope "pid" but are not offered.
+            expect(await granted("pid")).toEqual([CONFIG_ID]);
+            expect(await granted("openid")).toEqual([CONFIG_ID, "citizen"]);
+            expect(await granted()).toEqual([CONFIG_ID, "citizen"]);
+
+            const refused = await par(path, {
+                issuer_state: await offer(),
+                scope: OTHER_ID,
+            }).expect(400);
+            expect(refused.body.error).toBe("invalid_scope");
+        });
+
+        test("seals the claims of the requested configurations", async () => {
             await configure(true, "token");
 
             const named = await authorize(type, path, requestConfiguration);
@@ -345,8 +414,16 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
                 await setDisabled(false);
             }
 
-            const unnamed = await authorize(type, path, {});
-            expect(unnamed.refresh_token).toBeUndefined();
+            const byScope = await authorize(type, path, { scope: OTHER_ID });
+            expect(byScope.refresh_token?.split(".")).toHaveLength(5);
+            const again = await refresh(byScope.refresh_token!).expect(200);
+            expect(
+                (await requestCredential(again.body.access_token, OTHER_ID))
+                    .body.credentials,
+            ).toHaveLength(1);
+            expect(
+                (await requestCredential(again.body.access_token)).status,
+            ).toBe(400);
         });
 
         test("refuses requests without an offer by default, but redeems offers", async () => {
@@ -370,7 +447,10 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
                 status: SessionStatus.Active,
                 credentialConfigurationIds: [CONFIG_ID],
             });
-            await par(path, { issuer_state: walletNonce }).expect(201);
+            await par(path, {
+                issuer_state: walletNonce,
+                scope: undefined,
+            }).expect(201);
         });
 
         test("sends the code only to a listed redirect_uri", async () => {

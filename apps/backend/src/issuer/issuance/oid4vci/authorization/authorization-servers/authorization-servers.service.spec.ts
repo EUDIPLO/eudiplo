@@ -39,6 +39,7 @@ function authorizedSession(): ChainedAsSession {
 function service(
     token: Record<string, unknown> | undefined,
     session: ChainedAsSession,
+    offered = ["pid"],
 ) {
     const sessionRepository = {
         findAuthorizedByCode: vi.fn().mockResolvedValue(session),
@@ -76,7 +77,11 @@ function service(
         { publicUrl: "https://issuer.example" } as any,
         keyChainService as any,
         {} as any,
-        { getForTenant: vi.fn().mockResolvedValue({}) } as any,
+        {
+            getForTenant: vi
+                .fn()
+                .mockResolvedValue({ credentialConfigurationIds: offered }),
+        } as any,
         issuanceService as any,
         walletAttestationService as any,
         {} as any,
@@ -84,7 +89,10 @@ function service(
         sessionRepository as any,
         { getCallbackContext: vi.fn().mockReturnValue({}) } as any,
         { register: vi.fn().mockResolvedValue(true) },
-        { unknownAmong: vi.fn().mockResolvedValue([]) },
+        {
+            unknownAmong: vi.fn().mockResolvedValue([]),
+            scopes: vi.fn().mockResolvedValue([]),
+        },
         undefined,
         {
             // Refresh tokens are not sealed.
@@ -136,6 +144,40 @@ describe("AuthorizationServersService refresh tokens", () => {
         );
         // Cleanup keeps the session as long as the refresh token is valid.
         expect(session.expiresAt).toEqual(session.refreshTokenExpiresAt);
+    });
+
+    it("limits a session without a stored grant to its issuance session", async () => {
+        const { authorizationServers, keyChainService } = service(
+            undefined,
+            authorizedSession(),
+        );
+        await authorizationServers.handleToken(
+            "tenant-1",
+            "pid-auth",
+            codeRequest,
+        );
+        expect(JSON.stringify(keyChainService.signJWT.mock.calls)).toContain(
+            JSON.stringify([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "pid",
+                    credential_identifiers: ["pid"],
+                },
+            ]),
+        );
+
+        const unnamed = service(undefined, authorizedSession(), []);
+        await expect(
+            unnamed.authorizationServers.handleToken(
+                "tenant-1",
+                "pid-auth",
+                codeRequest,
+            ),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { error: "invalid_grant" },
+        });
+        expect(unnamed.keyChainService.signJWT).not.toHaveBeenCalled();
     });
 
     it("issues no refresh token and rejects the grant when disabled", async () => {
@@ -335,7 +377,10 @@ describe("AuthorizationServersService OID4VP callback", () => {
             sessionRepository as any,
             {} as any,
             { register: vi.fn().mockResolvedValue(true) },
-            { unknownAmong: vi.fn().mockResolvedValue([]) },
+            {
+                unknownAmong: vi.fn().mockResolvedValue([]),
+                scopes: vi.fn().mockResolvedValue([]),
+            },
         );
         const call = (
             responseCode?: string,

@@ -74,6 +74,7 @@ function session(overrides: Partial<SessionData> = {}): SessionData {
         consumed: false,
         authorization_code: "code-1",
         auth_queries: PKCE,
+        credentialConfigurationIds: ["pid"],
         ...overrides,
     } as SessionData;
 }
@@ -192,6 +193,11 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
             .mockResolvedValue({ enableAggregation: false }),
     };
 
+    const requestable = {
+        unknownAmong: async () => [],
+        scopes: async () => [{ id: "pid", scope: "pid" }],
+    };
+
     // Real use cases and controller; only the outbound ports are faked.
     const settings = { publicUrl: PUBLIC_URL };
     const servers = { forTenant: () => server };
@@ -227,7 +233,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
             metadata,
             clientAttestation,
             dpopProofs,
-            { unknownAmong: async () => [] },
+            requestable,
         ),
         new ExchangeAccessToken(
             servers,
@@ -253,6 +259,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
             metadata,
             clientAttestation,
             new KeyChainAccessTokenSigningKeys(keyChain as never),
+            requestable,
             settings,
             dpopProofs,
         ),
@@ -1321,6 +1328,7 @@ describe("Built-in authorization server token endpoint", () => {
             });
             h.sessions.getByAuthorizationCode.mockResolvedValue(
                 preAuthorizedSession({
+                    credentialConfigurationIds: undefined,
                     credentialPayload: {
                         flow: "pre_authorized_code",
                         credentialConfigurationIds: ["a", 1, "b"],
@@ -1428,8 +1436,16 @@ describe("Built-in authorization server token endpoint", () => {
             expect(h.oauth.createAccessTokenResponse).toHaveBeenCalledWith(
                 expect.objectContaining({
                     refreshToken: false,
-                    additionalAccessTokenPayload: undefined,
-                    additionalAccessTokenResponsePayload: undefined,
+                    additionalAccessTokenPayload: {
+                        authorization_details: [
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "pid",
+                                credential_identifiers: ["pid"],
+                            },
+                        ],
+                    },
+                    additionalAccessTokenResponsePayload: {},
                 }),
             );
             expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
@@ -1510,6 +1526,7 @@ describe("Built-in authorization server PAR endpoint", () => {
         redirect_uri: "https://wallet.example/cb",
         code_challenge: "challenge",
         code_challenge_method: "S256",
+        scope: "pid",
     };
     const par = (body: Record<string, unknown>, headers = {}) =>
         outcome(
@@ -1687,7 +1704,16 @@ describe("Built-in authorization server PAR endpoint", () => {
         expect(h.createSession.execute).toHaveBeenCalledWith(
             expect.objectContaining({
                 tenantId: TENANT,
-                auth_queries: validPar,
+                auth_queries: {
+                    ...validPar,
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "pid",
+                            granted_by: "scope",
+                        },
+                    ],
+                },
                 dpop_jkt: "par-jkt",
             }),
         );
