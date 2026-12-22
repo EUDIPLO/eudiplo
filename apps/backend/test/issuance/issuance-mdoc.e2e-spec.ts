@@ -293,40 +293,8 @@ describe("Issuance - mDOC Credentials", () => {
         },
     );
 
-    test("issue mso_mdoc credential with inline claims from credential offer", async () => {
-        const addNamespaceSpy = vi.spyOn(
-            Issuer.prototype as any,
-            "addIssuerNamespace",
-        );
-
-        // Create an offer for mDOC credential with inline claims override
-        const offerResponse = await request(app.getHttpServer())
-            .post("/issuer/offer")
-            .trustLocalhost()
-            .set("Authorization", `Bearer ${authToken}`)
-            .send({
-                response_type: "uri",
-                credentialConfigurationIds: ["pid-mdoc-no-key"],
-                flow: "pre_authorized_code",
-                credentialClaims: {
-                    "pid-mdoc-no-key": {
-                        type: "inline",
-                        claims: {
-                            birth_date: "1999-12-31",
-                            expiry_date: "2035-01-14",
-                            family_name: "OFFER_OVERRIDE",
-                            given_name: "ERIKA",
-                            issuance_date: "2025-01-14",
-                            issuing_authority: "DE",
-                            issuing_country: "DE",
-                        },
-                    },
-                },
-            })
-            .expect(201);
-
-        expect(offerResponse.body.uri).toBeDefined();
-
+    /** Redeems a pre-authorized offer and returns the encoded credential. */
+    async function redeemOffer(offerUri: string): Promise<string> {
         const holderKeyPair = await generateKeyPair("ES256", {
             extractable: true,
         });
@@ -341,9 +309,7 @@ describe("Issuance - mDOC Credentials", () => {
             },
         });
 
-        const credentialOffer = await client.resolveCredentialOffer(
-            offerResponse.body.uri,
-        );
+        const credentialOffer = await client.resolveCredentialOffer(offerUri);
         const issuerMetadata = await client.resolveIssuerMetadata(
             credentialOffer.credential_issuer,
         );
@@ -381,9 +347,45 @@ describe("Issuance - mDOC Credentials", () => {
             },
         });
 
-        const credential: string = (
-            credentialResponse.credentialResponse.credentials?.[0] as any
-        ).credential;
+        return (credentialResponse.credentialResponse.credentials?.[0] as any)
+            .credential;
+    }
+
+    test("issue mso_mdoc credential with inline claims from credential offer", async () => {
+        const addNamespaceSpy = vi.spyOn(
+            Issuer.prototype as any,
+            "addIssuerNamespace",
+        );
+
+        // Create an offer for mDOC credential with inline claims override
+        const offerResponse = await request(app.getHttpServer())
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-mdoc-no-key"],
+                flow: "pre_authorized_code",
+                credentialClaims: {
+                    "pid-mdoc-no-key": {
+                        type: "inline",
+                        claims: {
+                            birth_date: "1999-12-31",
+                            expiry_date: "2035-01-14",
+                            family_name: "OFFER_OVERRIDE",
+                            given_name: "ERIKA",
+                            issuance_date: "2025-01-14",
+                            issuing_authority: "DE",
+                            issuing_country: "DE",
+                        },
+                    },
+                },
+            })
+            .expect(201);
+
+        expect(offerResponse.body.uri).toBeDefined();
+
+        const credential = await redeemOffer(offerResponse.body.uri);
         expect(credential).toBeDefined();
         expect(typeof credential).toBe("string");
         expect(credential).toMatch(/^[A-Za-z0-9_-]+$/);
@@ -397,6 +399,78 @@ describe("Issuance - mDOC Credentials", () => {
                 age_birth_year: 1964,
             }),
         );
+    });
+
+    test.each([
+        ["the offer's claims", { license_code: "95", family_name: "OFFER" }],
+        ["the defaults", undefined],
+    ])("issues %s in the namespace of their field", async (_label, claims) => {
+        const addNamespaceSpy = vi.spyOn(
+            Issuer.prototype as any,
+            "addIssuerNamespace",
+        );
+        const id = "mdoc-two-namespaces";
+        const euNamespace = "org.iso.18013.5.1.EU";
+        const auth = { Authorization: `Bearer ${authToken}` };
+        const source = await request(app.getHttpServer())
+            .get("/issuer/credentials/pid-mdoc-no-key")
+            .trustLocalhost()
+            .set(auth)
+            .expect(200);
+        await request(app.getHttpServer())
+            .post("/issuer/credentials")
+            .trustLocalhost()
+            .set(auth)
+            .send({
+                id,
+                description: "Two namespaces",
+                config: source.body.config,
+                keyBinding: true,
+                fields: [
+                    {
+                        path: ["family_name"],
+                        type: "string",
+                        defaultValue: "DEFAULT",
+                    },
+                    {
+                        namespace: euNamespace,
+                        path: ["license_code"],
+                        type: "string",
+                        defaultValue: "01",
+                    },
+                ],
+            })
+            .expect(201);
+        try {
+            const offer = await request(app.getHttpServer())
+                .post("/issuer/offer")
+                .trustLocalhost()
+                .set(auth)
+                .send({
+                    response_type: "uri",
+                    credentialConfigurationIds: [id],
+                    flow: "pre_authorized_code",
+                    ...(claims && {
+                        credentialClaims: { [id]: { type: "inline", claims } },
+                    }),
+                })
+                .expect(201);
+            await redeemOffer(offer.body.uri);
+        } finally {
+            await request(app.getHttpServer())
+                .delete(`/issuer/credentials/${id}`)
+                .trustLocalhost()
+                .set(auth);
+        }
+
+        // Once per namespace: a second call would duplicate elements.
+        expect(addNamespaceSpy).toHaveBeenCalledTimes(2);
+        expect(Object.fromEntries(addNamespaceSpy.mock.calls)).toEqual({
+            "eu.europa.ec.eudi.pid.1": {
+                family_name: claims?.family_name ?? "DEFAULT",
+            },
+            [euNamespace]: { license_code: claims?.license_code ?? "01" },
+        });
     });
 });
 
@@ -666,7 +740,7 @@ describe("MdocIssuerService namespace merge behavior", () => {
         );
     });
 
-    test("ignores fallback namespace-object key to avoid accidental re-namespacing", () => {
+    test("issues claims nested under their namespace as elements of it", () => {
         const addNamespaceSpy = vi.spyOn(
             Issuer.prototype as any,
             "addIssuerNamespace",
@@ -686,26 +760,18 @@ describe("MdocIssuerService namespace merge behavior", () => {
             defaultNamespace,
             {
                 [defaultNamespace]: {
-                    should_not_be_nested: true,
+                    nested_claim: true,
                 },
                 family_name: "MUSTERMANN",
             },
         );
 
         expect(addNamespaceSpy).toHaveBeenCalledTimes(1);
-        expect(addNamespaceSpy).toHaveBeenCalledWith(
-            defaultNamespace,
-            expect.objectContaining({
-                given_name: "ERIKA",
-                family_name: "MUSTERMANN",
-            }),
-        );
-
-        const namespacePayload = addNamespaceSpy.mock.calls[0]?.[1] as Record<
-            string,
-            unknown
-        >;
-        expect(namespacePayload[defaultNamespace]).toBeUndefined();
+        expect(addNamespaceSpy).toHaveBeenCalledWith(defaultNamespace, {
+            given_name: "ERIKA",
+            family_name: "MUSTERMANN",
+            nested_claim: true,
+        });
     });
 
     test("does not add namespace when both fields and fallback claims are empty", () => {
