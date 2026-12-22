@@ -93,6 +93,7 @@ function service(
         { register: vi.fn().mockResolvedValue(true) },
         {
             unknownAmong: vi.fn().mockResolvedValue([]),
+            withInteractiveSteps: vi.fn().mockResolvedValue([]),
             scopes: vi.fn().mockResolvedValue([]),
         },
         undefined,
@@ -381,6 +382,7 @@ describe("AuthorizationServersService OID4VP callback", () => {
             { register: vi.fn().mockResolvedValue(true) },
             {
                 unknownAmong: vi.fn().mockResolvedValue([]),
+                withInteractiveSteps: vi.fn().mockResolvedValue([]),
                 scopes: vi.fn().mockResolvedValue([]),
             },
         );

@@ -115,6 +115,35 @@ export async function grantPushedRequest(
 }
 
 /**
+ * Refuses a pushed authorization request at the built-in server whose token
+ * would cover a configuration with interactive authorization steps
+ * (`iaeActions`). Only the interactive authorization endpoint of that server
+ * runs them; the authorization endpoint asks the user for nothing, so its
+ * code would skip them.
+ *
+ * @param ids the configurations the request is granted
+ * @throws OAuthError `invalid_request`
+ */
+export async function assertNoInteractiveSteps(
+    configurations: Pick<
+        UnknownCredentialConfigurations,
+        "withInteractiveSteps"
+    >,
+    tenantId: string,
+    ids: readonly string[],
+): Promise<void> {
+    const interactive = await configurations.withInteractiveSteps(
+        tenantId,
+        ids,
+    );
+    if (interactive.length > 0)
+        throw new OAuthError(
+            "invalid_request",
+            `Interactive authorization is required for: ${interactive.join(", ")}`,
+        );
+}
+
+/**
  * The offer a pushed authorization request of the chained or OID4VP-based
  * authorization server redeems (by its `issuer_state`), with the request
  * checked against it by {@link grantPushedRequest}. Returns the offer's

@@ -167,12 +167,12 @@ describe("Issuance - an offer is redeemed once", () => {
     });
 
     /** Creates an offer whose claims come from the attribute provider. */
-    async function offer(server: string) {
+    async function offer(server: string, ...further: string[]) {
         const { body } = await manage("/issuer/offer", {
             response_type: "uri",
             flow: "authorization_code",
             authorization_server: server,
-            credentialConfigurationIds: [CONFIG_ID],
+            credentialConfigurationIds: [CONFIG_ID, ...further],
             credentialClaims: {
                 [CONFIG_ID]: {
                     type: "attributeProvider",
@@ -630,11 +630,22 @@ describe("Issuance - an offer is redeemed once", () => {
             ])(
                 "a pushed request does not redeem the offer with the presentation of a person who %s",
                 async (_, finished) => {
-                    const { issuerState, session } = await offer("eudiplo");
+                    // The pushed request is for the configuration without steps.
+                    const { issuerState, session } = await offer(
+                        "eudiplo",
+                        "pid-mdoc-no-key",
+                    );
                     const alice = await present(issuerState, "ALICE");
                     if (finished) await finish(alice);
 
-                    const pushed = await par(BUILT_IN, issuerState).expect(201);
+                    const pushed = await par(BUILT_IN, issuerState, {
+                        authorization_details: JSON.stringify([
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "pid-mdoc-no-key",
+                            },
+                        ]),
+                    }).expect(201);
                     const redirect = await get(BUILT_IN).query({
                         client_id: "test-wallet",
                         request_uri: pushed.body.request_uri,

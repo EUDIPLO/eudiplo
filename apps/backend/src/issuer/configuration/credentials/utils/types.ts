@@ -1,12 +1,7 @@
 import type { ClaimFieldFormat } from "@eudiplo/config-format/claim-formats.js";
 
 type FieldType =
-    | "string"
-    | "number"
-    | "integer"
-    | "boolean"
-    | "object"
-    | "array";
+    "string" | "number" | "integer" | "boolean" | "object" | "array";
 
 type ClaimPathElement = string | number | null;
 

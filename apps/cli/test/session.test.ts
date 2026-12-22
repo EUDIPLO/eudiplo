@@ -256,6 +256,27 @@ describe("eudiplo session", () => {
             );
         });
 
+        it("prints what a wallet requested without an offer", async () => {
+            const requested = session({
+                requestId: null,
+                credentialConfigurationIds: [],
+                requestedConfigurationIds: ["membership"],
+            });
+            routes[`GET /api/session/${ID}`] = () => json(requested);
+            await runSessionShow(config, args([ID]), context);
+            expect(stdout).toMatch(/Requested configs\W+membership/);
+            stdout = "";
+            await runSessionShow(config, args([ID], { json: true }), context);
+            expect(JSON.parse(stdout)).toMatchObject({
+                requestedConfigurationIds: ["membership"],
+            });
+            stdout = "";
+            routes[`GET /api/session/${ID}`] = () =>
+                json(session({ requestId: null }));
+            await runSessionShow(config, args([ID]), context);
+            expect(stdout).not.toContain("Requested configs");
+        });
+
         it("prints redacted JSON with --json and the response with --raw", async () => {
             routes[`GET /api/session/${ID}`] = () => json(session());
             await runSessionShow(config, args([ID], { json: true }), context);

@@ -254,6 +254,19 @@ export class Session {
     @Column("json", { nullable: true })
     credentialConfigurationIds?: string[] | null;
     /**
+     * Credential configuration ids a wallet requested without an offer.
+     * Plaintext like {@link credentialConfigurationIds}, for the same filter,
+     * but nobody offered them. Unset for the session of an offer.
+     */
+    @ApiPropertyOptional({
+        type: [String],
+        nullable: true,
+        description:
+            "Credential configuration ids a wallet requested without an offer; unset for the session of an offer.",
+    })
+    @Column("json", { nullable: true })
+    requestedConfigurationIds?: string[] | null;
+    /**
      * Issuance policy (ID, version and OID) of each credential configuration
      * of the session that references one. Recorded when the offer is created
      * and updated with the version that applied when a credential is issued.

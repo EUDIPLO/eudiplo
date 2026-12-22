@@ -1,5 +1,7 @@
 import { v4 } from "uuid";
 import type { CreateSession } from "../../../../../session/application/create-session.js";
+import { SessionNotFound } from "../../../../../session/application/session-errors.js";
+import type { SessionStore } from "../../../../../session/application/session-store.js";
 import { storedConfigurationIds } from "../domain/authorization-details.js";
 import { OAuthError } from "../domain/oauth-error.js";
 
@@ -44,24 +46,80 @@ export function assertWalletInitiatedAllowed(
  * then on, as for an offer. The offered configurations stay empty: nobody
  * offered them, so one that is disabled meanwhile is no longer issued.
  *
+ * The session expires with the authorization flow, so that one the wallet
+ * abandons does not stay active. Redeeming the code ends that, as for an
+ * offer.
+ *
  * @param authorizationDetails the checked entries the token will grant
+ * @param lifetimeSeconds how long the wallet can take until it exchanges the
+ * authorization code
  * @returns the session's ID
  */
 export async function startWalletInitiatedIssuance(
     createSession: Pick<CreateSession, "execute">,
     tenantId: string,
     authorizationDetails: Record<string, unknown>[] | undefined,
+    lifetimeSeconds: number,
 ): Promise<string> {
+    const requestedConfigurationIds =
+        storedConfigurationIds(authorizationDetails);
     const { id } = await createSession.execute({
         id: v4(),
         tenantId,
+        expiresAt: new Date(Date.now() + lifetimeSeconds * 1000),
         credentialConfigurationIds: [],
+        requestedConfigurationIds,
         credentialPayload: {
             response_type: "uri",
             flow: "authorization_code",
-            credentialConfigurationIds:
-                storedConfigurationIds(authorizationDetails),
+            credentialConfigurationIds: requestedConfigurationIds,
         },
     });
     return id;
+}
+
+/** The open or finished session of a wallet-initiated issuance, not of an offer. */
+async function walletInitiatedIssuance(
+    sessions: Pick<SessionStore, "getForTenant">,
+    tenantId: string,
+    sessionId: string,
+) {
+    const issuance = await sessions
+        .getForTenant(tenantId, sessionId)
+        // Deleted meanwhile: the credential request fails on its own.
+        .catch((error: unknown) => {
+            if (error instanceof SessionNotFound) return undefined;
+            throw error;
+        });
+    // Only a wallet-initiated session names no offered configuration.
+    return issuance?.credentialConfigurationIds?.length === 0
+        ? issuance
+        : undefined;
+}
+
+/**
+ * Keeps the session of a wallet-initiated issuance at least until the
+ * authorization code just issued expires. The user may take longer for the
+ * login or presentation than the session's lifetime assumes, and a valid code
+ * must stay redeemable. Sessions of offers are left as they are.
+ */
+export async function keepWalletInitiatedIssuanceForCode(
+    sessions: Pick<SessionStore, "getForTenant" | "updateForTenant">,
+    tenantId: string,
+    sessionId: string,
+    codeExpiresAt: Date,
+): Promise<void> {
+    const issuance = await walletInitiatedIssuance(
+        sessions,
+        tenantId,
+        sessionId,
+    );
+    if (
+        !issuance?.expiresAt ||
+        new Date(issuance.expiresAt).getTime() >= codeExpiresAt.getTime()
+    )
+        return;
+    await sessions.updateForTenant(tenantId, sessionId, {
+        expiresAt: codeExpiresAt,
+    });
 }

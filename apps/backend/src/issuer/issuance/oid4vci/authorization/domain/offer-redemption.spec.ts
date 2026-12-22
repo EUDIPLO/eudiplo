@@ -90,6 +90,10 @@ describe("assertOfferRedeemable", () => {
 
     it.each([
         [{ consumed: true }, "The credential offer has already been used"],
+        [
+            { consumed: true, requestedConfigurationIds: ["pid"] },
+            "The authorization request has already been used",
+        ],
         [{ expiresAt: now }, "The credential offer has expired"],
         [
             { status: SessionStatus.Cancelled },

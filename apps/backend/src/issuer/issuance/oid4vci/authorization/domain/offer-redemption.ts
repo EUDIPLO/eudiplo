@@ -33,7 +33,8 @@ export function mayAuthorizeOffer(
     if (offer?.flow === "pre_authorized_code") return false;
     if (!authorizationServerId) return true;
     if (!offer) return false;
-    // An offer that names its server stores the issuer URL in the session.
+    // Up to 11.3.0, the session of an offer that names its server stored the
+    // issuer URL instead of the entry ID.
     return (offer.authorization_server || authorizationServerId) === serverId;
 }
 
@@ -45,15 +46,19 @@ export function mayAuthorizeOffer(
  * @throws OAuthError with the given error code
  */
 export function assertOfferRedeemable(
-    session: Pick<SessionData, "status" | "expiresAt" | "consumed">,
+    session: Pick<
+        SessionData,
+        "status" | "expiresAt" | "consumed" | "requestedConfigurationIds"
+    >,
     now: Date,
     code: OAuthErrorCode,
 ): void {
+    // A wallet that started without an offer never had one.
+    const subject = session.requestedConfigurationIds
+        ? "authorization request"
+        : "credential offer";
     if (session.consumed)
-        throw new OAuthError(
-            code,
-            "The credential offer has already been used",
-        );
+        throw new OAuthError(code, `The ${subject} has already been used`);
     try {
         assertSessionUsable(session, now);
     } catch (error) {
@@ -61,8 +66,8 @@ export function assertOfferRedeemable(
         throw new OAuthError(
             code,
             error.reason === SessionStatus.Expired
-                ? "The credential offer has expired"
-                : "The credential offer is no longer valid",
+                ? `The ${subject} has expired`
+                : `The ${subject} is no longer valid`,
         );
     }
 }

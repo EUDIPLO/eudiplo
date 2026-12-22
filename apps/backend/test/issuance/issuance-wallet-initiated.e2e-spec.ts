@@ -15,6 +15,7 @@ import {
 } from "vitest";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 import { ChainedAsSessionEntity } from "../../src/issuer/issuance/oid4vci/authorization/shared/entities/chained-as-session.entity.js";
+import { CleanupSessions } from "../../src/session/application/cleanup-sessions.js";
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
@@ -175,13 +176,20 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
         return token.body as { access_token: string; refresh_token?: string };
     }
 
-    async function authorizationCode(type: string, path: string, body: object) {
+    /** `beforeCallback` runs while the user is at the login or presentation. */
+    async function authorizationCode(
+        type: string,
+        path: string,
+        body: object,
+        beforeCallback?: () => Promise<void>,
+    ) {
         const pushed = await par(path, body).expect(201);
         const requestUri: string = pushed.body.request_uri;
         const authorized = await get(`${path}/authorize`).query({
             client_id: "test-wallet",
             request_uri: requestUri,
         });
+        await beforeCallback?.();
         let callback: request.Response;
         if (type === "chained") {
             callback = await get(`${path}/callback`).query({
@@ -329,6 +337,102 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
                 const issued = await requestCredential(access_token, OTHER_ID);
                 expect(issued.body.credentials).toHaveLength(1);
             }
+        });
+
+        test("lists the session by the requested configuration and expires an abandoned one", async () => {
+            await configure(true);
+            const listed = async () => {
+                const response = await get("/session")
+                    .query({
+                        credentialConfigurationId: CONFIG_ID,
+                        type: "issuance",
+                        pageSize: 100,
+                        sortBy: "createdAt",
+                    })
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+                return response.body.items as { id: string; status: string }[];
+            };
+            const before = new Set((await listed()).map(({ id }) => id));
+            const { access_token } = await authorize(
+                type,
+                path,
+                requestConfiguration,
+            );
+            await par(path, requestConfiguration).expect(201);
+
+            const redeemedId = issuanceSessionOf(access_token);
+            const created = (await listed()).filter(
+                ({ id }) => !before.has(id),
+            );
+            expect(created).toHaveLength(2);
+            const abandonedId = created.find(({ id }) => id !== redeemedId)!.id;
+
+            const stored = await app
+                .get(SessionStore)
+                .getForTenant(tenantId, abandonedId);
+            const lifetime =
+                stored.expiresAt!.getTime() - stored.createdAt.getTime();
+            expect(lifetime).toBeGreaterThan(895_000);
+            expect(lifetime).toBeLessThan(905_000);
+
+            // The flow's lifetime is over: only the abandoned one expires.
+            await app
+                .get(DataSource)
+                .getRepository(Session)
+                .update([redeemedId, abandonedId], {
+                    expiresAt: new Date(Date.now() - 1000),
+                });
+            await app.get(CleanupSessions).execute();
+            const status = async (id: string) =>
+                (await listed()).find((session) => session.id === id)?.status;
+            expect(await status(abandonedId)).toBe("expired");
+            expect(await status(redeemedId)).toBe("active");
+            const issued = await requestCredential(access_token);
+            expect(issued.body.credentials).toHaveLength(1);
+        });
+
+        const expireSessions = (since: Date) =>
+            app
+                .get(DataSource)
+                .getRepository(Session)
+                .createQueryBuilder()
+                .update()
+                .set({ expiresAt: new Date(Date.now() - 1000) })
+                .where("tenantId = :tenantId AND expiresAt > :since", {
+                    tenantId,
+                    since,
+                })
+                .execute();
+
+        test("redeems the code of a user who took longer than the session's lifetime", async () => {
+            await configure(true);
+            const code = await authorizationCode(
+                type,
+                path,
+                requestConfiguration,
+                async () => {
+                    await expireSessions(new Date());
+                },
+            );
+            const { body } = await redeem(path, code).expect(200);
+            const issued = await requestCredential(body.access_token);
+            expect(issued.body.credentials).toHaveLength(1);
+        });
+
+        test("refuses the code of an expired session", async () => {
+            await configure(true);
+            const code = await authorizationCode(
+                type,
+                path,
+                requestConfiguration,
+            );
+            await expireSessions(new Date());
+            const refused = await redeem(path, code).expect(400);
+            expect(refused.body).toMatchObject({
+                error: "invalid_grant",
+                error_description: expect.stringContaining("expired"),
+            });
         });
 
         test("refuses a request without an offer that names no configuration", async () => {
@@ -514,7 +618,8 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             const refused = await redeem(path, code).expect(400);
             expect(refused.body).toMatchObject({
                 error: "invalid_grant",
-                error_description: "The credential offer is no longer valid",
+                error_description:
+                    "The authorization request is no longer valid",
             });
         });
 

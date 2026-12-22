@@ -66,6 +66,7 @@ import {
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import {
     assertWalletInitiatedAllowed,
+    keepWalletInitiatedIssuanceForCode,
     startWalletInitiatedIssuance,
 } from "../application/wallet-initiated-issuance.js";
 import { heldByAuthorizationServer } from "../domain/chained-as-session.js";
@@ -405,6 +406,7 @@ export class AuthorizationServersService {
                 this.createSession,
                 tenantId,
                 checked.authorizationDetails,
+                this.sessionLifetimeSeconds + this.authCodeLifetimeSeconds,
             ));
 
         const sessionId = v4();
@@ -602,6 +604,12 @@ export class AuthorizationServersService {
         );
         session.vpResponseCode = responseCode;
         await this.sessionRepository.save(session);
+        await keepWalletInitiatedIssuanceForCode(
+            this.sessionStore,
+            tenantId,
+            session.issuerState,
+            session.authorizationCodeExpiresAt,
+        );
         await this.events.recordQuietly({
             tenantId,
             sessionId: session.issuerState ?? null,
