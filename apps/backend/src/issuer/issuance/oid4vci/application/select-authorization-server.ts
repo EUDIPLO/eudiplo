@@ -55,29 +55,9 @@ export class SelectAuthorizationServer {
                 credentialIssuer,
             ).length > 1;
 
-        const issuerOf = (server: (typeof enabled)[number]) => {
-            const endpoint = toAuthorizationServerEndpoint(server);
-            return endpoint
-                ? authorizationServerIssuer(endpoint, credentialIssuer)
-                : undefined;
-        };
-
         if (requested) {
-            const issuer = enabled
-                .filter((server) => server.id === requested)
-                .map(issuerOf)
-                .find(Boolean);
-            // Tokens and the shared chained endpoint resolve an issuer to its
-            // first entry, so that one is stored.
-            const used =
-                issuer && enabled.find((server) => issuerOf(server) === issuer);
-            if (used) {
-                if (used.type === "chained" && used.id !== requested)
-                    throw new AuthorizationServerNotConfigured(
-                        `Authorization server '${requested}' is not used: only the first enabled chained server, '${used.id}', is`,
-                    );
-                return { issuer, sessionServerId: used.id, nameInOffer };
-            }
+            const used = requestedServer(requested, enabled, credentialIssuer);
+            if (used) return { ...used, nameInOffer };
             const otherType = allEnabled.some(
                 (server) => server.id === requested,
             );
@@ -88,8 +68,10 @@ export class SelectAuthorizationServer {
             );
         }
 
-        const first = enabled.find(issuerOf);
-        const issuer = first && issuerOf(first);
+        const first = enabled.find((server) =>
+            issuerOf(server, credentialIssuer),
+        );
+        const issuer = first && issuerOf(first, credentialIssuer);
         if (issuer) return { issuer, sessionServerId: first.id, nameInOffer };
         throw new AuthorizationServerNotConfigured(
             preAuthorized && allEnabled.length > 0
@@ -97,4 +79,42 @@ export class SelectAuthorizationServer {
                 : "No enabled authorization server configured",
         );
     }
+}
+
+type ConfiguredServer = Parameters<typeof toAuthorizationServerEndpoint>[0];
+
+function issuerOf(
+    server: ConfiguredServer,
+    credentialIssuer: string,
+): string | undefined {
+    const endpoint = toAuthorizationServerEndpoint(server);
+    return endpoint
+        ? authorizationServerIssuer(endpoint, credentialIssuer)
+        : undefined;
+}
+
+/**
+ * The entry an offer names. Tokens and the shared chained endpoint resolve an
+ * issuer to its first entry, so that one is stored.
+ */
+function requestedServer(
+    requested: string,
+    enabled: ConfiguredServer[],
+    credentialIssuer: string,
+):
+    | Pick<AuthorizationServerSelection, "issuer" | "sessionServerId">
+    | undefined {
+    const issuer = enabled
+        .filter((server) => server.id === requested)
+        .map((server) => issuerOf(server, credentialIssuer))
+        .find(Boolean);
+    const used =
+        issuer &&
+        enabled.find((server) => issuerOf(server, credentialIssuer) === issuer);
+    if (!used) return undefined;
+    if (used.type === "chained" && used.id !== requested)
+        throw new AuthorizationServerNotConfigured(
+            `Authorization server '${requested}' is not used: only the first enabled chained server, '${used.id}', is`,
+        );
+    return { issuer, sessionServerId: used.id };
 }
