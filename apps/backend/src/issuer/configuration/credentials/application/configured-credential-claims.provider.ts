@@ -23,8 +23,7 @@ import type { ResolveClaimSources } from "./resolve-claim-sources.js";
 
 /** The single source of a configuration without claim source rules. */
 type SingleSource =
-    | { type: "attributeProvider"; id: string }
-    | { type: "webhook"; id: null };
+    { type: "attributeProvider"; id: string } | { type: "webhook"; id: null };
 
 export class ConfiguredCredentialClaimsProvider
     implements CredentialClaimsProvider

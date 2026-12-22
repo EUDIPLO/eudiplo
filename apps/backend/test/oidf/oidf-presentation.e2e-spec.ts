@@ -500,9 +500,11 @@ describe("OIDF", () => {
                 .replaceAll(/\r?\n|\r/g, ""),
         );
 
-        //get certificate for the signed request object
+        // Trust anchor for the signed request object: the test CA that issued
+        // fixtures/haip/key-chains/access.json. Its key was discarded, so replace
+        // both certificates together.
         const request_object_trust_anchor_pem =
-            "-----BEGIN CERTIFICATE----- MIICLzCCAdSgAwIBAgIUHyRjE466YA7tc888k03Ou2QodF4wCgYIKoZIzj0EAwIw KDELMAkGA1UEBhMCREUxGTAXBgNVBAMMEEdlcm1hbiBSZWdpc3RyYXIwHhcNMjYw MTE2MTExNTU0WhcNMjgwMTE2MTExNTU0WjAoMQswCQYDVQQGEwJERTEZMBcGA1UE AwwQR2VybWFuIFJlZ2lzdHJhcjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMef Y2X4ixfRkWEvp9grF2i21z6PKZsr8zzBaJ/+GnotCeH2cJ6GtLhxXhHfJjrETsMN IGhVaJoHoHcZTBHJrfyjgdswgdgwHQYDVR0OBBYEFKnCo9ovbaxU7s65TugsySwA g4AzMB8GA1UdIwQYMBaAFKnCo9ovbaxU7s65TugsySwAg4AzMBIGA1UdEwEB/wQI MAYBAf8CAQAwDgYDVR0PAQH/BAQDAgEGMCoGA1UdEgQjMCGGH2h0dHBzOi8vc2Fu ZGJveC5ldWRpLXdhbGxldC5vcmcwRgYDVR0fBD8wPTA7oDmgN4Y1aHR0cHM6Ly9z YW5kYm94LmV1ZGktd2FsbGV0Lm9yZy9zdGF0dXMtbWFuYWdlbWVudC9jcmwwCgYI KoZIzj0EAwIDSQAwRgIhAIY7ERpRrDRl0lr5H5uxjJ83JR4qua2sfPKxX+pl4Qw+ AiEA2qL6LXVORA2r2VZjSEknfciwIG7laA12kjnyGAD3V/A= -----END CERTIFICATE-----";
+            "-----BEGIN CERTIFICATE----- MIIBxDCCAWmgAwIBAgIUDWxCEE5FxI7/hgkyGoKfJOrJe0kwCgYIKoZIzj0EAwIw LjELMAkGA1UEBhMCREUxHzAdBgNVBAMMFkVVRElQTE8gVGVzdCBSZWdpc3RyYXIw IBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMC4xCzAJBgNVBAYTAkRF MR8wHQYDVQQDDBZFVURJUExPIFRlc3QgUmVnaXN0cmFyMFkwEwYHKoZIzj0CAQYI KoZIzj0DAQcDQgAEthnjPUV3Cp7kPyXB9p/Wu+8rpNZ4YYyeFT1U58LiZuoT2U8t zw3zC1oRX7b0VkO/93Z7bW80lqKq+Qe8DrUqHaNjMGEwHQYDVR0OBBYEFCmh5tEJ P3IrDJQZihXefEWG6f5bMB8GA1UdIwQYMBaAFCmh5tEJP3IrDJQZihXefEWG6f5b MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0kA MEYCIQClOMIsjOtZ8YaObbQvnWs1p8e3q6pI9UKXm8SaeAGfjQIhAM+3HCbiF9HZ Lpe8KVcJxcJ3PITEySdMRjIGTOUfCSk1 -----END CERTIFICATE-----";
 
         // Export the active private key as JWK for the OIDF suite
         const signingJwk = attestationEntity.activeJwk;

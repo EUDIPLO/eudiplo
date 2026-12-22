@@ -176,8 +176,7 @@ class TrustedAuthorityQueryOpenIdFederation extends TrustedAuthorityQuery {
 }
 
 type TrustedAuthorityQueryValue =
-    | TrustedAuthorityQueryEtsiTl
-    | TrustedAuthorityQueryOpenIdFederation;
+    TrustedAuthorityQueryEtsiTl | TrustedAuthorityQueryOpenIdFederation;
 
 export class CredentialSetQuery {
     @ApiProperty({
@@ -280,8 +279,7 @@ class CredentialQueryMsoMdoc extends CredentialQuery {
 }
 
 export type CredentialQueryValue =
-    | CredentialQueryDcSdJwt
-    | CredentialQueryMsoMdoc;
+    CredentialQueryDcSdJwt | CredentialQueryMsoMdoc;
 
 @ApiExtraModels(CredentialQueryDcSdJwt, CredentialQueryMsoMdoc)
 export class DCQL {

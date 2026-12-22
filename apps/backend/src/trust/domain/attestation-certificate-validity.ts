@@ -13,9 +13,7 @@ import {
 
 /** Where a certificate sits in the path of a wallet or key attestation. */
 export type AttestationCertificatePosition =
-    | "signing"
-    | "intermediate"
-    | "trust list";
+    "signing" | "intermediate" | "trust list";
 
 const positionNames: Record<AttestationCertificatePosition, string> = {
     signing: "Signing certificate",
