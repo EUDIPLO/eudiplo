@@ -2,8 +2,7 @@ import { decodeJwt } from "jose";
 import type { CredentialNonceRepository } from "../ports/credential-nonce.repository.js";
 
 export type CredentialNonceValidationErrorCode =
-    | "invalid_proof"
-    | "invalid_nonce";
+    "invalid_proof" | "invalid_nonce";
 
 export class CredentialNonceValidationError extends Error {
     constructor(

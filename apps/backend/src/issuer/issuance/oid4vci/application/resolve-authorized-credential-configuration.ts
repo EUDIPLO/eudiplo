@@ -1,6 +1,5 @@
 export type CredentialAuthorizationErrorCode =
-    | "invalid_credential_request"
-    | "unknown_credential_identifier";
+    "invalid_credential_request" | "unknown_credential_identifier";
 
 export class CredentialAuthorizationError extends Error {
     constructor(

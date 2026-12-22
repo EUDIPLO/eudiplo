@@ -5,8 +5,7 @@ import { HttpException, HttpStatus } from "@nestjs/common";
  * https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-deferred-credential-error-r
  */
 export type DeferredCredentialErrorCode =
-    | "invalid_transaction_id"
-    | "credential_request_denied";
+    "invalid_transaction_id" | "credential_request_denied";
 
 /**
  * Exception for OID4VCI Deferred Credential errors (Section 9.3), answered

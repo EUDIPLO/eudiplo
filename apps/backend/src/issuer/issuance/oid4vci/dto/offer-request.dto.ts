@@ -52,9 +52,7 @@ class WebhookClaimsSource {
  * Union type for all claims source types.
  */
 export type ClaimsSource =
-    | InlineClaimsSource
-    | AttributeProviderClaimsSource
-    | WebhookClaimsSource;
+    InlineClaimsSource | AttributeProviderClaimsSource | WebhookClaimsSource;
 
 export class OfferRequestDto
     extends OfferRequestBase
