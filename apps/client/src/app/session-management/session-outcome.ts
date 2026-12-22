@@ -130,11 +130,12 @@ export function sessionResult(session: ResultSession): SessionResultSummary | nu
       };
     case 'cancelled': {
       const cancelReason = session.cancelReason || null;
-      const before = presentation
-        ? 'It was cancelled before a wallet answered the request.'
-        : isWalletInitiatedSession(session) || session.lastIssuanceError
-          ? 'It was cancelled before the wallet completed the issuance.'
-          : 'It was cancelled before a wallet redeemed the offer.';
+      let before = 'It was cancelled before a wallet redeemed the offer.';
+      if (presentation) {
+        before = 'It was cancelled before a wallet answered the request.';
+      } else if (isWalletInitiatedSession(session) || session.lastIssuanceError) {
+        before = 'It was cancelled before the wallet completed the issuance.';
+      }
       return {
         ...base,
         tone: 'neutral',
