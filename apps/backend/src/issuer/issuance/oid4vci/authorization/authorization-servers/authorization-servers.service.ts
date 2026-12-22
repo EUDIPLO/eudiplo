@@ -29,6 +29,7 @@ import type { TrustListRef } from "../../../../../verifier/presentations/entitie
 import { ManagedAuthorizationServerConfig } from "../../../../configuration/issuance/dto/authorization-server-config.dto.js";
 import { ChainedAsTokenConfig } from "../../../../configuration/issuance/dto/chained-as-config.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
+import { hostedJwksUri } from "../../domain/authorization-server-endpoint.js";
 import {
     tokenErrorResponse,
     toOAuthHttpError,
@@ -870,7 +871,11 @@ export class AuthorizationServersService {
             authorizationEndpoint: `${baseUrl}/authorize`,
             tokenEndpoint: `${baseUrl}/token`,
             pushedAuthorizationRequestEndpoint: `${baseUrl}/par`,
-            jwksUri: `${publicUrl}/.well-known/jwks.json/issuers/${tenantId}/authorization-servers/${authorizationServerId}`,
+            jwksUri: hostedJwksUri(
+                { kind: "oid4vp", id: authorizationServerId },
+                publicUrl,
+                tenantId,
+            ),
             grantTypesSupported: refreshTokensEnabled
                 ? ["authorization_code", "refresh_token"]
                 : ["authorization_code"],

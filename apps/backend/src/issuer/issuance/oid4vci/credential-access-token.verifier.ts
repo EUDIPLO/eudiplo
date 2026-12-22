@@ -1,6 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
-    type AuthorizationServerMetadata,
     type HttpMethod,
     SupportedAuthenticationScheme,
 } from "@openid4vc/oauth2";
@@ -65,10 +64,7 @@ export class CredentialAccessTokenVerifier {
         const { tokenPayload } = await this.sdk
             .resourceServer(tenantId)
             .verifyResourceRequest({
-                authorizationServers: this.withInternalJwksUri(
-                    tenantId,
-                    issuerMetadata.authorizationServers,
-                ),
+                authorizationServers: issuerMetadata.authorizationServers,
                 request: {
                     url: `${this.settings.publicUrl}${request.url}`,
                     method: request.method as HttpMethod,
@@ -81,28 +77,5 @@ export class CredentialAccessTokenVerifier {
             });
 
         return tokenPayload as CredentialAccessTokenPayload;
-    }
-
-    /**
-     * When `INTERNAL_URL` is set, the built-in authorization server's JWKS is
-     * addressed through it instead of the public URL.
-     */
-    withInternalJwksUri(
-        tenantId: string,
-        authorizationServers: AuthorizationServerMetadata[],
-    ): AuthorizationServerMetadata[] {
-        const internalUrl = this.settings.internalUrl;
-        if (!internalUrl) {
-            return authorizationServers;
-        }
-
-        const builtInIssuer = `${this.settings.publicUrl}/issuers/${tenantId}`;
-        const jwksUri = `${internalUrl.replace(/\/$/, "")}/.well-known/jwks.json/issuers/${tenantId}`;
-
-        return authorizationServers.map((authorizationServer) =>
-            authorizationServer.issuer === builtInIssuer
-                ? { ...authorizationServer, jwks_uri: jwksUri }
-                : authorizationServer,
-        );
     }
 }
