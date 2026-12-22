@@ -11,10 +11,7 @@ import {
 } from "./chained-as-config.dto.js";
 
 export type AuthorizationServerType =
-    | "external"
-    | "oid4vp"
-    | "chained"
-    | "built-in";
+    "external" | "oid4vp" | "chained" | "built-in";
 
 const WalletProviderTrustListRefSchema = z
     .object({

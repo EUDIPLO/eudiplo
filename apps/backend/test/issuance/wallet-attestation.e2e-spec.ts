@@ -3418,26 +3418,66 @@ describe("Issuance - Wallet Attestation", () => {
     // EUDIPLO follows draft 08 of Attestation-Based Client Authentication,
     // which removed `iss` from the PoP: a PoP without it is accepted, and an
     // `iss` that is present must equal the `sub` of the attestation.
-    test.each([
+    // Draft 08 also leaves `iat` of the attestation optional, while draft 12
+    // requires it: an attestation without `iat` is accepted, and one without
+    // `exp` or past its `exp` is rejected. These cases keep the known
+    // deviations in apps/docs/docs/reference/protocols.md true.
+    test.each<{
+        name: string;
+        path: string;
+        /** Claims of the PoP, given the audience. */
+        pop: (aud: string) => Record<string, unknown>;
+        /** Claims over the attestation's defaults; `undefined` drops one. */
+        attestation?: () => Record<string, unknown>;
+        accepted: boolean;
+        /** The reason, where a 401 for another cause must not pass. */
+        reason?: RegExp;
+    }>([
         {
             name: "should fail when wallet attestation PoP JWT has wrong audience",
             path: "wrong-aud",
-            claims: () => ({ aud: ["https://wrong-audience.example.com"] }),
+            pop: () => ({ aud: ["https://wrong-audience.example.com"] }),
             accepted: false,
         },
         {
             name: "should fail when wallet attestation PoP JWT has an iss other than the attestation sub",
             path: "wrong-iss",
-            claims: (aud: string) => ({ iss: "other-wallet-unit", aud }),
+            pop: (aud) => ({ iss: "other-wallet-unit", aud }),
             accepted: false,
         },
         {
             name: "should accept a wallet attestation PoP JWT without iss",
             path: "no-iss",
-            claims: (aud: string) => ({ aud }),
+            pop: (aud) => ({ aud }),
             accepted: true,
         },
-    ])("$name", async ({ path, claims, accepted }) => {
+        {
+            name: "should accept a wallet attestation JWT without iat",
+            path: "no-iat",
+            pop: (aud) => ({ aud }),
+            attestation: () => ({ iat: undefined }),
+            accepted: true,
+        },
+        {
+            name: "should fail when wallet attestation JWT has no exp",
+            path: "no-exp",
+            pop: (aud) => ({ aud }),
+            attestation: () => ({ exp: undefined }),
+            accepted: false,
+            reason: /^Wallet attestation verification failed: .*\bexp\b/,
+        },
+        {
+            name: "should fail when wallet attestation JWT has expired",
+            path: "expired",
+            pop: (aud) => ({ aud }),
+            attestation: () => {
+                const now = Math.floor(Date.now() / 1000);
+                return { iat: now - 7200, exp: now - 3600 };
+            },
+            accepted: false,
+            reason: /^Wallet attestation verification failed: .*\bexp\b/,
+        },
+    ])("$name", async ({ path, pop, attestation, accepted, reason }) => {
         // Configure issuance with wallet attestation required
         const trustListUrl = `http://localhost:8787/wallet-providers-pop-${path}`;
 
@@ -3544,6 +3584,7 @@ describe("Issuance - Wallet Attestation", () => {
             walletProviderKey: walletProviderCert.privateKey,
             holderPublicKey: holderPublicKeyJwk as Jwk,
             authorizationServer: authServerUrl,
+            claims: attestation?.(),
         });
 
         // The PoP is built here, as the library signs the claims it chose.
@@ -3554,8 +3595,8 @@ describe("Issuance - Wallet Attestation", () => {
                     headers,
                     attestationChallenge,
                 }) => {
-                    const pop = await new SignJWT({
-                        ...claims(authServerUrl),
+                    const popJwt = await new SignJWT({
+                        ...pop(authServerUrl),
                         jti: crypto.randomUUID(),
                         ...(attestationChallenge && {
                             challenge: attestationChallenge,
@@ -3576,7 +3617,7 @@ describe("Issuance - Wallet Attestation", () => {
                         "OAuth-Client-Attestation",
                         clientAttestationJwt,
                     );
-                    headers.set("OAuth-Client-Attestation-PoP", pop);
+                    headers.set("OAuth-Client-Attestation-PoP", popJwt);
                 },
                 signJws: getSignJwsCallback([holderPrivateKeyJwk as Jwk]),
             },
@@ -3601,7 +3642,7 @@ describe("Issuance - Wallet Attestation", () => {
                 error: "invalid_client",
                 // The reason is about what the wallet sent, so it stays.
                 error_description: expect.stringMatching(
-                    /^Wallet attestation verification failed: .+/,
+                    reason ?? /^Wallet attestation verification failed: .+/,
                 ),
             },
         });

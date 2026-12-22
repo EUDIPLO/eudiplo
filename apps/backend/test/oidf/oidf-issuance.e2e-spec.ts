@@ -583,6 +583,11 @@ describe("OIDF - oid4vci-1_0-issuer-haip-test-plan", () => {
             EXPIRY_MODULE_CASE,
         "fapi2-security-profile-final-par-attempt-to-use-expired-request_uri":
             EXPIRY_MODULE_CASE,
+        // Stays in WAITING while it sends its many DPoP requests: about 11s, and
+        // up to 24s on a slow CI runner, past the default WAITING limit.
+        "fapi2-security-profile-final-dpop-negative-tests": {
+            waitOptions: { waitingNoProgressAttempts: 120 },
+        },
     };
 
     const buildIssuerModuleCase = (moduleName: string): IssuerModuleCase => {
