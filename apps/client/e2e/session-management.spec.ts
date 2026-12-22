@@ -2,6 +2,7 @@ import { expect, test } from './support/test';
 import { useTenantClient } from './support/clients';
 import { hasAuthCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
+import { searchSessions } from './support/sessions';
 
 test('session management list is reachable when authenticated', async ({ page }) => {
   test.skip(
@@ -39,7 +40,7 @@ test('opens a session from its row, selects rows without opening them, and goes 
   const { session } = (await offer.json()) as { session: string };
 
   await page.goto('/session-management');
-  await page.getByRole('searchbox', { name: /Search sessions/ }).fill(session);
+  await searchSessions(page, session);
   const row = page.locator('tr.session-row', { hasText: session });
   await expect(row).toHaveCount(1);
 

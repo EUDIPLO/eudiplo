@@ -3,6 +3,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, test } from './support/test';
 import { hasAuthCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { tenantToken } from './support/clients';
+import { searchSessions } from './support/sessions';
 
 // Cancel Offer and Cancel Request on the session page, and Cancel Selected on the session list:
 // each asks with the reason dialog and sends the reason with every cancellation. The confirm
@@ -106,7 +107,7 @@ test('cancels the selected sessions with one reason', async ({ page, request }) 
   ];
   const cancelled = recordCancellations(page);
   await page.goto('/session-management');
-  await page.getByRole('searchbox', { name: /Search sessions/ }).fill(reference);
+  await searchSessions(page, reference);
   const rows = page.locator('tr.session-row');
   await expect(rows).toHaveCount(2);
 

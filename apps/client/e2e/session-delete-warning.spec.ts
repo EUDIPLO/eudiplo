@@ -2,6 +2,7 @@ import { expect, test } from './support/test';
 import { hasAuthCredentials, hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant } from './support/tenants';
+import { searchSessions } from './support/sessions';
 
 // Deleting sessions removes the Web Client's only way to change the status of their credentials:
 // Delete Selected and Session Settings say so, and a Save that switches to Full Delete asks first.
@@ -78,7 +79,7 @@ test('names the sessions Delete Selected removes and says which are still pendin
   const { session } = (await offer.json()) as { session: string };
 
   await page.goto('/session-management');
-  await page.getByRole('searchbox', { name: /Search sessions/ }).fill(session);
+  await searchSessions(page, session);
   const row = page.locator('tr.session-row', { hasText: session });
   await expect(row).toHaveCount(1);
   await row.getByRole('checkbox').click();
@@ -99,6 +100,6 @@ test('names the sessions Delete Selected removes and says which are still pendin
   expect(question).not.toContain('revoke');
   // Declining deletes nothing: the list, loaded again, still has the session.
   await page.reload();
-  await page.getByRole('searchbox', { name: /Search sessions/ }).fill(session);
+  await searchSessions(page, session);
   await expect(row).toHaveCount(1);
 });
