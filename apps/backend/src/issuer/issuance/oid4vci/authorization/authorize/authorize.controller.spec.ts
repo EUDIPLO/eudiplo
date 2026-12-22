@@ -196,6 +196,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
     const requestable = {
         unknownAmong: async () => [],
         scopes: async () => [{ id: "pid", scope: "pid" }],
+        withInteractiveSteps: async () => [],
     };
 
     // Real use cases and controller; only the outbound ports are faked.

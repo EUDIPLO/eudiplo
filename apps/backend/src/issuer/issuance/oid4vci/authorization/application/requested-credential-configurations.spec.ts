@@ -20,6 +20,7 @@ const knowing = (...known: string[]) => ({
     ),
     // Every configuration has its ID as scope.
     scopes: vi.fn(async () => known.map((id) => ({ id, scope: id }))),
+    withInteractiveSteps: vi.fn(async () => []),
 });
 
 describe("requestedCredentialConfigurations", () => {
