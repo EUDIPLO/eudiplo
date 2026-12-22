@@ -54,7 +54,7 @@ export class PrivateTargets {
             const labels = entry.split(".");
             if (
                 !labels.every((label) => LABEL.test(label)) ||
-                /^\d+$/.test(labels[labels.length - 1])
+                /^\d+$/.test(labels.at(-1) ?? "")
             )
                 throw new InvalidPrivateTarget(
                     `"${entry}" is not a host name, an IP address or a CIDR range`,
