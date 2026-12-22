@@ -12,7 +12,11 @@ import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
-import { assertOfferRedeemable } from "../domain/offer-redemption.js";
+import { OAuthError } from "../domain/oauth-error.js";
+import {
+    assertOfferRedeemable,
+    mayAuthorizeOffer,
+} from "../domain/offer-redemption.js";
 import {
     assertValidPushedAuthorizationRequest,
     PAR_REQUEST_URI_LIFETIME_SECONDS,
@@ -118,6 +122,10 @@ export class PushAuthorizationRequest {
             : undefined;
         if (offerSession) {
             assertOfferRedeemable(offerSession, new Date(), "invalid_request");
+            // Refused, not treated as unknown: that starts an authorization
+            // without an offer.
+            if (!mayAuthorizeOffer(offerSession, builtInServer?.id))
+                throw new OAuthError("invalid_request", "Invalid issuer_state");
         }
 
         // The token covers the configurations named here, so a request that

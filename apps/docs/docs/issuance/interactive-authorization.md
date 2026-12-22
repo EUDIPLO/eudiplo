@@ -50,7 +50,7 @@ The access token covers the same configurations. Since 11.0, the IAE refuses `au
 
 ## 2. Create an authorization code offer
 
-Create an offer with `"flow": "authorization_code"` for the built-in server, see [Credential offers](credential-offers.md). The wallet passes the offer's `issuer_state` to the IAE. Since 9.0 it must belong to an offer that can still be redeemed: an authorization code offer of the tenant that has not expired or finished. Otherwise the IAE answers `invalid_request`.
+Create an offer with `"flow": "authorization_code"` for the built-in server, see [Credential offers](credential-offers.md). The wallet passes the offer's `issuer_state` to the IAE. Since 9.0 it must belong to an offer that can still be redeemed: an authorization code offer that was created for the built-in server and has not expired or finished. If the built-in server is not the first enabled entry of `authorizationServers`, set the offer's `authorization_server` to its `id`; see [Authorization servers](authorization-servers.md#configure-entries). Otherwise the IAE answers `invalid_request`.
 
 ## 3. Run the steps
 

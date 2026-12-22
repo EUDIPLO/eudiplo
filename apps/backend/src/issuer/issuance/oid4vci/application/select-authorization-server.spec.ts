@@ -36,8 +36,7 @@ describe("SelectAuthorizationServer", () => {
             ]).execute("tenant", undefined, "authorization_code"),
         ).resolves.toEqual({
             issuer: `${base}/authorization-servers/vp`,
-            // The session keeps the first enabled entry's id.
-            sessionServerId: "incomplete",
+            sessionServerId: "vp",
             // The metadata lists only the OID4VP server.
             nameInOffer: false,
         });
@@ -105,6 +104,32 @@ describe("SelectAuthorizationServer", () => {
                 ),
             );
         }
+    });
+
+    it("refuses a chained entry that the shared chained endpoint does not use", async () => {
+        const chained = (id: string) => ({
+            type: "chained",
+            id,
+            upstream: { issuer: "u" },
+        });
+        const selection = select([chained("first"), chained("second")]);
+        await expect(
+            selection.execute("tenant", "second", "authorization_code"),
+        ).rejects.toThrow(
+            new AuthorizationServerNotConfigured(
+                "Authorization server 'second' is not used: only the first enabled chained server, 'first', is",
+            ),
+        );
+        await expect(
+            selection.execute("tenant", "first", "authorization_code"),
+        ).resolves.toMatchObject({ issuer: `${base}/chained-as` });
+        // A disabled first entry leaves the endpoint to the second.
+        await expect(
+            select([
+                { ...chained("first"), enabled: false },
+                chained("second"),
+            ]).execute("tenant", "second", "authorization_code"),
+        ).resolves.toMatchObject({ issuer: `${base}/chained-as` });
     });
 
     describe("for a pre-authorized code", () => {

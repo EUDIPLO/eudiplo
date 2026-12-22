@@ -124,13 +124,16 @@ export async function grantPushedRequest(
  * Callers run it before they verify the DPoP proof, which records the
  * proof's jti: a refused request leaves the proof unused.
  *
- * @throws InvalidIssuerState when `issuer_state` names no usable offer
+ * @param serverId The configured entry that handles the request.
+ * @throws InvalidIssuerState when `issuer_state` names no offer that this
+ *   server can redeem
  * @throws OAuthError `invalid_authorization_details` or `invalid_scope`
  */
 export async function checkedPushedAuthorizationOffer(
     sessions: Pick<SessionStore, "getIssuanceForWalletReference">,
     configurations: UnknownCredentialConfigurations,
     tenantId: string,
+    serverId: string,
     request: {
         issuer_state?: string;
         authorization_details?: unknown;
@@ -141,6 +144,7 @@ export async function checkedPushedAuthorizationOffer(
         ? await new ResolveIssuerState(sessions).execute(
               tenantId,
               request.issuer_state,
+              serverId,
           )
         : undefined;
     const { scope, authorizationDetails } = await grantPushedRequest(

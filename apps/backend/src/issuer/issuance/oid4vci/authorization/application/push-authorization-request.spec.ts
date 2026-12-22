@@ -13,6 +13,8 @@ function pushAuthorizationRequest(
         /** Keep the offer's IDs only in its offer request, as older sessions do. */
         offerInPayloadOnly?: boolean;
         knownConfigurationIds?: string[];
+        /** Further fields of the offer's session. */
+        offerSession?: Record<string, unknown>;
     } = {},
 ) {
     const server = {
@@ -26,6 +28,7 @@ function pushAuthorizationRequest(
                       id: "offer-session",
                       createdAt: new Date(),
                       expiresAt: new Date(Date.now() + 60_000),
+                      ...options.offerSession,
                       ...(options.offerInPayloadOnly
                           ? {
                                 credentialPayload: {
@@ -386,4 +389,29 @@ describe("PushAuthorizationRequest authorization_details", () => {
             ).not.toHaveBeenCalled();
         }
     });
+});
+
+describe("PushAuthorizationRequest offer binding", () => {
+    it.each([
+        { credentialPayload: { flow: "pre_authorized_code" } },
+        {
+            authorizationServerId: "login",
+            credentialPayload: { flow: "authorization_code" },
+        },
+    ])(
+        "refuses an offer of another grant or server: %j",
+        async (offerSession) => {
+            const par = pushAuthorizationRequest(
+                { authorizationServers: [{ type: "built-in", id: "eudiplo" }] },
+                { offerConfigurationIds: ["pid"], offerSession },
+            );
+            await expect(par.execute()).rejects.toMatchObject({
+                code: "invalid_request",
+                description: "Invalid issuer_state",
+            });
+            // Neither bound to the offer nor started without one.
+            expect(par.sessions.updateForTenant).not.toHaveBeenCalled();
+            expect(par.createSession.execute).not.toHaveBeenCalled();
+        },
+    );
 });

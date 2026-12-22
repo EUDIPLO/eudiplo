@@ -45,6 +45,7 @@ export interface AuthorizationServerTokenSettings {
 /** Settings of the `built-in` authorization server entry. */
 export interface BuiltInAuthorizationServerSettings
     extends WalletAttestationPolicyConfig {
+    id?: string;
     token?: AuthorizationServerTokenSettings;
     requireDPoP?: boolean;
 }

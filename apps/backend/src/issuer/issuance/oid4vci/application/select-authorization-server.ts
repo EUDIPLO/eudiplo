@@ -69,7 +69,15 @@ export class SelectAuthorizationServer {
                 .find(Boolean);
             // Historical behavior: an explicit selection stores the resolved
             // issuer URL, not the configured server id.
-            if (issuer) return { issuer, sessionServerId: issuer, nameInOffer };
+            if (issuer) {
+                // All chained entries share one endpoint, which uses the first.
+                const used = enabled.find((s) => issuerOf(s) === issuer);
+                if (used?.type === "chained" && used.id !== requested)
+                    throw new AuthorizationServerNotConfigured(
+                        `Authorization server '${requested}' is not used: only the first enabled chained server, '${used.id}', is`,
+                    );
+                return { issuer, sessionServerId: issuer, nameInOffer };
+            }
             const otherType = allEnabled.some(
                 (server) => server.id === requested,
             );
@@ -80,9 +88,9 @@ export class SelectAuthorizationServer {
             );
         }
 
-        const issuer = enabled.map(issuerOf).find(Boolean);
-        if (issuer)
-            return { issuer, sessionServerId: enabled[0]?.id, nameInOffer };
+        const first = enabled.find(issuerOf);
+        const issuer = first && issuerOf(first);
+        if (issuer) return { issuer, sessionServerId: first.id, nameInOffer };
         throw new AuthorizationServerNotConfigured(
             preAuthorized && allEnabled.length > 0
                 ? "A pre_authorized_code offer needs an enabled built-in authorization server; the issuance configuration has none. Enable it, or use the authorization_code flow."

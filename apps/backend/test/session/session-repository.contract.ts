@@ -573,6 +573,18 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             await adapter.updateForTenant("tenant-a", sessionId, {
                 status: SessionStatus.Active,
             });
+            // A pre-authorized offer needs its code and tx_code.
+            const offer = {
+                response_type: "uri" as const,
+                credentialConfigurationIds: ["pid"],
+            };
+            await adapter.updateForTenant("tenant-a", sessionId, {
+                credentialPayload: { ...offer, flow: "pre_authorized_code" },
+            });
+            expect(await adapter.bindExternalAuthorization(binding)).toBeNull();
+            await adapter.updateForTenant("tenant-a", sessionId, {
+                credentialPayload: { ...offer, flow: "authorization_code" },
+            });
             const before = await adapter.bindExternalAuthorization(binding);
             expect(before).toMatchObject({
                 id: sessionId,
