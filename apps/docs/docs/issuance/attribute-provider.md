@@ -4,7 +4,7 @@ title: Attribute providers
 
 Fetch claim values from your backend at the moment the wallet requests a credential. An attribute provider is a tenant resource with your endpoint's URL and authentication; credential configurations and offers reference it by ID. The request and response format is specified in the [Attribute provider API](../reference/attribute-provider-api.md).
 
-**Prerequisites:** a client with the `issuance:manage` role and an HTTPS endpoint in your backend. For local development against HTTP or private addresses, set `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK`.
+**Prerequisites:** a client with the `issuance:manage` role and an HTTPS endpoint in your backend. For a backend on a private address, such as one in the same cluster, list its host or range in [`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`](../operate/outbound-requests.md#services-in-your-network); for plain HTTP, set `OUTBOUND_URL_ALLOW_HTTP`.
 
 ## 1. Implement the endpoint
 

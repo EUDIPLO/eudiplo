@@ -123,6 +123,7 @@ seconds. A second signal while it shuts down exits with 1 within half a second.
 | --------------------------------------------- | ------------------------------------------------------------- |
 | HTTPS, reverse proxy, web client on a subpath | [TLS and reverse proxy](tls.md)                               |
 | WAF rules for wallet and management routes    | [Web application firewall](waf.md)                            |
+| Services in your network, outbound URL policy | [Outbound requests](outbound-requests.md)                     |
 | CLI install, instances and drivers            | [CLI](cli.md)                                                 |
 | Export, validate and import configuration     | [Configuration as code](configuration-as-code.md)             |
 | Tenants, API clients, users and SSO           | [Tenants and access](tenants-and-access.md), [Keycloak](keycloak.md) |

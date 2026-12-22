@@ -234,6 +234,37 @@ describe("OutboundUrlPolicyService outbound requests", () => {
         ).rejects.toThrow("private or loopback IP");
     });
 
+    it("reaches a listed private target, but no other after a redirect", async () => {
+        const service = policy({
+            OUTBOUND_URL_ALLOW_HTTP: true,
+            OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS: "localhost",
+        });
+        await expect(
+            service.getFollowingRedirects(`${baseUrl}/json`, {
+                ...options,
+                maxRedirects: 1,
+            }),
+        ).resolves.toMatchObject({ status: 200 });
+        await expect(
+            service.getFollowingRedirects(`${baseUrl}/redirect-other-origin`, {
+                ...options,
+                maxRedirects: 1,
+            }),
+        ).rejects.toThrow("private or loopback IP");
+    });
+
+    it("allows HTTP per request on a listed private target", async () => {
+        const service = policy({
+            OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS: "localhost",
+        });
+        await expect(service.get(`${baseUrl}/json`, options)).rejects.toThrow(
+            "must use HTTPS",
+        );
+        await expect(
+            service.get(`${baseUrl}/json`, { ...options, allowHttp: true }),
+        ).resolves.toMatchObject({ status: 200 });
+    });
+
     it("allows HTTP per request with allowHttp, keeping the address check", async () => {
         const service = policy({
             OUTBOUND_URL_ALLOW_HTTP: false,

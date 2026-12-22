@@ -86,6 +86,13 @@ function embeddedIpv4(groups: number[]): string | undefined {
     return undefined;
 }
 
+/** Whether an IPv6 address stands for an IPv4 address it is routed to. */
+export function carriesIpv4(address: string): boolean {
+    return (
+        isIP(address) === 6 && embeddedIpv4(ipv6Groups(address)) !== undefined
+    );
+}
+
 /**
  * Whether an outbound request must not connect to this address: anything
  * that is not a public unicast address, including IPv6 forms that route to
@@ -93,12 +100,20 @@ function embeddedIpv4(groups: number[]): string | undefined {
  * non-public, so callers fail closed.
  */
 export function isNonPublicIp(address: string): boolean {
+    return isIP(address) === 0 || isInRanges(NON_PUBLIC, address);
+}
+
+/**
+ * Whether the IP address, or the IPv4 address an IPv6 form of it is routed
+ * to, lies in one of the ranges. False for strings that are no IP address.
+ */
+export function isInRanges(ranges: BlockList, address: string): boolean {
     const version = isIP(address);
-    if (version === 4) return NON_PUBLIC.check(address, "ipv4");
-    if (version !== 6) return true;
+    if (version === 0) return false;
+    if (version === 4) return ranges.check(address, "ipv4");
     const ipv4 = embeddedIpv4(ipv6Groups(address));
-    if (ipv4 !== undefined) return NON_PUBLIC.check(ipv4, "ipv4");
+    if (ipv4 !== undefined) return ranges.check(ipv4, "ipv4");
     // BlockList does not parse every form with a zone ID that isIP accepts,
-    // and returns false (public) for those.
-    return NON_PUBLIC.check(address.split("%")[0], "ipv6");
+    // and returns false for those.
+    return ranges.check(address.split("%")[0], "ipv6");
 }

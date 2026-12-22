@@ -57,6 +57,9 @@
                 </label>
               }
             </mat-radio-group>
+            @if (builtInServerMissing) {
+              <ng-container [ngTemplateOutlet]="builtInServerHint" />
+            }
           </div>
 
           <div class="step-actions fx-row justify-end align-center gap-8">
@@ -97,7 +100,7 @@
                 } @else if (credentialConfigs.length === 0) {
                   <span>
                     No credential configs available.
-                    @if (canCreateCredentialConfigs) {
+                    @if (canManageIssuance) {
                       <a routerLink="/credential-config/create">Create one</a> to get started.
                     } @else {
                       Someone with the issuance:manage role has to create one.
@@ -218,26 +221,16 @@
       >
         <form class="fx-col gap-24" #configStepElement [formGroup]="configStepForm">
           <div class="step-content">
+            @if (builtInServerMissing) {
+              <ng-container [ngTemplateOutlet]="builtInServerHint" />
+            }
+
             <!-- Pre-Authorized Code Flow: Claims Configuration -->
             @if (isPreAuthFlow) {
               <h2>Configure Credential Claims</h2>
               <p class="step-description">
                 Provide the claims data for each selected credential config.
               </p>
-
-              @if (preAuthAuthorizationServerOptions.length > 1) {
-                <mat-form-field class="full-width external-as-select">
-                  <mat-label>Authorization Server</mat-label>
-                  <mat-select formControlName="authorization_server" required>
-                    @for (server of preAuthAuthorizationServerOptions; track server.value) {
-                      <mat-option [value]="server.value">{{ server.label }}</mat-option>
-                    }
-                  </mat-select>
-                  <mat-icon matSuffix>dns</mat-icon>
-                  <mat-hint>Select the authorization server for this offer</mat-hint>
-                  <mat-error>Select an authorization server.</mat-error>
-                </mat-form-field>
-              }
 
               <!-- TX Code -->
               <mat-form-field class="full-width">
@@ -477,16 +470,18 @@
                 (Issuer Authenticated Endpoint).
               </p>
 
-              <div class="iae-confirmation">
-                <mat-icon class="success-icon">check_circle</mat-icon>
-                <div>
-                  <strong>Ready to create offer</strong>
-                  <p>
-                    The built-in authorization server will guide users through the authentication
-                    steps defined in each credential's IAE configuration.
-                  </p>
+              @if (!builtInServerMissing) {
+                <div class="iae-confirmation">
+                  <mat-icon class="success-icon">check_circle</mat-icon>
+                  <div>
+                    <strong>Ready to create offer</strong>
+                    <p>
+                      The built-in authorization server will guide users through the authentication
+                      steps defined in each credential's IAE configuration.
+                    </p>
+                  </div>
                 </div>
-              </div>
+              }
 
               <!-- Attribute Provider configuration for each credential -->
               <h3 class="webhook-section-title">
@@ -561,3 +556,20 @@
     </mat-stepper>
   }
 </div>
+
+<ng-template #builtInServerHint>
+  <div class="no-configs-hint" role="note">
+    <mat-icon>info</mat-icon>
+    <span>
+      This flow needs the built-in authorization server, and the issuer has none enabled.
+      @if (canManageIssuance) {
+        Add or enable it in the <a routerLink="/issuance-config">Issuer Settings</a>.
+      } @else {
+        Someone with the issuance:manage role has to enable it.
+      }
+      @if (isPreAuthFlow) {
+        To issue without it, choose the "Authorization Code (External AS)" flow.
+      }
+    </span>
+  </div>
+</ng-template>

@@ -19,8 +19,11 @@ describe("signingCertificateProfile", () => {
 });
 
 describe("documentSignerSubject", () => {
-    const subject = (caSubject: string) =>
-        documentSignerSubject(new x509.Name(caSubject), "DS").toString();
+    const subject = (caSubject: string, organization?: string) =>
+        documentSignerSubject(new x509.Name(caSubject), "DS", {
+            country: "AT",
+            organization,
+        }).toString();
 
     it("takes country and state from the CA and drops its other attributes", () => {
         expect(subject("C=IE, ST=Dublin, O=Authority, CN=Test IACA")).toBe(
@@ -32,8 +35,14 @@ describe("documentSignerSubject", () => {
         expect(subject("C=IE, CN=Test IACA")).toBe("C=IE, CN=DS");
     });
 
-    it("falls back to DE when the CA names no country", () => {
-        expect(subject("O=Authority, CN=Test CA")).toBe("C=DE, CN=DS");
+    it("falls back to the configured country when the CA names none", () => {
+        expect(subject("O=Authority, CN=Test CA")).toBe("C=AT, CN=DS");
+    });
+
+    it("names the configured organization, not the CA's", () => {
+        expect(subject("C=IE, O=Authority, CN=Test CA", "Agency")).toBe(
+            "C=IE, O=Agency, CN=DS",
+        );
     });
 
     it("keeps the encoding of the CA's country and state values", () => {
@@ -49,7 +58,9 @@ describe("documentSignerSubject", () => {
             new x509.Name([{ ST: [{ utf8String: "Dublin" }] }]).toArrayBuffer(),
         ).subarray(4);
 
-        const ds = Buffer.from(documentSignerSubject(ca, "DS").toArrayBuffer());
+        const ds = Buffer.from(
+            documentSignerSubject(ca, "DS", { country: "DE" }).toArrayBuffer(),
+        );
 
         // The AttributeTypeAndValue bytes of the CA appear unchanged, not
         // re-encoded as the PrintableString the library would choose.
