@@ -26,6 +26,7 @@ import {
 } from "../../platform/data-encryption/index.js";
 import { TransactionData } from "../../verifier/presentations/entities/presentation-config.entity.js";
 import { WebhookConfig } from "../../webhook/webhook.dto.js";
+import type { IssuanceError } from "../domain/issuance-error.js";
 import type {
     Notification,
     SessionCredentialConfigVersion,
@@ -36,6 +37,7 @@ import { SessionOutcome } from "../domain/session-outcome.js";
 import { SessionDeletionProtection } from "../domain/session-retention.js";
 import { SessionStatus } from "../domain/session-state.js";
 import type { SubjectBindingRecord } from "../domain/subject-binding-record.js";
+import { IssuanceErrorDto } from "../dto/issuance-error.dto.js";
 import { SessionCredentialConfigVersionDto } from "../dto/session-credential-config-version.dto.js";
 import { SessionIssuancePolicyDto } from "../dto/session-issuance-policy.dto.js";
 import { SessionOutcomeDto } from "../dto/session-outcome.dto.js";
@@ -473,6 +475,20 @@ export class Session {
     @ApiProperty({ type: SessionOutcomeDto, nullable: true, required: false })
     @Column("json", { nullable: true })
     outcome?: SessionOutcome | null;
+
+    /**
+     * Latest refused credential request of an issuance session. The status
+     * does not change, so the wallet can send the request again; cleared once
+     * a credential of the same configuration is issued or deferred.
+     */
+    @ApiPropertyOptional({
+        type: IssuanceErrorDto,
+        nullable: true,
+        description:
+            "Latest refused credential request of an issuance session. The session stays open for another attempt; null once the credential is issued or deferred.",
+    })
+    @Column("json", { nullable: true })
+    lastIssuanceError?: IssuanceError | null;
 
     /**
      * Latest subject-binding check per credential configuration: whether the

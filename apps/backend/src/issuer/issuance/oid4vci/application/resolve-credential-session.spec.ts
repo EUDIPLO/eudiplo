@@ -48,13 +48,36 @@ function fixture() {
 }
 
 describe("ResolveCredentialSession", () => {
+    it("tells the session before its claims are fetched, not one of another subject", async () => {
+        const f = fixture();
+        f.claims.resolveClaims.mockRejectedValue(new Error("offline"));
+        const onSession = vi.fn();
+        const execute = (sub: string) =>
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                { iss: "local", sub },
+                onSession,
+            );
+
+        await expect(execute("other")).rejects.toThrow("valid session");
+        expect(onSession).not.toHaveBeenCalled();
+        await expect(execute("session")).rejects.toThrow("offline");
+        expect(onSession).toHaveBeenCalledWith(f.session);
+    });
+
     it("resolves local token subjects within their tenant", async () => {
         const f = fixture();
         expect(
-            await f.useCase.execute("tenant", "pid", {
-                iss: "local",
-                sub: "session",
-            }),
+            await f.useCase.execute(
+                "tenant",
+                "pid",
+                {
+                    iss: "local",
+                    sub: "session",
+                },
+                vi.fn(),
+            ),
         ).toMatchObject({
             session: f.session,
             isExternalAsToken: false,
@@ -85,10 +108,15 @@ describe("ResolveCredentialSession", () => {
             credentialPayload: null,
         });
         await expect(
-            f.useCase.execute("tenant", "pid", {
-                iss: "local",
-                sub: "session",
-            }),
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                {
+                    iss: "local",
+                    sub: "session",
+                },
+                vi.fn(),
+            ),
         ).rejects.toMatchObject({
             name: "CredentialClaimsResolutionError",
             code: "claims_unavailable",
@@ -98,7 +126,12 @@ describe("ResolveCredentialSession", () => {
     it("rejects a local token for a different returned session", async () => {
         const f = fixture();
         await expect(
-            f.useCase.execute("tenant", "pid", { iss: "local", sub: "wrong" }),
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                { iss: "local", sub: "wrong" },
+                vi.fn(),
+            ),
         ).rejects.toMatchObject({
             name: "CredentialSessionAuthorizationDenied",
         });
@@ -106,11 +139,16 @@ describe("ResolveCredentialSession", () => {
     });
     it("uses the upstream identity for chained tokens", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", "pid", {
-            iss: "chained",
-            sub: "token-sub",
-            issuer_state: "session",
-        });
+        await f.useCase.execute(
+            "tenant",
+            "pid",
+            {
+                iss: "chained",
+                sub: "token-sub",
+                issuer_state: "session",
+            },
+            vi.fn(),
+        );
         expect(f.sources.upstreamIdentity).toHaveBeenCalledWith(
             "tenant",
             "session",
@@ -123,12 +161,17 @@ describe("ResolveCredentialSession", () => {
     });
     it("uses managed token identity without legacy chained lookup", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", "pid", {
-            iss: "managed",
-            sub: "token-sub",
-            upstream_sub: "user",
-            issuer_state: "session",
-        });
+        await f.useCase.execute(
+            "tenant",
+            "pid",
+            {
+                iss: "managed",
+                sub: "token-sub",
+                upstream_sub: "user",
+                issuer_state: "session",
+            },
+            vi.fn(),
+        );
         expect(f.sources.upstreamIdentity).not.toHaveBeenCalled();
         expect(f.claims.resolveClaims).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -151,11 +194,16 @@ describe("ResolveCredentialSession", () => {
             ...f.session,
             credentials,
         });
-        await f.useCase.execute("tenant", "mdl", {
-            iss: "managed",
-            sub: "token-sub",
-            issuer_state: "session",
-        });
+        await f.useCase.execute(
+            "tenant",
+            "mdl",
+            {
+                iss: "managed",
+                sub: "token-sub",
+                issuer_state: "session",
+            },
+            vi.fn(),
+        );
         expect(f.claims.resolveClaims).toHaveBeenCalledWith(
             expect.objectContaining({ credentials }),
         );
@@ -163,20 +211,30 @@ describe("ResolveCredentialSession", () => {
     it("requires issuer_state before looking up a chained session", async () => {
         const f = fixture();
         await expect(
-            f.useCase.execute("tenant", "pid", {
-                iss: "chained",
-                sub: "session",
-            }),
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                {
+                    iss: "chained",
+                    sub: "session",
+                },
+                vi.fn(),
+            ),
         ).rejects.toThrow("missing issuer_state");
         expect(f.sessions.getForTenant).not.toHaveBeenCalled();
     });
     it("binds external identities and requires a claims provider", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", "pid", {
-            iss: "external",
-            sub: "user",
-            binding: "correlation",
-        });
+        await f.useCase.execute(
+            "tenant",
+            "pid",
+            {
+                iss: "external",
+                sub: "user",
+                binding: "correlation",
+            },
+            vi.fn(),
+        );
         expect(f.external.execute).toHaveBeenCalledWith(
             "tenant",
             "external",
@@ -197,10 +255,15 @@ describe("ResolveCredentialSession", () => {
         const f = fixture();
         f.sources.externalServer.mockResolvedValue(result);
         await expect(
-            f.useCase.execute("tenant", "pid", {
-                iss: "external",
-                sub: "user",
-            }),
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                {
+                    iss: "external",
+                    sub: "user",
+                },
+                vi.fn(),
+            ),
         ).rejects.toMatchObject({
             name: "CredentialSessionAuthorizationDenied",
         });
@@ -219,7 +282,12 @@ describe("ResolveCredentialSession", () => {
                 remote: true,
                 session: "session",
             });
-            const result = await f.useCase.execute("tenant", "pid", local);
+            const result = await f.useCase.execute(
+                "tenant",
+                "pid",
+                local,
+                vi.fn(),
+            );
             expect(f.subjectBinding.execute).toHaveBeenCalledWith({
                 session: f.session,
                 credentialConfigurationId: "pid",
@@ -236,7 +304,7 @@ describe("ResolveCredentialSession", () => {
                 deferred: false,
                 claims: { surname: "Doe" },
             });
-            await f.useCase.execute("tenant", "pid", local);
+            await f.useCase.execute("tenant", "pid", local, vi.fn());
             expect(f.subjectBinding.execute).toHaveBeenCalledWith({
                 session: f.session,
                 credentialConfigurationId: "pid",
@@ -248,7 +316,7 @@ describe("ResolveCredentialSession", () => {
         it("checks without claims when no source applies", async () => {
             const f = fixture();
             f.claims.resolveClaims.mockResolvedValue(undefined);
-            await f.useCase.execute("tenant", "pid", local);
+            await f.useCase.execute("tenant", "pid", local, vi.fn());
             expect(f.subjectBinding.execute).toHaveBeenCalledWith({
                 session: f.session,
                 credentialConfigurationId: "pid",
@@ -275,7 +343,12 @@ describe("ResolveCredentialSession", () => {
                 deferred: false,
                 claims: { surname: "Doe" },
             });
-            const result = await f.useCase.execute("tenant", "pid", local);
+            const result = await f.useCase.execute(
+                "tenant",
+                "pid",
+                local,
+                vi.fn(),
+            );
             // Checked at the first token request; the renewal session has
             // no presented credentials to compare with.
             expect(f.subjectBinding.execute).not.toHaveBeenCalled();
@@ -285,7 +358,12 @@ describe("ResolveCredentialSession", () => {
         it("defers the credential when the check says defer", async () => {
             const f = fixture();
             f.subjectBinding.execute.mockResolvedValue({ action: "defer" });
-            const result = await f.useCase.execute("tenant", "pid", local);
+            const result = await f.useCase.execute(
+                "tenant",
+                "pid",
+                local,
+                vi.fn(),
+            );
             expect(result.claimsResult).toEqual({
                 deferred: true,
                 interval: 5,
@@ -299,7 +377,12 @@ describe("ResolveCredentialSession", () => {
                 deferred: true,
                 interval: 7,
             });
-            const result = await f.useCase.execute("tenant", "pid", local);
+            const result = await f.useCase.execute(
+                "tenant",
+                "pid",
+                local,
+                vi.fn(),
+            );
             expect(f.subjectBinding.execute).not.toHaveBeenCalled();
             expect(result.claimsResult).toEqual({
                 deferred: true,
@@ -312,7 +395,7 @@ describe("ResolveCredentialSession", () => {
             const error = new Error("rejected");
             f.subjectBinding.execute.mockRejectedValue(error);
             await expect(
-                f.useCase.execute("tenant", "pid", local),
+                f.useCase.execute("tenant", "pid", local, vi.fn()),
             ).rejects.toBe(error);
         });
     });

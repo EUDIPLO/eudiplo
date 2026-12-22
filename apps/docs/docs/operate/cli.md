@@ -343,7 +343,7 @@ found; watching an open offer or request needs `issuance:offer` or
   `--all`, filtered by `--type`, `--status` (comma-separated), `--search`,
   `--credential-config`, `--presentation-config`, `--failure-code`,
   `--created-from` and `--created-to`.
-- `show` prints type, status, times, configurations, failure and outcome;
+- `show` prints type, status, times, configurations, failure, outcome and the last refused credential request;
   `logs` prints the log entries with time, level and stage.
 - `watch` prints each status change from the
   [event stream](../presentation/receive-results.md#server-sent-events) until

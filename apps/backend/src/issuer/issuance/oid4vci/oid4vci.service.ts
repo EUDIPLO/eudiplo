@@ -34,13 +34,17 @@ import { ChangeSessionState } from "../../../session/application/change-session-
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { SessionStore } from "../../../session/application/session-store.js";
+import type { IssuanceError } from "../../../session/domain/issuance-error.js";
 import type { SessionData } from "../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../session/domain/session-state.js";
 import { AuditLogContext } from "../../../session/logging/session-audit.service.js";
 import { SessionLoggerService } from "../../../session/logging/session-logger.service.js";
 import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
-import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
+import {
+    CredentialClaimsResolutionError,
+    CredentialClaimsSourceFailed,
+} from "../../configuration/credentials/domain/credential-claims.js";
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
 import { CredentialConfigurationDisabled } from "../../configuration/credentials/domain/credential-configuration.js";
 import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
@@ -236,16 +240,145 @@ export class Oid4vciService {
         }
     }
 
+    /**
+     * The token's session with the claims to issue, once the configuration
+     * and its issuance policy allow the request. A refusal is recorded on the
+     * session: the wallet may try again, and the operator sees why it failed.
+     */
+    private async resolveIssuableSession(
+        tokenPayload: CredentialAccessTokenPayload,
+        tenantId: string,
+        credentialConfigurationId: string,
+    ) {
+        let known: SessionData | undefined;
+        try {
+            const resolved = await this.resolveSessionAndClaims(
+                tokenPayload,
+                tenantId,
+                credentialConfigurationId,
+                (session) => {
+                    known = session;
+                },
+            );
+            const { session, claimsResult } = resolved;
+            if (
+                disabledConfigurationRequestRefused(
+                    await this.credentialsService.getCredentialConfig(
+                        credentialConfigurationId,
+                        tenantId,
+                    ),
+                    session,
+                )
+            ) {
+                // Not in the published metadata: unknown to the wallet.
+                throw new CredentialRequestException(
+                    "unknown_credential_configuration",
+                    `Credential configuration '${credentialConfigurationId}' is disabled`,
+                );
+            }
+
+            await this.applyIssuancePolicy(
+                session,
+                credentialConfigurationId,
+                !!claimsResult?.deferred,
+            );
+            return resolved;
+        } catch (error) {
+            if (known)
+                await this.recordRejection(
+                    known,
+                    credentialConfigurationId,
+                    walletError(error),
+                    error,
+                );
+            throw error;
+        }
+    }
+
+    /** Records a refused credential request in the log, register and session. */
+    private async recordRejection(
+        session: SessionData,
+        credentialConfigurationId: string,
+        mapped: unknown,
+        original: unknown,
+    ): Promise<void> {
+        const { reason, details } = rejectionOf(mapped, original);
+        this.logger.warn(
+            `[${session.tenantId}] OID4VCI credential request failed: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, error=${original instanceof Error ? original.message : "unknown"}`,
+        );
+        this.auditLogger.logFlowError(
+            {
+                sessionId: session.id,
+                tenantId: session.tenantId,
+                flowType: "OID4VCI",
+                stage: "credential_request",
+            },
+            original as Error,
+            { credentialConfigurationId },
+        );
+        await this.events.recordQuietly({
+            tenantId: session.tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+            type: "issuance.rejected",
+            outcome: "failure",
+            reason,
+            details: {
+                endpoint: "credential",
+                credentialConfigurationId,
+                ...details,
+            },
+        });
+        await this.setIssuanceError(session, {
+            credentialConfigurationId,
+            error: details.error,
+            message: reason,
+            occurredAt: new Date().toISOString(),
+        });
+    }
+
+    /** The answer to the wallet does not depend on this record. */
+    private async setIssuanceError(
+        session: SessionData,
+        lastIssuanceError: IssuanceError | null,
+    ): Promise<void> {
+        try {
+            await this.sessionStore.updateForTenant(
+                session.tenantId,
+                session.id,
+                { lastIssuanceError },
+            );
+        } catch (error) {
+            this.logger.warn(
+                `[${session.tenantId}] Could not record the issuance error of session ${session.id}: ${error instanceof Error ? error.message : "unknown"}`,
+            );
+        }
+    }
+
+    /** The credential was issued or deferred: its earlier failure is settled. */
+    private async clearIssuanceError(
+        session: SessionData,
+        credentialConfigurationId: string,
+    ): Promise<void> {
+        if (
+            session.lastIssuanceError?.credentialConfigurationId ===
+            credentialConfigurationId
+        )
+            await this.setIssuanceError(session, null);
+    }
+
     private async resolveSessionAndClaims(
         tokenPayload: CredentialAccessTokenPayload,
         tenantId: string,
         credentialConfigurationId: string,
+        onSession: (session: SessionData) => void,
     ) {
         try {
             return await this.resolveCredentialSession.execute(
                 tenantId,
                 credentialConfigurationId,
                 tokenPayload,
+                onSession,
             );
         } catch (error) {
             // Denied like claims that do not match the configuration: no
@@ -262,8 +395,16 @@ export class Oid4vciService {
                     "credential_request_denied",
                     error.message,
                 );
-            if (error instanceof CredentialClaimsResolutionError)
-                throw new ConflictException(error.message);
+            // Faults of the configuration or the source, not of the request;
+            // the wallet has received this code for them all along.
+            if (
+                error instanceof CredentialClaimsResolutionError ||
+                error instanceof CredentialClaimsSourceFailed
+            )
+                throw new CredentialRequestException(
+                    "invalid_credential_request",
+                    error.message,
+                );
             if (error instanceof CredentialSessionAuthorizationDenied)
                 throw new CredentialRequestException(
                     "credential_request_denied",
@@ -734,36 +875,11 @@ export class Oid4vciService {
         );
 
         const { session, claimsResult, isExternalAsToken, isChainedAsToken } =
-            await this.resolveSessionAndClaims(
+            await this.resolveIssuableSession(
                 tokenPayload,
                 tenantId,
                 credentialConfigurationId,
             );
-
-        if (
-            disabledConfigurationRequestRefused(
-                await this.credentialsService.getCredentialConfig(
-                    credentialConfigurationId,
-                    tenantId,
-                ),
-                session,
-            )
-        ) {
-            this.logger.warn(
-                `[${tenantId}] Credential request of session ${session.id} for disabled credential configuration ${credentialConfigurationId}, which its offer did not name, refused`,
-            );
-            // Not in the published metadata: unknown to the wallet.
-            throw new CredentialRequestException(
-                "unknown_credential_configuration",
-                `Credential configuration '${credentialConfigurationId}' is disabled`,
-            );
-        }
-
-        await this.applyIssuancePolicy(
-            session,
-            credentialConfigurationId,
-            !!claimsResult?.deferred,
-        );
 
         this.logger.debug(
             `[${tenantId}] OID4VCI credential request authorized: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, deferred=${!!claimsResult?.deferred}, externalAs=${isExternalAsToken}, chainedAs=${isChainedAsToken}`,
@@ -887,9 +1003,25 @@ export class Oid4vciService {
                               }
                             : undefined,
                     })
-                    .catch((error: unknown) => {
-                        throw toHttpError(error);
-                    });
+                    .then(
+                        async (response) => {
+                            await this.clearIssuanceError(
+                                session,
+                                credentialConfigurationId,
+                            );
+                            return response;
+                        },
+                        async (cause: unknown) => {
+                            const error = toHttpError(cause);
+                            await this.recordRejection(
+                                session,
+                                credentialConfigurationId,
+                                walletError(error),
+                                error,
+                            );
+                            throw error;
+                        },
+                    );
             }
 
             // Validate and consume the nonces of the proofs; a request
@@ -970,6 +1102,7 @@ export class Oid4vciService {
                 credentialResponseEncryption:
                     parsedCredentialRequest.credentialResponseEncryption,
             });
+            await this.clearIssuanceError(session, credentialConfigurationId);
             await this.events.recordQuietly({
                 ...eventSubject,
                 type: "credential.delivered",
@@ -987,27 +1120,15 @@ export class Oid4vciService {
                 session,
                 issuedStatusEntries,
             );
-            this.logger.warn(
-                `[${tenantId}] OID4VCI credential request failed: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, error=${error instanceof Error ? error.message : "unknown"}`,
-            );
-            this.auditLogger.logFlowError(logContext, error as Error, {
-                credentialConfigurationId,
-            });
             try {
                 this.mapToCredentialRequestException(error);
             } catch (mapped) {
-                const rejection = rejectionOf(mapped, error);
-                await this.events.recordQuietly({
-                    ...eventSubject,
-                    type: "issuance.rejected",
-                    outcome: "failure",
-                    reason: rejection.reason,
-                    details: {
-                        endpoint: "credential",
-                        credentialConfigurationId,
-                        ...rejection.details,
-                    },
-                });
+                await this.recordRejection(
+                    session,
+                    credentialConfigurationId,
+                    mapped,
+                    error,
+                );
                 throw mapped;
             }
         }
@@ -1356,6 +1477,21 @@ function toHttpError(error: unknown): unknown {
     return error instanceof AuthorizationServerError
         ? new BadRequestException(error.message)
         : error;
+}
+
+/**
+ * What the wallet receives for an error that does not pass the credential
+ * error mapper: the credential endpoint answers any error without an OID4VCI
+ * code of its own as `invalid_credential_request`.
+ */
+function walletError(error: unknown): unknown {
+    return error instanceof CredentialRequestException ||
+        error instanceof CredentialIssuerServerError
+        ? error
+        : new CredentialRequestException(
+              "invalid_credential_request",
+              error instanceof Error ? error.message : String(error),
+          );
 }
 
 /**

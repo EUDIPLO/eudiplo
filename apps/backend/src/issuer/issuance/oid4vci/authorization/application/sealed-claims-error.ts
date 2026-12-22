@@ -1,4 +1,7 @@
-import { CredentialClaimsResolutionError } from "../../../../configuration/credentials/domain/credential-claims.js";
+import {
+    CredentialClaimsResolutionError,
+    CredentialClaimsSourceFailed,
+} from "../../../../configuration/credentials/domain/credential-claims.js";
 import {
     SubjectBindingRejected,
     SubjectBindingSessionMismatch,
@@ -15,6 +18,7 @@ import {
 export function claimsUnavailable(error: unknown): boolean {
     return (
         error instanceof CredentialClaimsResolutionError ||
+        error instanceof CredentialClaimsSourceFailed ||
         error instanceof SubjectBindingRejected ||
         error instanceof SubjectBindingSessionMismatch
     );

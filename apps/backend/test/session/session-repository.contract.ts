@@ -1732,6 +1732,12 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
 
         it("removes exactly the existing claim fields as SQL NULL, retaining evidence and metadata and making retries no-ops", async () => {
             const repository = getDataSource().getRepository(Session);
+            const lastIssuanceError = {
+                credentialConfigurationId: "pid",
+                error: "invalid_credential_request",
+                message: "the webhook answered with HTTP 500",
+                occurredAt: "2025-01-01T12:30:00.000Z",
+            };
             const cutoff = new Date("2025-01-02T12:00:00Z");
             await repository.save({
                 id: sessionId,
@@ -1759,6 +1765,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 status: SessionStatus.Completed,
                 requestId: "presentation",
                 errorReason: "preserved",
+                lastIssuanceError,
             });
             const untouched = [randomUUID(), randomUUID()];
             await repository.save([
@@ -1783,6 +1790,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 status: SessionStatus.Completed,
                 requestId: "presentation",
                 errorReason: "preserved",
+                lastIssuanceError,
                 updatedAt: new Date("2025-01-01T13:00:00Z"),
             });
             expect(stored.credentials).toEqual([]);
@@ -1812,6 +1820,13 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             await expect(
                 adapter.removeClaimsOfSessionsCreatedBefore("tenant-a", cutoff),
             ).resolves.toBe(0);
+            await adapter.updateForTenant("tenant-a", sessionId, {
+                lastIssuanceError: null,
+            });
+            expect(
+                (await repository.findOneByOrFail({ id: sessionId }))
+                    .lastIssuanceError,
+            ).toBeNull();
         });
 
         it("removes the claims of sessions whose claims expired, across tenants, except under a legal hold", async () => {
