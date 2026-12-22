@@ -3,6 +3,7 @@ import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
 import { Openid4vciClient } from "@openid4vc/openid4vci";
 import { Jwk, type JwsSignerJwk } from "@owf/jose";
 import { exportJWK, generateKeyPair } from "jose";
+import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
@@ -102,7 +103,11 @@ describe("Issuance - refresh token that carries the claims", () => {
     });
 
     /** Redeem an offer with inline claims; returns what a refresh needs. */
-    async function redeemOffer(reference?: string, configId = CONFIG_ID) {
+    async function redeemOffer(
+        reference?: string,
+        configId = CONFIG_ID,
+        source: Record<string, unknown> = { type: "inline", claims },
+    ) {
         const offer = await api()
             .post("/issuer/offer", {
                 ...(reference ? { reference } : {}),
@@ -110,7 +115,7 @@ describe("Issuance - refresh token that carries the claims", () => {
                 credentialConfigurationIds: [configId],
                 flow: "pre_authorized_code",
                 credentialClaims: {
-                    [configId]: { type: "inline", claims },
+                    [configId]: source,
                 },
             })
             .expect(201);
@@ -233,6 +238,42 @@ describe("Issuance - refresh token that carries the claims", () => {
         );
         // The same refresh token works again.
         await refresh(refreshToken).expect(200);
+    });
+
+    test("a failed claims webhook leaves out the refresh token and is reported by the credential request", async () => {
+        await configure("token");
+        nock("http://localhost:8787").post("/sealed").times(2).reply(500);
+        const { sessionId, accessTokenResponse, issue } = await redeemOffer(
+            undefined,
+            CONFIG_ID,
+            {
+                type: "webhook",
+                webhook: {
+                    url: "http://localhost:8787/sealed",
+                    auth: { type: "none" },
+                },
+            },
+        );
+        expect(accessTokenResponse.refresh_token).toBeUndefined();
+        await expect(
+            issue(accessTokenResponse.access_token),
+        ).rejects.toMatchObject({
+            response: {
+                credentialErrorResponseResult: {
+                    data: { error: "invalid_credential_request" },
+                },
+            },
+        });
+        const session = await request(app.getHttpServer())
+            .get(`/session/${sessionId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.lastIssuanceError).toMatchObject({
+            credentialConfigurationId: CONFIG_ID,
+            error: "invalid_credential_request",
+        });
+        expect(nock.isDone()).toBe(true);
     });
 
     test("keeps the claims of a renewal only while its access token lives", async () => {

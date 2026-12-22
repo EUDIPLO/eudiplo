@@ -1633,6 +1633,49 @@ describe("Issuance - Pre-authorized Code Flow", () => {
         });
     });
 
+    test("shows a failed claims webhook on the session, which stays open", async () => {
+        const offerResponse = await createWebhookOffer("citizen");
+        const session = async () =>
+            (
+                await request(app.getHttpServer())
+                    .get(`/session/${offerResponse.body.session}`)
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200)
+            ).body;
+
+        nock("http://localhost:8787").post("/request").reply(500);
+        let refusals = 0;
+        await retrieveCredentials(offerResponse, "ES256", async (refusal) => {
+            refusals += 1;
+            const refused = refusal.response.credentialErrorResponseResult
+                ?.data as Record<string, unknown> | undefined;
+            expect(refused).toMatchObject({
+                error: "invalid_credential_request",
+                error_description: expect.stringContaining("HTTP 500"),
+            });
+            expect(await session()).toMatchObject({
+                status: "active",
+                lastIssuanceError: {
+                    credentialConfigurationId: "citizen",
+                    error: "invalid_credential_request",
+                    message: refused?.error_description,
+                    occurredAt: expect.any(String),
+                },
+            });
+            nock("http://localhost:8787")
+                .post("/request")
+                .reply(200, { citizen: { town: "Köln" } });
+        });
+
+        expect(refusals).toBe(1);
+        // The wallet sent the same request again and got its credential.
+        expect(await session()).toMatchObject({
+            status: "fetched",
+            lastIssuanceError: null,
+        });
+    });
+
     test("rejects webhook claims with an unexpected claim", async () => {
         nock("http://localhost:8787")
             .post("/request", () => true)
@@ -2122,6 +2165,10 @@ describe("Issuance - Pre-authorized Code Flow", () => {
     async function retrieveCredentials(
         offerResponse: any,
         holderAlg: KmsSigningAlg = "ES256",
+        /** Called when the first request is refused; it is then sent again. */
+        beforeRetry?: (
+            refusal: Openid4vciRetrieveCredentialsError,
+        ) => Promise<void>,
     ) {
         const holderKeyPair = await generateKeyPair(holderAlg, {
             extractable: true,
@@ -2167,14 +2214,20 @@ describe("Issuance - Pre-authorized Code Flow", () => {
             nonce: nonceResponse.c_nonce,
         });
 
-        const response = await client.retrieveCredentials({
-            accessToken: accessTokenResponse.access_token,
-            credentialConfigurationId:
-                credentialOffer.credential_configuration_ids[0],
-            issuerMetadata,
-            proofs: {
-                jwt: [proofJwt],
-            },
+        const send = () =>
+            client.retrieveCredentials({
+                accessToken: accessTokenResponse.access_token,
+                credentialConfigurationId:
+                    credentialOffer.credential_configuration_ids[0],
+                issuerMetadata,
+                proofs: {
+                    jwt: [proofJwt],
+                },
+            });
+        const response = await send().catch(async (error) => {
+            if (!beforeRetry) throw error;
+            await beforeRetry(error);
+            return send();
         });
         // Sends the wallet's notification for the issued credential.
         const notify = (event: NotificationEvent, eventDescription?: string) =>

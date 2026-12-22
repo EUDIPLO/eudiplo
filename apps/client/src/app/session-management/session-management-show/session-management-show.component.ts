@@ -115,6 +115,15 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     return !!this.session?.requestId;
   }
 
+  /**
+   * Whether a wallet can still use the offer or request: also after a refused
+   * credential request, unless the offer was redeemed.
+   */
+  isOfferOpen(): boolean {
+    if (!this.session || isFinishedSession(this.getSessionStatusValue(this.session))) return false;
+    return !this.session.lastIssuanceError || (!this.session.consumed && !this.isWalletInitiated());
+  }
+
   /** Whether the wallet started this issuance itself, so there is no offer to show. */
   isWalletInitiated(): boolean {
     return !!this.session && isWalletInitiatedSession(this.session);
@@ -432,7 +441,7 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     return JSON.stringify(status);
   }
 
-  /** How the session ended, or null while it is pending. */
+  /** How the session ended or its last refused credential request, else null. */
   result(): SessionResultSummary | null {
     return this.session ? sessionResult(this.session) : null;
   }

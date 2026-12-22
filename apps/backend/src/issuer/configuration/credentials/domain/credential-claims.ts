@@ -56,6 +56,17 @@ export class CredentialClaimsResolutionError extends Error {
     }
 }
 
+/**
+ * The attribute provider or offer webhook did not answer usably. The message
+ * names no host and is meant for the wallet and the operator.
+ */
+export class CredentialClaimsSourceFailed extends Error {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
+        this.name = "CredentialClaimsSourceFailed";
+    }
+}
+
 export interface CredentialClaimsProvider {
     /**
      * Resolves the claims of the one source that applies. Resolves undefined

@@ -71,7 +71,7 @@ To use a different source for a single offer, set `credentialClaims` in the [off
 
 An offer can also define a one-off `webhook` source with the same contract. Offer sources take precedence over the configuration's provider; see [Claims](claims.md#sources-and-priority).
 
-**Check:** issue a credential through an [offer](credential-offers.md) and inspect the request your endpoint received. A failing or unreachable endpoint makes the wallet's credential request fail with `invalid_credential_request`.
+**Check:** issue a credential through an [offer](credential-offers.md) and inspect the request your endpoint received. A failing or unreachable endpoint makes the wallet's credential request fail with `invalid_credential_request`. The session stays open for another attempt and shows the reason in [`lastIssuanceError`](../reference/session-outcome.md#failed-credential-requests) and on its page in the web client.
 
 Attribute providers only supply claims. To learn whether the wallet stored the credential, use [notifications](notifications.md).
 

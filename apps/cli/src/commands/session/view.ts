@@ -45,6 +45,7 @@ const SESSION_FIELDS = [
     "errorReason",
     "cancelReason",
     "outcome",
+    "lastIssuanceError",
     "deletionProtection",
 ] as const;
 
@@ -170,6 +171,8 @@ export function sessionLines(session: Json): string[] {
         lines.push(["Cancel reason", session.cancelReason]);
     const outcome = session.outcome as Json | null | undefined;
     if (outcome?.result) lines.push(["Outcome", outcomeText(outcome)]);
+    const refused = session.lastIssuanceError as Json | null | undefined;
+    if (refused) lines.push(["Refused request", refusedRequestText(refused)]);
     if (Array.isArray(session.deletionProtection))
         lines.push(["Deletion protection", session.deletionProtection]);
     const width = Math.max(...lines.map(([label]) => label.length)) + 1;
@@ -208,6 +211,11 @@ function typeLines(session: Json): [string, unknown][] {
             ),
         ]);
     return lines;
+}
+
+/** The last refused credential request of an issuance session. */
+function refusedRequestText(refused: Json): string {
+    return `${text(refused.credentialConfigurationId)}: ${text(refused.message)} (${text(refused.error)}, ${text(refused.occurredAt)})`;
 }
 
 function outcomeText(outcome: Json): string {

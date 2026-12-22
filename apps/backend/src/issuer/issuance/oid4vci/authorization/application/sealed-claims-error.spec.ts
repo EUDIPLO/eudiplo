@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CredentialClaimsResolutionError } from "../../../../configuration/credentials/domain/credential-claims.js";
+import {
+    CredentialClaimsResolutionError,
+    CredentialClaimsSourceFailed,
+} from "../../../../configuration/credentials/domain/credential-claims.js";
 import {
     SubjectBindingRejected,
     SubjectBindingSessionMismatch,
@@ -12,6 +15,9 @@ describe("claimsUnavailable", () => {
             claimsUnavailable(
                 new CredentialClaimsResolutionError("claims_unavailable", "x"),
             ),
+        ).toBe(true);
+        expect(
+            claimsUnavailable(new CredentialClaimsSourceFailed("HTTP 500")),
         ).toBe(true);
         expect(
             claimsUnavailable(
