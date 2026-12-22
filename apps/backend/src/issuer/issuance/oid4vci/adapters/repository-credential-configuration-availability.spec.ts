@@ -7,6 +7,7 @@ describe("RepositoryCredentialConfigurationAvailability", () => {
             id: string;
             disabled: boolean;
             config?: { scope?: string };
+            iaeActions?: object[] | null;
         }[],
     ) => {
         const listForTenant = vi.fn().mockResolvedValue(configurations);
@@ -51,10 +52,29 @@ describe("RepositoryCredentialConfigurationAvailability", () => {
         expect(listForTenant).toHaveBeenCalledWith("t", ["pid", "nope", "mdl"]);
     });
 
+    it("returns those with interactive steps among the IDs, disabled ones too", async () => {
+        const { adapter, listForTenant } = adapterWith([
+            { id: "web", disabled: false, iaeActions: [{}] },
+            { id: "old", disabled: true, iaeActions: [{}] },
+            { id: "empty", disabled: false, iaeActions: [] },
+            { id: "none", disabled: false, iaeActions: null },
+            { id: "pid", disabled: false },
+        ]);
+        const ids = ["web", "old", "empty", "none", "pid"];
+        await expect(adapter.withInteractiveSteps("t", ids)).resolves.toEqual([
+            "old",
+            "web",
+        ]);
+        expect(listForTenant).toHaveBeenCalledWith("t", ids);
+    });
+
     it("looks nothing up without IDs", async () => {
         const { adapter, listForTenant } = adapterWith([]);
         await expect(adapter.disabledAmong("t", [])).resolves.toEqual([]);
         await expect(adapter.unknownAmong("t", [])).resolves.toEqual([]);
+        await expect(adapter.withInteractiveSteps("t", [])).resolves.toEqual(
+            [],
+        );
         expect(listForTenant).not.toHaveBeenCalled();
     });
 });

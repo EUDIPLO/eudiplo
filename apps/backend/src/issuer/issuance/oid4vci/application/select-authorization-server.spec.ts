@@ -36,8 +36,7 @@ describe("SelectAuthorizationServer", () => {
             ]).execute("tenant", undefined, "authorization_code"),
         ).resolves.toEqual({
             issuer: `${base}/authorization-servers/vp`,
-            // The session keeps the first enabled entry's id.
-            sessionServerId: "incomplete",
+            sessionServerId: "vp",
             // The metadata lists only the OID4VP server.
             nameInOffer: false,
         });
@@ -55,17 +54,41 @@ describe("SelectAuthorizationServer", () => {
         ],
     ])("resolves an explicit selection of %o", async (server, issuer) => {
         await expect(
-            select([{ type: "built-in", id: "other" }, server]).execute(
+            select([{ type: "oid4vp", id: "other" }, server]).execute(
                 "tenant",
                 server.id,
                 "authorization_code",
             ),
         ).resolves.toEqual({
             issuer,
-            sessionServerId: issuer,
-            // Two built-in entries share one issuer identifier.
-            nameInOffer: server.type !== "built-in",
+            sessionServerId: server.id,
+            nameInOffer: true,
         });
+    });
+
+    it("stores the entry that tokens of a shared external issuer resolve to", async () => {
+        const external = (id: string) => ({
+            type: "external",
+            id,
+            issuer: "https://as.example",
+        });
+        await expect(
+            select([external("first"), external("second")]).execute(
+                "tenant",
+                "second",
+                "authorization_code",
+            ),
+        ).resolves.toMatchObject({ sessionServerId: "first" });
+    });
+
+    it("does not name an explicitly selected server when it is the only one", async () => {
+        await expect(
+            select([{ type: "built-in", id: "b" }]).execute(
+                "tenant",
+                "b",
+                "authorization_code",
+            ),
+        ).resolves.toMatchObject({ sessionServerId: "b", nameInOffer: false });
     });
 
     it("names the server in the offer only when the metadata lists several", async () => {
@@ -107,6 +130,32 @@ describe("SelectAuthorizationServer", () => {
         }
     });
 
+    it("refuses a chained entry that the shared chained endpoint does not use", async () => {
+        const chained = (id: string) => ({
+            type: "chained",
+            id,
+            upstream: { issuer: "u" },
+        });
+        const selection = select([chained("first"), chained("second")]);
+        await expect(
+            selection.execute("tenant", "second", "authorization_code"),
+        ).rejects.toThrow(
+            new AuthorizationServerNotConfigured(
+                "Authorization server 'second' is not used: only the first enabled chained server, 'first', is",
+            ),
+        );
+        await expect(
+            selection.execute("tenant", "first", "authorization_code"),
+        ).resolves.toMatchObject({ issuer: `${base}/chained-as` });
+        // A disabled first entry leaves the endpoint to the second.
+        await expect(
+            select([
+                { ...chained("first"), enabled: false },
+                chained("second"),
+            ]).execute("tenant", "second", "authorization_code"),
+        ).resolves.toMatchObject({ issuer: `${base}/chained-as` });
+    });
+
     describe("for a pre-authorized code", () => {
         const flow = "pre_authorized_code";
         const vp = { type: "oid4vp", id: "vp" };
@@ -119,7 +168,7 @@ describe("SelectAuthorizationServer", () => {
             ).resolves.toEqual({ ...expected, sessionServerId: "b" });
             await expect(
                 select([vp, builtIn]).execute("tenant", "b", flow),
-            ).resolves.toEqual({ ...expected, sessionServerId: base });
+            ).resolves.toEqual({ ...expected, sessionServerId: "b" });
         });
 
         it("refuses another server and a tenant without an enabled built-in one", async () => {

@@ -5,6 +5,7 @@ import {
     SessionNotUsable,
 } from "../../../../../session/domain/session-usability.js";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
+import { mayAuthorizeOffer } from "../domain/offer-redemption.js";
 
 export class InvalidIssuerState extends Error {
     constructor(options?: ErrorOptions) {
@@ -18,7 +19,8 @@ export class InvalidIssuerState extends Error {
  * its ID and the credential configurations it offers. The `issuer_state` is
  * the offer's wallet reference, never its session ID; from here on the
  * session ID stands for the offer.
- * @throws InvalidIssuerState when no usable offer has this wallet reference
+ * @throws InvalidIssuerState when no usable offer has this wallet reference,
+ *   or the server `serverId` may not redeem it
  */
 export class ResolveIssuerState {
     constructor(
@@ -31,6 +33,7 @@ export class ResolveIssuerState {
     async execute(
         tenantId: string,
         issuerState: string,
+        serverId: string,
         now = new Date(),
     ): Promise<{ id: string; configurationIds: string[] }> {
         try {
@@ -39,6 +42,8 @@ export class ResolveIssuerState {
                 issuerState,
             );
             assertSessionUsable(offer, now);
+            if (!mayAuthorizeOffer(offer, serverId))
+                throw new InvalidIssuerState();
             return {
                 id: offer.id,
                 configurationIds: offeredConfigurationIds(offer),

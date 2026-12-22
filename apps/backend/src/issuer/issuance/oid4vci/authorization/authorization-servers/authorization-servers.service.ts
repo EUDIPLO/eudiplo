@@ -376,6 +376,7 @@ export class AuthorizationServersService {
                 this.sessionStore,
                 this.unknownConfigurations,
                 tenantId,
+                config.id,
                 request,
             );
         } catch (error) {

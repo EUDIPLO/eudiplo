@@ -1,3 +1,6 @@
+import type { SessionData } from "../../../../session/domain/session-data.js";
+import { offeredConfigurationIds } from "../domain/offered-configuration-ids.js";
+
 export type CredentialAuthorizationErrorCode =
     "invalid_credential_request" | "unknown_credential_identifier";
 
@@ -76,12 +79,7 @@ export class ResolveAuthorizedCredentialConfiguration {
         authorizationDetails: unknown,
         requestedCredentialConfigurationId: string,
     ): void {
-        if (
-            !Array.isArray(authorizationDetails) ||
-            authorizationDetails.length === 0
-        ) {
-            return;
-        }
+        if (!hasAuthorizationDetails(authorizationDetails)) return;
 
         const authorized = authorizationDetails
             .filter(
@@ -107,4 +105,37 @@ export class ResolveAuthorizedCredentialConfiguration {
             );
         }
     }
+}
+
+/** A token without `authorization_details`, or with an empty list, names no configuration. */
+function hasAuthorizationDetails(
+    authorizationDetails: unknown,
+): authorizationDetails is unknown[] {
+    return (
+        Array.isArray(authorizationDetails) && authorizationDetails.length > 0
+    );
+}
+
+/**
+ * Limits a token of an external authorization server that carries no
+ * `authorization_details` to the configurations of its offer. The servers of
+ * EUDIPLO put the granted configurations into every token; an external one
+ * may know the offer only by its `issuer_state`.
+ * @throws CredentialAuthorizationError when the offer does not name the configuration
+ */
+export function assertExternalTokenWithinOffer(
+    session: Pick<
+        SessionData,
+        "credentialConfigurationIds" | "credentialPayload"
+    >,
+    authorizationDetails: unknown,
+    credentialConfigurationId: string,
+): void {
+    if (hasAuthorizationDetails(authorizationDetails)) return;
+    if (offeredConfigurationIds(session).includes(credentialConfigurationId))
+        return;
+    throw new CredentialAuthorizationError(
+        "invalid_credential_request",
+        `Access token is not authorized for credential_configuration_id '${credentialConfigurationId}': its credential offer does not name it`,
+    );
 }

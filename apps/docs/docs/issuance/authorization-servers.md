@@ -34,9 +34,9 @@ Typical choices: `built-in` when your backend already knows the user and creates
 ```
 
 - Every entry needs a unique `id`; `built-in` and `chained-as` are reserved. `label` is shown in the web client; `enabled: false` disables an entry.
-- At least one entry is required, at most one `built-in`. Only the first enabled `chained` entry is used. A new tenant starts with `{ "type": "built-in", "id": "issuer-built-in" }`.
+- At least one entry is required, at most one `built-in`. Only the first enabled `chained` entry is used; an offer that names another one is refused with `400`. A new tenant starts with `{ "type": "built-in", "id": "issuer-built-in" }`.
 - EUDIPLO publishes the issuer URLs of all enabled entries, in order, as `authorization_servers` in the credential issuer metadata.
-- An offer selects an entry with `authorization_server`; without it, the first enabled entry is used, for pre-authorized offers the built-in server. When the metadata lists more than one server, the offer tells the wallet which one to use, also for pre-authorized codes; with a single server the offer leaves `authorization_server` out, as OpenID4VCI 1.0 requires. Only the built-in server redeems pre-authorized codes, so a pre-authorized offer that names another entry, or that is created without an enabled built-in server, is refused with `400`. While the built-in server is disabled or missing, its PAR, interactive authorization and token endpoints refuse every request, refresh tokens included.
+- An offer selects an entry with `authorization_server`; without it, the first enabled entry is used, for pre-authorized offers the built-in server. When the metadata lists more than one server, the offer tells the wallet which one to use, also for pre-authorized codes; with a single server the offer leaves `authorization_server` out, as OpenID4VCI 1.0 requires. Only the built-in server redeems pre-authorized codes, so a pre-authorized offer that names another entry, or that is created without an enabled built-in server, is refused with `400`. An offer is redeemed only at the server it was created for: every other server that EUDIPLO hosts for the tenant refuses its `issuer_state` with `invalid_request`, and tokens of another external server are not accepted for it. No server accepts the `issuer_state` of a pre-authorized offer. Renaming or removing an entry, or listing another `chained` entry first, therefore invalidates its open offers. While the built-in server is disabled or missing, its PAR, interactive authorization and token endpoints refuse every request, refresh tokens included.
 
 Entries of the types `built-in`, `chained` and `oid4vp` accept:
 
@@ -48,12 +48,12 @@ Entries of the types `built-in`, `chained` and `oid4vp` accept:
 | `token.refreshTokenExpiresInSeconds` | `2592000` (30 days) | Minimum 60. |
 | `token.refreshTokenClaims` | `session` | Where a refresh gets the claims: `session` from the issuance session, `token` from the refresh token. `token` needs refresh tokens: saving it with `refreshTokenEnabled: false` answers `400`. See [Refresh tokens that carry the claims](#refresh-tokens-that-carry-the-claims); to choose a mode, see [Claims of a refreshed batch](claims.md#claims-of-a-refreshed-batch). |
 | `requireDPoP` | `false` | See [DPoP](#dpop). |
-| `walletInitiatedRedirectUris` | none | `chained` and `oid4vp` only: redirect URIs of wallets that may start without an offer. See [Wallet-initiated requests](#wallet-initiated-requests). The built-in server always accepts them. |
+| `walletInitiatedRedirectUris` | none | `chained` and `oid4vp` only: redirect URIs of wallets that may start without an offer. See [Wallet-initiated requests](#wallet-initiated-requests). The built-in server accepts them from any redirect URI, except for configurations with `iaeActions`. |
 | `walletAttestationRequired`, `walletProviderTrustLists`, `walletAttestationStatusCheckMode` | Issuance configuration values | Wallet attestation at PAR and token endpoints; see [Wallet and key attestation](../trust/attestation.md). |
 
 ## Built-in
 
-EUDIPLO's own authorization server at `/issuers/{tenant}/authorize/*` (`par`, `authorize`, `token`, `interactive`), with metadata at `/.well-known/oauth-authorization-server/issuers/{tenant}`. It redeems pre-authorized codes and issues authorization codes without a login step. Wallets may also start an authorization code flow without an offer; they then select credentials with `authorization_details` or by [`scope`](../concepts/issuance.md#requests-by-scope); a request that names no configuration is refused with `invalid_scope`. The access token's `sub` is the issuance session ID. While the built-in server is enabled, any wallet that reaches the issuer URL can therefore get every enabled configuration that no issuance policy limits, with claims from its static defaults or its attribute provider; offers do not prevent this. To keep a configuration out of this flow, require a presentation with an [issuance policy](issuance-policies.md) (`requiredPresentationConfigId`), let its attribute provider answer without claims for sessions it did not expect, or issue it only through a server that authenticates the user.
+EUDIPLO's own authorization server at `/issuers/{tenant}/authorize/*` (`par`, `authorize`, `token`, `interactive`), with metadata at `/.well-known/oauth-authorization-server/issuers/{tenant}`. It redeems pre-authorized codes and issues authorization codes without a login step. Wallets may also start an authorization code flow without an offer; they then select credentials with `authorization_details` or by [`scope`](../concepts/issuance.md#requests-by-scope); a request that names no configuration is refused with `invalid_scope`. Configurations with `iaeActions` are authorized only at `interactive`; `par` refuses them with `invalid_request` ([Interactive authorization](interactive-authorization.md)). The access token's `sub` is the issuance session ID. While the built-in server is enabled, any wallet that reaches the issuer URL can therefore get every enabled configuration that has no `iaeActions` and that no issuance policy limits, with claims from its static defaults or its attribute provider; offers do not prevent this. To keep a configuration out of this flow, give it `iaeActions`, require a presentation with an [issuance policy](issuance-policies.md) (`requiredPresentationConfigId`), let its attribute provider answer without claims for sessions it did not expect, or issue it only through a server that authenticates the user.
 
 ## External
 
@@ -77,9 +77,16 @@ Requirements for your server:
 
 Every token must point to an active offer session that was created for this authorization server; EUDIPLO never creates a session from an external token. With the first credential request, EUDIPLO binds the token's `iss` and `sub` to the session, and later tokens must carry the same identity. The claims must come from the offer or an attribute provider, see [Claims](claims.md#external-authorization-servers-need-a-dynamic-source). External entries do not accept `token`, `requireDPoP` or wallet attestation settings; your server handles those.
 
-:::caution[Offer selection]
-EUDIPLO currently binds external tokens only to offers that selected the external server as the default: list it as the first enabled entry of `authorizationServers` and create the offer without `authorization_server`.
-:::
+A token gets only the credential configurations it is authorized for:
+
+- With `authorization_details`, those the token names. Your server decides which ones it grants; EUDIPLO does not compare them with the offer.
+- Without `authorization_details`, or with an empty list, those the offer names. EUDIPLO does not evaluate the token's `scope`.
+
+A request for the `credential_configuration_id` of another configuration answers `invalid_credential_request`.
+
+EUDIPLO currently accepts credential requests with external tokens only until it has issued the first credential of the offer. Create one offer per credential configuration.
+
+An offer selects the external server by its `id` in `authorization_server`, or by default if it is the first enabled entry. If several enabled entries have the same `issuer`, EUDIPLO uses the first, also for its `sessionBinding`.
 
 ## Chained
 

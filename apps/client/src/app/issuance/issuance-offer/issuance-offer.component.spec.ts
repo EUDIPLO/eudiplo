@@ -408,6 +408,17 @@ describe('IssuanceOfferComponent', () => {
     ]);
   });
 
+  it('offers only the first enabled chained server, the one the API accepts', () => {
+    const chained = (id: string, enabled = true) => ({ type: 'chained', id, label: id, enabled });
+    component.issuanceConfig = {
+      authorizationServers: [chained('off', false), chained('first'), chained('second')],
+    } as any;
+
+    expect(component.authCodeAuthorizationServerOptions).toEqual([
+      { value: 'first', label: 'first' },
+    ]);
+  });
+
   it('defaults pre-authorized flow to the built-in server when another is listed first', () => {
     component.issuanceConfig = {
       authorizationServers: [
@@ -948,11 +959,15 @@ describe('IssuanceOfferComponent', () => {
     ['renamed-since', 'authorization_code', 'authorization_code_iae', 'issuer-built-in'],
     ['first-auth', 'authorization_code', 'authorization_code_external', 'first-auth'],
     ['first-auth', 'pre_authorized_code', 'pre_authorized_code', 'issuer-built-in'],
+    // Not selectable: the login is left to the user.
+    ['second-chained', 'authorization_code', 'authorization_code_external', ''],
   ])('recreates an offer that names %s (%s) as %s at %s', async (named, stored, flow, server) => {
     component.issuanceConfig = {
       authorizationServers: [
         { type: 'external', id: 'first-auth', issuer: 'https://first.example.com' },
         { type: 'built-in', id: 'issuer-built-in' },
+        { type: 'chained', id: 'first-chained' },
+        { type: 'chained', id: 'second-chained' },
       ],
     } as any;
     component.credentialConfigs = [{ id: 'login', iaeActions: [{}] } as any];

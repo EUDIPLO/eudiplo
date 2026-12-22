@@ -128,7 +128,10 @@ export interface SessionRepository {
         tenantId: string,
         uri: string,
     ): Promise<SessionData | null>;
-    /** Bind only an existing active session for the configured server; return the pre-update snapshot. */
+    /** Bind only an existing active session for the configured server; return the pre-update snapshot.
+     * Never binds a pre-authorized offer: that is redeemed with its code and
+     * `tx_code` only.
+     */
     bindExternalAuthorization(
         binding: ExternalSessionBinding,
     ): Promise<SessionData | null>;

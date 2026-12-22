@@ -145,6 +145,7 @@ function exchange(
         {
             unknownAmong: vi.fn().mockResolvedValue([]),
             scopes: vi.fn().mockResolvedValue(options.scopes ?? []),
+            withInteractiveSteps: vi.fn().mockResolvedValue([]),
         },
         { publicUrl: "https://issuer.example" } as Oid4vciSettings,
         { register: vi.fn().mockResolvedValue(true) },

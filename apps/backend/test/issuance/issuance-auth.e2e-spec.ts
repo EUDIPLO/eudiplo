@@ -719,18 +719,24 @@ describe("Issuance - Authorization Code Flow", () => {
             expect(response.body.error).toBe("invalid_grant");
         });
 
-        test("rejects an authorization code for a pre-authorized offer", async () => {
+        test("starts no authorization for a pre-authorized offer", async () => {
             const offerResponse = await createOffer("pre_authorized_code");
-            const code = await authorize(issuerStateOf(offerResponse.body.uri));
-
-            const response = await token({
-                grant_type: "authorization_code",
-                code,
-                client_id: "wallet",
-                redirect_uri: redirectUri,
-                code_verifier: codeVerifier,
-            }).expect(400);
-            expect(response.body.error).toBe("invalid_grant");
+            const response = await request(app.getHttpServer())
+                .post("/issuers/root/authorize/par")
+                .trustLocalhost()
+                .send({
+                    response_type: "code",
+                    client_id: "wallet",
+                    redirect_uri: redirectUri,
+                    code_challenge: codeChallenge,
+                    code_challenge_method: "S256",
+                    issuer_state: issuerStateOf(offerResponse.body.uri),
+                })
+                .expect(400);
+            expect(response.body).toMatchObject({
+                error: "invalid_request",
+                error_description: "Invalid issuer_state",
+            });
         });
     });
 });

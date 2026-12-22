@@ -13,6 +13,10 @@ function pushAuthorizationRequest(
         /** Keep the offer's IDs only in its offer request, as older sessions do. */
         offerInPayloadOnly?: boolean;
         knownConfigurationIds?: string[];
+        /** Configurations with `iaeActions`. */
+        interactiveConfigurationIds?: string[];
+        /** Further fields of the offer's session. */
+        offerSession?: Record<string, unknown>;
     } = {},
 ) {
     const server = {
@@ -26,6 +30,7 @@ function pushAuthorizationRequest(
                       id: "offer-session",
                       createdAt: new Date(),
                       expiresAt: new Date(Date.now() + 60_000),
+                      ...options.offerSession,
                       ...(options.offerInPayloadOnly
                           ? {
                                 credentialPayload: {
@@ -49,6 +54,12 @@ function pushAuthorizationRequest(
             ids.filter((id) => !known.includes(id)),
         ),
         scopes: vi.fn(async () => known.map((id) => ({ id, scope: id }))),
+        withInteractiveSteps: vi.fn(
+            async (_tenantId: string, ids: readonly string[]) =>
+                ids.filter((id) =>
+                    options.interactiveConfigurationIds?.includes(id),
+                ),
+        ),
     };
     const useCase = new PushAuthorizationRequest(
         {
@@ -396,4 +407,72 @@ describe("PushAuthorizationRequest authorization_details", () => {
             ).not.toHaveBeenCalled();
         }
     });
+});
+
+describe("PushAuthorizationRequest with interactive authorization steps", () => {
+    const builtIn = {
+        authorizationServers: [{ type: "built-in", id: "built-in" }],
+    };
+    const configurations = {
+        knownConfigurationIds: ["pid", "citizen"],
+        interactiveConfigurationIds: ["citizen"],
+    };
+
+    it.each([
+        ["the whole offer", ["pid", "citizen"], undefined],
+        ["a scope of the offer", ["pid", "citizen"], "citizen"],
+        ["a scope without an offer", undefined, "citizen"],
+    ])("refuses %s", async (_name, offerConfigurationIds, scope) => {
+        const par = pushAuthorizationRequest(builtIn, {
+            ...configurations,
+            offerConfigurationIds,
+            body: { scope },
+        });
+
+        await expect(par.execute()).rejects.toMatchObject({
+            code: "invalid_request",
+            description: "Interactive authorization is required for: citizen",
+        });
+        // The DPoP proof stays unused, and nothing was authorized.
+        expect(
+            par.server.verifyPushedAuthorizationRequest,
+        ).not.toHaveBeenCalled();
+        expect(par.sessions.updateForTenant).not.toHaveBeenCalled();
+        expect(par.createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("accepts a request for the other configurations of the offer", async () => {
+        const par = pushAuthorizationRequest(builtIn, {
+            ...configurations,
+            offerConfigurationIds: ["pid", "citizen"],
+            body: { scope: "pid" },
+        });
+
+        await expect(par.execute()).resolves.toMatchObject({ expires_in: 60 });
+    });
+});
+
+describe("PushAuthorizationRequest offer binding", () => {
+    it.each([
+        { credentialPayload: { flow: "pre_authorized_code" } },
+        {
+            authorizationServerId: "login",
+            credentialPayload: { flow: "authorization_code" },
+        },
+    ])(
+        "refuses an offer of another grant or server: %j",
+        async (offerSession) => {
+            const par = pushAuthorizationRequest(
+                { authorizationServers: [{ type: "built-in", id: "eudiplo" }] },
+                { offerConfigurationIds: ["pid"], offerSession },
+            );
+            await expect(par.execute()).rejects.toMatchObject({
+                code: "invalid_request",
+                description: "Invalid issuer_state",
+            });
+            // Neither bound to the offer nor started without one.
+            expect(par.sessions.updateForTenant).not.toHaveBeenCalled();
+            expect(par.createSession.execute).not.toHaveBeenCalled();
+        },
+    );
 });
