@@ -388,9 +388,8 @@ export async function acceptPresentationAuthorizedOffer(
   const credentialConfigurationId = credentialOffer.credential_configuration_ids[0];
   const redirectUri = 'https://wallet.example/callback';
 
-  // Pushed authorization request with the offer's issuer_state. Without a
-  // scope, these servers answer the token request with `"scope": null`, which
-  // the OAuth client refuses, so the wallet names one.
+  // Pushed authorization request with the offer's issuer_state. A scope
+  // no configuration publishes is ignored, so the whole offer is granted.
   const authorization = await client.createAuthorizationRequestUrlFromOffer({
     credentialOffer,
     issuerMetadata,

@@ -43,11 +43,12 @@ function pushAuthorizationRequest(
         updateForTenant: vi.fn().mockResolvedValue(1),
     };
     const createSession = { execute: vi.fn().mockResolvedValue(undefined) };
-    const known = options.knownConfigurationIds ?? [];
+    const known = options.knownConfigurationIds ?? ["pid"];
     const unknownConfigurations = {
         unknownAmong: vi.fn(async (_tenantId: string, ids: readonly string[]) =>
             ids.filter((id) => !known.includes(id)),
         ),
+        scopes: vi.fn(async () => known.map((id) => ({ id, scope: id }))),
     };
     const useCase = new PushAuthorizationRequest(
         {
@@ -79,6 +80,7 @@ function pushAuthorizationRequest(
                 redirect_uri: "https://wallet.example/cb",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                scope: "pid",
                 ...(options.offerConfigurationIds
                     ? { issuer_state: "wallet-reference" }
                     : {}),
@@ -341,6 +343,47 @@ describe("PushAuthorizationRequest authorization_details", () => {
                 expires_in: 60,
             });
             expect(sessions.updateForTenant).toHaveBeenCalled();
+        }
+    });
+
+    it("stores the grant of a scope request instead of the requested scope", async () => {
+        const { execute, sessions } = pushAuthorizationRequest(builtIn, {
+            offerConfigurationIds: ["pid", "mdl"],
+            knownConfigurationIds: ["pid", "mdl"],
+            body: { scope: "openid pid" },
+        });
+        await execute();
+        expect(sessions.updateForTenant).toHaveBeenCalledWith(
+            "tenant-1",
+            "offer-session",
+            expect.objectContaining({
+                auth_queries: expect.objectContaining({
+                    scope: "pid",
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "pid",
+                            granted_by: "scope",
+                        },
+                    ],
+                }),
+            }),
+        );
+    });
+
+    it("refuses a wallet-initiated request that names no configuration", async () => {
+        for (const scope of [undefined, "openid"]) {
+            const { execute, createSession, server } = pushAuthorizationRequest(
+                builtIn,
+                { body: { scope } },
+            );
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_scope",
+            });
+            expect(createSession.execute).not.toHaveBeenCalled();
+            expect(
+                server.verifyPushedAuthorizationRequest,
+            ).not.toHaveBeenCalled();
         }
     });
 });

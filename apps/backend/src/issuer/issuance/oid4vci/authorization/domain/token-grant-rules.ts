@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { preAuthorizedCodeGrantIdentifier } from "@openid4vc/oauth2";
 import { calculateJwkThumbprint, decodeJwt, type JWK } from "jose";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
-import { grantedAuthorizationDetails } from "./authorization-details.js";
+import {
+    grantedAuthorizationDetails,
+    namedConfigurationIds,
+    storedConfigurationIds,
+} from "./authorization-details.js";
 import { OAuthError } from "./oauth-error.js";
 import type { WalletAttestationPolicyConfig } from "./wallet-attestation-policy.js";
 
@@ -275,40 +279,14 @@ export function assertIssuedToClient(
 }
 
 /**
- * The `credential_configuration_id`s of the `openid_credential` entries of
- * the authorization request's `authorization_details` (RFC 9396, OID4VCI
- * Section 5.1.1). Malformed input and entries without an ID are ignored.
- */
-export function requestedCredentialConfigurationIds(raw: unknown): string[] {
-    let entries: unknown = raw;
-    if (typeof raw === "string") {
-        try {
-            entries = JSON.parse(raw);
-        } catch {
-            return [];
-        }
-    }
-    if (!Array.isArray(entries)) {
-        return [];
-    }
-    return entries
-        .filter(
-            (entry): entry is Record<string, unknown> =>
-                typeof entry === "object" &&
-                entry !== null &&
-                (entry as Record<string, unknown>).type === "openid_credential",
-        )
-        .map((entry) => entry.credential_configuration_id)
-        .filter((id): id is string => typeof id === "string" && id.length > 0);
-}
-
-/**
  * Build the RFC 9396 `authorization_details` bound to the issued access token
  * (OID4VCI Sections 6 and 7). They bound what the credential endpoint issues:
  *
- * - the configurations the authorization request asked for with
- *   `authorization_details`, limited to those of the offer if there is one,
- * - otherwise (a `scope` request) the `credential_configuration_ids` of the
+ * - the configurations the authorization request was granted, by its
+ *   `authorization_details` or `scope`, limited to those of the offer if
+ *   there is one,
+ * - otherwise (a pre-authorized code, or a session authorized before the
+ *   grant of every request was stored) the `credential_configuration_ids` of the
  *   offer.
  *
  * A wallet cannot widen a token beyond its offer. The pushed authorization
@@ -316,8 +294,8 @@ export function requestedCredentialConfigurationIds(raw: unknown): string[] {
  * outside the offer; one that still names none of the offer's is refused
  * here rather than replaced by the offer (RFC 9396 Section 5). Each entry
  * carries `credential_identifiers` (OID4VCI Final Section 6.2). Returns
- * `undefined` when nothing can be derived (a wallet-initiated request without
- * `authorization_details`).
+ * `undefined` when nothing can be derived (a wallet-initiated `scope` request
+ * authorized before its scope was resolved).
  *
  * @throws OAuthError `invalid_grant` when the request named configurations
  * and none of them is in the offer.
@@ -327,7 +305,7 @@ export function authorizationDetailsForToken(session: {
     credentialConfigurationIds?: readonly string[] | null;
     credentialPayload?: unknown;
 }): Record<string, unknown>[] | undefined {
-    const requested = requestedCredentialConfigurationIds(
+    const requested = storedConfigurationIds(
         session.auth_queries?.authorization_details,
     );
     const offerIds = offeredConfigurationIds(session);
@@ -372,7 +350,7 @@ export function authorizationDetailsForTokenResponse(
     if (session.credentialPayload?.flow === "pre_authorized_code") {
         return tokenAuthorizationDetails;
     }
-    const requested = requestedCredentialConfigurationIds(
+    const requested = namedConfigurationIds(
         session.auth_queries?.authorization_details,
     );
     return requested.length > 0 ? tokenAuthorizationDetails : undefined;
