@@ -4,10 +4,7 @@ import { epochMilliseconds } from "../../../database/epoch-milliseconds.transfor
 
 /** Where a bulk revocation job stands. */
 export type BulkRevocationState =
-    | "pending"
-    | "running"
-    | "completed"
-    | "failed";
+    "pending" | "running" | "completed" | "failed";
 
 /** Which status entries a bulk revocation job revokes; every given filter must match. */
 export interface BulkRevocationFilter {

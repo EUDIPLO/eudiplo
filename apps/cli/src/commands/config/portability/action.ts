@@ -25,12 +25,7 @@ import { upgradeFile } from "./upgrade.js";
 const codec = new ConfigBundleCodec();
 
 type Action =
-    | "export"
-    | "plan"
-    | "import"
-    | "upgrade"
-    | "operations"
-    | "recover";
+    "export" | "plan" | "import" | "upgrade" | "operations" | "recover";
 
 export async function runPortabilityCommand(
     action: Action,

@@ -4,5 +4,4 @@ export const FEDERATION_ENTITY_PROVIDER_SETTINGS = Symbol(
 
 /** Where the tenant's own entity configuration comes from (`FEDERATION_ENTITY_PROVIDER`). */
 export type FederationEntityProviderSettings =
-    | { type: "local" }
-    | { type: "http"; url: string; token?: string };
+    { type: "local" } | { type: "http"; url: string; token?: string };

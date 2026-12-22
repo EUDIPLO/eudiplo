@@ -45,8 +45,7 @@ interface Iso18013PresentationBinding {
 }
 
 export type PresentationBinding =
-    | Oid4vpPresentationBinding
-    | Iso18013PresentationBinding;
+    Oid4vpPresentationBinding | Iso18013PresentationBinding;
 
 export interface CredentialVerificationContext {
     /** DCQL credential query id, used in messages and logs. */

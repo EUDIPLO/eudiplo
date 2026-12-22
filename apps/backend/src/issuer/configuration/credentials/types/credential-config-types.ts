@@ -38,8 +38,7 @@ export type SdJwtDcCredentialConfig = Extract<
  * Union of the credential configs we actively support
  */
 export type TypedCredentialConfig =
-    | SdJwtDcCredentialConfig
-    | MsoMdocCredentialConfig;
+    SdJwtDcCredentialConfig | MsoMdocCredentialConfig;
 
 /**
  * Type guard to check if a config is for mso_mdoc format

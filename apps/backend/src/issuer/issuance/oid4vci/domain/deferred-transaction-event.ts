@@ -39,12 +39,7 @@ export interface DeferredTransactionEvent {
 
 /** What happened to the transaction. */
 export type DeferredTransactionChange =
-    | "pending"
-    | "completed"
-    | "failed"
-    | "approved"
-    | "rejected"
-    | "delivered";
+    "pending" | "completed" | "failed" | "approved" | "rejected" | "delivered";
 
 /**
  * Why issuance was deferred: the claims source (attribute provider or offer
