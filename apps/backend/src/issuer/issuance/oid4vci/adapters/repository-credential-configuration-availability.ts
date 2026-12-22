@@ -5,7 +5,8 @@ import type { UnknownCredentialConfigurations } from "../ports/unknown-credentia
 
 /**
  * Which of a tenant's credential configurations are disabled, which IDs name
- * no enabled configuration, and which scopes the enabled ones have.
+ * no enabled configuration, which scopes the enabled ones have, and which
+ * need interactive authorization.
  */
 export class RepositoryCredentialConfigurationAvailability
     implements DisabledCredentialConfigurations, UnknownCredentialConfigurations
@@ -46,6 +47,16 @@ export class RepositoryCredentialConfigurationAvailability
         return configurations.flatMap(({ id, disabled, config }) =>
             !disabled && config.scope ? [{ id, scope: config.scope }] : [],
         );
+    }
+
+    async withInteractiveSteps(
+        tenantId: string,
+        ids: readonly string[],
+    ): Promise<string[]> {
+        return (await this.lookUp(tenantId, ids)).configurations
+            .filter((configuration) => configuration.iaeActions?.length)
+            .map((configuration) => configuration.id)
+            .sort((left, right) => left.localeCompare(right));
     }
 
     private async lookUp(tenantId: string, ids: readonly string[]) {

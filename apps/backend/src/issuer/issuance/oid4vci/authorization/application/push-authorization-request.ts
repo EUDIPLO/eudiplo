@@ -35,7 +35,10 @@ import type {
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
-import { grantPushedRequest } from "./requested-credential-configurations.js";
+import {
+    assertNoInteractiveSteps,
+    grantPushedRequest,
+} from "./requested-credential-configurations.js";
 
 export interface PushedAuthorizationRequest {
     tenantId: string;
@@ -51,7 +54,9 @@ export interface PushedAuthorizationRequest {
  * attestation, validates the FAPI 2.0 parameters and the DPoP proof (required
  * when the built-in entry sets `requireDPoP`), refuses `authorization_details`
  * that name an unknown configuration or one outside the offer (RFC 9396
- * Section 5) and a request whose `scope` leaves nothing to grant, and binds a short-lived `request_uri` to the issuance session.
+ * Section 5), a request whose `scope` leaves nothing to grant and one for a
+ * configuration that needs interactive authorization, and binds a short-lived
+ * `request_uri` to the issuance session.
  */
 export class PushAuthorizationRequest {
     constructor(
@@ -132,14 +137,18 @@ export class PushAuthorizationRequest {
         // names one the wallet may not get is refused now, not narrowed or
         // replaced by the offer later. Its scope is resolved now as well: a
         // later change of a configuration's scope does not widen the grant.
-        // Both checks come before the DPoP proof
-        // is verified, which records its jti: a refused request leaves the
-        // proof unused.
+        // All checks come before the DPoP proof is verified, which records
+        // its jti: a refused request leaves the proof unused.
         const granted = await grantPushedRequest(
             this.unknownConfigurations,
             tenantId,
             body,
             offerSession ? offeredConfigurationIds(offerSession) : undefined,
+        );
+        await assertNoInteractiveSteps(
+            this.unknownConfigurations,
+            tenantId,
+            granted.ids,
         );
 
         const { dpop } = await this.servers
