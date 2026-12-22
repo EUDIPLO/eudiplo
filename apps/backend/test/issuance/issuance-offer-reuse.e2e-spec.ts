@@ -502,6 +502,27 @@ describe("Issuance - an offer is redeemed once", () => {
                 ...PKCE,
             });
 
+        test("a request_uri used again after the offer was redeemed is refused as such", async () => {
+            const { issuerState } = await offer("eudiplo");
+            const pushed = await par(BUILT_IN, issuerState).expect(201);
+            const open = () =>
+                get(BUILT_IN).query({
+                    client_id: "test-wallet",
+                    request_uri: pushed.body.request_uri,
+                });
+            const first = await open();
+            await redeemCode(
+                BUILT_IN,
+                redirectCode(first.headers.location),
+            ).expect(200);
+
+            const again = await open();
+
+            const answer = new URL(again.headers.location).searchParams;
+            expect(answer.get("error")).toBe("invalid_request_uri");
+            expect(answer.get("code")).toBeNull();
+        });
+
         test("the interactive endpoint refuses a redeemed offer", async () => {
             const { issuerState } = await redeemed();
             const { body } = await start(issuerState);

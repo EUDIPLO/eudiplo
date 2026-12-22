@@ -1809,12 +1809,19 @@ describe("Built-in authorization server authorize endpoint", () => {
         expect(url).toBe(
             "https://wallet.example/cb?keep=1&error=invalid_request&error_description=client_id+does+not+match+the+pushed+authorization+request&state=wallet-state&iss=https%3A%2F%2Fissuer.example%2Fissuers%2Ftenant-1",
         );
-        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
+        expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
     });
 
-    it("redirects with an error when the request_uri expired", async () => {
+    it.each([
+        ["expired", {}],
+        ["was used and the offer redeemed", { consumed: true }],
+        ["has no expiry", { request_uri_expires_at: undefined }],
+    ])("redirects with an error when the request_uri %s", async (_, state) => {
         h.sessions.getByRequestUri.mockResolvedValue(
-            parSession({ request_uri_expires_at: new Date(Date.now() - 1) }),
+            parSession({
+                request_uri_expires_at: new Date(Date.now() - 1),
+                ...state,
+            }),
         );
         const url = await h.service.sendAuthorizationResponse(
             { request_uri: "urn:r", client_id: "wallet-client" },
@@ -1826,27 +1833,38 @@ describe("Built-in authorization server authorize endpoint", () => {
         expect(new URL(url).searchParams.get("error_description")).toBe(
             "request_uri is expired or was already used",
         );
-        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
+        expect(h.sessions.consumeRequestUri).not.toHaveBeenCalled();
+        expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
     });
 
-    it("redirects with an error when the credential offer expired", async () => {
-        h.sessions.getByRequestUri.mockResolvedValue(
-            parSession({ expiresAt: new Date(Date.now() - 1) }),
-        );
-        const url = new URL(
-            await h.service.sendAuthorizationResponse(
-                { request_uri: "urn:r", client_id: "wallet-client" },
-                TENANT,
-            ),
-        );
-        expect(url.searchParams.get("error")).toBe("invalid_request");
-        expect(url.searchParams.get("error_description")).toBe(
+    it.each([
+        [
+            "expired",
+            { expiresAt: new Date(Date.now() - 1) },
             "The credential offer has expired",
-        );
-        expect(url.searchParams.get("state")).toBe("wallet-state");
-        expect(h.sessions.consumeRequestUri).not.toHaveBeenCalled();
-        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
-    });
+        ],
+        [
+            "was redeemed",
+            { consumed: true },
+            "The credential offer has already been used",
+        ],
+    ])(
+        "redirects with an error when the credential offer %s",
+        async (_, state, description) => {
+            h.sessions.getByRequestUri.mockResolvedValue(parSession(state));
+            const url = new URL(
+                await h.service.sendAuthorizationResponse(
+                    { request_uri: "urn:r", client_id: "wallet-client" },
+                    TENANT,
+                ),
+            );
+            expect(url.searchParams.get("error")).toBe("invalid_request");
+            expect(url.searchParams.get("error_description")).toBe(description);
+            expect(url.searchParams.get("state")).toBe("wallet-state");
+            expect(h.sessions.consumeRequestUri).not.toHaveBeenCalled();
+            expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
+        },
+    );
 
     it("redirects with an error when a concurrent request already used the request_uri", async () => {
         h.sessions.getByRequestUri.mockResolvedValue(parSession());
@@ -1858,7 +1876,7 @@ describe("Built-in authorization server authorize endpoint", () => {
         expect(url).toBe(
             "https://wallet.example/cb?keep=1&error=invalid_request_uri&error_description=request_uri+is+expired+or+was+already+used&state=wallet-state&iss=https%3A%2F%2Fissuer.example%2Fissuers%2Ftenant-1",
         );
-        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
+        expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
     });
 
     it("expires the request_uri and redirects with a fresh code", async () => {
