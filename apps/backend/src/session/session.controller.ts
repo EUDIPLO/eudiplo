@@ -258,7 +258,7 @@ export class SessionController {
     @ApiOperation({
         summary: "Cancel a pending offer",
         description:
-            "Cancels an issuance offer or presentation request that a wallet has not redeemed yet, so it can no longer be used to start a flow. The session is kept with the status `cancelled`. Once a wallet exchanged the offer for tokens or answered the request, the session can no longer be cancelled; to revoke credentials that were already issued, use `POST /session/revoke`.",
+            "Cancels an issuance offer or presentation request that a wallet has not redeemed yet, so it can no longer be used to start a flow. The session is kept with the status `cancelled`. Once a wallet exchanged the offer for tokens, requested a credential with a token of an external authorization server or answered the request, the session can no longer be cancelled; to revoke credentials that were already issued, use `POST /session/revoke`.",
     })
     @ApiBody({ type: CancelSessionDto, required: false })
     @ApiResponse({ status: 204, description: "Session cancelled" })

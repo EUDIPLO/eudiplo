@@ -1356,16 +1356,18 @@ describe("Oid4vciService credential request error mapping", () => {
         });
     });
 
-    it("maps an external token bound to no offer to credential_request_denied without details", async () => {
-        const error = await rejection(
-            setup({
-                resolveSession: () =>
-                    Promise.reject(
-                        new ExternalSessionBindingError(
-                            "No existing issuance session found for external AS token for tenant tenant, auth server as, claim issuer_state, value x",
-                        ),
-                    ),
-            }).getCredential(request, "tenant"),
+    it("maps an external token bound to no offer to credential_request_denied and logs the reason", async () => {
+        const service = setup({
+            resolveSession: () =>
+                Promise.reject(
+                    new ExternalSessionBindingError("Session s is cancelled"),
+                ),
+        });
+        const warn = vi.fn();
+        Object.assign(service, { logger: { debug: vi.fn(), warn } });
+        const error = await rejection(service.getCredential(request, "tenant"));
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("Session s is cancelled"),
         );
         expect(protocolError(error)).toEqual({
             error: "credential_request_denied",

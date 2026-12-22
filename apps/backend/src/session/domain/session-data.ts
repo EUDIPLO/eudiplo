@@ -232,11 +232,9 @@ export type SessionResultUpdate = Pick<
     "outcome" | "failureCode" | "errorReason"
 >;
 
-export interface ExternalSessionBinding {
-    tenantId: string;
+/** Who an external authorization server issued the access token to. */
+export interface ExternalAuthorization {
     authorizationServerId: string;
-    /** The session's wallet reference the external server's token carries. */
-    walletReference: string;
     externalIssuer: string;
     externalSubject: string;
 }
