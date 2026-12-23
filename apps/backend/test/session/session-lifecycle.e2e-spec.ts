@@ -340,6 +340,11 @@ describe("session lifecycle module wiring", () => {
             tenantId: "tenant-a",
             authorizationServerId: "external",
             authorization_code: "module-code",
+            credentialPayload: {
+                response_type: "uri",
+                flow: "authorization_code",
+                credentialConfigurationIds: ["pid"],
+            },
         });
         try {
             expect(
@@ -376,15 +381,17 @@ describe("session lifecycle module wiring", () => {
             const bound = await app
                 .get(ResolveExternalAuthorizationSession)
                 .execute(
-                    "tenant-a",
-                    "issuer",
-                    "subject",
-                    "external",
-                    "issuer_state",
-                    // External tokens carry the offer's wallet reference.
-                    walletNonce,
+                    {
+                        tenantId: "tenant-a",
+                        externalIssuer: "issuer",
+                        externalSubject: "subject",
+                        authorizationServerId: "external",
+                        // External tokens carry the offer's wallet reference.
+                        walletReference: walletNonce,
+                    },
+                    () => undefined,
                 );
-            expect(bound.externalSubject).toBeNull();
+            expect(bound.externalSubject).toBe("subject");
             expect(
                 await sessionStore.getForTenant("tenant-a", id),
             ).toMatchObject({

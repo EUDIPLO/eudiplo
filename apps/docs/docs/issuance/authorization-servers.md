@@ -75,7 +75,13 @@ Requirements for your server:
 3. It copies the offer's `issuer_state` unchanged into the access token claim named in `sessionBinding.claim`. Since 10.0 the `issuer_state` is a random value of the offer, not the EUDIPLO session ID, and EUDIPLO does not accept the session ID in that claim.
 4. Its metadata, `jwks_uri` and any `introspection_endpoint` are HTTPS URLs on public addresses, as the [outbound URL policy](../concepts/security-model.md#https-and-tls) requires. For a server on a private address, list it in [`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`](../operate/outbound-requests.md#services-in-your-network); for one on HTTP, set `OUTBOUND_URL_ALLOW_HTTP`.
 
-Every token must point to an active offer session that was created for this authorization server; EUDIPLO never creates a session from an external token. With the first credential request, EUDIPLO binds the token's `iss` and `sub` to the session, and later tokens must carry the same identity. The claims must come from the offer or an attribute provider, see [Claims](claims.md#external-authorization-servers-need-a-dynamic-source). External entries do not accept `token`, `requireDPoP` or wallet attestation settings; your server handles those.
+Every token must point to the session of an offer that was created for this authorization server; EUDIPLO never creates a session from an external token. The first credential request for a configuration the token is authorized for redeems the offer: EUDIPLO binds the token's `iss` and `sub` to the session. This needs an `active` session whose offer has not [expired](credential-offers.md#lifetime-and-expiry). Afterwards:
+
+- Only tokens with the same `iss` and `sub` are accepted for the session. Tokens of anyone else answer `credential_request_denied`, also if they carry the right `issuer_state`.
+- That user can request further credentials, for example another configuration of the offer, the next batch, or a new batch with a refreshed token, also after the offer's expiry and after the wallet's [notification](notifications.md) finished the session. This ends when your server issues no more tokens, or when [data retention](../operate/data-retention.md) removes the claims of the session, 24 hours after its creation by default (`SESSION_TTL`). [Revoking](revocation.md) credentials does not end it: revoke the user's tokens at your server as well.
+- The offer counts as redeemed and can no longer be [cancelled](../concepts/sessions.md#cancelling-an-offer), even if that first request failed later, for example because the attribute provider did not answer.
+
+The claims must come from the offer or an attribute provider, see [Claims](claims.md#external-authorization-servers-need-a-dynamic-source). External entries do not accept `token`, `requireDPoP` or wallet attestation settings; your server handles those.
 
 A token gets only the credential configurations it is authorized for:
 
@@ -83,8 +89,6 @@ A token gets only the credential configurations it is authorized for:
 - Without `authorization_details`, or with an empty list, those the offer names. EUDIPLO does not evaluate the token's `scope`.
 
 A request for the `credential_configuration_id` of another configuration answers `invalid_credential_request`.
-
-EUDIPLO currently accepts credential requests with external tokens only until it has issued the first credential of the offer. Create one offer per credential configuration.
 
 An offer selects the external server by its `id` in `authorization_server`, or by default if it is the first enabled entry. If several enabled entries have the same `issuer`, EUDIPLO uses the first, also for its `sessionBinding`.
 

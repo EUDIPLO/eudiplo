@@ -68,7 +68,7 @@ Priority, identity and validation rules are described in [Claims](claims.md).
 Since 9.0, an offer can expire (for the validity of the issued credentials, see [Credential lifetime](#credential-lifetime)):
 
 - `offerLifetimeSeconds` in the request, or the default `offerLifetimeSeconds` of the [issuance configuration](issuance-configuration.md), sets how long the offer can be redeemed. Without both, the offer does not expire until the session is removed by the session retention (`SESSION_TTL`, 24 hours by default).
-- After expiry, the offer URI answers `404`, the token endpoint `invalid_grant` ("The credential offer has expired"), and authorization requests with its `issuer_state` are rejected. Tokens issued before keep their own lifetimes.
+- After expiry, the offer URI answers `404`, the token endpoint `invalid_grant` ("The credential offer has expired"), and authorization requests with its `issuer_state` are rejected. Tokens issued before keep their own lifetimes; those of an [external authorization server](authorization-servers.md#external) only if the wallet requested a credential before the expiry.
 - The session's `expiresAt` holds the deadline. A maintenance job marks unredeemed offers as `expired` every `SESSION_TIDY_UP_INTERVAL`; expiry is enforced at request time regardless.
 - Pre-authorized codes additionally expire with the session retention time (`SESSION_TTL` or the tenant's session settings).
 

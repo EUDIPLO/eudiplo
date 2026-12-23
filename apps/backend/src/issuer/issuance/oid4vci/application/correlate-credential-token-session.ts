@@ -1,5 +1,6 @@
 import { SessionNotFound } from "../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
+import { isBoundToExternalUser } from "../../../../session/domain/external-authorization.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type { CredentialAuthorizationSources } from "../ports/credential-authorization-sources.js";
 import { ClassifyAuthorizationServerToken } from "./classify-authorization-server-token.js";
@@ -31,7 +32,6 @@ export type CredentialTokenSessionReference =
           /** The session's wallet reference, from the binding claim. */
           walletReference: string;
           authorizationServerId: string;
-          bindingClaim: string;
       };
 
 /**
@@ -100,7 +100,6 @@ export class CorrelateCredentialTokenSession {
                 kind,
                 walletReference: bindingValue,
                 authorizationServerId: server.configuration.id,
-                bindingClaim,
             };
         }
         return { kind, sessionId: token.sub };
@@ -178,8 +177,10 @@ function isBoundTo(
         return session.id === reference.sessionId;
     return (
         session.walletNonce === reference.walletReference &&
-        session.authorizationServerId === reference.authorizationServerId &&
-        session.externalIssuer === token.iss &&
-        session.externalSubject === token.sub
+        isBoundToExternalUser(session, {
+            authorizationServerId: reference.authorizationServerId,
+            externalIssuer: token.iss,
+            externalSubject: token.sub,
+        })
     );
 }
