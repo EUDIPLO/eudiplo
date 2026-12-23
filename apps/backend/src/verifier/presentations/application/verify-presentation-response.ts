@@ -81,6 +81,14 @@ export class IncompletePresentationError extends Error {
     }
 }
 
+/** The response arrived before the wallet fetched the presentation request. */
+export class PresentationRequestNotFetchedError extends Error {
+    constructor() {
+        super("The presentation request of this session was not retrieved yet");
+        this.name = "PresentationRequestNotFetchedError";
+    }
+}
+
 /** The `vp_token` contains a credential id that the DCQL query does not define. */
 export class UnknownPresentedCredentialError extends Error {
     constructor(readonly credentialId: string) {
@@ -189,6 +197,13 @@ export class VerifyPresentationResponse {
             ) as SignedRequestValues & { transaction_data?: string[] };
             transactionDataStrings = requestPayload.transaction_data;
             request = requestPayload;
+        }
+
+        // A response is bound to its request by the nonce. A session whose
+        // request the wallet never fetched has none, and a credential
+        // verified without one would carry no proof of its holder.
+        if (!session.vp_nonce) {
+            throw new PresentationRequestNotFetchedError();
         }
 
         const binding: Oid4vpPresentationBinding = {

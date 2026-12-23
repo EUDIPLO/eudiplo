@@ -79,6 +79,7 @@ export class MdocCredentialVerifierFormat implements CredentialVerifierFormat {
         const claimCheck = evaluateMdocClaimSelection(
             result.claims,
             context.claims ?? [],
+            result.claimsByNamespace,
         );
         return {
             verified: true,
@@ -134,6 +135,7 @@ export class MdocCredentialVerifierFormat implements CredentialVerifierFormat {
             const claimCheck = evaluateMdocClaimSelection(
                 result.claims,
                 selectedClaims,
+                result.claimsByNamespace,
             );
             if (isClaimSelectionSatisfied(claimCheck)) {
                 return {
