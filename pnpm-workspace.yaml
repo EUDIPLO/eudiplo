@@ -105,6 +105,12 @@ overrides:
   undici@>=8.0.0 <8.12.2: ^8.12.2
   zod@>=4.0.0 <4.6.6: ^4.6.6
   cross-spawn@>=7.0.0 <7.1.2: ^7.1.2
+  # @hey-api/shared pins semver exactly (SDK generation only).
+  semver@>=7.0.0 <7.8.6: ^7.8.6
+  # Docusaurus only (svgo, cheerio, css-select). The fixes exist only in the next
+  # major, which is ESM-only but keeps the exports these parents use.
+  css-what@>=6.0.0 <8.1.0: ^8.1.0
+  parse5@>=7.0.0 <8.1.1: ^8.1.1
   # Docusaurus dev server only (webpack-dev-server -> sockjs).
   websocket-driver@<0.8.3: ^0.8.3
 
