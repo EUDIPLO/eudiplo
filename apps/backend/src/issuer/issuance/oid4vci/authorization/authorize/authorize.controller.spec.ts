@@ -52,6 +52,16 @@ const ATTESTATION = jwt({
     cnf: { jwk: CLIENT_KEY },
 });
 const ATTESTATION_POP = jwt({ iss: "wallet-client", aud: ISSUER });
+/** As a wallet signs it: with the `jti` the replay check records. */
+const ATTESTATION_POP_WITH_JTI = jwt({
+    iss: "wallet-client",
+    aud: ISSUER,
+    jti: "pop-1",
+});
+const ATTESTED = {
+    "oauth-client-attestation": ATTESTATION,
+    "oauth-client-attestation-pop": ATTESTATION_POP_WITH_JTI,
+};
 
 const CODE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 /** PKCE binding of an authorization code issued by PAR or the IAE. */
@@ -346,6 +356,35 @@ describe("Built-in authorization server token endpoint", () => {
 
     beforeEach(() => {
         h = createHarness();
+    });
+
+    it("refuses a replayed wallet attestation proof of possession before the code is looked at", async () => {
+        h.dpopProofs.register.mockResolvedValue(false);
+        const refused = await token(codeGrant, ATTESTED);
+        expect(refused).toMatchObject({
+            body: {
+                error: "invalid_client",
+                error_description:
+                    "The client attestation proof of possession was already used",
+            },
+        });
+        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
+        expect(
+            h.oauth.verifyAuthorizationCodeAccessTokenRequest,
+        ).not.toHaveBeenCalled();
+    });
+
+    it("answers a failing replay registry as a server error, not as a rejected client", async () => {
+        h.dpopProofs.register.mockRejectedValue(
+            new Error("database unavailable"),
+        );
+        // Neither a token nor an OAuth error: the failure itself.
+        expect(await token(codeGrant, ATTESTED)).toEqual({
+            thrown: expect.objectContaining({
+                message: "database unavailable",
+            }),
+        });
+        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
     });
 
     describe("request parsing", () => {
@@ -1547,9 +1586,39 @@ describe("Built-in authorization server token endpoint", () => {
             expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
         });
 
-        it("lets attested clients refresh with a new DPoP key", async () => {
+        it("keeps a refresh token bound to its DPoP key when the session has no client instance key, also with an attestation", async () => {
             h.sessions.getByRefreshToken.mockResolvedValue(
                 session({ refresh_token: "rt", dpop_jkt: "bound-jkt" }),
+            );
+            await token(
+                { grant_type: "refresh_token", refresh_token: "rt" },
+                {
+                    "oauth-client-attestation": ATTESTATION,
+                    "oauth-client-attestation-pop": ATTESTATION_POP,
+                },
+            );
+            expect(
+                h.oauth.verifyRefreshTokenAccessTokenRequest,
+            ).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    dpop: expect.objectContaining({
+                        required: true,
+                        expectedJwkThumbprint: "bound-jkt",
+                    }),
+                }),
+            );
+        });
+
+        it("lets attested clients refresh with a new DPoP key", async () => {
+            h.sessions.getByRefreshToken.mockResolvedValue(
+                session({
+                    refresh_token: "rt",
+                    dpop_jkt: "bound-jkt",
+                    client_key_jkt: await calculateJwkThumbprint(
+                        CLIENT_KEY,
+                        "sha256",
+                    ),
+                }),
             );
             await token(
                 { grant_type: "refresh_token", refresh_token: "rt" },
@@ -1635,6 +1704,23 @@ describe("Built-in authorization server PAR endpoint", () => {
 
     beforeEach(() => {
         h = createHarness();
+    });
+
+    it("accepts the proof of possession of a wallet attestation once", async () => {
+        await par(validPar, ATTESTED);
+        expect(h.dpopProofs.register).toHaveBeenCalledWith(
+            await calculateJwkThumbprint(CLIENT_KEY, "sha256"),
+            "client-attestation-pop:pop-1",
+            expect.any(Date),
+        );
+
+        h.dpopProofs.register.mockResolvedValue(false);
+        expect(await par(validPar, ATTESTED)).toEqual(
+            tokenError(
+                "invalid_client",
+                "Client attestation validation failed",
+            ),
+        );
     });
 
     it("rejects failed client attestation with a generic 400 invalid_client", async () => {

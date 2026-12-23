@@ -38,6 +38,7 @@ Each one-time value is consumed with one conditional database update, so two con
 | Offer of an external authorization server | First credential request its token is authorized for   | `credential_request_denied`, except for the same user |
 | Credential proof nonce                    | First credential request that uses it                 | `invalid_nonce`                                       |
 | DPoP proof (`jti`)                        | First request that uses it                            | `invalid_dpop_proof`                                  |
+| Wallet attestation proof of possession (`jti`) | First PAR or token request that presents it | `invalid_client` |
 | Ready deferred credential                 | First retrieval, with a token of the same session     | `invalid_transaction_id`                              |
 | OID4VP or ISO 18013-7 response            | First response that completes or fails the session    | HTTP 400 "The presentation offer has already been used" |
 

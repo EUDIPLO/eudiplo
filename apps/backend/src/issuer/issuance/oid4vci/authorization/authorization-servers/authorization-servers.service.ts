@@ -364,6 +364,7 @@ export class AuthorizationServersService {
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
             `PAR at authorization server ${authorizationServerId} of tenant ${tenantId}`,
+            { registry: this.dpopProofs, attestation: clientAttestation },
         ).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
@@ -486,8 +487,11 @@ export class AuthorizationServersService {
         }
 
         if (session.expiresAt < new Date()) {
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
+            await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             throw new BadRequestException("Session expired");
         }
 
@@ -576,8 +580,11 @@ export class AuthorizationServersService {
             verifierSession.status !== SessionStatus.Completed &&
             isTerminalStatus(verifierSession.status);
         if (endedWithoutSuccess) {
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
+            await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             return buildAuthorizationErrorRedirect(
                 session.redirectUri,
                 error ?? "invalid_request",
@@ -684,6 +691,7 @@ export class AuthorizationServersService {
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
             `token request at authorization server ${authorizationServerId} of tenant ${tenantId}`,
+            { registry: this.dpopProofs, attestation: clientAttestation },
         ).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });

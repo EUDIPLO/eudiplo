@@ -38,15 +38,25 @@ export class TypeOrmChainedAsSessionRepository
         return this.sessions.findOne({ where: { id, tenantId, status } });
     }
 
+    async expireIfStatus(
+        tenantId: string,
+        id: string,
+        status: ChainedAsSessionStatus,
+    ): Promise<boolean> {
+        const result = await this.sessions.update(
+            { id, tenantId, status },
+            { status: ChainedAsSessionStatus.EXPIRED },
+        );
+        return (result.affected ?? 0) > 0;
+    }
+
     findByUpstreamState(
         tenantId: string,
         upstreamState: string,
-        status?: ChainedAsSessionStatus,
+        status: ChainedAsSessionStatus,
     ) {
         return this.sessions.findOne({
-            where: status
-                ? { tenantId, upstreamState, status }
-                : { tenantId, upstreamState },
+            where: { tenantId, upstreamState, status },
         });
     }
 
