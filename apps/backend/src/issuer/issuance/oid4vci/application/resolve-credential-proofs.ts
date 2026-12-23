@@ -6,7 +6,13 @@ export interface ResolvedCredentialProofs {
 }
 
 export class CredentialProofResolutionError extends Error {
-    constructor(message: string) {
+    constructor(
+        message: string,
+        /** The OID4VCI error the wallet gets (OpenID4VCI 1.0 Section 8.3.1.2). */
+        readonly code:
+            | "invalid_proof"
+            | "invalid_credential_request" = "invalid_proof",
+    ) {
         super(message);
         this.name = "CredentialProofResolutionError";
     }
@@ -20,10 +26,14 @@ export class ResolveCredentialProofs {
      * wallet sends anyway are ignored, not verified: they bind nothing, and
      * ignoring them keeps them from deciding how many credentials are issued
      * or consuming a nonce. Returns undefined then.
+     *
+     * A request gets one credential per JWT proof, so it may carry at most
+     * `batchSize` of them, the published `batch_size` (Section 12.2.4), and
+     * none twice: checked here, before a proof is verified or a nonce used.
      */
     execute(
         proofs: unknown,
-        options: { required: boolean },
+        options: { required: boolean; batchSize?: number },
     ): ResolvedCredentialProofs | undefined {
         if (!options.required) return undefined;
         const proofRecord =
@@ -51,6 +61,18 @@ export class ResolveCredentialProofs {
             );
         }
         if (hasJwtProofs) {
+            const limit = Math.max(options.batchSize ?? 1, 1);
+            if (validJwtProofs.length > limit) {
+                throw new CredentialProofResolutionError(
+                    `The request contains ${validJwtProofs.length} key proofs; at most ${limit} can be sent in one request`,
+                    "invalid_credential_request",
+                );
+            }
+            if (new Set(validJwtProofs).size !== validJwtProofs.length) {
+                throw new CredentialProofResolutionError(
+                    "The request contains the same key proof more than once",
+                );
+            }
             return { proofType: "jwt", values: validJwtProofs };
         }
         if (hasAttestationProofs) {

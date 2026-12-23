@@ -4,7 +4,6 @@ import type {
     IssuerMetadataResult,
 } from "@openid4vc/openid4vci";
 import type { Jwk } from "@owf/jose";
-import { decodeJwt } from "jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { digestOf } from "../../../event-register/domain/digest.js";
@@ -21,12 +20,17 @@ import {
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import type { WalletUnitReference } from "../../status-list/domain/wallet-unit-reference.js";
 import { CorrelateCredentialTokenSession } from "./application/correlate-credential-token-session.js";
+import { FailDeferredCredential } from "./application/fail-deferred-credential.js";
 import {
     CredentialAuthorizationError,
     ResolveAuthorizedCredentialConfiguration,
 } from "./application/resolve-authorized-credential-configuration.js";
 import type { ResolvedCredentialProofs } from "./application/resolve-credential-proofs.js";
 import { ResolveDeferredCredentialRetrieval } from "./application/resolve-deferred-credential-retrieval.js";
+import {
+    CredentialNonceValidationError,
+    ValidateAndConsumeCredentialNonces,
+} from "./application/validate-and-consume-credential-nonces.js";
 import { resolveWalletAttestationPolicy } from "./authorization/domain/wallet-attestation-policy.js";
 import { CredentialAccessTokenVerifier } from "./credential-access-token.verifier.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
@@ -129,6 +133,23 @@ export class DeferredCredentialService {
         @Inject(DEFERRED_TRANSACTION_EVENTS)
         private readonly transactionEvents: DeferredTransactionEvents,
     ) {}
+
+    /**
+     * Ends a transaction whose ID never reached the wallet, so that it is
+     * neither approved nor completed for nobody. Recorded and published as
+     * any other failed transaction.
+     */
+    async abandonTransaction(
+        tenantId: string,
+        transactionId: string,
+        reason: string,
+    ): Promise<void> {
+        await new FailDeferredCredential(
+            this.transactions,
+            this.events,
+            this.transactionEvents,
+        ).execute({ tenantId, transactionId, errorMessage: reason });
+    }
 
     /**
      * Create a deferred credential transaction.
@@ -281,26 +302,17 @@ export class DeferredCredentialService {
             );
         }
 
-        const payload = decodeJwt(proof);
-        const expectedNonce =
-            typeof payload.nonce === "string" ? payload.nonce : undefined;
-        if (!expectedNonce) {
-            throw new CredentialRequestException(
-                "invalid_proof",
-                "Key proof must contain a nonce when deferred issuance is requested",
-            );
-        }
-
-        // Delete the nonce to prevent reuse
-        const nonceDeleted = await this.nonceRepository.delete(
-            tenantId,
-            expectedNonce,
-        );
-        if (!nonceDeleted) {
-            throw new CredentialRequestException(
-                "invalid_nonce",
-                "The nonce in the key proof is invalid or has already been used",
-            );
+        // The nonce is checked by the rule of a credential issued at once:
+        // it must be one of this issuer, not expired, and is used up here.
+        // A refused nonce is not written to the session log on this path.
+        try {
+            await new ValidateAndConsumeCredentialNonces(
+                this.nonceRepository,
+            ).execute([proof], proofs.proofType, tenantId);
+        } catch (error) {
+            if (error instanceof CredentialNonceValidationError)
+                throw new CredentialRequestException(error.code, error.message);
+            throw error;
         }
 
         const issuanceConfig =

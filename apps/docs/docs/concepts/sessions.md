@@ -37,7 +37,7 @@ Each one-time value is consumed with one conditional database update, so two con
 | Authorization code or pre-authorized code | First successful token request at the built-in, a chained or an OID4VP-based server; it redeems the offer | `invalid_grant`; `invalid_request` for a new authorization request with the offer |
 | Offer of an external authorization server | First credential request its token is authorized for   | `credential_request_denied`, except for the same user |
 | Credential proof nonce                    | First credential request that uses it                 | `invalid_nonce`                                       |
-| DPoP proof (`jti`)                        | First request that uses it                            | `invalid_dpop_proof` or `invalid_token`               |
+| DPoP proof (`jti`)                        | First request that uses it                            | `invalid_dpop_proof`                                  |
 | Ready deferred credential                 | First retrieval, with a token of the same session     | `invalid_transaction_id`                              |
 | OID4VP or ISO 18013-7 response            | First response that completes or fails the session    | HTTP 400 "The presentation offer has already been used" |
 
