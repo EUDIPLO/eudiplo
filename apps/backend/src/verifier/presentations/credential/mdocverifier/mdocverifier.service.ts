@@ -13,12 +13,13 @@ import {
 import * as x509 from "@peculiar/x509";
 import { Span } from "nestjs-otel";
 import { PinoLogger } from "nestjs-pino";
+import { noteForSession } from "../../../../platform/observability/log-context.js";
 import { VerificationProvenance } from "../../../../session/domain/session-outcome.js";
-import { MalformedCborError } from "../../../../shared/utils/cbor-map-keys.js";
 import {
     decodeBase64UrlStrict,
     MalformedBase64UrlError,
 } from "../../../../shared/utils/base64url.util.js";
+import { MalformedCborError } from "../../../../shared/utils/cbor-map-keys.js";
 import {
     assertCertificateChainLength,
     CERTIFICATE_CHAIN_LENGTH_FAILURE,
@@ -318,6 +319,9 @@ export class MdocverifierService {
                 this.logger.debug(
                     "Revocation policy is disabled, but status anchors are still attached for mDOC library compatibility",
                 );
+                noteForSession(
+                    "The credential's status was not checked: the status check is disabled",
+                );
             }
 
             try {
@@ -383,6 +387,9 @@ export class MdocverifierService {
                                 : String(error),
                     },
                     "Status list or identifier list unavailable in best-effort mode, retrying mDOC verification without status check",
+                );
+                noteForSession(
+                    `The credential's status could not be checked: ${error instanceof Error ? error.message : String(error)}; accepted in best-effort mode`,
                 );
 
                 trustedCertificates = buildTrustedCertificates(false);
@@ -510,6 +517,7 @@ export class MdocverifierService {
             return reason;
         }
         this.logger.warn(`${reason}; accepting it in best-effort mode`);
+        noteForSession(`${reason}; accepted in best-effort mode`);
         return undefined;
     }
 

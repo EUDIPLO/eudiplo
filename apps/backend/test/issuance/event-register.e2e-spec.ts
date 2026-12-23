@@ -9,7 +9,7 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { RegisterEventEntity } from "../../src/event-register/entities/register-event.entity.js";
 import {
@@ -19,6 +19,12 @@ import {
     IssuanceTestContext,
     setupIssuanceTestApp,
 } from "../utils.js";
+
+// Read when the configuration module is imported.
+vi.hoisted(() => {
+    process.env.LOG_ENABLE_SESSION_LOGGER = "true";
+    process.env.LOG_SESSION_STORE = "all";
+});
 
 setGlobalDispatcher(
     new Agent({
@@ -73,9 +79,10 @@ describe("Event register", () => {
 
     /**
      * Run the pre-authorized code flow up to the credential request. With
-     * `badNonce`, the proof carries a nonce the issuer never issued.
+     * `badNonce`, the proof carries a nonce the issuer never issued. With
+     * `tokenRefused`, the token endpoint is expected to refuse the request.
      */
-    async function issue({ badNonce = false } = {}) {
+    async function issue({ badNonce = false, tokenRefused = false } = {}) {
         const offer = await api()
             .post("/issuer/offer")
             .trustLocalhost()
@@ -103,11 +110,15 @@ describe("Event register", () => {
         const issuerMetadata = await client.resolveIssuerMetadata(
             credentialOffer.credential_issuer,
         );
-        const { accessTokenResponse } =
-            await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
-                credentialOffer,
-                issuerMetadata,
-            });
+        const token = client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+            credentialOffer,
+            issuerMetadata,
+        });
+        if (tokenRefused) {
+            await expect(token).rejects.toThrow();
+            return { session: offer.body.session as string };
+        }
+        const { accessTokenResponse } = await token;
         const { c_nonce } = await client.requestNonce({ issuerMetadata });
         const { jwt } = await client.createCredentialRequestJwtProof({
             issuerMetadata,
@@ -141,6 +152,16 @@ describe("Event register", () => {
             accessToken: accessTokenResponse.access_token,
         });
         return { session: offer.body.session as string };
+    }
+
+    /** `level stage: message` of each entry, without the session and tenant. */
+    async function logOf(sessionId: string) {
+        const response = await authed(`/session/${sessionId}/logs`).expect(200);
+        return (
+            response.body as { level: string; stage: string; message: string }[]
+        ).map(({ level, stage, message }) =>
+            `${level} ${stage}: ${message}`.replace(/ (for|in) .*/, ""),
+        );
     }
 
     let completed: string;
@@ -210,6 +231,17 @@ describe("Event register", () => {
         expect(JSON.stringify(events)).not.toContain("KÖLN");
     });
 
+    test("the session log shows each step once", async () => {
+        expect(await logOf(completed)).toEqual([
+            "info offer: Credential offer created",
+            "info token: Access token issued",
+            "info initialization: [OID4VCI] Flow started",
+            "info credential_creation: [OID4VCI] Issuing credential of type pid-no-key",
+            "info completion: [OID4VCI] Flow completed",
+            "info notification: Wallet notification received",
+        ]);
+    });
+
     test("a rejected issuance records the rejection with its reason", async () => {
         const { session } = await issue({ badNonce: true });
         const events = await eventsOf(session);
@@ -226,6 +258,9 @@ describe("Event register", () => {
             endpoint: "credential",
             error: "invalid_nonce",
         });
+        expect(
+            (await logOf(session)).filter((entry) => entry.startsWith("error")),
+        ).toHaveLength(1);
     });
 
     test("revoking the credential records the status change", async () => {
@@ -320,6 +355,48 @@ describe("Event register", () => {
                     .send({ reason: "changed" })
                     .expect(404);
         }
+    });
+
+    test("a refused wallet attestation shows in the register and the session log", async () => {
+        const { body: config } = await authed("/issuer/config").expect(200);
+        const save = (walletAttestationRequired: boolean) =>
+            api()
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    ...config,
+                    walletAttestationRequired,
+                    // An entry's own value takes precedence.
+                    authorizationServers: config.authorizationServers?.map(
+                        (server: Record<string, unknown>) =>
+                            server.type === "built-in"
+                                ? { ...server, walletAttestationRequired }
+                                : server,
+                    ),
+                })
+                .expect(201);
+        await save(true);
+        const { session } = await issue({ tokenRefused: true }).finally(() =>
+            save(false),
+        );
+
+        expect(
+            (await eventsOf(session)).map(({ type, outcome }) => [
+                type,
+                outcome,
+            ]),
+        ).toEqual([
+            ["offer.created", "success"],
+            ["wallet_attestation.checked", "failure"],
+            ["issuance.rejected", "failure"],
+        ]);
+        const reason = "Wallet attestation is required but not provided";
+        expect(await logOf(session)).toEqual([
+            "info offer: Credential offer created",
+            `error wallet_attestation: Wallet attestation refused: ${reason}`,
+            `error token: Token request refused: ${reason}`,
+        ]);
     });
 
     test("rejects invalid queries", async () => {

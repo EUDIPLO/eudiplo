@@ -37,8 +37,10 @@ import { SessionStore } from "../../../session/application/session-store.js";
 import type { IssuanceError } from "../../../session/domain/issuance-error.js";
 import type { SessionData } from "../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../session/domain/session-state.js";
-import { AuditLogContext } from "../../../session/logging/session-audit.service.js";
-import { SessionLoggerService } from "../../../session/logging/session-logger.service.js";
+import {
+    AuditLogContext,
+    SessionLoggerService,
+} from "../../../session/logging/session-logger.service.js";
 import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
 import {
@@ -1043,8 +1045,6 @@ export class Oid4vciService {
                     parsedProofs.values,
                     parsedProofs.proofType,
                     tenantId,
-                    logContext,
-                    credentialConfigurationId,
                 );
             }
 

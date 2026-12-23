@@ -41,7 +41,10 @@ import {
     grantedAuthorizationDetails,
     namedConfigurationIds,
 } from "../domain/authorization-details.js";
-import { clientAttestationLogDetail } from "../domain/client-attestation.js";
+import {
+    clientAttestationFailureReason,
+    clientAttestationLogDetail,
+} from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 import { checkS256Pkce } from "../domain/pkce.js";
@@ -345,6 +348,9 @@ export class ExchangeAccessToken {
             findBuiltInAuthorizationServer(issuanceConfig),
         );
 
+        // Not verifyRecordedClientAttestation: the session is known here, so the
+        // accepted attestation must be recorded before the grant is redeemed
+        // (`record`), and the wallet gets the reason of a refusal.
         const walletInstanceStatus = await this.clientAttestation
             .verify(
                 tenantId,
@@ -363,6 +369,7 @@ export class ExchangeAccessToken {
                         err instanceof Error
                             ? err.message
                             : "Client attestation validation failed",
+                    diagnosis: clientAttestationFailureReason(err),
                     details: {
                         endpoint: "token",
                         walletProvider: unverifiedJwtIssuer(

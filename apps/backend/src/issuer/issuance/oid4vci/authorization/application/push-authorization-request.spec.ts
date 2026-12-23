@@ -62,6 +62,7 @@ function pushAuthorizationRequest(
                 ),
         ),
     };
+    const events = { recordQuietly: vi.fn().mockResolvedValue(undefined) };
     const useCase = new PushAuthorizationRequest(
         {
             forTenant: () => server as unknown as Oauth2AuthorizationServer,
@@ -82,6 +83,7 @@ function pushAuthorizationRequest(
         clientAttestation,
         { register: vi.fn().mockResolvedValue(true) },
         unknownConfigurations,
+        events as any,
     );
     const execute = () =>
         useCase.execute({
@@ -114,6 +116,7 @@ function pushAuthorizationRequest(
         createSession,
         unknownConfigurations,
         server,
+        events,
     };
 }
 
@@ -476,4 +479,50 @@ describe("PushAuthorizationRequest offer binding", () => {
             expect(par.createSession.execute).not.toHaveBeenCalled();
         },
     );
+});
+
+describe("PushAuthorizationRequest wallet attestation", () => {
+    const config = {
+        authorizationServers: [{ type: "built-in", id: "built-in" }],
+    };
+
+    it("is recorded when refused, for the offer the request names", async () => {
+        const { execute, clientAttestation, events } = pushAuthorizationRequest(
+            config,
+            { offerConfigurationIds: ["pid"] },
+        );
+        clientAttestation.verify.mockRejectedValue(new Error("expired"));
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_client",
+        });
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                sessionId: "offer-session",
+                type: "wallet_attestation.checked",
+                outcome: "failure",
+                reason: "expired",
+                details: expect.objectContaining({ endpoint: "par" }),
+            }),
+        );
+    });
+
+    it("is not recorded when refused without an offer", async () => {
+        const { execute, clientAttestation, events } =
+            pushAuthorizationRequest(config);
+        clientAttestation.verify.mockRejectedValue(new Error("expired"));
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_client",
+        });
+        expect(events.recordQuietly).not.toHaveBeenCalled();
+    });
+
+    it("is not recorded when accepted, as the request can be repeated", async () => {
+        const { execute, events } = pushAuthorizationRequest(config, {
+            offerConfigurationIds: ["pid"],
+        });
+        await execute();
+        expect(events.recordQuietly).not.toHaveBeenCalled();
+    });
 });

@@ -15,6 +15,7 @@ export type SessionStoreMode = "off" | "errors" | "all" | "verbose";
 @Injectable()
 export class SessionLogStoreService {
     private readonly mode: SessionStoreMode;
+    private lastTimestamp = 0;
 
     constructor(
         @InjectRepository(SessionLogEntry)
@@ -46,7 +47,36 @@ export class SessionLogStoreService {
             message,
             stage,
             detail,
+            // The database default has a resolution of one second on SQLite,
+            // too coarse to order the steps of one request.
+            timestamp: this.nextTimestamp(),
         });
+    }
+
+    /** Now, but later than the entry before, so that steps keep their order. */
+    private nextTimestamp(): Date {
+        this.lastTimestamp = Math.max(Date.now(), this.lastTimestamp + 1);
+        return new Date(this.lastTimestamp);
+    }
+
+    /**
+     * {@link append}, unless the session has `limit` entries of this stage
+     * already. A soft limit: concurrent requests may pass it by a few.
+     */
+    async appendLimited(
+        limit: number,
+        sessionId: string,
+        level: SessionLogLevel,
+        message: string,
+        stage: string,
+        detail?: Record<string, unknown>,
+    ): Promise<void> {
+        if (!sessionId || this.mode === "off") return;
+        const stored = await this.logRepository.count({
+            where: { sessionId, stage },
+        });
+        if (stored >= limit) return;
+        await this.append(sessionId, level, message, stage, detail);
     }
 
     /**

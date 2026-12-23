@@ -481,6 +481,7 @@ describe("ChainedAsService refresh token rotation", () => {
             execute: vi.fn().mockResolvedValue(claimsRemoved),
         };
         const signJWT = vi.fn().mockResolvedValue("access-token");
+        const recordQuietly = vi.fn();
         const service = Object.assign(
             Object.create(ChainedAsService.prototype) as ChainedAsService,
             {
@@ -514,14 +515,21 @@ describe("ChainedAsService refresh token rotation", () => {
                         .mockResolvedValue({ id: "authorization-server" }),
                     signJWT,
                 },
-                events: { recordQuietly: vi.fn() },
+                events: { recordQuietly },
             },
         );
-        return { id, service, sessionRepository, offerClaimsRemoved, signJWT };
+        return {
+            id,
+            service,
+            sessionRepository,
+            offerClaimsRemoved,
+            signJWT,
+            recordQuietly,
+        };
     }
 
     it("refuses the refresh and drops the token once retention removed the claims of the issuance session", async () => {
-        const { id, service, offerClaimsRemoved, signJWT } =
+        const { id, service, offerClaimsRemoved, signJWT, recordQuietly } =
             await refreshable(true);
 
         await expect(
@@ -533,6 +541,17 @@ describe("ChainedAsService refresh token rotation", () => {
             status: 400,
             response: { error: "invalid_grant" },
         });
+        expect(recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                type: "issuance.rejected",
+                outcome: "failure",
+                details: {
+                    endpoint: "token",
+                    error: "invalid_grant",
+                    authorizationServer: "chained",
+                },
+            }),
+        );
         expect(offerClaimsRemoved.execute).toHaveBeenCalledWith(
             "tenant-1",
             "issuer-state",
@@ -665,4 +684,89 @@ describe("ChainedAsService refresh token rotation", () => {
             );
         },
     );
+});
+
+describe("ChainedAsService failed upstream sign-in", () => {
+    it("shows in the log of the issuance session, once", async () => {
+        const session = {
+            id: "chained-session",
+            tenantId: "tenant-1",
+            issuerState: "issuance-session",
+            status: "pending_upstream_callback",
+            redirectUri: "https://wallet.example/cb",
+        };
+        const logFailedAuthorization = vi.fn();
+        const service = Object.assign(
+            Object.create(ChainedAsService.prototype) as ChainedAsService,
+            {
+                logger: { warn: vi.fn() },
+                sessionRepository: {
+                    findByUpstreamState: vi.fn().mockResolvedValue(session),
+                    save: vi.fn(),
+                },
+                sessionLog: { logFailedAuthorization },
+            },
+        );
+        const callback = () =>
+            service.handleUpstreamCallback(
+                "tenant-1",
+                "",
+                "state",
+                "access_denied",
+                "User cancelled",
+            );
+
+        await callback();
+        await callback();
+
+        expect(logFailedAuthorization).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: "issuance-session", tenantId: "tenant-1" },
+            "Sign-in at the upstream provider failed: access_denied: User cancelled",
+        );
+    });
+
+    it("shows a failed code exchange with its reason", async () => {
+        const logFailedAuthorization = vi.fn();
+        const service = Object.assign(
+            Object.create(ChainedAsService.prototype) as ChainedAsService,
+            {
+                logger: { warn: vi.fn(), error: vi.fn() },
+                traceService: { getSpan: () => undefined },
+                settings: { publicUrl: "https://issuer.example" },
+                sessionRepository: {
+                    findByUpstreamState: vi.fn().mockResolvedValue({
+                        id: "chained-session",
+                        tenantId: "tenant-1",
+                        issuerState: "issuance-session",
+                        status: "pending_upstream_callback",
+                        redirectUri: "https://wallet.example/cb",
+                        expiresAt: new Date(Date.now() + 60_000),
+                    }),
+                    save: vi.fn(),
+                },
+                sessionLog: { logFailedAuthorization },
+                getChainedAsConfig: vi.fn().mockResolvedValue({
+                    upstream: { issuer: "https://idp.example" },
+                }),
+                getUpstreamDiscovery: vi.fn().mockResolvedValue({}),
+                exchangeUpstreamCode: vi
+                    .fn()
+                    .mockRejectedValue(new Error("HTTP 401")),
+            },
+        );
+
+        const location = await service.handleUpstreamCallback(
+            "tenant-1",
+            "code",
+            "state",
+        );
+
+        expect(new URL(location).searchParams.get("error")).toBe(
+            "server_error",
+        );
+        expect(logFailedAuthorization).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: "issuance-session", tenantId: "tenant-1" },
+            expect.stringContaining("HTTP 401"),
+        );
+    });
 });

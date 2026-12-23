@@ -53,9 +53,8 @@ personal data; never enable this in shared or production environments.
 ## Session logs
 
 Session logs record the protocol steps of one issuance or presentation
-session, for example authorization, token exchange, credential issuance or
-presentation verification, with errors. Enable them and choose what is stored
-in the database:
+session, each with its result, and the reason of every refusal. Enable them and
+choose what is stored in the database:
 
 ```env
 LOG_ENABLE_SESSION_LOGGER=true
@@ -70,6 +69,26 @@ LOG_SESSION_STORE=errors
 | `verbose`           | All events, and the stack trace of each error                           |
 
 `LOG_SESSION_STORE` has no effect without `LOG_ENABLE_SESSION_LOGGER=true`.
+
+| `level` | Entries |
+| --- | --- |
+| `info` | Offer created, wallet attestation accepted, authorization completed, token issued, key attestation accepted, claim source called, credential issued, issuance deferred or completed, wallet notification received, credential status changed, session cancelled; presentation request created, response received, credentials verified, result sent |
+| `warn` | A check that was skipped or whose failure was tolerated, for example a disabled status check, or a status list that could not be fetched with `best_effort`; a claim source that failed; claims that do not match the presented person; a result that has no webhook endpoint to go to; a failed credential verification |
+| `error` | Every refusal with its reason: wallet or key attestation, token request, credential request, authorization or upstream sign-in, presentation response (also one that does not decrypt); a presentation for the authorization that could not be requested; failed or rejected deferred issuance; a failed webhook delivery |
+
+How a result was reached (caches, fetched lists, parsed certificates, HTTP
+requests) is not part of the session log; it goes to the log destinations with
+`LOG_LEVEL=debug`, with the `sessionId` ([Correlate logs with sessions](#correlate-logs-with-sessions)).
+A wallet attestation refused at a PAR endpoint appears only when the request
+names the offer with `issuer_state`: without it, there is no session yet. An
+accepted one appears at the token endpoint. Requests refused because the offer is
+already redeemed or expired, and repeated responses to a presentation that has ended, are
+not stored.
+
+A wallet can repeat a request at will, so a session keeps at most 20 undecryptable
+or malformed presentation responses, 20 failed upstream sign-ins or presentation
+requests, 20 skipped or tolerated checks, and 20 failures of those recorded in the [event register](../concepts/event-register.md).
+
 Read the entries with `GET /api/session/:id/logs` (role `issuance:offer` for
 issuance sessions, `presentation:request` for presentation sessions,
 `sessions:read` for both) or in the **Logs** tab of a session in the web client.

@@ -1,26 +1,29 @@
 import { OAuthError } from "./oauth-error.js";
 
 /**
- * Log entry for a rejected wallet attestation, the same at every endpoint:
- * the error's message, followed by its cause when the message does not
- * include it. A server-side failure keeps its reason only as cause (see the
+ * Why a wallet attestation was rejected, for the operator: the error's
+ * message, followed by its cause when the message does not include it. A
+ * server-side failure keeps its reason only as cause (see the
  * `ClientAttestationVerifier` port).
+ */
+export function clientAttestationFailureReason(error: unknown): string {
+    if (!(error instanceof Error)) return "Unknown error";
+    const cause =
+        error.cause instanceof Error ? error.cause.message : undefined;
+    return cause && !error.message.includes(cause)
+        ? `${error.message}: ${cause}`
+        : error.message;
+}
+
+/**
+ * Log entry for a rejected wallet attestation, the same at every endpoint.
  * @param context Names the endpoint, tenant and server
  */
 export function clientAttestationLogDetail(
     context: string,
     error: unknown,
 ): string {
-    let reason = "Unknown error";
-    if (error instanceof Error) {
-        const cause =
-            error.cause instanceof Error ? error.cause.message : undefined;
-        reason =
-            cause && !error.message.includes(cause)
-                ? `${error.message}: ${cause}`
-                : error.message;
-    }
-    return `Client attestation validation failed for ${context}: ${reason}`;
+    return `Client attestation validation failed for ${context}: ${clientAttestationFailureReason(error)}`;
 }
 
 /**
@@ -37,15 +40,16 @@ export function clientAttestationLogDetail(
  * @param endpoint The endpoint the attestation was presented at
  * @param verify The attestation check
  * @param context Names the tenant and server in the log entry
+ * @returns What `verify` resolves to
  * @throws {OAuthError} `invalid_client`
  */
-export async function verifyClientAttestation(
+export async function verifyClientAttestation<T>(
     endpoint: "par" | "token",
-    verify: () => Promise<unknown>,
+    verify: () => Promise<T>,
     context: string,
-): Promise<void> {
+): Promise<T> {
     try {
-        await verify();
+        return await verify();
     } catch (error) {
         throw new OAuthError(
             "invalid_client",

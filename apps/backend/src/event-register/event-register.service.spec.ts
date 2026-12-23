@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { eventRegisterContract } from "../../test/persistence/event-register.contract.js";
 import { RegisterEventEntity } from "./entities/register-event.entity.js";
 import { EventRegisterService } from "./event-register.service.js";
+import { EVENT_RECORDED } from "./ports/event-recorder.js";
 
 describe("EventRegisterService on SQLite", () => {
     let db: DataSource;
@@ -33,5 +34,46 @@ describe("EventRegisterService.recordQuietly", () => {
         await expect(
             service.record({ tenantId: "t1", type: "offer.created" }),
         ).rejects.toThrow("database down");
+    });
+});
+
+describe("EventRegisterService listeners", () => {
+    const setup = (insert: () => Promise<unknown>) => {
+        const emitter = { emit: vi.fn() };
+        const repository = {
+            findOne: vi.fn().mockResolvedValue(null),
+            insert: vi.fn(insert),
+        };
+        const service = new EventRegisterService(
+            repository as never,
+            undefined,
+            emitter as never,
+        );
+        return { service, emitter, repository };
+    };
+    const input = {
+        tenantId: "t1",
+        type: "offer.created" as const,
+        diagnosis: "https://trust.example did not answer",
+    };
+
+    test("get a stored event with its diagnosis, which is not stored", async () => {
+        const { service, emitter, repository } = setup(async () => undefined);
+        await service.recordQuietly(input);
+        expect(emitter.emit).toHaveBeenCalledExactlyOnceWith(
+            EVENT_RECORDED,
+            input,
+        );
+        expect(JSON.stringify(repository.insert.mock.calls)).not.toContain(
+            "trust.example",
+        );
+    });
+
+    test("get nothing for an event that could not be stored", async () => {
+        const { service, emitter } = setup(async () => {
+            throw new Error("database down");
+        });
+        await service.recordQuietly(input);
+        expect(emitter.emit).not.toHaveBeenCalled();
     });
 });

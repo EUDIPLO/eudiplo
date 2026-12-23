@@ -253,7 +253,7 @@ describe("OID4VP wallet error response handling", () => {
                 traceService: { getSpan: () => undefined },
                 encryptionService: { decryptJweWithPrivateJwk: decrypt },
                 parseAuthorizationResponse: new ParseAuthorizationResponse(),
-                auditLogger: { logFlowError },
+                auditLogger: { logFlowError, logRefusedRequest: vi.fn() },
                 presentationConfigService: { getPresentationConfig },
                 resolveWebhookFromEndpoint,
                 failPresentationResponse: new FailPresentationResponse(
@@ -805,8 +805,72 @@ describe("OID4VP expired or finished requests", () => {
     });
 });
 
+describe("OID4VP result of a verified presentation in the session log", () => {
+    it.each([
+        ["sent", {}, true],
+        [
+            "not sent",
+            {
+                publicationFailed: true,
+                publicationError: new Error("webhook down"),
+            },
+            false,
+        ],
+    ])("shows that it was %s", async (_case, processed, webhookSent) => {
+        const auditLogger = {
+            logFlowStart: vi.fn(),
+            logFlowComplete: vi.fn(),
+            logFlowError: vi.fn(),
+            logCredentialVerification: vi.fn(),
+        };
+        const service = Object.assign(
+            Object.create(Oid4vpService.prototype) as Oid4vpService,
+            {
+                resolveSessionByNonce: vi.fn().mockResolvedValue({
+                    id: "session",
+                    tenantId: "tenant",
+                    requestId: "presentation",
+                    consumed: false,
+                    status: SessionStatus.Active,
+                    parsedWebhook: { url: "https://rp.example/result" },
+                }),
+                logger: { debug: vi.fn(), warn: vi.fn() },
+                settings: {},
+                traceService: { getSpan: () => undefined },
+                encryptionService: {
+                    decryptJweWithPrivateJwk: vi
+                        .fn()
+                        .mockResolvedValue({ vp_token: {} }),
+                },
+                parseAuthorizationResponse: { execute: () => ({}) },
+                presentationConfigService: {
+                    getPresentationConfig: vi.fn().mockResolvedValue({}),
+                },
+                verifyPresentation: vi
+                    .fn()
+                    .mockResolvedValue([{ id: "pid", values: [] }]),
+                processVerifiedPresentation: {
+                    execute: vi.fn().mockResolvedValue(processed),
+                },
+                auditLogger,
+            },
+        );
+
+        await service.getResponse({ response: "encrypted" }, "nonce");
+
+        expect(auditLogger.logFlowComplete).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            { credentialCount: 1, webhookSent },
+        );
+        expect(auditLogger.logFlowError).toHaveBeenCalledTimes(
+            webhookSent ? 0 : 1,
+        );
+    });
+});
+
 describe("OID4VP encrypted response rejection", () => {
     function createService(decryptError: unknown) {
+        const logRefusedRequest = vi.fn();
         const service = Object.assign(
             Object.create(Oid4vpService.prototype) as Oid4vpService,
             {
@@ -824,9 +888,10 @@ describe("OID4VP encrypted response rejection", () => {
                         .fn()
                         .mockRejectedValue(decryptError),
                 },
+                auditLogger: { logRefusedRequest },
             },
         );
-        return { service };
+        return { service, logRefusedRequest };
     }
 
     it("answers a rejected JWE with HTTP 400", async () => {
@@ -838,7 +903,7 @@ describe("OID4VP encrypted response rejection", () => {
                 "check_failed",
             ),
         );
-        const { service } = createService(rejected);
+        const { service, logRefusedRequest } = createService(rejected);
 
         const error = await service
             .getResponse({ response: "encrypted" }, "nonce")
@@ -847,6 +912,40 @@ describe("OID4VP encrypted response rejection", () => {
         expect(error.getStatus()).toBe(400);
         expect(error.message).toBe(
             'Could not decrypt the authorization response: "nbf" claim timestamp check failed',
+        );
+        // The session stays open, so only its log shows the refusal.
+        expect(logRefusedRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            error,
+        );
+    });
+
+    it.each([
+        [
+            "without response",
+            {},
+            undefined,
+            "Missing response field in authorization response",
+        ],
+        ["that is malformed", { response: "encrypted" }, {}, undefined],
+    ])("logs a response %s", async (_case, body, decrypted, message) => {
+        const { service, logRefusedRequest } = createService(undefined);
+        Object.assign(service as any, {
+            encryptionService: {
+                decryptJweWithPrivateJwk: vi.fn().mockResolvedValue(decrypted),
+            },
+            parseAuthorizationResponse: new ParseAuthorizationResponse(),
+        });
+
+        const error = await service
+            .getResponse(body as any, "nonce")
+            .catch((error) => error);
+
+        expect(error.getStatus()).toBe(400);
+        if (message) expect(error.message).toBe(message);
+        expect(logRefusedRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            error,
         );
     });
 
@@ -885,6 +984,7 @@ describe("OID4VP encrypted response rejection", () => {
                     logger: { debug: vi.fn() },
                     traceService: { getSpan: () => undefined },
                     encryptionService,
+                    auditLogger: { logRefusedRequest: vi.fn() },
                     parseAuthorizationResponse: {
                         execute: vi.fn().mockReturnValue({
                             vp_token: {},

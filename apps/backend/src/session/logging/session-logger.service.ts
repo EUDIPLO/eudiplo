@@ -18,6 +18,15 @@ export interface AuditLogContext {
     stage?: string;
 }
 
+/** Entries of refused requests stored per session. */
+export const MAX_REFUSED_REQUEST_ENTRIES = 20;
+
+/** Most failed authorizations stored per session. */
+export const MAX_FAILED_AUTHORIZATION_ENTRIES = 20;
+
+/** Most notes about skipped or tolerated checks stored per session. */
+export const MAX_NOTE_ENTRIES = 20;
+
 /**
  * Service for persisting audit events to the database.
  *
@@ -25,9 +34,14 @@ export interface AuditLogContext {
  * For debug/observability logging, use the Pino logger directly
  * which exports to Loki via OpenTelemetry.
  *
- * **Audit events** (persisted to DB): flow_start, flow_complete, flow_error,
- * credential_issuance, credential_verification - these create a permanent audit
- * trail visible in the client UI and useful for compliance/proof.
+ * What belongs here: each step of the flow and its result, every refusal with
+ * its reason, and every check that was skipped or whose failure was tolerated.
+ * What does not: how a result was reached (caches, fetches, parsing, key
+ * lookups), which stays a debug line. Steps recorded in the event register
+ * arrive through `RegisterEventSessionLog`; do not log them here again.
+ *
+ * Never pass secrets, tokens, nonces or claim values: the entries are readable
+ * through `GET /api/session/{id}/logs`.
  */
 @Injectable()
 export class SessionLoggerService {
@@ -54,6 +68,106 @@ export class SessionLoggerService {
     ): void {
         this.logStore
             .append(context.sessionId, level, message, stage, detail)
+            .catch(() => {});
+    }
+
+    /**
+     * Log one step of a flow with its result, for steps without a method of
+     * their own below.
+     */
+    logStep(
+        context: Pick<AuditLogContext, "sessionId" | "tenantId">,
+        level: SessionLogLevel,
+        stage: string,
+        message: string,
+        detail?: Record<string, unknown>,
+    ) {
+        if (!this.shouldLog()) return;
+
+        this.logger[level]({ ...detail, ...context, stage }, message);
+        this.persistLog(context, level, message, stage, detail);
+    }
+
+    /**
+     * Log why an authorization for the offer of a session failed. The wallet can
+     * start another one, so only the first
+     * {@link MAX_FAILED_AUTHORIZATION_ENTRIES} of a session are stored.
+     */
+    logFailedAuthorization(
+        context: Pick<AuditLogContext, "sessionId" | "tenantId">,
+        message: string,
+    ) {
+        if (!this.shouldLog()) return;
+
+        const stage = "authorization_failed";
+        this.logger.error({ ...context, stage }, message);
+        this.logStore
+            .appendLimited(
+                MAX_FAILED_AUTHORIZATION_ENTRIES,
+                context.sessionId,
+                "error",
+                message,
+                stage,
+            )
+            .catch(() => {});
+    }
+
+    /**
+     * Store that a check was skipped or its failure tolerated. Not written to
+     * the server log: whoever reports it logs it there. A wallet can repeat
+     * the request, so only the first {@link MAX_NOTE_ENTRIES} of a session are
+     * stored.
+     */
+    logNote(
+        context: Pick<AuditLogContext, "sessionId" | "tenantId">,
+        note: string,
+    ) {
+        if (!this.shouldLog()) return;
+
+        this.logStore
+            .appendLimited(
+                MAX_NOTE_ENTRIES,
+                context.sessionId,
+                "warn",
+                note,
+                "check",
+            )
+            .catch(() => {});
+    }
+
+    /**
+     * Log a wallet request that was refused without changing the session, such
+     * as a response that does not decrypt. Whoever knows the request URL can
+     * repeat it at will, so only the first
+     * {@link MAX_REFUSED_REQUEST_ENTRIES} of a session are stored.
+     */
+    logRefusedRequest(
+        context: AuditLogContext,
+        error: Error,
+        additionalData?: Record<string, unknown>,
+    ) {
+        if (!this.shouldLog()) return;
+
+        const message = `[${context.flowType}] Request refused: ${error.message}`;
+
+        this.logger.warn(
+            { ...context, event: "request_refused", ...additionalData },
+            message,
+        );
+        this.logStore
+            .appendLimited(
+                MAX_REFUSED_REQUEST_ENTRIES,
+                context.sessionId,
+                "error",
+                message,
+                "request_refused",
+                {
+                    errorName: error.name,
+                    errorMessage: error.message,
+                    ...(this.verbose && { errorStack: error.stack }),
+                    ...additionalData,
+                },
+            )
             .catch(() => {});
     }
 
@@ -175,8 +289,9 @@ export class SessionLoggerService {
         if (!this.shouldLog()) return;
 
         const message = `[${context.flowType}] Credential verification ${verificationResult ? "succeeded" : "failed"} for session ${context.sessionId}`;
+        const level = verificationResult ? "info" : "warn";
 
-        this.logger.info(
+        this.logger[level](
             {
                 ...context,
                 event: "credential_verification",
@@ -186,7 +301,7 @@ export class SessionLoggerService {
             },
             message,
         );
-        this.persistLog(context, "info", message, "verification", {
+        this.persistLog(context, level, message, "verification", {
             verificationResult,
             ...additionalData,
         });

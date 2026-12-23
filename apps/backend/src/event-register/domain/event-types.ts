@@ -17,7 +17,7 @@ const EVENT_TYPES = {
     "presentation.verified":
         "A presentation that authorization required was checked. The verifier accepts a presentation only when every check passed. Details: `step`, `presentationSessionId`, `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success; `reason` on failure.",
     "wallet_attestation.checked":
-        "The wallet's client attestation at the token endpoint was checked. Details: `endpoint`, `walletProvider` (the attestation's `iss`), `walletInstanceStatus` (whether it carries a status reference).",
+        "The wallet's client attestation was checked. Details: `endpoint` (`par`, `token`), `walletProvider` (the attestation's `iss`), `walletInstanceStatus` (whether it carries a status reference), `authorizationServer` for the chained and the presentation-based server.",
     "token.issued":
         "An access token was issued. Details: `grantType`, `dpopBound`, `refreshToken` (whether one was issued), `authorizationServer` for the chained and the presentation-based server.",
     "credential.requested":
@@ -51,7 +51,7 @@ const EVENT_TYPES = {
     "notification.received":
         "The wallet sent an OID4VCI notification. Details: `notificationId`, `event` (`credential_accepted`, `credential_failure`, `credential_deleted`).",
     "issuance.rejected":
-        "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint; `reason` is the error description the wallet received.",
+        "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint, `authorizationServer` for the token endpoints of the chained and the presentation-based server; `reason` is the error description the wallet received.",
     "status_list.pushed":
         "Pushing a status list's tokens to the tenant's publication target failed for the first time since the last successful push (outcome `failure`, the error as `reason`), or succeeded after such a failure (outcome `success`). Pushes in between are retried with backoff and logged, not recorded. Details: `statusListId`, `target` (`type`, `endpoint`, `bucket`), `keys` (the object keys), `uri` and `cwtUri` (the URIs credentials reference), `jwtDigest` and `cwtDigest` (of the tokens pushed, the same digests as in the `status_list.published` event of those tokens), `attempts` (failed attempts so far). The publication itself is recorded by `status_list.published`.",
     "credential.status_changed":
