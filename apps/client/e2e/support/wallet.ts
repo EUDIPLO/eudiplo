@@ -88,8 +88,12 @@ const callbacks: Omit<CallbackContext, 'signJws'> = {
 /**
  * Accepts a pre-authorized credential offer as a wallet would after scanning
  * its QR code, and confirms the credential through the notification endpoint.
+ * With `beforeRetry`, a refused credential request is sent once more after it.
  */
-export async function acceptCredentialOffer(offerUri: string): Promise<HolderCredential> {
+export async function acceptCredentialOffer(
+  offerUri: string,
+  beforeRetry?: () => Promise<void>
+): Promise<HolderCredential> {
   const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
   const signer: JwsSignerJwk = {
     method: 'jwk',
@@ -134,12 +138,18 @@ export async function acceptCredentialOffer(offerUri: string): Promise<HolderCre
     credentialConfigurationId,
     nonce: c_nonce,
   });
-  const { credentialResponse, dpop } = await client.retrieveCredentials({
-    issuerMetadata,
-    accessToken,
-    credentialConfigurationId,
-    proofs: { jwt: [jwt] },
-    dpop: token.dpop,
+  const requestCredential = () =>
+    client.retrieveCredentials({
+      issuerMetadata,
+      accessToken,
+      credentialConfigurationId,
+      proofs: { jwt: [jwt] },
+      dpop: token.dpop,
+    });
+  const { credentialResponse, dpop } = await requestCredential().catch(async (error: unknown) => {
+    if (!beforeRetry || !(error instanceof Openid4vciRetrieveCredentialsError)) throw error;
+    await beforeRetry();
+    return requestCredential();
   });
   const [entry] = credentialResponse.credentials ?? [];
   const credential = typeof entry === 'object' && 'credential' in entry ? entry.credential : entry;
