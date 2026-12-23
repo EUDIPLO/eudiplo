@@ -65,50 +65,21 @@ minimumReleaseAge: 0
 overrides:
   # Security fixes for transitive build/documentation dependencies. Restrict each
   # override to the affected range so newer upstream versions remain untouched.
-  esbuild@>=0.27.3 <0.28.1: ^0.28.2
-  image-size@<=2.0.2: ^2.0.3
   js-yaml@>=4.0.0 <4.3.2: ^4.3.2
-  js-yaml@>=5.0.0 <5.4.1: ^5.4.1
-  smol-toml@<1.9.0: ^1.9.0
-  brace-expansion@<1.1.21: ^1.1.21
-  sharp@<0.35.4: ^0.35.4
   # monaco-editor pins dompurify exactly; 3.5.0 fixes GHSA-hrxw-jjj6-2g2j.
   dompurify@<3.5.0: ^3.5.0
-  multer@<2.3.0: ^2.3.0
-  qs@>=2.2.5 <6.16.0: ^6.16.0
-  qs@>=6.14.2 <=6.15.3: ^6.15.4
-  serialize-javascript@<=7.0.2: ^7.0.3
-  serialize-javascript@>=5.0.0 <7.0.5: ^7.0.5
-  undici@<6.23.0: ^6.23.0
-  undici@<6.24.0: ^6.24.0
-  undici@<6.27.0: ^6.27.0
-  undici@<6.28.0: ^6.28.0
   uuid@<11.1.1: ^11.1.1
-  handlebars@>=4.0.0 <4.7.10: ^4.7.10
   tinypool@<2.1.2: ^2.1.2
   katex@>=0.11.0 <0.18.2: ^0.18.2
   postcss-selector-parser@<7.1.6: ^7.1.6
-  # @angular/build pins vite 8.3.0; stay on its minor line.
-  vite@>=8.3.0 <8.3.3: ~8.3.3
-  launch-editor@<=2.14.1: ^2.14.2
-  markdown-it@<14.3.3: ^14.3.3
-  yaml@>=2.0.0 <2.8.3: ^2.8.3
-  minimatch@>=9.0.0 <9.0.7: ^9.0.7
   minimatch@>=11.0.0 <11.0.10: ^11.0.10
-  body-parser@<1.20.9: ^1.20.9
-  body-parser@>=2.0.0 <2.4.0: ^2.4.0
-  fast-uri@>=3.0.0 <3.1.9: ^3.1.9
-  multer@>=2.0.0 <2.5.0: ^2.5.0
   serialize-javascript@>=5.0.0 <7.1.3: ^7.1.3
-  undici@>=6.5.0 <6.29.1: ^6.29.1
-  undici@>=7.0.0 <7.30.1: ^7.30.1
-  undici@>=8.0.0 <8.12.2: ^8.12.2
-  zod@>=4.0.0 <4.6.6: ^4.6.6
   cross-spawn@>=7.0.0 <7.1.2: ^7.1.2
   # @hey-api/shared pins semver exactly (SDK generation only).
   semver@>=7.0.0 <7.8.6: ^7.8.6
-  # Docusaurus only (svgo, cheerio, css-select). The fixes exist only in the next
-  # major, which is ESM-only but keeps the exports these parents use.
+  # Build tooling only: Docusaurus (svgo, cheerio, css-select) and svgo as an unused
+  # optional peer of webpack in the backend's dev dependencies. The fixes exist only
+  # in a later major, which is ESM-only but keeps the exports these parents use.
   css-what@>=6.0.0 <8.1.0: ^8.1.0
   parse5@>=7.0.0 <8.1.1: ^8.1.1
   # Docusaurus dev server only (webpack-dev-server -> sockjs).
