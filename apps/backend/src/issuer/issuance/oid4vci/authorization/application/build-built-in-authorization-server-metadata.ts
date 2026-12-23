@@ -78,6 +78,14 @@ export class BuildBuiltInAuthorizationServerMetadata {
                 interactive_authorization_endpoint: `${authServer}/authorize/interactive`,
                 status_list_aggregation_endpoint: statusListAggregationEndpoint,
                 challenge_endpoint: `${authServer}/authorize/challenge`,
+                // OID4VCI 1.0 Section 12.3: a pre-authorized code is
+                // redeemed without client_id unless an attestation is
+                // required.
+                ...(walletAttestationPolicy.walletAttestationRequired
+                    ? {}
+                    : {
+                          "pre-authorized_grant_anonymous_access_supported": true,
+                      }),
             },
         });
 

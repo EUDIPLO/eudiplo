@@ -116,6 +116,7 @@ export class PushAuthorizationRequest {
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
             `tenant ${tenantId}`,
+            { registry: this.dpopProofs, attestation: clientAttestation },
         );
 
         assertValidPushedAuthorizationRequest(body);
