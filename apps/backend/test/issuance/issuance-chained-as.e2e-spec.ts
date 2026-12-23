@@ -534,6 +534,7 @@ describe("Issuance - Chained AS Flow", () => {
         expect(tokenResponse.body.token_type).toBe("DPoP");
         // RFC 6749 Section 5.1
         expect(tokenResponse.headers["cache-control"]).toBe("no-store");
+        expect(tokenResponse.headers.pragma).toBe("no-cache");
         expect(decodeJwt(tokenResponse.body.access_token).cnf).toEqual({
             jkt: await calculateJwkThumbprint(key.publicJwk, "sha256"),
         });

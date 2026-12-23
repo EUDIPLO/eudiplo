@@ -1,5 +1,8 @@
 import { HttpException } from "@nestjs/common";
-import { Oauth2ServerErrorResponseError } from "@openid4vc/oauth2";
+import {
+    Oauth2ResourceUnauthorizedError,
+    Oauth2ServerErrorResponseError,
+} from "@openid4vc/oauth2";
 import type { Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 import { CredentialNotificationNotFound } from "./application/record-credential-notification.js";
@@ -54,7 +57,9 @@ describe("Oid4vciController notification endpoint", () => {
 });
 
 describe("Oid4vciController credential endpoint errors", () => {
+    const setHeader = vi.fn();
     function requestCredential(error: unknown): Promise<unknown> {
+        setHeader.mockClear();
         const controller = new Oid4vciController(
             { getCredential: vi.fn().mockRejectedValue(error) } as never,
             {} as never,
@@ -67,7 +72,7 @@ describe("Oid4vciController credential endpoint errors", () => {
                     method: "POST",
                     url: "/credential",
                 } as Request,
-                { setHeader: vi.fn() } as unknown as Response,
+                { setHeader } as unknown as Response,
                 "tenant",
             )
             .then(
@@ -77,6 +82,50 @@ describe("Oid4vciController credential endpoint errors", () => {
                 (rejection: unknown) => rejection,
             );
     }
+
+    it.each([
+        [
+            "invalid_dpop_proof",
+            "Dpop jwt with jti value 'j' has already been used.",
+        ],
+        ["invalid_token", "Token is not valid"],
+    ])(
+        "answers a refused access with 401 %s and the challenge of the failure",
+        async (code, description) => {
+            const error = await requestCredential(
+                new Oauth2ResourceUnauthorizedError("refused", {
+                    scheme: "DPoP",
+                    error: code,
+                    error_description: description,
+                }),
+            );
+            expect(error).toBeInstanceOf(HttpException);
+            expect((error as HttpException).getStatus()).toBe(401);
+            expect((error as HttpException).getResponse()).toEqual({
+                error: code,
+                error_description: description,
+            });
+            const [name, value] = setHeader.mock.calls[0];
+            expect(name).toBe("WWW-Authenticate");
+            expect(value).toContain("DPoP ");
+            expect(value).toContain(`error="${code}"`);
+        },
+    );
+
+    it("answers a request without a token with 401 invalid_token and the accepted schemes", async () => {
+        const error = await requestCredential(
+            new Oauth2ResourceUnauthorizedError("No 'Authorization' header", [
+                { scheme: "DPoP" },
+                { scheme: "Bearer" },
+            ]),
+        );
+        expect((error as HttpException).getStatus()).toBe(401);
+        expect((error as HttpException).getResponse()).toMatchObject({
+            error: "invalid_token",
+        });
+        expect(setHeader.mock.calls[0][1]).toContain("DPoP");
+        expect(setHeader.mock.calls[0][1]).toContain("Bearer");
+    });
 
     it("passes a server error through", async () => {
         const failure = new Oauth2ServerErrorResponseError(

@@ -32,9 +32,9 @@ Answer the attribute provider request with:
 { "deferred": true, "interval": 5 }
 ```
 
-EUDIPLO stores the wallet's holder key (for a configuration that needs key proofs, see below) and answers the wallet with HTTP `202` and `{ "transaction_id": "…", "interval": 5 }`. `interval` (seconds, default 5) is the polling interval suggested to the wallet.
+EUDIPLO stores the wallet's holder key (for a configuration that needs key proofs, see below) and answers the wallet with HTTP `202` and `{ "transaction_id": "…", "interval": 5 }`. When the request asked for an encrypted response, this answer is encrypted like a credential. `interval` (seconds, default 5) is the polling interval suggested to the wallet.
 
-Deferred requests for a configuration that needs key proofs must carry exactly one key proof with a `nonce`; batch requests (several proofs) are rejected with `invalid_proof`, or with `credential_request_denied` when a `subjectBinding` action `defer` holds them or the configuration requires [approval](#approve-before-issuance). A credential configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `config.keyAttestationsRequired`, see [Credential configuration](credential-configuration.md#4-choose-key-binding-and-proofs)) is deferred without proofs, and its credential is bound to no key.
+Deferred requests for a configuration that needs key proofs must carry exactly one key proof with a `nonce`; a request with more `jwt` proofs than [`batchSize`](issuance-configuration.md) is refused with `invalid_credential_request` like any other, and batch requests within it (several proofs) are rejected with `invalid_proof`, or with `credential_request_denied` when a `subjectBinding` action `defer` holds them or the configuration requires [approval](#approve-before-issuance). A credential configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `config.keyAttestationsRequired`, see [Credential configuration](credential-configuration.md#4-choose-key-binding-and-proofs)) is deferred without proofs, and its credential is bound to no key.
 
 ## 2. Let the wallet poll
 
@@ -191,7 +191,7 @@ Every approval and rejection is recorded in the tenant's [activity log](../opera
 | `pending` | Waiting for complete or fail, or for approval | `202` with `{"transaction_id": "…", "interval": 5}` |
 | `ready` | Credential signed | `{"credentials": [{"credential": "…"}]}` (once) |
 | `retrieved` | The wallet fetched the credential | `invalid_transaction_id` |
-| `failed` | Marked as failed | `credential_request_denied` |
+| `failed` | Marked as failed, or its deferral could not be encrypted for the wallet, which then never got the `transaction_id` | `credential_request_denied` |
 | `rejected` | Rejected by an approver | `credential_request_denied` |
 | `expired` | 24 hours passed since the transaction was created | `invalid_transaction_id` |
 

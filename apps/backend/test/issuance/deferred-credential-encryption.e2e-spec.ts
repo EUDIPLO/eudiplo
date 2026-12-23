@@ -80,7 +80,9 @@ describe("Issuance - deferred credential request encryption", () => {
     });
 
     /** A deferred transaction of `citizen` and the access token of its session. */
-    async function prepareDeferredTransaction() {
+    async function prepareDeferredTransaction(
+        encryptTo?: Record<string, unknown>,
+    ) {
         nock("http://localhost:8787")
             .post("/deferred", () => true)
             .reply(200, { deferred: true, interval: 1 });
@@ -143,22 +145,46 @@ describe("Issuance - deferred credential request encryption", () => {
         });
 
         const accessToken = accessTokenResponse.access_token;
-        const credentialResponse = await request(app.getHttpServer())
+        const credentialRequest = {
+            credential_configuration_id: "citizen",
+            proofs: { jwt: [jwt] },
+        };
+        const post = request(app.getHttpServer())
             .post(
                 new URL(issuerMetadata.credentialIssuer.credential_endpoint)
                     .pathname,
             )
             .trustLocalhost()
-            .set("Authorization", `Bearer ${accessToken}`)
-            .send({
-                credential_configuration_id: "citizen",
-                proofs: { jwt: [jwt] },
-            })
+            .set("Authorization", `Bearer ${accessToken}`);
+        if (encryptTo) {
+            // The wallet asks for an encrypted response.
+            const credentialResponse = await post
+                .set("Content-Type", "application/jwt")
+                .send(
+                    await encrypt(issuerMetadata, {
+                        ...credentialRequest,
+                        credential_response_encryption: encryptTo,
+                    }),
+                );
+            return {
+                issuerMetadata,
+                accessToken,
+                transactionId: "",
+                credentialResponse,
+            };
+        }
+        const credentialResponse = await post
+            .send(credentialRequest)
             .expect(202);
         const transactionId = credentialResponse.body.transaction_id as string;
         expect(transactionId).toEqual(expect.any(String));
 
-        return { issuerMetadata, accessToken, transactionId };
+        return {
+            issuerMetadata,
+            accessToken,
+            transactionId,
+            credentialResponse,
+        };
     }
 
     async function complete(transactionId: string, town: string) {
@@ -222,6 +248,35 @@ describe("Issuance - deferred credential request encryption", () => {
     });
 
     // Section 9.2: the response is encrypted "regardless of the content".
+    test("encrypts the deferral of the credential endpoint when the request asks for it", async () => {
+        const { privateKey, parameters } = await responseEncryption("wallet");
+        const prepared = await prepareDeferredTransaction(parameters);
+        const { credentialResponse } = prepared;
+
+        expect(credentialResponse.status).toBe(202);
+        expect(credentialResponse.headers["content-type"]).toMatch(
+            /^application\/jwt/,
+        );
+        const { plaintext } = await compactDecrypt(
+            credentialResponse.text,
+            privateKey,
+        );
+        const deferral = JSON.parse(new TextDecoder().decode(plaintext));
+        expect(deferral).toMatchObject({
+            transaction_id: expect.any(String),
+            interval: expect.any(Number),
+        });
+        // The transaction inside the JWE is the one the issuer stored.
+        const { issuerMetadata, accessToken } = prepared;
+        const poll = await postDeferred(
+            issuerMetadata,
+            accessToken,
+            "application/json",
+            { transaction_id: deferral.transaction_id },
+        );
+        expect(poll.status).toBe(202);
+    });
+
     test("encrypts the pending response when the request asks for it", async () => {
         const { issuerMetadata, accessToken, transactionId } =
             await prepareDeferredTransaction();

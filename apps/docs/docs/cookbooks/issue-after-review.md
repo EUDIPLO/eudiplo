@@ -28,7 +28,7 @@ sequenceDiagram
 
 - **Starts from:** [Issue and verify](index.md), chapters 1 and 2: tenant `membership-demo`, credential configuration `membership` with the default claims `Max` and `M-001`, the HTTPS tunnel, and a sign-in as `membership-demo-admin`.
 - **A wallet that supports deferred issuance.** The wallet must store the `transaction_id` and poll the deferred credential endpoint. The [EU Reference Implementation and Paradym Wallet](../reference/wallet-compatibility.md#feature-matrix) implement it, but neither has been tested with EUDIPLO for deferred issuance yet; report your result on that page. A wallet without support reports an error or an empty response after you accept the offer.
-- Keep **batch size** `1` in **Issuer Settings** (the default of chapter 2). A credential that needs approval is deferred for exactly one key proof; a wallet that sends several proofs is refused with `credential_request_denied`.
+- Keep **batch size** `1` in **Issuer Settings** (the default of chapter 2). A credential that needs approval is deferred for exactly one key proof; a wallet that sends several proofs is refused with `invalid_credential_request` (with a larger batch size, with `credential_request_denied`).
 
 ## Step 1: Require approval
 
@@ -126,7 +126,7 @@ Without **Require Approval**, EUDIPLO issues right away. With it, `complete` sto
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The wallet shows an error right after accepting, and no transaction appears | The wallet does not support deferred issuance, or sent several key proofs (`credential_request_denied`, "can only be deferred for a single key proof") | Use a wallet that supports deferred issuance; keep batch size `1`. |
+| The wallet shows an error right after accepting, and no transaction appears | The wallet does not support deferred issuance, or sent several key proofs (`invalid_credential_request` with batch size `1`; `credential_request_denied`, "can only be deferred for a single key proof", with a larger one) | Use a wallet that supports deferred issuance; keep batch size `1`. |
 | The wallet shows an error after accepting an offer with changed claims, and no transaction appears | The claims do not match the configuration's `fields`; EUDIPLO checks them before they wait for approval and answers `credential_request_denied` | Generate the offer with the default values, or fix the claims. |
 | **Approve** is disabled with a hint about `issuance:approve` | The signed-in client lacks the role | Sign in as `membership-demo-approver`. |
 | Approving answers `409` | The claims changed since you opened the page, another reviewer decided first, or the credential would outlive its signing certificate | Reload the transaction and review again; for the certificate, see [Approve](../issuance/deferred-issuance.md#approve). |

@@ -78,7 +78,7 @@ DPoP (RFC 9449) binds an access token to a key the wallet holds, so a stolen tok
 - `jti` used once per key, tracked in the database until the proof leaves the freshness window, so a replay is caught across backend instances,
 - at the credential, deferred and notification endpoints, `ath` (the access token hash) and the key against the token's `cnf.jkt`.
 
-A key presented at PAR must be used again at the token endpoint and for refreshes. DPoP is required at the credential, deferred and notification endpoints when the issuance configuration sets `dPopRequired`. At the token endpoint, the built-in server requires it with `dPopRequired` or its own `requireDPoP`, the chained and OID4VP-based servers with their `requireDPoP`. A bad proof is answered with `invalid_dpop_proof` at PAR and token, and with HTTP 401 `invalid_token` at the other endpoints. Configuration: [Authorization servers](../issuance/authorization-servers.md).
+A key presented at PAR must be used again at the token endpoint and for refreshes. DPoP is required at the credential, deferred and notification endpoints when the issuance configuration sets `dPopRequired`. At the token endpoint, the built-in server requires it with `dPopRequired` or its own `requireDPoP`, the chained and OID4VP-based servers with their `requireDPoP`. A bad proof is answered with `invalid_dpop_proof` everywhere, with HTTP 401 at the credential, deferred credential and notification endpoints. Configuration: [Authorization servers](../issuance/authorization-servers.md).
 
 ### Wallet and key attestation
 

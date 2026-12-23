@@ -121,7 +121,7 @@ The settings and checks in this section apply to configurations whose credential
 Wallets send key attestations in two ways:
 
 - **`attestation` proof** (`proofs.attestation`): the key attestation JWT itself. EUDIPLO issues one credential per key in its `attested_keys`, at most the issuance `batchSize`.
-- **`jwt` proof with `key_attestation` header**: a holder proof whose signing key must be one of the attested keys.
+- **`jwt` proof with `key_attestation` header**: a holder proof whose signing key must be one of the attested keys. OpenID4VCI 1.0 (Appendix F.1) asks the wallet to set the attestation's `nonce` to a `c_nonce` of the issuer; EUDIPLO does not enforce it, because the proof itself carries the `c_nonce` and is checked. A wallet can therefore reuse a key attestation until it expires or its status rejects it.
 
 Every presented key attestation must be signed by a wallet provider in the issuance-level `walletProviderTrustLists`, whether it is required or not; lists on an authorization server are not used for keys. The certificates of its path must be within their validity period and meet the [certificate path constraints](trust-lists.md#certificate-path-constraints), and its `x5c` may hold at most 10 certificates, as for a [wallet attestation](#2-require-wallet-attestation).
 
