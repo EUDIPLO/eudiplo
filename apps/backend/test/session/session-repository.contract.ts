@@ -606,36 +606,27 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             });
         });
 
-        it("increments failed transaction codes only within the tenant scope", async () => {
+        it("counts transaction-code attempts only within the tenant scope", async () => {
             expect(
-                await adapter.incrementFailedTxCodeAttempts(
-                    "tenant-b",
-                    sessionId,
-                ),
+                await adapter.reserveTxCodeAttempt("tenant-b", sessionId, 5),
             ).toBeNull();
             expect(
-                await adapter.incrementFailedTxCodeAttempts(
-                    "tenant-a",
-                    randomUUID(),
-                ),
+                await adapter.reserveTxCodeAttempt("tenant-a", randomUUID(), 5),
             ).toBeNull();
+            await adapter.releaseTxCodeAttempt("tenant-b", sessionId);
             const repository = getDataSource().getRepository(Session);
-            expect(
+            const count = async () =>
                 (await repository.findOneByOrFail({ id: sessionId }))
-                    .txCodeFailedAttempts,
-            ).toBe(0);
+                    .txCodeFailedAttempts;
+            expect(await count()).toBe(0);
             expect(
-                await adapter.incrementFailedTxCodeAttempts(
-                    "tenant-a",
-                    sessionId,
-                ),
+                await adapter.reserveTxCodeAttempt("tenant-a", sessionId, 5),
             ).toBe(1);
             expect(
-                await adapter.incrementFailedTxCodeAttempts(
-                    "tenant-a",
-                    sessionId,
-                ),
+                await adapter.reserveTxCodeAttempt("tenant-a", sessionId, 5),
             ).toBe(2);
+            await adapter.releaseTxCodeAttempt("tenant-b", sessionId);
+            expect(await count()).toBe(2);
             const persisted = await repository.findOneByOrFail({
                 id: sessionId,
             });
@@ -644,27 +635,43 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             expect(persisted.consumed).toBe(false);
         });
 
-        it("loses no increments for concurrent failed transaction codes", async () => {
-            const counts = await Promise.all(
-                Array.from({ length: 8 }, () =>
-                    adapter.incrementFailedTxCodeAttempts(
-                        "tenant-a",
-                        sessionId,
-                    ),
-                ),
-            );
-            expect(
-                counts.every(
-                    (count) => count !== null && count >= 1 && count <= 8,
-                ),
-            ).toBe(true);
+        it("counts no transaction-code attempt beyond the limit", async () => {
+            const reserve = () =>
+                adapter.reserveTxCodeAttempt("tenant-a", sessionId, 2);
+            expect(await reserve()).toBe(1);
+            expect(await reserve()).toBe(2);
+            expect(await reserve()).toBeNull();
+            // An attempt that was given back can be taken again.
+            await adapter.releaseTxCodeAttempt("tenant-a", sessionId);
+            expect(await reserve()).toBe(2);
+            expect(await reserve()).toBeNull();
+        });
+
+        it("gives no transaction-code attempt back below zero", async () => {
+            await adapter.releaseTxCodeAttempt("tenant-a", sessionId);
             expect(
                 (
                     await getDataSource()
                         .getRepository(Session)
                         .findOneByOrFail({ id: sessionId })
                 ).txCodeFailedAttempts,
-            ).toBe(8);
+            ).toBe(0);
+        });
+
+        it("lets concurrent requests take only the transaction-code attempts that are left", async () => {
+            const counts = await Promise.all(
+                Array.from({ length: 8 }, () =>
+                    adapter.reserveTxCodeAttempt("tenant-a", sessionId, 3),
+                ),
+            );
+            expect(counts.filter((count) => count !== null)).toHaveLength(3);
+            expect(
+                (
+                    await getDataSource()
+                        .getRepository(Session)
+                        .findOneByOrFail({ id: sessionId })
+                ).txCodeFailedAttempts,
+            ).toBe(3);
         });
 
         it("leaves out the sessions still open for a wallet of the hidden types", async () => {

@@ -11,7 +11,6 @@ import {
     clientInstanceKeyThumbprint,
     enforcedRefreshTokenExpiry,
     findBuiltInAuthorizationServer,
-    isTxCodeLocked,
     refreshTokenExpiresAt,
     refreshTokenPolicy,
     resolveRefreshTokenPolicy,
@@ -334,14 +333,6 @@ describe("findBuiltInAuthorizationServer", () => {
             }),
         ).toBe(builtIn);
         expect(findBuiltInAuthorizationServer({})).toBeUndefined();
-    });
-});
-
-describe("isTxCodeLocked", () => {
-    it("locks at the maximum", () => {
-        expect(isTxCodeLocked(undefined, 5)).toBe(false);
-        expect(isTxCodeLocked(4, 5)).toBe(false);
-        expect(isTxCodeLocked(5, 5)).toBe(true);
     });
 });
 

@@ -198,14 +198,6 @@ export function builtInAccessTokenSettings(
     };
 }
 
-/** Whether a pre-authorized code with a `tx_code` is locked after failed attempts. */
-export function isTxCodeLocked(
-    failedAttempts: number | undefined,
-    maxAttempts: number,
-): boolean {
-    return (failedAttempts ?? 0) >= maxAttempts;
-}
-
 /**
  * Thumbprint of the client instance key (`cnf.jwk`) from an already verified
  * client attestation (OAuth2-ATCA Section 10.3).

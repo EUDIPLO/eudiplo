@@ -124,7 +124,7 @@ function exchange(
     const useCase = new ExchangeAccessToken(
         servers,
         sessions as any,
-        { execute: vi.fn() },
+        { reserve: vi.fn(), release: vi.fn() },
         {
             issuanceConfiguration: vi.fn().mockResolvedValue(issuanceConfig),
             statusListAggregationEnabled: vi.fn().mockResolvedValue(false),
