@@ -223,7 +223,7 @@ export const configs: PredefinedConfig[] = [
         {
           path: ['age_in_years'],
           type: 'integer',
-          defaultValue: 61,
+          defaultValue: 62,
           mandatory: true,
           disclosable: true,
           display: [

@@ -91,4 +91,25 @@ describe("demo tenant import under the default outbound URL policy", () => {
             .set("Accept", "application/json")
             .expect(200);
     });
+
+    it("publishes place_of_birth as a map and nationality as a list in the mDOC PID", async () => {
+        const { body } = await request(app.getHttpServer())
+            .get("/.well-known/openid-credential-issuer/issuers/demo")
+            .set("Accept", "application/json")
+            .expect(200);
+        const pid = body.credential_configurations_supported["pid-mdoc"];
+        const paths = pid.credential_metadata.claims.map(
+            (claim: { path: unknown[] }) => claim.path,
+        );
+        const namespace = "eu.europa.ec.eudi.pid.1";
+
+        expect(paths).toEqual(
+            expect.arrayContaining([
+                [namespace, "place_of_birth", "country"],
+                [namespace, "place_of_birth", "locality"],
+                [namespace, "nationality", null],
+            ]),
+        );
+        expect(paths).not.toContainEqual([namespace, "birth_place"]);
+    });
 });

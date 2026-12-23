@@ -10,6 +10,7 @@ import {
   ChangeDetectionStrategy,
 } from '@angular/core';
 import {
+  FormArray,
   FormControl,
   FormGroup,
   ReactiveFormsModule,
@@ -77,6 +78,31 @@ function arrayNotEmpty(control: AbstractControl): ValidationErrors | null {
     return { required: true };
   }
   return null;
+}
+
+function isClaimObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * The value of `control` with `claims` written over it. A value that does not have the structure of
+ * its claim, as in an offer made before the config changed, becomes the only entry of a list and is
+ * left out of an object.
+ */
+function mergeClaims(control: AbstractControl | undefined, claims: unknown): unknown {
+  if (control instanceof FormArray) {
+    if (claims === null || claims === undefined) return control.value;
+    return structuredClone(Array.isArray(claims) ? claims : [claims]);
+  }
+  if (control instanceof FormGroup) {
+    if (!isClaimObject(claims)) return control.value;
+    const merged: Record<string, unknown> = { ...control.value };
+    for (const [name, value] of Object.entries(claims)) {
+      merged[name] = mergeClaims(control.controls[name], value);
+    }
+    return merged;
+  }
+  return structuredClone(claims);
 }
 
 @Component({
@@ -1139,7 +1165,21 @@ export class IssuanceOfferComponent implements OnInit {
   }
 
   addPreConfigured(form: any) {
-    this.configStepForm.get('claims')?.patchValue({ [form.id]: form.defaultClaims });
+    this.setClaims(form.id, form.defaultClaims);
+  }
+
+  /**
+   * Writes `claims` over the claims entered for one credential config. Formly creates the rows of a
+   * list from the model only: patching the form alone leaves a list without rows empty.
+   */
+  private setClaims(id: string, claims: unknown): void {
+    const form = this.getForm(id);
+    if (!form || !isClaimObject(claims)) return;
+
+    const merged = mergeClaims(form, claims) as Record<string, unknown>;
+    this.models = { ...this.models, [id]: merged };
+    this.cdr.detectChanges();
+    form.patchValue(merged);
   }
 
   /** Opens the claims of one credential config as JSON and writes the edited JSON back to it. */
@@ -1161,7 +1201,7 @@ export class IssuanceOfferComponent implements OnInit {
 
     dialogRef.afterClosed().subscribe((result) => {
       if (result) {
-        this.configStepForm.get('claims')?.patchValue({ [element.id]: result });
+        this.setClaims(element.id, result);
       }
     });
   }
@@ -1247,9 +1287,7 @@ export class IssuanceOfferComponent implements OnInit {
           if ('type' in claimData && claimData.type === 'inline' && 'claims' in claimData) {
             element.claimSource = 'form';
             const config = this.credentialConfigs.find((cred) => cred.id === credId);
-            this.configStepForm.get('claims')?.patchValue({
-              [credId]: this.normalizeClaimsForForm(config, claimData.claims),
-            });
+            this.setClaims(credId, this.normalizeClaimsForForm(config, claimData.claims));
           } else if ('type' in claimData && claimData.type === 'attributeProvider') {
             element.claimSource = 'attributeProvider';
           }
