@@ -471,6 +471,18 @@ describe("Issuance - refresh token that carries the claims", () => {
             error_description:
                 "The credentials of this refresh_token were revoked",
         });
+        // The access token the wallet still holds gets no credential either.
+        await expect(issue(renewed.body.access_token)).rejects.toMatchObject({
+            response: {
+                credentialErrorResponseResult: {
+                    data: {
+                        error: "credential_request_denied",
+                        error_description:
+                            "The credentials of this session were revoked",
+                    },
+                },
+            },
+        });
     });
 
     test("an opaque refresh token of another session keeps working after a revocation", async () => {
@@ -542,6 +554,21 @@ describe("Issuance - refresh token that carries the claims", () => {
 
         const response = await refresh(refreshToken).expect(400);
         expect(response.body.error).toBe("invalid_grant");
+        // The first session issues nothing more either: the status of the
+        // whole grant counts, not only that of its own credentials.
+        await expect(
+            issue(accessTokenResponse.access_token),
+        ).rejects.toMatchObject({
+            response: {
+                credentialErrorResponseResult: {
+                    data: {
+                        error: "credential_request_denied",
+                        error_description:
+                            "The credentials of this session were revoked",
+                    },
+                },
+            },
+        });
     });
 
     test("revoking by reference stops the grants of the reference", async () => {
