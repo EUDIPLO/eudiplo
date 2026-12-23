@@ -13274,7 +13274,7 @@ export const SessionSchema = {
         },
         consumed: {
             type: 'boolean',
-            description: 'Flag indicating whether the session offer has been consumed.\nPrevents replay attacks by ensuring each offer can only be used once.\nFor OID4VCI: set after successful token exchange.\nFor OID4VP: set after successful response validation.'
+            description: 'Flag indicating whether the session offer has been consumed.\nPrevents replay attacks by ensuring each offer can only be used once.\nFor OID4VCI: set after successful token exchange, or when the first\ncredential request with a token of an external authorization server is\naccepted.\nFor OID4VP: set after successful response validation.'
         },
         consumedAt: {
             format: 'date-time',

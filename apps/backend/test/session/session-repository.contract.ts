@@ -14,6 +14,7 @@ import { StatusListEntity } from "../../src/issuer/status-list/entities/status-l
 import { StatusMapping } from "../../src/issuer/status-list/entities/status-mapping.entity.js";
 import { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
 import { TypeOrmSessionRetentionPolicies } from "../../src/session/adapters/typeorm-session-retention-policies.js";
+import type { SessionUpdate } from "../../src/session/domain/session-data.js";
 import type { SessionListQuery } from "../../src/session/domain/session-list.js";
 import { SessionCleanupMode } from "../../src/session/domain/session-retention.js";
 import {
@@ -520,85 +521,89 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             ).toBeNull();
         });
 
-        it("binds only existing active sessions for the tenant and configured external server", async () => {
-            await adapter.updateForTenant("tenant-a", sessionId, {
-                authorizationServerId: "external",
-                externalSubject: "old",
-            });
-            const binding = {
-                tenantId: "tenant-a",
-                walletReference: walletNonce,
+        describe("binding the user of an external authorization server", () => {
+            const user = {
                 authorizationServerId: "external",
                 externalIssuer: "https://external.example",
-                externalSubject: "new",
+                externalSubject: "user",
             };
-            expect(
-                await adapter.bindExternalAuthorization({
-                    ...binding,
-                    tenantId: "tenant-b",
-                }),
-            ).toBeNull();
-            expect(
-                await adapter.bindExternalAuthorization({
-                    ...binding,
-                    authorizationServerId: "other",
-                }),
-            ).toBeNull();
-            expect(
-                await adapter.bindExternalAuthorization({
-                    ...binding,
-                    walletReference: randomUUID(),
-                }),
-            ).toBeNull();
-            // Never by session ID.
-            expect(
-                await adapter.bindExternalAuthorization({
-                    ...binding,
-                    walletReference: sessionId,
-                }),
-            ).toBeNull();
-            for (const status of [
-                SessionStatus.Fetched,
-                SessionStatus.Completed,
-                SessionStatus.Failed,
-                SessionStatus.Expired,
-            ]) {
-                await adapter.updateForTenant("tenant-a", sessionId, {
-                    status,
+            const bind = (authorization = user, tenantId = "tenant-a") =>
+                adapter.bindExternalAuthorization(
+                    tenantId,
+                    sessionId,
+                    authorization,
+                );
+            const stored = () => adapter.findForTenant("tenant-a", sessionId);
+            const update = (values: SessionUpdate) =>
+                adapter.updateForTenant("tenant-a", sessionId, values);
+
+            beforeEach(() => update({ authorizationServerId: "external" }));
+
+            it("redeems the offer for the first user only", async () => {
+                expect(await bind()).toBe(true);
+                expect(await stored()).toMatchObject({
+                    ...user,
+                    consumed: true,
+                    consumedAt: expect.any(Date),
+                    status: SessionStatus.Active,
                 });
+                const other = { ...user, externalSubject: "other" };
+                expect(await bind(other)).toBe(false);
+                expect(await bind()).toBe(false);
+                expect(await stored()).toMatchObject(user);
+            });
+
+            it("binds one of two concurrent users", async () => {
+                const other = { ...user, externalSubject: "other" };
+                const results = await Promise.all([bind(user), bind(other)]);
+                expect([...results].sort()).toEqual([false, true]);
+                expect(await stored()).toMatchObject(results[0] ? user : other);
+            });
+
+            it("keeps the user of a session that is not marked consumed", async () => {
+                // Bound up to 11.3.0.
+                await update({ ...user, externalSubject: "old" });
+                expect(await bind()).toBe(false);
+                expect((await stored())?.externalSubject).toBe("old");
+                // Retention removes the subject, but not the issuer.
+                await update({ externalSubject: null } as never);
+                expect(await bind()).toBe(false);
+                expect((await stored())?.externalSubject).toBeNull();
+            });
+
+            it("requires the tenant and the server of the offer", async () => {
+                expect(await bind(user, "tenant-b")).toBe(false);
                 expect(
-                    await adapter.bindExternalAuthorization(binding),
-                ).toBeNull();
-            }
-            await adapter.updateForTenant("tenant-a", sessionId, {
-                status: SessionStatus.Active,
+                    await bind({ ...user, authorizationServerId: "other" }),
+                ).toBe(false);
+                expect((await stored())?.externalSubject).toBeNull();
             });
-            // A pre-authorized offer needs its code and tx_code.
-            const offer = {
-                response_type: "uri" as const,
-                credentialConfigurationIds: ["pid"],
-            };
-            await adapter.updateForTenant("tenant-a", sessionId, {
-                credentialPayload: { ...offer, flow: "pre_authorized_code" },
+
+            it("requires an active offer that is neither redeemed nor a presentation", async () => {
+                for (const status of Object.values(SessionStatus).filter(
+                    (value) => value !== SessionStatus.Active,
+                )) {
+                    await update({ status });
+                    expect(await bind()).toBe(false);
+                }
+                await update({ status: SessionStatus.Active, consumed: true });
+                expect(await bind()).toBe(false);
+                await update({ consumed: false, requestId: "age-check" });
+                expect(await bind()).toBe(false);
+                expect((await stored())?.externalSubject).toBeNull();
             });
-            expect(await adapter.bindExternalAuthorization(binding)).toBeNull();
-            await adapter.updateForTenant("tenant-a", sessionId, {
-                credentialPayload: { ...offer, flow: "authorization_code" },
+
+            it("refuses an expired offer and keeps a user bound in time", async () => {
+                await update({ expiresAt: new Date(Date.now() - 1000) });
+                expect(await bind()).toBe(false);
+                await update({ expiresAt: new Date(Date.now() + 60_000) });
+                expect(await bind()).toBe(true);
+                expect(
+                    await adapter.findExpiredSessionsForMaintenance(
+                        new Date(Date.now() + 120_000),
+                    ),
+                ).toEqual([]);
             });
-            const before = await adapter.bindExternalAuthorization(binding);
-            expect(before).toMatchObject({
-                id: sessionId,
-                externalSubject: "old",
-            });
-            expect(
-                await adapter.findForTenant("tenant-a", sessionId),
-            ).toMatchObject({
-                externalIssuer: binding.externalIssuer,
-                externalSubject: "new",
-            });
-            expect(await getDataSource().getRepository(Session).count()).toBe(
-                1,
-            );
         });
 
         it("increments failed transaction codes only within the tenant scope", async () => {
