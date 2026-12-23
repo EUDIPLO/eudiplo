@@ -1135,6 +1135,115 @@ describe('IssuanceOfferComponent', () => {
       );
     });
 
+    describe('claims with lists and objects', () => {
+      const claims = { nationality: ['DE', 'FR'], place: { country: 'DE', city: 'Berlin' } };
+      const configs = [
+        {
+          id: 'pid',
+          config: { format: 'mso_mdoc', docType: 'eu.europa.ec.eudi.pid.1' },
+          fields: [
+            {
+              path: ['nationality'],
+              type: 'array',
+              mandatory: true,
+              defaultValue: ['DE', 'FR'],
+              constraints: { items: { type: 'string' } },
+              children: [{ path: [null], type: 'string' }],
+            },
+            {
+              path: ['place'],
+              type: 'object',
+              mandatory: true,
+              children: [
+                { path: ['country'], type: 'string', defaultValue: 'DE' },
+                { path: ['city'], type: 'string', defaultValue: 'Berlin', mandatory: true },
+              ],
+            },
+          ].map((field) => ({ ...field, namespace: 'eu.europa.ec.eudi.pid.1' })),
+        },
+      ];
+      const claimsForm = () => component.getForm('pid');
+
+      /** Opens the wizard with an earlier offer, as Recreate Offer does. */
+      async function recreate(offered: Record<string, unknown>): Promise<void> {
+        history.replaceState(
+          {
+            offerRequest: {
+              flow: 'pre_authorized_code',
+              credentialConfigurationIds: ['pid'],
+              credentialClaims: {
+                pid: { type: 'inline', claims: offered },
+              },
+            },
+          },
+          ''
+        );
+        try {
+          await render({ configs });
+          await vi.waitFor(() => expect(component.stepper?.selectedIndex).toBe(2));
+          fixture.detectChanges();
+        } finally {
+          history.replaceState(null, '');
+        }
+      }
+
+      it('fills them with the default values', async () => {
+        await render({ configs });
+        await component.setClaimFormFields(['pid']);
+        fixture.detectChanges();
+        expect(claimsForm()?.valid).toBe(false);
+
+        component.addPreConfigured(component.elements[0]);
+
+        expect(claimsForm()?.value).toEqual(claims);
+        expect(claimsForm()?.valid).toBe(true);
+        // A second click does not add the entries again.
+        component.addPreConfigured(component.elements[0]);
+        expect(claimsForm()?.value).toEqual(claims);
+      });
+
+      it('fills them from imported JSON and keeps the claims the JSON leaves out', async () => {
+        await render({ configs });
+        await component.setClaimFormFields(['pid']);
+        fixture.detectChanges();
+        component.addPreConfigured(component.elements[0]);
+        vi.spyOn(fixture.debugElement.injector.get(MatDialog), 'open').mockReturnValue({
+          afterClosed: () => of({ nationality: ['IT'] }),
+        } as never);
+
+        component.importClaims({ id: 'pid' });
+
+        expect(claimsForm()?.value).toEqual({ ...claims, nationality: ['IT'] });
+      });
+
+      it('keeps the entered claims when the JSON has null or another type for them', async () => {
+        await render({ configs });
+        await component.setClaimFormFields(['pid']);
+        fixture.detectChanges();
+        component.addPreConfigured(component.elements[0]);
+        const open = vi.spyOn(fixture.debugElement.injector.get(MatDialog), 'open');
+
+        for (const imported of [{ nationality: null, place: null }, { place: 'Berlin' }, ['DE']]) {
+          open.mockReturnValue({ afterClosed: () => of(imported) } as never);
+          component.importClaims({ id: 'pid' });
+          expect(claimsForm()?.value).toEqual(claims);
+        }
+      });
+
+      it('fills them from a recreated offer', async () => {
+        await recreate(claims);
+
+        expect(claimsForm()?.value).toEqual(claims);
+        expect(claimsForm()?.valid).toBe(true);
+      });
+
+      it('takes a single value of an earlier offer as the only entry of a list', async () => {
+        await recreate({ ...claims, nationality: 'DE' });
+
+        expect(claimsForm()?.value).toEqual({ ...claims, nationality: ['DE'] });
+      });
+    });
+
     it('focuses a missing claim and names its credential config', async () => {
       await render({ configs: [buildMdocConfig()] });
       await fixture.whenStable();

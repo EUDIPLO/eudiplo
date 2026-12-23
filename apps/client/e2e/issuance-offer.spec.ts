@@ -38,11 +38,6 @@ test('create pre authorized offer with array claims from defaults', async ({ pag
     !hasAuthCredentials,
     'Set E2E_TENANT_CLIENT_ID and E2E_TENANT_CLIENT_SECRET for tenant flow tests.'
   );
-  // Known bug: the default values are patched into the claims form, which
-  // leaves the empty nationalities array required and the form invalid, so
-  // Generate Offer only points at that list and generates nothing. Remove this
-  // line once that is fixed.
-  test.fail();
   await startOffer(page, 'pid');
   await page.getByRole('button', { name: 'Use Pre-configured Default Values' }).click();
   await page.getByRole('button', { name: 'Generate Offer' }).click();
