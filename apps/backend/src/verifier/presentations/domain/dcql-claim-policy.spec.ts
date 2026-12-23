@@ -396,3 +396,52 @@ describe("selectClaimValues", () => {
         expect(selectClaimValues(value, ["toString"])).toEqual([]);
     });
 });
+
+describe("evaluateMdocClaimSelection by namespace", () => {
+    const byNamespace = {
+        "org.iso.18013.5.1": { age_over_18: false },
+        "com.example.extra": { age_over_18: true },
+    };
+    const claim = (namespace: string, values?: unknown[]) =>
+        ({
+            path: [namespace, "age_over_18"],
+            ...(values ? { values } : {}),
+        }) as never;
+
+    it("checks values against the element of the requested namespace only", () => {
+        const flat = { age_over_18: true };
+        expect(
+            isClaimSelectionSatisfied(
+                evaluateMdocClaimSelection(
+                    flat,
+                    [claim("org.iso.18013.5.1", [true])],
+                    byNamespace,
+                ),
+            ),
+        ).toBe(false);
+        expect(
+            isClaimSelectionSatisfied(
+                evaluateMdocClaimSelection(
+                    flat,
+                    [
+                        claim("org.iso.18013.5.1", [false]),
+                        claim("com.example.extra", [true]),
+                    ],
+                    byNamespace,
+                ),
+            ),
+        ).toBe(true);
+    });
+
+    it("reports an element its namespace does not disclose as missing, also when another namespace has it", () => {
+        expect(
+            isClaimSelectionSatisfied(
+                evaluateMdocClaimSelection(
+                    { age_over_18: true },
+                    [claim("org.iso.18013.5.1")],
+                    { "com.example.extra": { age_over_18: true } },
+                ),
+            ),
+        ).toBe(false);
+    });
+});

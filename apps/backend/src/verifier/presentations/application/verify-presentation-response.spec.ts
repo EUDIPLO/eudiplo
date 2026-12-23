@@ -18,6 +18,7 @@ import {
     IncompletePresentationError,
     MultiplePresentationsNotAllowedError,
     type PresentationQuery,
+    PresentationRequestNotFetchedError,
     UnknownPresentedCredentialError,
     VerifyPresentationResponse,
 } from "./verify-presentation-response.js";
@@ -78,8 +79,14 @@ function setup(
         allowUntrustedIssuers: options.allowUntrustedIssuers ?? true,
         dcql_query: { credentials, credential_sets: credentialSets },
     };
-    const run = (vpToken: Record<string, string[]>) =>
-        useCase.execute({ vp_token: vpToken }, query, session);
+    const run = (
+        vpToken: Record<string, string[]>,
+        overrides: Partial<SessionData> = {},
+    ) =>
+        useCase.execute({ vp_token: vpToken }, query, {
+            ...session,
+            ...overrides,
+        });
     return { run, format, trustLists };
 }
 
@@ -109,6 +116,17 @@ describe("VerifyPresentationResponse", () => {
                 claimSets: undefined,
             }),
         );
+    });
+
+    it("refuses a response for a session whose request was never fetched, before verifying anything", async () => {
+        const { run, format } = setup([{ id: "pid" }]);
+
+        // No nonce binds the response to a request: a credential verified
+        // without it would carry no proof of its holder.
+        await expect(
+            run({ pid: ["vp"] }, { vp_nonce: undefined }),
+        ).rejects.toBeInstanceOf(PresentationRequestNotFetchedError);
+        expect(format.verify).not.toHaveBeenCalled();
     });
 
     it("rejects credential queries without trusted_authorities before verifying anything", async () => {

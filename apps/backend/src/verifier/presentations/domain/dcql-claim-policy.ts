@@ -284,14 +284,30 @@ export function evaluateClaimSelection(
 }
 
 /**
- * Checks the selected claims against verified mdoc claims, matched by
- * element name (see {@link mdocClaimName}).
+ * Checks the selected claims against verified mdoc claims. A path
+ * `[namespace, element]` is checked against that namespace when the claims
+ * per namespace are known (OpenID4VP 1.0 Section 7.2), so that an element of
+ * the same name in another namespace neither satisfies it nor decides its
+ * `values` check. A path without namespace, and a result without namespaces,
+ * is matched by element name (see {@link mdocClaimName}).
  */
 export function evaluateMdocClaimSelection(
     claims: Record<string, unknown>,
     selectedClaims: DcqlClaimQuery[],
+    claimsByNamespace?: Record<string, Record<string, unknown>>,
 ): ClaimSelectionResult {
     return evaluate(selectedClaims, (claim) => {
+        if (claimsByNamespace && claim.path.length > 1) {
+            // A configured path may hold numbers; elements are named by text.
+            const namespace = String(claim.path[0]);
+            const element = String(claim.path[1]);
+            const nsClaims = Object.hasOwn(claimsByNamespace, namespace)
+                ? claimsByNamespace[namespace]
+                : undefined;
+            return nsClaims && Object.hasOwn(nsClaims, element)
+                ? [nsClaims[element]]
+                : [];
+        }
         const name = mdocClaimName(claim.path);
         return Object.hasOwn(claims, name) ? [claims[name]] : [];
     });
