@@ -450,6 +450,49 @@ describe("Issuance - refresh token that carries the claims", () => {
         expect(response.body.error).toBe("invalid_grant");
     });
 
+    test("revoking the credentials of a session stops its opaque refresh token", async () => {
+        await configure("session");
+        const { sessionId, accessTokenResponse, issue, refresh } =
+            await redeemOffer();
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        expect(refreshToken.split(".")).toHaveLength(1);
+        await issue(accessTokenResponse.access_token);
+        // A refresh renews the credentials while they are valid.
+        const renewed = await refresh(refreshToken).expect(200);
+        await issue(renewed.body.access_token);
+
+        await api()
+            .post("/session/revoke", { sessionId, status: 1 })
+            .expect(204);
+
+        const response = await refresh(refreshToken).expect(400);
+        expect(response.body).toMatchObject({
+            error: "invalid_grant",
+            error_description:
+                "The credentials of this refresh_token were revoked",
+        });
+    });
+
+    test("an opaque refresh token of another session keeps working after a revocation", async () => {
+        await configure("session");
+        const revoked = await redeemOffer();
+        await revoked.issue(revoked.accessTokenResponse.access_token);
+        const other = await redeemOffer();
+        await other.issue(other.accessTokenResponse.access_token);
+
+        await api()
+            .post("/session/revoke", {
+                sessionId: revoked.sessionId,
+                status: 1,
+            })
+            .expect(204);
+
+        const response = await other
+            .refresh(other.accessTokenResponse.refresh_token as string)
+            .expect(200);
+        expect(response.body.access_token).toEqual(expect.any(String));
+    });
+
     test("sealed refresh tokens stop working when the setting is turned off", async () => {
         await configure("token");
         const { accessTokenResponse, refresh } = await redeemOffer();

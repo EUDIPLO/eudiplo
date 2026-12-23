@@ -41,6 +41,7 @@ import {
     CHAINED_AS_SESSION_REPOSITORY,
     type ChainedAsSessionRepository,
 } from "../../src/issuer/issuance/oid4vci/authorization/ports/chained-as-session.repository.js";
+import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import { CleanupSessions } from "../../src/session/application/cleanup-sessions.js";
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { LegalHolds } from "../../src/session/application/legal-holds.js";
@@ -1899,6 +1900,38 @@ describe("Issuance - Chained AS Flow", () => {
         // The refresh token is gone, as the built-in server's goes with the
         // claims.
         expect((await chainedSessionOf(sessionId)).refreshToken).toBeNull();
+    });
+
+    test("a refresh through the issuance session is refused once a credential of the session is revoked", async () => {
+        const { sessionId, first, token } = await sessionModeTokens();
+        const refreshed = await token({
+            grant_type: "refresh_token",
+            refresh_token: first.body.refresh_token,
+        }).expect(200);
+
+        // A credential issued in the session, then revoked by the operator.
+        await app
+            .get(StatusListService)
+            .createEntry(
+                { id: sessionId, tenantId: "haip" } as Session,
+                "pid-no-key",
+            );
+        await request(app.getHttpServer())
+            .post("/session/revoke")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ sessionId, status: 1 })
+            .expect(204);
+
+        const refused = await token({
+            grant_type: "refresh_token",
+            refresh_token: refreshed.body.refresh_token,
+        }).expect(400);
+        expect(refused.body).toMatchObject({
+            error: "invalid_grant",
+            error_description:
+                "The credentials of this refresh_token were revoked",
+        });
     });
 
     test("a refresh through the issuance session is refused once its claims are due, unless a legal hold keeps them", async () => {

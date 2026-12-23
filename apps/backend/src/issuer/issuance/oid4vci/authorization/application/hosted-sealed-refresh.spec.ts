@@ -35,6 +35,7 @@ function helper(
         opened?: SealedRefreshGrant;
         issuance?: unknown;
         statuses?: number[];
+        sessionStatuses?: number[];
     } = {},
 ) {
     const sealer = {
@@ -59,6 +60,7 @@ function helper(
     };
     const statuses = {
         statuses: vi.fn(async () => options.statuses ?? []),
+        sessionStatuses: vi.fn(async () => options.sessionStatuses ?? []),
     };
     return {
         sealer,
@@ -88,6 +90,44 @@ describe("HostedSealedRefresh", () => {
                 sealedClaims: true,
             }),
         ).resolves.toBeUndefined();
+    });
+
+    it("refuses an opaque token once a credential of its issuance session is revoked or suspended", async () => {
+        for (const [status, description] of [
+            [1, "The credentials of this refresh_token were revoked"],
+            [2, "The credentials of this refresh_token are suspended"],
+        ] as const) {
+            const { hosted, statuses } = helper({ sessionStatuses: [status] });
+            await expect(
+                hosted.openForRefresh({
+                    tenantId: "tenant-1",
+                    server: "chained",
+                    session: chained,
+                    refreshToken: "opaque",
+                    sealedClaims: false,
+                }),
+            ).rejects.toMatchObject({ code: "invalid_grant", description });
+            // Of the issuance session, not of the authorization session.
+            expect(statuses.sessionStatuses).toHaveBeenCalledExactlyOnceWith(
+                "tenant-1",
+                chained.issuerState,
+            );
+            expect(statuses.statuses).not.toHaveBeenCalled();
+        }
+    });
+
+    it("refuses a sealed token that no longer opens, without reading the session's credentials", async () => {
+        const { hosted, statuses } = helper();
+        await expect(
+            hosted.openForRefresh({
+                tenantId: "tenant-1",
+                server: "chained",
+                session: chained,
+                refreshToken: "a.b.c.d.e",
+                sealedClaims: true,
+            }),
+        ).rejects.toMatchObject({ code: "invalid_grant" });
+        expect(statuses.sessionStatuses).not.toHaveBeenCalled();
     });
 
     it("refuses a sealed token of another session, another server, or once sealing is off", async () => {

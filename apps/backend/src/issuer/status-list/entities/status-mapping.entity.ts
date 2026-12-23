@@ -105,7 +105,8 @@ export class StatusMapping {
      * (`RENEWAL_STATUS_CHANGE_CAUSES`) left the credential revoked or
      * suspended. A sealed refresh grant refuses to refresh while one of its
      * entries holds it, also when EUDIPLO later revokes a suspended
-     * credential for a renewal. Null until such a change.
+     * credential for a renewal; so does the refresh token of the session
+     * (`refreshTokenClaims: "session"`). Null until such a change.
      */
     @Column({ type: "boolean", nullable: true })
     holdsRefreshGrant?: boolean | null;

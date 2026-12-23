@@ -212,6 +212,8 @@ export const builtInAuthorizationServerProviders = [
         ): RefreshGrantCredentialStatuses => ({
             statuses: (tenantId, refreshGrantId) =>
                 statusLists.refreshGrantStatuses(tenantId, refreshGrantId),
+            sessionStatuses: (tenantId, sessionId) =>
+                statusLists.sessionRefreshStatuses(tenantId, sessionId),
         }),
     },
     {

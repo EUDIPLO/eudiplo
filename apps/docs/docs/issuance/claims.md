@@ -37,7 +37,7 @@ With a refresh token, a wallet fetches a new batch of credentials without the us
 | Claims of a new batch | Current values from attribute providers and claim sources; inline offer claims as given | The values of the first token request, until the token expires |
 | After the session's claims are cleared | Refresh is refused with `invalid_grant` ([details](authorization-servers.md#refresh-tokens)) | Refresh keeps working |
 | Personal data kept for the refresh token | The session's claims | None; the claims of each refresh only while its access token lives ([details](authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
-| Withdraw a later batch | The source refuses it, for example when the person is no longer entitled | [Revoke](revocation.md) the credentials or [stop the grant](authorization-servers.md#refresh-tokens-that-carry-the-claims) |
+| Withdraw a later batch | The source refuses it, for example when the person is no longer entitled, or you [revoke](revocation.md) the credentials of the session | [Revoke](revocation.md) the credentials or [stop the grant](authorization-servers.md#refresh-tokens-that-carry-the-claims) |
 | Approval, deferred claims | Apply to every new batch | No refresh token ([limits](authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
 
 Pick a mode with these questions:

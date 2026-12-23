@@ -1,6 +1,7 @@
 /**
- * The status of the credentials issued under a sealed refresh grant
- * (`refreshTokenClaims: "token"`), which a refresh checks.
+ * The status of the credentials a refresh token would renew, which a refresh
+ * checks: those of a sealed refresh grant (`refreshTokenClaims: "token"`) or
+ * those of the issuance session (`refreshTokenClaims: "session"`).
  */
 export interface RefreshGrantCredentialStatuses {
     /**
@@ -9,6 +10,9 @@ export interface RefreshGrantCredentialStatuses {
      * 2 suspended, …); empty if there is none.
      */
     statuses(tenantId: string, refreshGrantId: string): Promise<number[]>;
+
+    /** The same for the credentials issued in one issuance session. */
+    sessionStatuses(tenantId: string, sessionId: string): Promise<number[]>;
 }
 
 export const REFRESH_GRANT_CREDENTIAL_STATUSES = Symbol(
