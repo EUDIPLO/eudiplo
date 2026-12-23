@@ -487,9 +487,10 @@ describe("Issuance - refresh token that carries the claims", () => {
             })
             .expect(204);
 
-        await other
+        const response = await other
             .refresh(other.accessTokenResponse.refresh_token as string)
             .expect(200);
+        expect(response.body.access_token).toEqual(expect.any(String));
     });
 
     test("sealed refresh tokens stop working when the setting is turned off", async () => {
