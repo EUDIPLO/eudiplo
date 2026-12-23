@@ -23,10 +23,58 @@ describe("ResolveCredentialProofs", () => {
     );
 
     it("selects JWT proofs", () => {
-        expect(useCase.execute({ jwt: ["jwt-1", "jwt-2"] }, required)).toEqual({
+        expect(
+            useCase.execute(
+                { jwt: ["jwt-1", "jwt-2"] },
+                { required: true, batchSize: 2 },
+            ),
+        ).toEqual({
             proofType: "jwt",
             values: ["jwt-1", "jwt-2"],
         });
+        expect(useCase.execute({ jwt: ["jwt-1"] }, required)).toEqual({
+            proofType: "jwt",
+            values: ["jwt-1"],
+        });
+    });
+
+    it.each([
+        [undefined, 2],
+        [1, 2],
+        [2, 3],
+    ])(
+        "rejects more JWT proofs than the batch size %s allows",
+        (batchSize, count) => {
+            const jwt = Array.from({ length: count }, (_, i) => `jwt-${i}`);
+            let thrown: unknown;
+            try {
+                useCase.execute({ jwt }, { required: true, batchSize });
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeInstanceOf(CredentialProofResolutionError);
+            expect(thrown).toMatchObject({
+                code: "invalid_credential_request",
+            });
+        },
+    );
+
+    it("rejects the same JWT proof sent twice", () => {
+        expect(() =>
+            useCase.execute(
+                { jwt: ["jwt-1", "jwt-1"] },
+                { required: true, batchSize: 2 },
+            ),
+        ).toThrow("The request contains the same key proof more than once");
+    });
+
+    it("counts no proofs of a configuration that needs none", () => {
+        expect(
+            useCase.execute(
+                { jwt: ["jwt-1", "jwt-2", "jwt-3"] },
+                { required: false, batchSize: 1 },
+            ),
+        ).toBeUndefined();
     });
 
     it("selects exactly one attestation proof", () => {

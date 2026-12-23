@@ -42,6 +42,7 @@ import {
     IncompletePresentationError,
     MultiplePresentationsNotAllowedError,
     type PresentationQuery,
+    PresentationRequestNotFetchedError,
     UnknownPresentedCredentialError,
     type VerifiedPresentation,
     VerifyPresentationResponse,
@@ -396,10 +397,10 @@ export class Oid4vpService {
                     },
                     state: presentationRequestState(session),
                     transaction_data,
-                    //TODO: check if this value is correct accroding to https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#name-aud-of-a-request-object
-                    aud: clientId.startsWith(`${ClientIdScheme.X509_SAN_DNS}:`)
-                        ? host
-                        : "https://self-issued.me/v2",
+                    // OpenID4VP 1.0 Section 5.8: EUDIPLO performs no dynamic
+                    // discovery of the wallet's metadata, so the audience is
+                    // the static one, whatever the client identifier prefix.
+                    aud: "https://self-issued.me/v2",
                     exp: Math.floor(Date.now() / 1000) + lifeTime,
                     iat: Math.floor(Date.now() / 1000),
                     verifier_info: regCert
@@ -565,6 +566,7 @@ export class Oid4vpService {
                 cert,
                 this.certService,
                 values.clientIdScheme,
+                this.settings.publicUrl,
             );
         }
 
@@ -1116,6 +1118,9 @@ function presentationVerificationException(error: unknown): unknown {
             error.details,
             error.code,
         );
+    }
+    if (error instanceof PresentationRequestNotFetchedError) {
+        return new BadRequestException(error.message);
     }
     if (error instanceof UnknownPresentedCredentialError) {
         return new ConflictException(error.message);

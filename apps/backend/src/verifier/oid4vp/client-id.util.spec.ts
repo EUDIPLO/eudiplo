@@ -29,4 +29,22 @@ describe("createClientId", () => {
         ).toBe("x509_san_dns:verifier.example.com");
         expect(certService.getCertHash).not.toHaveBeenCalled();
     });
+
+    it("asks for the DNS SAN of the host the response_uri is built from", () => {
+        const certService = {
+            getCertHash: vi.fn(),
+            getCertDnsName: vi.fn().mockReturnValue("verifier.example.com"),
+        };
+
+        createClientId(
+            cert,
+            certService,
+            ClientIdScheme.X509_SAN_DNS,
+            "https://verifier.example.com:8443/base",
+        );
+        expect(certService.getCertDnsName).toHaveBeenCalledWith(
+            cert,
+            "verifier.example.com",
+        );
+    });
 });

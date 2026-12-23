@@ -217,6 +217,31 @@ describe("Issuance - Pre-authorized Code Flow", () => {
         expect(unknownNotification.body).toMatchObject({
             error: "invalid_notification_id",
         });
+
+        // A request the endpoint does not understand answers its own error
+        // code, with a token; without one, only the missing token is told.
+        const notify = (authorization?: string) => {
+            const post = request(app.getHttpServer())
+                .post(
+                    new URL(
+                        issuerMetadata.credentialIssuer.notification_endpoint!,
+                    ).pathname,
+                )
+                .trustLocalhost();
+            if (authorization) post.set("Authorization", authorization);
+            return post.send({ notification_id: "unknown", event: "opened" });
+        };
+        const unknownEvent = await notify(
+            `Bearer ${accessTokenResponse.access_token}`,
+        );
+        expect(unknownEvent.status).toBe(400);
+        expect(unknownEvent.body).toMatchObject({
+            error: "invalid_notification_request",
+            error_description: expect.stringContaining("event"),
+        });
+        const withoutToken = await notify();
+        expect(withoutToken.status).toBe(401);
+        expect(withoutToken.headers["www-authenticate"]).toBeDefined();
     });
 
     test("rejects a replayed DPoP proof at the credential endpoint", async () => {
@@ -305,8 +330,12 @@ describe("Issuance - Pre-authorized Code Flow", () => {
         const replay = await credentialRequest();
         expect(replay.status).toBe(401);
         expect(replay.headers["www-authenticate"]).toContain("DPoP");
+        // RFC 9449 Section 7.1: the proof was refused, not the token.
+        expect(replay.headers["www-authenticate"]).toContain(
+            'error="invalid_dpop_proof"',
+        );
         expect(replay.body).toMatchObject({
-            error: "invalid_token",
+            error: "invalid_dpop_proof",
             error_description: expect.stringContaining("has already been used"),
         });
     });
@@ -327,7 +356,9 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 .send(body);
             expect(response.status).toBe(401);
             expect(response.body).toMatchObject({ error: "invalid_token" });
-            expect(response.headers["www-authenticate"]).toBeDefined();
+            expect(response.headers["www-authenticate"]).toContain(
+                'error="invalid_token"',
+            );
         },
     );
 

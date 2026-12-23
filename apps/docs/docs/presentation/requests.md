@@ -60,7 +60,7 @@ Use `response_type: "uri"` for both. Show `crossDeviceUri` as QR code when the u
 The wallet identifies EUDIPLO by the `client_id` in the request, set by `clientIdScheme`:
 
 - `x509_hash` (default): `x509_hash:<base64url SHA-256 of the leaf certificate>`. Works with any access certificate, including self-signed ones.
-- `x509_san_dns`: `x509_san_dns:<first DNS name in the leaf certificate's subjectAltName>`. Use it when a wallet only accepts DNS-based client identifiers. Certificates that EUDIPLO generates contain the host name of `PUBLIC_URL`; an imported certificate without DNS name fails with `400`.
+- `x509_san_dns`: `x509_san_dns:<DNS name in the leaf certificate's subjectAltName>`: the name that equals the host of `PUBLIC_URL`, which wallets compare with the host of the `response_uri`, otherwise the first one. Import an access certificate that names the host of `PUBLIC_URL`; with another name, wallets that apply the rule refuse the request. Use it when a wallet only accepts DNS-based client identifiers. Certificates that EUDIPLO generates contain the host name of `PUBLIC_URL`; an imported certificate without DNS name fails with `400`.
 - `openid_federation`: `openid_federation:<entity ID>` of the tenant's [OpenID Federation entity](../trust/federation.md#oid4vp-requests-with-a-federation-client-identifier). The request object carries no certificate (`x5c`); the wallet picks the access key by its `kid` from the federation metadata, and the wallet takes the verifier metadata from the trust chain. Needs `openid_credential_verifier` in `federation.entityTypes` and a valid `federation.entityId` ([rule](../trust/federation.md#configure-federation-for-issuance)) in the issuance configuration, else `400`.
 
 ## Digital Credentials API

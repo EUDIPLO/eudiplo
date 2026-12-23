@@ -7,7 +7,7 @@ const EVENT_DESCRIPTION_PATTERN = /^[\x20\x21\x23-\x5B\x5D-\x7E]*$/;
 
 // Not strict: OID4VCI 1.0 section 11.1 requires the issuer to ignore
 // unrecognized parameters, so they are stripped instead of rejected.
-const NotificationRequestSchema = z.object({
+export const NotificationRequestSchema = z.object({
     notification_id: z.string(),
     event: z.enum([
         "credential_accepted",
