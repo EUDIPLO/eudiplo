@@ -1,6 +1,7 @@
 import type { ResolveExternalAuthorizationSession } from "../../../../session/application/resolve-external-authorization-session.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import { SessionStatus } from "../../../../session/domain/session-state.js";
 import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
 import type { AuthorizationIdentity } from "../../../configuration/credentials/domain/authorization-identity.js";
 import {
@@ -9,6 +10,8 @@ import {
     type CredentialClaimsResult,
     DEFAULT_DEFERRED_INTERVAL,
 } from "../../../configuration/credentials/domain/credential-claims.js";
+import { refreshGrantStop } from "../authorization/domain/sealed-refresh-grant.js";
+import type { RefreshGrantCredentialStatuses } from "../authorization/ports/refresh-grant-credential-status.js";
 import type { CredentialAuthorizationSources } from "../ports/credential-authorization-sources.js";
 import {
     type CorrelateCredentialTokenSession,
@@ -35,6 +38,8 @@ export class ResolveCredentialSession {
         >,
         private readonly claims: CredentialClaimsProvider,
         private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
+        /** As the refresh check reads them: the same rule stops both. */
+        private readonly statuses: RefreshGrantCredentialStatuses,
     ) {}
     async execute(
         tenantId: string,
@@ -107,6 +112,8 @@ export class ResolveCredentialSession {
                 );
         }
         onSession(session);
+        if (reference.kind !== "external")
+            await this.assertSessionStillIssues(tenantId, session);
         // A session of a sealed refresh grant is issued only from the claims
         // the grant sealed. Once they are removed (its access token expired,
         // or retention), it must not fall back to the configuration's own
@@ -135,6 +142,40 @@ export class ResolveCredentialSession {
             isExternalAsToken: reference.kind === "external",
             isChainedAsToken: reference.kind === "chained",
         };
+    }
+
+    /**
+     * A session of a hosted authorization server issues no further
+     * credential once it was cancelled, or once a credential issued for it
+     * (or for its refresh grant) is revoked, or while one is suspended. The
+     * refresh token stops by the same rule; without this check the access
+     * token the wallet still holds would get a valid credential again until
+     * it expires. Sessions of an external authorization server follow their
+     * own rule (`acceptsBoundUser`).
+     *
+     * @throws CredentialSessionAuthorizationDenied
+     */
+    private async assertSessionStillIssues(
+        tenantId: string,
+        session: SessionData,
+    ): Promise<void> {
+        // Reachable only for a session redeemed on a release that still let
+        // it be cancelled afterwards; cancelling refuses a redeemed session.
+        if (session.status === SessionStatus.Cancelled)
+            throw new CredentialSessionAuthorizationDenied(
+                "The issuance session was cancelled",
+            );
+        const stop = refreshGrantStop(
+            session.refreshGrantId
+                ? await this.statuses.statuses(tenantId, session.refreshGrantId)
+                : await this.statuses.sessionStatuses(tenantId, session.id),
+        );
+        if (stop)
+            throw new CredentialSessionAuthorizationDenied(
+                stop === "revoked"
+                    ? "The credentials of this session were revoked"
+                    : "The credentials of this session are suspended",
+            );
     }
 
     /**

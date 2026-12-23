@@ -109,6 +109,10 @@ import { AuthorizationModule } from "./oid4vci/authorization/authorization.modul
 import { AuthorizationServersService } from "./oid4vci/authorization/authorization-servers/authorization-servers.service.js";
 import { AuthorizeService } from "./oid4vci/authorization/authorize/authorize.service.js";
 import { ChainedAsService } from "./oid4vci/authorization/chained-as/chained-as.service.js";
+import {
+    REFRESH_GRANT_CREDENTIAL_STATUSES,
+    type RefreshGrantCredentialStatuses,
+} from "./oid4vci/authorization/ports/refresh-grant-credential-status.js";
 import { CredentialAccessTokenVerifier } from "./oid4vci/credential-access-token.verifier.js";
 import { CredentialNonceModule } from "./oid4vci/credential-nonce.module.js";
 import { CredentialOfferReferenceController } from "./oid4vci/credential-offer-reference.controller.js";
@@ -794,6 +798,7 @@ interface OfferSessionResolvers {
                 ResolveExternalAuthorizationSession,
                 CREDENTIAL_CLAIMS_PROVIDER,
                 CheckSubjectBinding,
+                REFRESH_GRANT_CREDENTIAL_STATUSES,
             ],
             useFactory: (
                 correlation: CorrelateCredentialTokenSession,
@@ -802,6 +807,7 @@ interface OfferSessionResolvers {
                 externalSessions: ResolveExternalAuthorizationSession,
                 claims: CredentialClaimsProvider,
                 subjectBinding: CheckSubjectBinding,
+                statuses: RefreshGrantCredentialStatuses,
             ) =>
                 new ResolveCredentialSession(
                     correlation,
@@ -810,6 +816,7 @@ interface OfferSessionResolvers {
                     externalSessions,
                     claims,
                     subjectBinding,
+                    statuses,
                 ),
         },
         WellKnownService,
