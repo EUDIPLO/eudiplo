@@ -73,12 +73,27 @@ export class ResolveCredentialSession {
             };
         } else if (reference.kind === "external") {
             session = await this.externalSessions.execute(
-                tenantId,
-                token.iss,
-                token.sub,
-                reference.authorizationServerId,
-                reference.bindingClaim,
-                reference.walletReference,
+                {
+                    tenantId,
+                    externalIssuer: token.iss,
+                    externalSubject: token.sub,
+                    authorizationServerId: reference.authorizationServerId,
+                    walletReference: reference.walletReference,
+                },
+                (known) => {
+                    try {
+                        assertExternalTokenWithinOffer(
+                            known,
+                            token.authorization_details,
+                            credentialConfigurationId,
+                        );
+                    } catch (error) {
+                        // Refused before the user is bound to the session,
+                        // but recorded there.
+                        onSession(known);
+                        throw error;
+                    }
+                },
             );
         } else {
             session = await this.sessions.getForTenant(
@@ -91,13 +106,6 @@ export class ResolveCredentialSession {
                 );
         }
         onSession(session);
-        // Before the claims: an attribute provider is not asked for them.
-        if (reference.kind === "external")
-            assertExternalTokenWithinOffer(
-                session,
-                token.authorization_details,
-                credentialConfigurationId,
-            );
         // A session of a sealed refresh grant is issued only from the claims
         // the grant sealed. Once they are removed (its access token expired,
         // or retention), it must not fall back to the configuration's own

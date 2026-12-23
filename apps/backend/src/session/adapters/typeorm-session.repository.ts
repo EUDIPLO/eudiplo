@@ -16,7 +16,7 @@ import { isConfigAllowListLimited } from "../../auth/client/domain/config-allow-
 import { hashAuthorizationCode } from "../../issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 import { StatusMapping } from "../../issuer/status-list/entities/status-mapping.entity.js";
 import type {
-    ExternalSessionBinding,
+    ExternalAuthorization,
     NewSession,
     SessionData,
     SessionResultUpdate,
@@ -248,31 +248,34 @@ export class TypeOrmSessionRepository implements SessionRepository {
     }
 
     async bindExternalAuthorization(
-        binding: ExternalSessionBinding,
-    ): Promise<SessionData | null> {
-        const where = {
-            walletNonce: binding.walletReference,
+        tenantId: string,
+        sessionId: string,
+        authorization: ExternalAuthorization,
+    ): Promise<boolean> {
+        const now = new Date();
+        const unbound = {
+            tenantId,
+            id: sessionId,
             ...typeWhere("issuance"),
-            tenantId: binding.tenantId,
-            authorizationServerId: binding.authorizationServerId,
+            authorizationServerId: authorization.authorizationServerId,
             status: SessionStatus.Active,
+            consumed: false,
+            externalIssuer: IsNull(),
+            externalSubject: IsNull(),
         };
-        const existing = await this.findSession(where);
-        // A pre-authorized offer is redeemed with its code and tx_code only. One
-        // created up to 11.3.0 may name an external server.
-        if (
-            !existing ||
-            existing.credentialPayload?.flow === "pre_authorized_code"
-        )
-            return null;
-        await this.sessions.update(
-            { id: existing.id, tenantId: binding.tenantId },
+        const result = await this.sessions.update(
+            [
+                { ...unbound, expiresAt: IsNull() },
+                { ...unbound, expiresAt: MoreThan(now) },
+            ],
             {
-                externalIssuer: binding.externalIssuer,
-                externalSubject: binding.externalSubject,
+                externalIssuer: authorization.externalIssuer,
+                externalSubject: authorization.externalSubject,
+                consumed: true,
+                consumedAt: now,
             },
         );
-        return existing;
+        return (result.affected ?? 0) > 0;
     }
 
     private async findSession(
