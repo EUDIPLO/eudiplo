@@ -315,18 +315,37 @@ export class TypeOrmSessionRepository implements SessionRepository {
         };
     }
 
-    async incrementFailedTxCodeAttempts(
+    async reserveTxCodeAttempt(
         tenantId: string,
         sessionId: string,
+        maxAttempts: number,
     ): Promise<number | null> {
         const where = { id: sessionId, tenantId };
-        await this.sessions.increment(where, "txCodeFailedAttempts", 1);
+        // The limit is part of the statement: a count read beforehand would
+        // let every concurrent request pass.
+        const result = await this.sessions.increment(
+            { ...where, txCodeFailedAttempts: LessThan(maxAttempts) },
+            "txCodeFailedAttempts",
+            1,
+        );
+        if (!result.affected) return null;
         const session = await this.sessions.findOne({
             where,
             select: { id: true, txCodeFailedAttempts: true },
             loadEagerRelations: false,
         });
-        return session ? (session.txCodeFailedAttempts ?? 0) : null;
+        return session ? session.txCodeFailedAttempts : null;
+    }
+
+    async releaseTxCodeAttempt(
+        tenantId: string,
+        sessionId: string,
+    ): Promise<void> {
+        await this.sessions.decrement(
+            { id: sessionId, tenantId, txCodeFailedAttempts: MoreThan(0) },
+            "txCodeFailedAttempts",
+            1,
+        );
     }
 
     async listForTenant(

@@ -378,6 +378,54 @@ describe("Issuance - Pre-authorized Code Flow", () => {
         });
     });
 
+    test("a right tx_code after a wrong one gets the token, and only the wrong one is counted", async () => {
+        const offerResponse = await request(app.getHttpServer())
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+                tx_code: "1234",
+            })
+            .expect(201);
+        const client = new Openid4vciClient({
+            callbacks: {
+                ...callbacks,
+                clientAuthentication: clientAuthenticationAnonymous(),
+            },
+        });
+        const credentialOffer = await client.resolveCredentialOffer(
+            offerResponse.body.uri,
+        );
+        const issuerMetadata = await client.resolveIssuerMetadata(
+            credentialOffer.credential_issuer,
+        );
+        const token = (txCode: string) =>
+            client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+                txCode,
+            });
+
+        await expect(token("0000")).rejects.toMatchObject({
+            errorResponse: {
+                error: "invalid_grant",
+                error_description: "Invalid 'tx_code' provided",
+            },
+        });
+        const { accessTokenResponse } = await token("1234");
+        expect(accessTokenResponse.access_token).toBeDefined();
+
+        const session = await request(app.getHttpServer())
+            .get(`/session/${offerResponse.body.session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.txCodeFailedAttempts).toBe(1);
+    });
+
     test("locks the pre-authorized code after repeated wrong tx_code attempts", async () => {
         const offerResponse = await request(app.getHttpServer())
             .post("/issuer/offer")

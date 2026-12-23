@@ -23,10 +23,10 @@ import { CleanupSessions } from "./application/cleanup-sessions.js";
 import { CreateSession } from "./application/create-session.js";
 import { LegalHolds } from "./application/legal-holds.js";
 import { OfferClaimsRemoved } from "./application/offer-claims-removed.js";
-import { RecordFailedTxCodeAttempt } from "./application/record-failed-tx-code-attempt.js";
 import { ResolveExternalAuthorizationSession } from "./application/resolve-external-authorization-session.js";
 import { SessionClaimsHolders } from "./application/session-claims-holders.js";
 import { SessionStore } from "./application/session-store.js";
+import { TxCodeAttempts } from "./application/tx-code-attempts.js";
 import { type LegalHoldData } from "./domain/legal-hold.js";
 import { SessionCleanupMode } from "./domain/session-retention.js";
 import { LegalHold } from "./entities/legal-hold.entity.js";
@@ -136,10 +136,10 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
             ) => new ResolveExternalAuthorizationSession(sessions, context),
         },
         {
-            provide: RecordFailedTxCodeAttempt,
+            provide: TxCodeAttempts,
             inject: [SESSION_REPOSITORY],
             useFactory: (sessions: SessionRepository) =>
-                new RecordFailedTxCodeAttempt(sessions),
+                new TxCodeAttempts(sessions),
         },
         {
             provide: SESSION_RETENTION_POLICIES,
@@ -303,7 +303,7 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
         CreateSession,
         ChangeSessionState,
         ResolveExternalAuthorizationSession,
-        RecordFailedTxCodeAttempt,
+        TxCodeAttempts,
         SessionConfigService,
         SessionEventsService,
         SessionLoggingModule,

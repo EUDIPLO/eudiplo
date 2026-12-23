@@ -141,14 +141,21 @@ export interface SessionRepository {
     ): Promise<boolean>;
 
     /**
-     * Atomically increment, then read the current count in the same tenant scope.
-     * Concurrent callers may observe the same count; no increments may be lost.
-     * Return null if the session is missing.
+     * Counts one more transaction-code attempt, in one statement and only
+     * while the session has fewer than `maxAttempts`: of concurrent callers,
+     * no more than the attempts left succeed.
+     * @returns the count read after it, which concurrent callers may have
+     * raised further, or null when nothing was counted (limit reached, or no
+     * such session in the tenant)
      */
-    incrementFailedTxCodeAttempts(
+    reserveTxCodeAttempt(
         tenantId: string,
         sessionId: string,
+        maxAttempts: number,
     ): Promise<number | null>;
+
+    /** Takes one transaction-code attempt off the count, never below zero. */
+    releaseTxCodeAttempt(tenantId: string, sessionId: string): Promise<void>;
 
     listForTenant(
         tenantId: string,

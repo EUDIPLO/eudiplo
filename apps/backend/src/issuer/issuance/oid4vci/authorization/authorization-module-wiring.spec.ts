@@ -10,8 +10,8 @@ import {
 } from "../../../../event-register/ports/event-recorder.js";
 import { ENCRYPTION_KEY_PROVIDER } from "../../../../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
-import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
 import { SessionStore } from "../../../../session/application/session-store.js";
+import { TxCodeAttempts } from "../../../../session/application/tx-code-attempts.js";
 import { SessionConfigService } from "../../../../session/session-config.service.js";
 import { WalletAttestationService } from "../../../../trust/wallet-attestation.service.js";
 import { CREDENTIAL_CLAIMS_PROVIDER } from "../../../configuration/credentials/domain/credential-claims.js";
@@ -79,7 +79,7 @@ describe("AuthorizationModule wiring", () => {
                 { provide: WalletAttestationService, useValue: {} },
                 { provide: KeyChainService, useValue: {} },
                 { provide: SessionStore, useValue: {} },
-                { provide: RecordFailedTxCodeAttempt, useValue: {} },
+                { provide: TxCodeAttempts, useValue: {} },
                 { provide: CreateSession, useValue: {} },
                 { provide: DPOP_PROOF_REPLAY_REGISTRY, useValue: dpopProofs },
                 { provide: EVENT_RECORDER, useValue: events },

@@ -18,8 +18,11 @@ import {
     NO_EVENTS,
 } from "../../../../../event-register/ports/event-recorder.js";
 import type { CreateSession } from "../../../../../session/application/create-session.js";
-import type { RecordFailedTxCodeAttempt } from "../../../../../session/application/record-failed-tx-code-attempt.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
+import type {
+    TxCodeAttempt,
+    TxCodeAttempts,
+} from "../../../../../session/application/tx-code-attempts.js";
 import type {
     NewSession,
     SessionData,
@@ -70,7 +73,6 @@ import {
     findBuiltInAuthorizationServer,
     hashAuthorizationCode,
     hashRefreshToken,
-    isTxCodeLocked,
     preAuthorizedCodeExpiresAt,
     refreshTokenExpiresAt,
     resolveRefreshTokenPolicy,
@@ -213,8 +215,8 @@ export class ExchangeAccessToken {
             | "updateIfUnconsumed"
         >,
         private readonly txCodeAttempts: Pick<
-            RecordFailedTxCodeAttempt,
-            "execute"
+            TxCodeAttempts,
+            "reserve" | "release"
         >,
         private readonly configuration: BuiltInAuthorizationServerConfiguration,
         private readonly metadata: Pick<
@@ -455,52 +457,75 @@ export class ExchangeAccessToken {
             const maxAttempts =
                 issuanceConfig.txCodeMaxAttempts ??
                 DEFAULT_TX_CODE_MAX_ATTEMPTS;
-            // Brute-force protection: reject once the session is locked.
-            if (
-                session.credentialPayload?.tx_code &&
-                isTxCodeLocked(session.txCodeFailedAttempts, maxAttempts)
-            ) {
-                throw new OAuthError(
-                    "invalid_grant",
-                    TX_CODE_LOCKED_DESCRIPTION,
-                    {
-                        logDetail: `Session ${session.id} is locked after ${session.txCodeFailedAttempts} failed tx_code attempts`,
-                    },
+            const expectedPreAuthorizedCode = storedCode(
+                (parsed.grant as PreAuthorizedCodeGrant).preAuthorizedCode,
+                session.authorization_code,
+            );
+            const codeExpiresAt = preAuthorizedCodeExpiresAt(
+                session.createdAt,
+                await this.configuration.sessionTtlSeconds(tenantId),
+            );
+            // Brute-force protection: the request takes one of the offer's
+            // attempts before its code is compared, in one conditional
+            // update. A count read with the session would let every request
+            // sent in parallel test a code. Nothing but the comparison
+            // comes between taking the attempt and giving it back.
+            let attempt: TxCodeAttempt | undefined;
+            if (session.credentialPayload?.tx_code) {
+                attempt = await this.txCodeAttempts.reserve(
+                    tenantId,
+                    session.id,
+                    maxAttempts,
                 );
-            }
-
-            ({ dpop } = await server
-                .verifyPreAuthorizedCodeAccessTokenRequest({
-                    grant: parsed.grant as PreAuthorizedCodeGrant,
-                    accessTokenRequest: parsed.accessTokenRequest,
-                    request,
-                    dpop: {
-                        required: accessTokenSettings.dpopRequired,
-                        allowedSigningAlgs,
-                        jwt: parsed.dpop?.jwt,
-                        ...dpopProofChecks,
-                    },
-                    authorizationServerMetadata,
-                    expectedPreAuthorizedCode: storedCode(
-                        (parsed.grant as PreAuthorizedCodeGrant)
-                            .preAuthorizedCode,
-                        session.authorization_code,
-                    ),
-                    expectedTxCode: session.credentialPayload?.tx_code,
-                    preAuthorizedCodeExpiresAt: preAuthorizedCodeExpiresAt(
-                        session.createdAt,
-                        await this.configuration.sessionTtlSeconds(tenantId),
-                    ),
-                })
-                .catch(async (err) => {
-                    throw await this.preAuthorizedCodeError(
-                        err,
-                        tenantId,
-                        session,
-                        maxAttempts,
-                        (parsed.grant as PreAuthorizedCodeGrant).txCode,
+                if (!attempt) {
+                    throw new OAuthError(
+                        "invalid_grant",
+                        TX_CODE_LOCKED_DESCRIPTION,
+                        {
+                            // Locked, all attempts held by requests under
+                            // way, or the session deleted meanwhile.
+                            logDetail: `Session ${session.id} has no tx_code attempt left (limit ${maxAttempts})`,
+                        },
                     );
-                }));
+                }
+            }
+            // Only a wrong code keeps its attempt.
+            let wrongTxCode = false;
+            try {
+                ({ dpop } =
+                    await server.verifyPreAuthorizedCodeAccessTokenRequest({
+                        grant: parsed.grant as PreAuthorizedCodeGrant,
+                        accessTokenRequest: parsed.accessTokenRequest,
+                        request,
+                        dpop: {
+                            required: accessTokenSettings.dpopRequired,
+                            allowedSigningAlgs,
+                            jwt: parsed.dpop?.jwt,
+                            ...dpopProofChecks,
+                        },
+                        authorizationServerMetadata,
+                        expectedPreAuthorizedCode,
+                        expectedTxCode: session.credentialPayload?.tx_code,
+                        preAuthorizedCodeExpiresAt: codeExpiresAt,
+                    }));
+            } catch (err) {
+                const failure = preAuthorizedCodeError(
+                    err,
+                    session,
+                    maxAttempts,
+                    (parsed.grant as PreAuthorizedCodeGrant).txCode,
+                    attempt,
+                );
+                wrongTxCode = failure.wrongTxCode;
+                throw failure.error;
+            } finally {
+                // An attempt that cannot be given back stays counted. That
+                // must not replace the answer: the limit fails closed.
+                if (attempt && !wrongTxCode)
+                    await this.txCodeAttempts
+                        .release(tenantId, session.id)
+                        .catch(() => undefined);
+            }
         }
 
         if (grantType === authorizationCodeGrantIdentifier) {
@@ -1008,56 +1033,51 @@ export class ExchangeAccessToken {
         this.pendingRenewals.set(session, renewal);
         return session;
     }
+}
 
-    /**
-     * Map a failed pre-authorized code verification. A wrong `tx_code` is
-     * counted and locks the code once the configured limit is reached.
-     *
-     * The OAuth library reports its error code in `errorResponse.error` and
-     * signals a wrong transaction code as `invalid_grant` (OID4VCI 1.0,
-     * Section 6.3), so a wrong `tx_code` is recognized by comparing it with the
-     * expected value. DPoP and client attestation are checked by the library
-     * before the codes and report different error codes, so they are not
-     * counted.
-     */
-    private async preAuthorizedCodeError(
-        err: any,
-        tenantId: string,
-        session: SessionData,
-        maxAttempts: number,
-        providedTxCode: string | undefined,
-    ): Promise<OAuthError> {
-        const errorCode = toTokenErrorCode(
-            err?.errorResponse?.error ?? err?.error,
-        );
-        const expectedTxCode = session.credentialPayload?.tx_code;
-        const wrongTxCode =
-            errorCode === "invalid_tx_code" ||
+/**
+ * Map a failed pre-authorized code verification, and tell whether the
+ * `tx_code` was wrong: such a request keeps the attempt it took, and its
+ * answer says so when that was the last one.
+ *
+ * The OAuth library reports its error code in `errorResponse.error` and
+ * signals a wrong transaction code as `invalid_grant` (OID4VCI 1.0,
+ * Section 6.3), so a wrong `tx_code` is recognized by comparing it with the
+ * expected value. DPoP and client attestation are checked by the library
+ * before the codes and report different error codes, so they are not
+ * counted.
+ */
+function preAuthorizedCodeError(
+    err: any,
+    session: SessionData,
+    maxAttempts: number,
+    providedTxCode: string | undefined,
+    attempt: TxCodeAttempt | undefined,
+): { error: OAuthError; wrongTxCode: boolean } {
+    const errorCode = toTokenErrorCode(err?.errorResponse?.error ?? err?.error);
+    const expectedTxCode = session.credentialPayload?.tx_code;
+    const wrongTxCode =
+        !!attempt &&
+        (errorCode === "invalid_tx_code" ||
             (errorCode === "invalid_grant" &&
                 !!expectedTxCode &&
                 !!providedTxCode &&
-                providedTxCode !== expectedTxCode);
-        let logDetail: string | undefined;
-        if (wrongTxCode) {
-            const { failedAttempts, locked } =
-                await this.txCodeAttempts.execute(
-                    tenantId,
-                    session.id,
-                    maxAttempts,
-                );
-            if (locked) {
-                return new OAuthError(
-                    "invalid_grant",
-                    TX_CODE_LOCKED_DESCRIPTION,
-                    {
-                        logDetail: `Session ${session.id} locked after ${failedAttempts} failed tx_code attempts`,
-                    },
-                );
-            }
-            logDetail = `Failed tx_code attempt ${failedAttempts}/${maxAttempts} for session ${session.id}`;
-        }
-        return new OAuthError(errorCode, describeLibraryError(err), {
-            logDetail,
-        });
+                providedTxCode !== expectedTxCode));
+    if (attempt && wrongTxCode && attempt.last) {
+        return {
+            wrongTxCode,
+            error: new OAuthError("invalid_grant", TX_CODE_LOCKED_DESCRIPTION, {
+                logDetail: `Session ${session.id} locked after ${attempt.attempts} failed tx_code attempts`,
+            }),
+        };
     }
+    return {
+        wrongTxCode,
+        error: new OAuthError(errorCode, describeLibraryError(err), {
+            logDetail:
+                attempt && wrongTxCode
+                    ? `Failed tx_code attempt ${attempt.attempts}/${maxAttempts} for session ${session.id}`
+                    : undefined,
+        }),
+    };
 }

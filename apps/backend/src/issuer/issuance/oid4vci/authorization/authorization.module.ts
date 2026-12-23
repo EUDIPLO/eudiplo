@@ -17,9 +17,9 @@ import {
 import { SecretsModule } from "../../../../platform/secrets/secrets.module.js";
 import { TenantSecretModule } from "../../../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
-import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
 import { SessionClaimsHolders } from "../../../../session/application/session-claims-holders.js";
 import { SessionStore } from "../../../../session/application/session-store.js";
+import { TxCodeAttempts } from "../../../../session/application/tx-code-attempts.js";
 import { SessionModule } from "../../../../session/session.module.js";
 import { SessionConfigService } from "../../../../session/session-config.service.js";
 import { TrustModule } from "../../../../trust/trust.module.js";
@@ -263,7 +263,7 @@ export const builtInAuthorizationServerProviders = [
         inject: [
             OAUTH_AUTHORIZATION_SERVER_FACTORY,
             SessionStore,
-            RecordFailedTxCodeAttempt,
+            TxCodeAttempts,
             BUILT_IN_AUTHORIZATION_SERVER_CONFIGURATION,
             BuildBuiltInAuthorizationServerMetadata,
             CLIENT_ATTESTATION_VERIFIER,
@@ -282,7 +282,7 @@ export const builtInAuthorizationServerProviders = [
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
             sessions: SessionStore,
-            txCodeAttempts: RecordFailedTxCodeAttempt,
+            txCodeAttempts: TxCodeAttempts,
             configuration: BuiltInAuthorizationServerConfiguration,
             metadata: BuildBuiltInAuthorizationServerMetadata,
             clientAttestation: ClientAttestationVerifier,

@@ -528,9 +528,10 @@ export class Session {
     cancelReason?: string | null;
 
     /**
-     * Number of failed tx_code (transaction code) validation attempts.
-     * Used to enforce brute-force protection in the pre-authorized code flow.
-     * Reset implicitly when the session is consumed successfully.
+     * Number of wrong tx_code (transaction code) values sent for the offer,
+     * plus the token requests whose code is being compared right now.
+     * Enforces the brute-force protection of the pre-authorized code flow.
+     * Kept when the offer is redeemed.
      */
     @Column("int", { default: 0 })
     txCodeFailedAttempts!: number;

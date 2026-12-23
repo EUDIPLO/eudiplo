@@ -182,21 +182,27 @@ describe("session lifecycle module wiring", () => {
         expect(await repository.existsBy({ id })).toBe(false);
     });
 
-    it("records failed transaction codes through the production module wiring", async () => {
-        const { RecordFailedTxCodeAttempt } = await import(
-            "../../src/session/application/record-failed-tx-code-attempt.js"
+    it("limits transaction-code attempts through the production module wiring", async () => {
+        const { TxCodeAttempts } = await import(
+            "../../src/session/application/tx-code-attempts.js"
         );
-        const useCase = app.get(RecordFailedTxCodeAttempt);
+        const useCase = app.get(TxCodeAttempts);
         const id = randomUUID();
         const repository = db.getRepository(entities.Session);
         await repository.save({ id, tenantId: "tenant-a" });
-        expect(await useCase.execute("tenant-a", id, 2)).toEqual({
-            failedAttempts: 1,
-            locked: false,
+        expect(await useCase.reserve("tenant-a", id, 2)).toEqual({
+            attempts: 1,
+            last: false,
         });
-        expect(await useCase.execute("tenant-a", id, 2)).toEqual({
-            failedAttempts: 2,
-            locked: true,
+        expect(await useCase.reserve("tenant-a", id, 2)).toEqual({
+            attempts: 2,
+            last: true,
+        });
+        expect(await useCase.reserve("tenant-a", id, 2)).toBeUndefined();
+        await useCase.release("tenant-a", id);
+        expect(await useCase.reserve("tenant-a", id, 2)).toEqual({
+            attempts: 2,
+            last: true,
         });
         await repository.delete({ id });
     });
@@ -311,6 +317,120 @@ describe("session lifecycle module wiring", () => {
             expect(
                 (await repository.findOneByOrFail({ id })).txCodeFailedAttempts,
             ).toBe(2);
+        } finally {
+            vi.restoreAllMocks();
+            await repository.delete({ id });
+        }
+    });
+
+    it("lets a burst of token requests test no more transaction codes than the limit", async () => {
+        const { AuthorizeController } = await import(
+            "../../src/issuer/issuance/oid4vci/authorization/authorize/authorize.controller.js"
+        );
+        const { BuildBuiltInAuthorizationServerMetadata } = await import(
+            "../../src/issuer/issuance/oid4vci/authorization/application/build-built-in-authorization-server-metadata.js"
+        );
+        const { OAUTH_AUTHORIZATION_SERVER_FACTORY } = await import(
+            "../../src/issuer/issuance/oid4vci/authorization/ports/oauth-authorization-server-factory.js"
+        );
+        const { IssuanceService } = await import(
+            "../../src/issuer/configuration/issuance/issuance.service.js"
+        );
+        const { WalletAttestationService } = await import(
+            "../../src/trust/wallet-attestation.service.js"
+        );
+        const authorize = app.get(AuthorizeController);
+        const id = randomUUID();
+        const repository = db.getRepository(entities.Session);
+        await repository.save({
+            id,
+            tenantId: "tenant-a",
+            authorization_code: hashAuthorizationCode(id),
+            credentialPayload: { flow: "pre_authorized_code", tx_code: "1234" },
+        });
+        // Every code that reaches the comparison is a tested guess. The
+        // comparison waits, so that all requests have read the session
+        // before the first of them fails.
+        let compared = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const verification = vi.fn(async () => {
+            compared++;
+            await gate;
+            throw new Oauth2ServerErrorResponseError({
+                error: "invalid_grant",
+                error_description: "Invalid 'tx_code' provided",
+            });
+        });
+        vi.spyOn(
+            app.get(OAUTH_AUTHORIZATION_SERVER_FACTORY),
+            "forTenant",
+        ).mockReturnValue({
+            parseAccessTokenRequest: (options: {
+                accessTokenRequest: Record<string, string>;
+            }) => ({
+                grant: {
+                    grantType: options.accessTokenRequest.grant_type,
+                    preAuthorizedCode: id,
+                    txCode: options.accessTokenRequest.tx_code,
+                },
+                accessTokenRequest: options.accessTokenRequest,
+            }),
+            verifyPreAuthorizedCodeAccessTokenRequest: verification,
+        } as never);
+        vi.spyOn(
+            app.get(BuildBuiltInAuthorizationServerMetadata),
+            "execute",
+        ).mockResolvedValue({
+            issuer: "https://issuer.example",
+        } as never);
+        vi.spyOn(
+            app.get(IssuanceService),
+            "getIssuanceConfiguration",
+        ).mockResolvedValue({ txCodeMaxAttempts: 3 } as never);
+        vi.spyOn(
+            app.get(WalletAttestationService),
+            "verifyWalletAttestation",
+        ).mockResolvedValue(undefined);
+        const request = {
+            method: "POST",
+            url: "/token",
+            headers: {},
+        } as Parameters<typeof authorize.token>[1];
+        try {
+            const burst = Array.from({ length: 12 }, (_, guess) =>
+                authorize
+                    .token(
+                        {
+                            grant_type:
+                                "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+                            "pre-authorized_code": id,
+                            tx_code: String(9000 + guess),
+                        },
+                        request,
+                        "tenant-a",
+                    )
+                    .catch((error: { response: unknown }) => error.response),
+            );
+            // The refused requests answer without waiting for the gate.
+            await vi.waitFor(() => expect(compared).toBe(3), {
+                timeout: 10_000,
+            });
+            release();
+            const answers = await Promise.all(burst);
+            expect(compared).toBe(3);
+            expect(
+                answers.every(
+                    (answer) =>
+                        (answer as { error?: string }).error ===
+                        "invalid_grant",
+                ),
+            ).toBe(true);
+            expect(
+                (await repository.findOneByOrFail({ id })).txCodeFailedAttempts,
+            ).toBe(3);
         } finally {
             vi.restoreAllMocks();
             await repository.delete({ id });

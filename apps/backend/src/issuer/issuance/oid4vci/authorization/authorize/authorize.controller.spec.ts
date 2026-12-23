@@ -166,7 +166,10 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
         updateIfUnconsumed: vi.fn().mockResolvedValue(true),
     };
     const createSession = { execute: vi.fn().mockResolvedValue(undefined) };
-    const recordFailedTxCodeAttempt = { execute: vi.fn() };
+    const txCodeAttempts = {
+        reserve: vi.fn().mockResolvedValue({ attempts: 1, last: false }),
+        release: vi.fn().mockResolvedValue(undefined),
+    };
     const walletAttestation = {
         verifyWalletAttestation: vi.fn().mockResolvedValue(undefined),
     };
@@ -255,7 +258,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
                         : found;
                 },
             } as never,
-            recordFailedTxCodeAttempt,
+            txCodeAttempts,
             configuration,
             metadata,
             clientAttestation,
@@ -310,7 +313,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
         oauth,
         sessions,
         createSession,
-        recordFailedTxCodeAttempt,
+        txCodeAttempts,
         walletAttestation,
         keyChain,
         nonces,
@@ -885,8 +888,23 @@ describe("Built-in authorization server token endpoint", () => {
             );
         });
 
+        // The request never got as far as the transaction code.
+        const expectNoAttemptTaken = () => {
+            expect(h.txCodeAttempts.reserve).not.toHaveBeenCalled();
+            expect(h.txCodeAttempts.release).not.toHaveBeenCalled();
+        };
+        // The request took an attempt and its code was not wrong.
+        const expectAttemptGivenBack = () => {
+            expect(h.txCodeAttempts.reserve).toHaveBeenCalledTimes(1);
+            expect(h.txCodeAttempts.release).toHaveBeenCalledExactlyOnceWith(
+                TENANT,
+                "session-1",
+            );
+        };
+
         it("rejects a locked session before verifying", async () => {
-            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode(5));
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            h.txCodeAttempts.reserve.mockResolvedValue(undefined);
             expect(await token(preAuth("1234"))).toEqual(
                 tokenError(
                     "invalid_grant",
@@ -900,10 +918,90 @@ describe("Built-in authorization server token endpoint", () => {
 
         it("uses the configured maximum attempts", async () => {
             h = createHarness({ txCodeMaxAttempts: 3 });
-            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode(3));
-            expect(await token(preAuth("1234"))).toMatchObject({
-                body: { error: "invalid_grant" },
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            await token(preAuth("1234"));
+            expect(h.txCodeAttempts.reserve).toHaveBeenCalledExactlyOnceWith(
+                TENANT,
+                "session-1",
+                3,
+            );
+        });
+
+        it("gives the attempt back when the code is right", async () => {
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            expect(await token(preAuth("1234"))).toHaveProperty("value");
+            expectAttemptGivenBack();
+            // Taken before the code is compared, given back after.
+            const [reserved] =
+                h.txCodeAttempts.reserve.mock.invocationCallOrder;
+            const [compared] =
+                h.oauth.verifyPreAuthorizedCodeAccessTokenRequest.mock
+                    .invocationCallOrder;
+            const [released] =
+                h.txCodeAttempts.release.mock.invocationCallOrder;
+            expect(reserved).toBeLessThan(compared);
+            expect(compared).toBeLessThan(released);
+        });
+
+        it("gives the attempt back when the comparison fails for another reason than the code", async () => {
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            h.oauth.verifyPreAuthorizedCodeAccessTokenRequest.mockRejectedValue(
+                new Error("signing key unavailable"),
+            );
+            await token(preAuth("1234")).catch(() => undefined);
+            expectAttemptGivenBack();
+        });
+
+        it("answers another failure on the last attempt as that failure, and gives the attempt back", async () => {
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode(4));
+            h.txCodeAttempts.reserve.mockResolvedValue({
+                attempts: 5,
+                last: true,
             });
+            h.oauth.verifyPreAuthorizedCodeAccessTokenRequest.mockRejectedValue(
+                libraryError("invalid_dpop_proof", "Invalid DPoP proof"),
+            );
+            expect(await token(preAuth("1234"))).toEqual(
+                tokenError("invalid_dpop_proof", "Invalid DPoP proof"),
+            );
+            expectAttemptGivenBack();
+        });
+
+        it("keeps the answer when the attempt cannot be given back", async () => {
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            h.txCodeAttempts.release.mockRejectedValue(
+                new Error("database unavailable"),
+            );
+            h.oauth.verifyPreAuthorizedCodeAccessTokenRequest.mockRejectedValue(
+                libraryError("invalid_dpop_proof", "Invalid DPoP proof"),
+            );
+            expect(await token(preAuth("1234"))).toEqual(
+                tokenError("invalid_dpop_proof", "Invalid DPoP proof"),
+            );
+        });
+
+        it("compares no code when the attempt cannot be taken", async () => {
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            h.txCodeAttempts.reserve.mockRejectedValue(
+                new Error("database unavailable"),
+            );
+            await token(preAuth("1234")).catch(() => undefined);
+            expect(
+                h.oauth.verifyPreAuthorizedCodeAccessTokenRequest,
+            ).not.toHaveBeenCalled();
+            expect(h.txCodeAttempts.release).not.toHaveBeenCalled();
+        });
+
+        it("takes no attempt when the request fails before the code is compared", async () => {
+            h.sessions.getByAuthorizationCode.mockResolvedValue(withTxCode());
+            h.sessionConfig.getEffectiveTtlSeconds.mockRejectedValue(
+                new Error("database unavailable"),
+            );
+            await token(preAuth("1234")).catch(() => undefined);
+            expectNoAttemptTaken();
+            expect(
+                h.oauth.verifyPreAuthorizedCodeAccessTokenRequest,
+            ).not.toHaveBeenCalled();
         });
 
         it("ignores the counter when the offer has no tx_code", async () => {
@@ -911,6 +1009,8 @@ describe("Built-in authorization server token endpoint", () => {
                 preAuthorizedSession({ txCodeFailedAttempts: 10 }),
             );
             expect(await token(preAuth())).toHaveProperty("value");
+            expect(h.txCodeAttempts.reserve).not.toHaveBeenCalled();
+            expect(h.txCodeAttempts.release).not.toHaveBeenCalled();
         });
 
         it("passes the expected codes and DPoP policy to the library", async () => {
@@ -979,7 +1079,7 @@ describe("Built-in authorization server token endpoint", () => {
                     "Dpop jwt with jti value 'jti-1' has already been used.",
                 ),
             );
-            expect(h.recordFailedTxCodeAttempt.execute).not.toHaveBeenCalled();
+            expectNoAttemptTaken();
         });
 
         it("expires the pre-authorized code with the tenant's session lifetime", async () => {
@@ -1023,7 +1123,7 @@ describe("Built-in authorization server token endpoint", () => {
             expect(
                 h.oauth.verifyPreAuthorizedCodeAccessTokenRequest,
             ).not.toHaveBeenCalled();
-            expect(h.recordFailedTxCodeAttempt.execute).not.toHaveBeenCalled();
+            expectNoAttemptTaken();
         });
 
         it("rejects an expired pre-authorized code without counting a tx_code attempt", async () => {
@@ -1040,7 +1140,7 @@ describe("Built-in authorization server token endpoint", () => {
                     "Expired 'pre-authorized_code' provided",
                 ),
             );
-            expect(h.recordFailedTxCodeAttempt.execute).not.toHaveBeenCalled();
+            expectAttemptGivenBack();
         });
 
         it("rejects a stale DPoP proof reported by the library without counting it", async () => {
@@ -1057,7 +1157,7 @@ describe("Built-in authorization server token endpoint", () => {
                     "DPoP proof 'iat' is too far in the past",
                 ),
             );
-            expect(h.recordFailedTxCodeAttempt.execute).not.toHaveBeenCalled();
+            expectAttemptGivenBack();
             expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
         });
 
@@ -1066,18 +1166,15 @@ describe("Built-in authorization server token endpoint", () => {
             h.oauth.verifyPreAuthorizedCodeAccessTokenRequest.mockRejectedValue(
                 libraryError("invalid_grant", "Invalid 'tx_code' provided"),
             );
-            h.recordFailedTxCodeAttempt.execute.mockResolvedValue({
-                failedAttempts: 1,
-                locked: false,
-            });
             expect(await token(preAuth("9999"))).toEqual(
                 tokenError("invalid_grant", "Invalid 'tx_code' provided"),
             );
-            expect(h.recordFailedTxCodeAttempt.execute).toHaveBeenCalledWith(
+            expect(h.txCodeAttempts.reserve).toHaveBeenCalledWith(
                 TENANT,
                 "session-1",
                 5,
             );
+            expect(h.txCodeAttempts.release).not.toHaveBeenCalled();
         });
 
         it("locks the code when the attempt reaches the limit", async () => {
@@ -1085,9 +1182,9 @@ describe("Built-in authorization server token endpoint", () => {
             h.oauth.verifyPreAuthorizedCodeAccessTokenRequest.mockRejectedValue(
                 libraryError("invalid_grant", "Invalid 'tx_code' provided"),
             );
-            h.recordFailedTxCodeAttempt.execute.mockResolvedValue({
-                failedAttempts: 5,
-                locked: true,
+            h.txCodeAttempts.reserve.mockResolvedValue({
+                attempts: 5,
+                last: true,
             });
             expect(await token(preAuth("9999"))).toEqual(
                 tokenError(
@@ -1113,9 +1210,7 @@ describe("Built-in authorization server token endpoint", () => {
                 expect(await token(preAuth("9999"))).toEqual(
                     tokenError(code, description),
                 );
-                expect(
-                    h.recordFailedTxCodeAttempt.execute,
-                ).not.toHaveBeenCalled();
+                expectAttemptGivenBack();
             },
         );
 
@@ -1132,7 +1227,7 @@ describe("Built-in authorization server token endpoint", () => {
                     "Invalid 'pre-authorized_code' provided",
                 ),
             );
-            expect(h.recordFailedTxCodeAttempt.execute).not.toHaveBeenCalled();
+            expectNoAttemptTaken();
         });
     });
 
