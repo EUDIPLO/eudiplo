@@ -1186,7 +1186,7 @@ export const sessionControllerGetSession = <ThrowOnError extends boolean = true>
 /**
  * Cancel a pending offer
  *
- * Cancels an issuance offer or presentation request that a wallet has not redeemed yet, so it can no longer be used to start a flow. The session is kept with the status `cancelled`. Once a wallet exchanged the offer for tokens or answered the request, the session can no longer be cancelled; to revoke credentials that were already issued, use `POST /session/revoke`.
+ * Cancels an issuance offer or presentation request that a wallet has not redeemed yet, so it can no longer be used to start a flow. The session is kept with the status `cancelled`. Once a wallet exchanged the offer for tokens, requested a credential with a token of an external authorization server or answered the request, the session can no longer be cancelled; to revoke credentials that were already issued, use `POST /session/revoke`.
  */
 export const sessionControllerCancel = <ThrowOnError extends boolean = true>(options: Options<SessionControllerCancelData, ThrowOnError>): RequestResult<SessionControllerCancelResponses, SessionControllerCancelErrors, ThrowOnError> => (options.client ?? client).post<SessionControllerCancelResponses, SessionControllerCancelErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

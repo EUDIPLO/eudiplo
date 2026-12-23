@@ -85,7 +85,6 @@ describe("CorrelateCredentialTokenSession.execute", () => {
             kind: "external",
             walletReference: "wallet-ref",
             authorizationServerId: "external-as",
-            bindingClaim: "binding",
         });
         expect(f.sources.externalServer).toHaveBeenCalledWith(
             "tenant",

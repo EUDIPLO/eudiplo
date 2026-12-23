@@ -416,15 +416,18 @@ export class Oid4vciService {
                     "credential_request_denied",
                     error.message,
                 );
-            // An external token whose binding names no active offer of this
-            // server, such as one carrying the session ID instead of the
-            // offer's issuer_state. The message stays generic: the detailed
-            // one names tenant, server and binding value.
-            if (error instanceof ExternalSessionBindingError)
+            // An external token whose binding names no offer of this server
+            // that its user may use, such as one carrying the session ID
+            // instead of the offer's issuer_state. The reason is logged only.
+            if (error instanceof ExternalSessionBindingError) {
+                this.logger.warn(
+                    `[${tenantId}] OID4VCI credential request refused: ${error.message}`,
+                );
                 throw new CredentialRequestException(
                     "credential_request_denied",
                     "The access token is not associated with a valid session",
                 );
+            }
             throw error;
         }
     }

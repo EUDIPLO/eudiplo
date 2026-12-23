@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ResolveExternalAuthorizationSession } from "../../../../session/application/resolve-external-authorization-session.js";
+import type { SessionData } from "../../../../session/domain/session-data.js";
 import { CorrelateCredentialTokenSession } from "./correlate-credential-token-session.js";
 import { ResolveCredentialSession } from "./resolve-credential-session.js";
 
@@ -26,7 +28,18 @@ function fixture() {
         }),
     };
     const sessions = { getForTenant: vi.fn().mockResolvedValue(session) };
-    const external = { execute: vi.fn().mockResolvedValue(session) };
+    const external = {
+        execute: vi.fn(
+            async (
+                ...[, authorize]: Parameters<
+                    ResolveExternalAuthorizationSession["execute"]
+                >
+            ) => {
+                authorize(session as unknown as SessionData);
+                return session as unknown as SessionData;
+            },
+        ),
+    };
     const claims = {
         resolveClaims: vi
             .fn()
@@ -240,12 +253,14 @@ describe("ResolveCredentialSession", () => {
             vi.fn(),
         );
         expect(f.external.execute).toHaveBeenCalledWith(
-            "tenant",
-            "external",
-            "user",
-            "external",
-            "binding",
-            "correlation",
+            {
+                tenantId: "tenant",
+                externalIssuer: "external",
+                externalSubject: "user",
+                authorizationServerId: "external",
+                walletReference: "correlation",
+            },
+            expect.any(Function),
         );
         expect(f.claims.resolveClaims).toHaveBeenCalledWith(
             expect.objectContaining({ requireProvider: true }),
@@ -288,6 +303,22 @@ describe("ResolveCredentialSession", () => {
             },
         );
 
+        it("records nothing at a session the token is not accepted for", async () => {
+            const f = fixture();
+            const refused = new Error("another user");
+            f.external.execute.mockRejectedValue(refused);
+            const onSession = vi.fn();
+            await expect(
+                f.useCase.execute(
+                    "tenant",
+                    "pid",
+                    { iss: "external", sub: "user", binding: "correlation" },
+                    onSession,
+                ),
+            ).rejects.toBe(refused);
+            expect(onSession).not.toHaveBeenCalled();
+        });
+
         it("leaves a token with authorization_details to their check", async () => {
             const { f, result } = request("mdl", [
                 {
@@ -310,10 +341,7 @@ describe("ResolveCredentialSession", () => {
 
         it("refuses every configuration when the session names none", async () => {
             const f = fixture();
-            f.external.execute.mockResolvedValue({
-                id: "session",
-                tenantId: "tenant",
-            });
+            f.session.credentialConfigurationIds = [];
             await expect(
                 f.useCase.execute(
                     "tenant",

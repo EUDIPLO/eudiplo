@@ -538,7 +538,9 @@ export class Session {
     /**
      * Flag indicating whether the session offer has been consumed.
      * Prevents replay attacks by ensuring each offer can only be used once.
-     * For OID4VCI: set after successful token exchange.
+     * For OID4VCI: set after successful token exchange, or when the first
+     * credential request with a token of an external authorization server is
+     * accepted.
      * For OID4VP: set after successful response validation.
      */
     @Column("boolean", { default: false })

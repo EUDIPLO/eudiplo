@@ -1,6 +1,6 @@
 import type { CredentialOfferObject } from "@openid4vc/openid4vci";
 import type {
-    ExternalSessionBinding,
+    ExternalAuthorization,
     NewSession,
     SessionData,
     SessionResultUpdate,
@@ -128,13 +128,17 @@ export interface SessionRepository {
         tenantId: string,
         uri: string,
     ): Promise<SessionData | null>;
-    /** Bind only an existing active session for the configured server; return the pre-update snapshot.
-     * Never binds a pre-authorized offer: that is redeemed with its code and
-     * `tx_code` only.
+    /**
+     * Atomically redeem an offer for a user of its external authorization
+     * server: binds the user and marks the session consumed, only while the
+     * session is active, not consumed, not past `expiresAt` and bound to
+     * nobody. Of concurrent calls, exactly one returns true.
      */
     bindExternalAuthorization(
-        binding: ExternalSessionBinding,
-    ): Promise<SessionData | null>;
+        tenantId: string,
+        sessionId: string,
+        authorization: ExternalAuthorization,
+    ): Promise<boolean>;
 
     /**
      * Atomically increment, then read the current count in the same tenant scope.
