@@ -770,6 +770,7 @@ function sealedPorts(
     };
     const statuses = {
         statuses: vi.fn(async (): Promise<number[]> => []),
+        sessionStatuses: vi.fn(async (): Promise<number[]> => []),
     };
     const createSession = {
         execute: vi.fn(async (session: Partial<SessionData>) => ({
@@ -1092,6 +1093,8 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             "tenant-1",
             "6c1b2f2e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
         );
+        // The grant covers every batch; its sessions are not read one by one.
+        expect(sealed.statuses.sessionStatuses).not.toHaveBeenCalled();
         const renewal = sealed.createSession.execute.mock.calls[0][0];
         expect(renewal).toMatchObject({
             tenantId: "tenant-1",
@@ -1190,6 +1193,61 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
             });
             expect(sealed.createSession.execute).not.toHaveBeenCalled();
         }
+    });
+
+    it("refuses a refresh token without claims once a credential of its session is revoked or suspended", async () => {
+        for (const [status, description] of [
+            [1, "The credentials of this refresh_token were revoked"],
+            [2, "The credentials of this refresh_token are suspended"],
+        ] as const) {
+            const sealed = sealedPorts(undefined);
+            sealed.statuses.sessionStatuses.mockResolvedValue([status]);
+            const { execute, server, sessions } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                refreshTokenRequest,
+                issuanceSession({
+                    consumed: true,
+                    refresh_token: hashRefreshToken("refresh"),
+                }),
+                { sealed: sealed.ports },
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+                description,
+            });
+            expect(
+                sealed.statuses.sessionStatuses,
+            ).toHaveBeenCalledExactlyOnceWith("tenant-1", "session-1");
+            // Refused only after the grant was verified, before any token.
+            expect(
+                server.verifyRefreshTokenAccessTokenRequest,
+            ).toHaveBeenCalled();
+            expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+            expect(sessions.updateForTenant).not.toHaveBeenCalled();
+        }
+    });
+
+    it("refreshes a token without claims while the credentials of its session are valid", async () => {
+        const sealed = sealedPorts(undefined);
+        const { execute, server } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            refreshTokenRequest,
+            issuanceSession({
+                consumed: true,
+                refresh_token: hashRefreshToken("refresh"),
+            }),
+            { sealed: sealed.ports },
+        );
+
+        await execute();
+
+        expect(server.createAccessTokenResponse).toHaveBeenCalled();
+        expect(sealed.statuses.statuses).not.toHaveBeenCalled();
     });
 
     it("refuses a sealed token once a configuration of the grant requires approval", async () => {

@@ -5,6 +5,7 @@ import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-cred
 /** No status check: every grant may refresh. */
 export const NO_REFRESH_GRANT_STATUSES: RefreshGrantCredentialStatuses = {
     statuses: () => Promise.resolve([]),
+    sessionStatuses: () => Promise.resolve([]),
 };
 
 /**
@@ -19,9 +20,27 @@ export async function assertRefreshGrantNotStopped(
     tenantId: string,
     refreshGrantId: string,
 ): Promise<void> {
-    const stop = refreshGrantStop(
-        await statuses.statuses(tenantId, refreshGrantId),
-    );
+    assertNotStopped(await statuses.statuses(tenantId, refreshGrantId));
+}
+
+/**
+ * The same for a refresh token that renews the credentials of its issuance
+ * session (`refreshTokenClaims: "session"`): without it, revoking the
+ * credentials of a session would not keep its wallet from fetching valid
+ * ones again, from inline claims without any source that could refuse.
+ *
+ * @throws OAuthError `invalid_grant`
+ */
+export async function assertSessionRefreshNotStopped(
+    statuses: RefreshGrantCredentialStatuses,
+    tenantId: string,
+    sessionId: string,
+): Promise<void> {
+    assertNotStopped(await statuses.sessionStatuses(tenantId, sessionId));
+}
+
+function assertNotStopped(statuses: readonly number[]): void {
+    const stop = refreshGrantStop(statuses);
     if (stop) {
         throw new OAuthError(
             "invalid_grant",

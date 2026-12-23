@@ -35,6 +35,7 @@ describe("AuthorizationModule wiring", () => {
     it("constructs the built-in authorization server use cases from their ports", async () => {
         const statusLists = {
             refreshGrantStatuses: vi.fn().mockResolvedValue([1]),
+            sessionRefreshStatuses: vi.fn().mockResolvedValue([2]),
         };
         const dpopProofs = { register: vi.fn() };
         const events = { ...NO_EVENTS };
@@ -114,8 +115,15 @@ describe("AuthorizationModule wiring", () => {
             (moduleRef.get(ExchangeAccessToken) as any).sealed.statuses,
         ]) {
             await expect(checker.statuses("t", "g")).resolves.toEqual([1]);
+            await expect(checker.sessionStatuses("t", "s")).resolves.toEqual([
+                2,
+            ]);
         }
         expect(statusLists.refreshGrantStatuses).toHaveBeenCalledWith("t", "g");
+        expect(statusLists.sessionRefreshStatuses).toHaveBeenCalledWith(
+            "t",
+            "s",
+        );
 
         expect(moduleRef.get(OID4VCI_SETTINGS)).toEqual({
             publicUrl: "https://issuer.example",

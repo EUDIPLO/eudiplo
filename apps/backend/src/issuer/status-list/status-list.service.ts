@@ -2293,13 +2293,46 @@ export class StatusListService implements OnApplicationBootstrap {
         tenantId: string,
         refreshGrantId: string,
     ): Promise<number[]> {
+        return this.statusesHoldingRefresh({ tenantId, refreshGrantId });
+    }
+
+    /**
+     * The same for the status entries issued in one issuance session, for
+     * the check a refresh makes whose token carries no claims
+     * (`refreshTokenClaims: "session"`).
+     *
+     * `holdsRefreshGrant` is recorded since 11.3.0. An entry changed before
+     * that counts by the cause of its last change, recorded since 11.0.0; a
+     * change older than that has no cause and is not counted, as it cannot
+     * be told from a renewal.
+     */
+    async sessionRefreshStatuses(
+        tenantId: string,
+        sessionId: string,
+    ): Promise<number[]> {
+        return this.statusesHoldingRefresh({ tenantId, sessionId }, [
+            {
+                tenantId,
+                sessionId,
+                holdsRefreshGrant: IsNull(),
+                statusCause: Not(In([...RENEWAL_STATUS_CHANGE_CAUSES])),
+            },
+        ]);
+    }
+
+    private async statusesHoldingRefresh(
+        of:
+            | { tenantId: string; refreshGrantId: string }
+            | { tenantId: string; sessionId: string },
+        older: FindOptionsWhere<StatusMapping>[] = [],
+    ): Promise<number[]> {
         // Only entries a change other than a renewal left revoked or
-        // suspended, so a refresh does not read every batch of the grant.
+        // suspended, so a refresh does not read every batch it renewed.
         const entries = await this.statusMappingRepository.find({
             select: { statusListId: true, index: true },
-            where: { tenantId, refreshGrantId, holdsRefreshGrant: true },
+            where: [{ ...of, holdsRefreshGrant: true }, ...older],
         });
-        const values = await this.currentValues(tenantId, entries);
+        const values = await this.currentValues(of.tenantId, entries);
         return entries.flatMap((entry) => {
             const status = values.get(`${entry.statusListId}:${entry.index}`);
             return status === undefined || status === STATUS_VALID

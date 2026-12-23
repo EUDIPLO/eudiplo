@@ -89,6 +89,7 @@ import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-a
 import {
     approvalRequiredForRefresh,
     assertRefreshGrantNotStopped,
+    assertSessionRefreshNotStopped,
     NO_REFRESH_GRANT_STATUSES,
 } from "./check-refresh-grant-status.js";
 import { grantRequestedConfigurations } from "./requested-credential-configurations.js";
@@ -137,7 +138,10 @@ export interface SealedRefreshTokens {
     grants: Pick<RefreshGrantRepository, "create" | "findActive">;
     claims: Pick<ResolveSealedClaims, "execute" | "requiresApproval">;
     sessions: Pick<CreateSession, "execute">;
-    /** Status of the credentials of a grant, checked before a refresh. */
+    /**
+     * Status of the credentials a refresh would renew, checked before it:
+     * also for refresh tokens that are not sealed.
+     */
     statuses: RefreshGrantCredentialStatuses;
 }
 
@@ -170,7 +174,9 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
                 new Error("Sealed refresh tokens are not available"),
             ),
     },
-    // Without a sealer no grant opens, so there is nothing to check.
+    // Nothing is checked: only for tests that build the use case without
+    // status lists. The module always passes the real ones, which a
+    // refresh token without claims needs as well.
     statuses: NO_REFRESH_GRANT_STATUSES,
 };
 
@@ -570,6 +576,16 @@ export class ExchangeAccessToken {
                     throw oauthErrorFromLibrary(err);
                 }));
         }
+
+        // A refresh token without claims renews the credentials of its
+        // session: not once one of them is revoked, nor while one is
+        // suspended. A sealed grant was checked when it was opened.
+        if (isRefreshGrant && !session.refreshGrantId)
+            await assertSessionRefreshNotStopped(
+                this.sealed.statuses,
+                tenantId,
+                session.id,
+            );
 
         // Checked once the grant is verified, so that a code or refresh token
         // alone does not tell which configurations are disabled. A disabled

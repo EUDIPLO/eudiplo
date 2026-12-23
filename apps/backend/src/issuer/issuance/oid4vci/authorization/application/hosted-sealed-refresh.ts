@@ -14,6 +14,7 @@ import type { ChainedAsSession } from "../domain/chained-as-session.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import {
     fitsTokenRequest,
+    looksSealed,
     newTokenId,
     type SealedRefreshGrant,
 } from "../domain/sealed-refresh-grant.js";
@@ -22,6 +23,7 @@ import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
 import {
     approvalRequiredForRefresh,
     assertRefreshGrantNotStopped,
+    assertSessionRefreshNotStopped,
 } from "./check-refresh-grant-status.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
@@ -53,12 +55,13 @@ export class HostedSealedRefresh {
     /**
      * The grant a refresh token presented to the server `server` carries,
      * when it is sealed. `undefined` for an opaque token, which refreshes
-     * through the issuance session as before.
+     * through the issuance session.
      *
      * @throws OAuthError `invalid_grant` when the token is sealed but does
      * not open, belongs to another session or server, the server no longer
-     * seals refresh tokens, a credential of the grant is revoked or
-     * suspended, or one of its configurations now requires approval
+     * seals refresh tokens, or one of its configurations now requires
+     * approval; for either kind of token, when a credential it would renew
+     * is revoked or suspended
      */
     async openForRefresh(input: {
         tenantId: string;
@@ -71,7 +74,24 @@ export class HostedSealedRefresh {
             input.tenantId,
             input.refreshToken,
         );
-        if (!grant) return undefined;
+        if (!grant) {
+            // A sealed token that no longer opens (its key changed) is not
+            // a token of the issuance session: that session is the latest
+            // renewal, whose credentials say nothing about earlier batches.
+            if (looksSealed(input.refreshToken)) {
+                throw new OAuthError(
+                    "invalid_grant",
+                    "Invalid or expired refresh_token",
+                );
+            }
+            // The token renews the credentials of its issuance session.
+            await assertSessionRefreshNotStopped(
+                this.statuses,
+                input.tenantId,
+                input.session.issuerState,
+            );
+            return undefined;
+        }
         if (
             !input.sealedClaims ||
             grant.gid !== input.session.id ||

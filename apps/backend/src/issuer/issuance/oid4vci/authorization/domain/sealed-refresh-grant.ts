@@ -100,8 +100,9 @@ export function fitsTokenRequest(token: string): boolean {
 }
 
 /**
- * Why a refresh of a sealed grant is refused, given the current status of
- * the credentials of the grant that a change other than a renewal left
+ * Why a refresh is refused, given the current status of the credentials of
+ * the sealed grant, or of the issuance session of a refresh token without
+ * claims, that a change other than a renewal left
  * revoked or suspended (`StatusMapping.holdsRefreshGrant`): `revoked` once
  * any of them is revoked, `suspended` while any is suspended (or carries
  * another non-zero status), `undefined` when the grant may refresh.

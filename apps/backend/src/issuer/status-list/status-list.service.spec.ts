@@ -1959,6 +1959,83 @@ describe("StatusListService SQLite concurrency", () => {
             ).resolves.toEqual([]);
         });
 
+        test("reads the entries of one session that a change left revoked or suspended", async () => {
+            const session = (tenantId: string, id: string) =>
+                service.sessionRefreshStatuses(tenantId, id);
+            await expect(session("tenant-1", "renewal-1")).resolves.toEqual([]);
+
+            await change(2);
+            await expect(session("tenant-1", "renewal-1")).resolves.toEqual([
+                2,
+            ]);
+
+            await change(0);
+            await expect(session("tenant-1", "renewal-1")).resolves.toEqual([]);
+
+            await change(1);
+            await expect(session("tenant-1", "renewal-1")).resolves.toEqual([
+                1,
+            ]);
+            // Not another session, nor another tenant's session of that ID.
+            await expect(session("tenant-1", "other-1")).resolves.toEqual([]);
+            await expect(session("tenant-2", "renewal-1")).resolves.toEqual([]);
+        });
+
+        test("an entry changed before the hold was recorded counts by the cause of its change", async () => {
+            const mappings = dataSource.getRepository(StatusMapping);
+            const older = (statusCause: string | null) =>
+                mappings.update(
+                    { tenantId: "tenant-1", sessionId: "renewal-1" },
+                    { holdsRefreshGrant: null, statusCause },
+                );
+            await change(1);
+
+            // Revoked through the API on 11.0 to 11.2.
+            await older("api");
+            await expect(
+                service.sessionRefreshStatuses("tenant-1", "renewal-1"),
+            ).resolves.toEqual([1]);
+            // Replaced by a newer credential: the wallet keeps refreshing.
+            await older("active_credentials");
+            await expect(
+                service.sessionRefreshStatuses("tenant-1", "renewal-1"),
+            ).resolves.toEqual([]);
+            // Before 11.0.0 no cause was recorded.
+            await older(null);
+            await expect(
+                service.sessionRefreshStatuses("tenant-1", "renewal-1"),
+            ).resolves.toEqual([]);
+            // Suspended and reinstated on 11.0 to 11.2: valid again.
+            await mappings.update(
+                { tenantId: "tenant-1", sessionId: "other-1" },
+                { holdsRefreshGrant: null, statusCause: "api" },
+            );
+            await expect(
+                service.sessionRefreshStatuses("tenant-1", "other-1"),
+            ).resolves.toEqual([]);
+            // A sealed grant is as old as the hold itself.
+            await older("api");
+            await expect(
+                service.refreshGrantStatuses("tenant-1", "grant-1"),
+            ).resolves.toEqual([]);
+        });
+
+        test("a credential a newer one replaced (activeCredentials) does not hold the refresh token of its session", async () => {
+            const [entry] = await dataSource
+                .getRepository(StatusMapping)
+                .findBy({ tenantId: "tenant-1", sessionId: "other-1" });
+
+            await service.revokeEntries(
+                "tenant-1",
+                [entry],
+                automaticStatusChange("active_credentials"),
+            );
+
+            await expect(
+                service.sessionRefreshStatuses("tenant-1", "other-1"),
+            ).resolves.toEqual([]);
+        });
+
         test("a revocation for a renewal does not hold the grant", async () => {
             await service.revokeCredentialConfigurationEntries(
                 "tenant-1",
