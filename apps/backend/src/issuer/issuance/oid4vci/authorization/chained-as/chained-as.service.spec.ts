@@ -149,38 +149,60 @@ describe("ChainedAsService upstream identity lookup", () => {
             sessionRepository,
         });
 
-    it("looks up the chained session within the issuance session's tenant", async () => {
-        const findByIssuerState = vi.fn().mockResolvedValue({
-            upstreamIdTokenClaims: { iss: "https://idp", sub: "user" },
-        });
-        const service = withRepository({ findByIssuerState });
+    const loggedIn = (sub: string, accessTokenJti: string) => ({
+        accessTokenJti,
+        upstreamIdTokenClaims: { iss: "https://idp", sub },
+    });
 
-        const identity = await service.getUpstreamIdentityByIssuerState(
+    it("takes the login the token was issued for, within the issuance session's tenant", async () => {
+        const findTokenIssued = vi
+            .fn()
+            .mockResolvedValue([
+                loggedIn("alice", "token-a"),
+                loggedIn("bob", "token-b"),
+            ]);
+        const service = withRepository({ findTokenIssued });
+
+        const identity = await service.getUpstreamIdentity(
             "tenant-1",
             "issuer-state",
+            { jti: "token-b" },
         );
 
-        expect(findByIssuerState).toHaveBeenCalledWith(
+        expect(findTokenIssued).toHaveBeenCalledWith(
             "tenant-1",
             "issuer-state",
         );
         expect(identity).toEqual({
             iss: "https://idp",
-            sub: "user",
-            token_claims: { iss: "https://idp", sub: "user" },
+            sub: "bob",
+            token_claims: { iss: "https://idp", sub: "bob" },
         });
     });
 
-    it("returns undefined when the tenant has no chained session for the issuer state", async () => {
+    it.each([
+        ["no session", [], { jti: "token-a" }],
+        [
+            "only the login of another person",
+            [loggedIn("bob", "token-b")],
+            {
+                jti: "token-a",
+                upstream_iss: "https://idp",
+                upstream_sub: "alice",
+            },
+        ],
+        [
+            "a session without token ID, for a token without one",
+            [{ upstreamIdTokenClaims: { sub: "bob" } }],
+            {},
+        ],
+    ])("returns undefined when it finds %s", async (_, sessions, token) => {
         const service = withRepository({
-            findByIssuerState: vi.fn().mockResolvedValue(null),
+            findTokenIssued: vi.fn().mockResolvedValue(sessions),
         });
 
         await expect(
-            service.getUpstreamIdentityByIssuerState(
-                "tenant-2",
-                "issuer-state",
-            ),
+            service.getUpstreamIdentity("tenant-2", "issuer-state", token),
         ).resolves.toBeUndefined();
     });
 });

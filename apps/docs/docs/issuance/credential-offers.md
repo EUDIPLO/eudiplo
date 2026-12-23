@@ -95,6 +95,8 @@ Since 9.0, an offer can expire (for the validity of the issued credentials, see 
 
 - The offer URI can be resolved once; later fetches answer `404`. Set `ISSUER_MULTI_CONSUMPTION=true` to allow repeated fetches, for example for wallets that load the offer twice.
 - The code in the offer is redeemed once, at the token endpoint. A second token request answers `invalid_grant` ("The credential offer has already been used"). Refresh tokens stay usable.
+- An authorization code offer is redeemed once as well, by the first token request that succeeds at the built-in, a chained or an OID4VP-based server. Until then a wallet can start the authorization again. If several people log in or present with the same offer, only the one whose wallet requests its tokens first gets them; the others get `invalid_grant`. Afterwards, authorization requests with the offer's `issuer_state` answer `invalid_request`.
+- A wallet that never received the answer to its token request needs a new offer.
 - Create a new offer for every issuance.
 
 ## Your own reference

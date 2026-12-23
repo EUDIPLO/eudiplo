@@ -156,19 +156,17 @@ describe("ResolveCredentialSession", () => {
     });
     it("uses the upstream identity for chained tokens", async () => {
         const f = fixture();
-        await f.useCase.execute(
-            "tenant",
-            "pid",
-            {
-                iss: "chained",
-                sub: "token-sub",
-                issuer_state: "session",
-            },
-            vi.fn(),
-        );
+        const token = {
+            iss: "chained",
+            sub: "token-sub",
+            issuer_state: "session",
+            jti: "token-1",
+        };
+        await f.useCase.execute("tenant", "pid", token, vi.fn());
         expect(f.sources.upstreamIdentity).toHaveBeenCalledWith(
             "tenant",
             "session",
+            token,
         );
         expect(f.claims.resolveClaims).toHaveBeenCalledWith(
             expect.objectContaining({

@@ -36,6 +36,7 @@ import type {
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
+import { NOTHING_PRESENTED, updateRedeemableIssuance } from "./redeem-offer.js";
 import {
     assertNoInteractiveSteps,
     grantPushedRequest,
@@ -64,7 +65,9 @@ export class PushAuthorizationRequest {
         private readonly servers: OAuthAuthorizationServerFactory,
         private readonly sessions: Pick<
             SessionStore,
-            "getIssuanceForWalletReference" | "updateForTenant"
+            | "getForTenant"
+            | "getIssuanceForWalletReference"
+            | "updateIfUnconsumed"
         >,
         private readonly createSession: Pick<CreateSession, "execute">,
         private readonly configuration: BuiltInAuthorizationServerConfiguration,
@@ -191,14 +194,15 @@ export class PushAuthorizationRequest {
 
         // A PAR request without a known issuer_state session (wallet-initiated
         // flow) gets a dedicated session for the authorization endpoint.
-        const bound = offerSession
-            ? await this.sessions.updateForTenant(
-                  tenantId,
-                  offerSession.id,
-                  parValues,
-              )
-            : false;
-        if (!bound) {
+        if (offerSession) {
+            await updateRedeemableIssuance(
+                this.sessions,
+                tenantId,
+                offerSession.id,
+                { ...parValues, ...NOTHING_PRESENTED },
+                "invalid_request",
+            );
+        } else {
             await this.createSession.execute({
                 id: v4(),
                 tenantId,

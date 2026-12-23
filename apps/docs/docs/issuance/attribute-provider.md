@@ -115,7 +115,7 @@ When the wallet presents a PID before issuance (an [OID4VP authorization server]
 }
 ```
 
-- `credentialQueryId` names the DCQL credential query of the presented PID; it can be left out when the presentation had one query. Set it when the issuance has more than one presentation step: each step replaces the presented credentials on the session, so without it the rule compares with the last presentation, which may not be the PID. With it, a missing PID ends `incomplete`. The check is only as strong as the trust settings of that query: a query that accepts untrusted issuers lets the holder present a credential they made themselves.
+- `credentialQueryId` names the DCQL credential query of the presented PID; it can be left out when the presentation had one query. Set it when the issuance has more than one presentation step: only the credentials of the last step are stored on the session, so without it the rule compares with those, which may not be the PID. With it, a missing PID ends `incomplete`. The check is only as strong as the trust settings of that query: a query that accepts untrusted issuers lets the holder present a credential they made themselves.
 - `fields[]` lists the claim pairs that must be equal: `presented` is the path in the presented credential (for mDOC the element identifier, without namespace), `source` the path in the claims your provider returns or a deferred completion sends.
 - `onMatch`, `onMismatch` and `onIncomplete` choose the action per outcome; they default to `issue`, `reject` and `reject`.
 

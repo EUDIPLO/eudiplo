@@ -21,7 +21,10 @@ import {
 import { CreateSession } from "../../../../../session/application/create-session.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
-import type { SessionData } from "../../../../../session/domain/session-data.js";
+import type {
+    SessionData,
+    SessionUpdate,
+} from "../../../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../../../session/domain/session-state.js";
 import type { AuthorizationResponse } from "../../../../../verifier/oid4vp/dto/authorization-response.dto.js";
 import { Oid4vpService } from "../../../../../verifier/oid4vp/oid4vp.service.js";
@@ -42,6 +45,11 @@ import {
     type UnknownCredentialConfigurations,
 } from "../../ports/unknown-credential-configurations.js";
 import type { Oid4vciRequestContext } from "../../request-context.js";
+import {
+    NOTHING_PRESENTED,
+    presentedCredentials,
+    updateRedeemableIssuance,
+} from "../application/redeem-offer.js";
 import {
     type GrantedAuthorization,
     grantRequestedConfigurations,
@@ -656,7 +664,7 @@ export class InteractiveAuthorizationService {
      */
     private parseSessionContext(authSession: InteractiveAuthSession): {
         iaeActions: IaeAction[] | undefined;
-        completedStepsData: any[];
+        completedStepsData: CompletedStep[];
         supportedTypes: InteractionType[];
     } {
         return {
@@ -682,23 +690,26 @@ export class InteractiveAuthorizationService {
         tenantId: string,
         origin: string,
     ): Promise<InteractiveAuthorizationResponse> {
+        const presentationSessionId =
+            authSession.presentationSessionId ?? undefined;
         const result = await this.handleOpenid4vpResponse(
             openid4vpResponse,
             authSession,
         );
         if (!("success" in result)) return result;
 
+        const action = context.iaeActions?.[authSession.currentStepIndex] as
+            | { presentationConfigId?: string }
+            | undefined;
+
         context.completedStepsData.push({
             stepIndex: authSession.currentStepIndex,
             type: IaeActionType.OPENID4VP_PRESENTATION,
             data: openid4vpResponse,
             completedAt: new Date().toISOString(),
+            presentationSessionId,
+            presentationConfigId: action?.presentationConfigId,
         });
-        await this.recordCompletedPresentation(
-            authSession,
-            context.iaeActions?.[authSession.currentStepIndex],
-            tenantId,
-        );
 
         return this.advanceOrComplete(authSession, context, tenantId, origin);
     }
@@ -763,7 +774,7 @@ export class InteractiveAuthorizationService {
             status: InteractiveAuthSessionStatus.AllStepsCompleted,
         });
 
-        return this.issueAuthorizationCode(authSession);
+        return this.issueAuthorizationCode(authSession, completedStepsData);
     }
 
     /**
@@ -855,62 +866,39 @@ export class InteractiveAuthorizationService {
             presentationSessionId: null,
         });
 
-        // Verified credentials are forwarded to attribute providers like
-        // those of the OID4VP authorization server.
-        if (authSession.issuerState && verified.credentials) {
-            await this.sessionStore.updateForTenant(
-                tenantId,
-                authSession.issuerState,
-                { credentials: verified.credentials },
-            );
-        }
-
         // Return success indicator (auth code will be issued by advanceOrComplete)
         return { success: true };
     }
 
     /**
-     * Records on the issuance session that the wallet completed the
-     * presentation of a step with a verified presentation, so that an
-     * issuance policy that requires it can be checked at the credential
-     * request.
+     * What the person presented in the steps of one authorization, for the
+     * issuance session: the credentials of the last presentation, forwarded to
+     * attribute providers like those of the OID4VP authorization server, and
+     * the completed presentations an issuance policy can require. Written with
+     * the code, not after each step, because several people can run an
+     * authorization for one offer.
      */
-    private async recordCompletedPresentation(
-        authSession: InteractiveAuthSession,
-        action: IaeAction | undefined,
+    private async presentedIn(
         tenantId: string,
-    ): Promise<void> {
-        const presentationConfigId = (
-            action as { presentationConfigId?: string } | undefined
-        )?.presentationConfigId;
-        // A wallet-initiated flow has no issuance session to record it on; an
-        // issuance policy that requires the presentation then refuses the
-        // credential request.
-        if (!authSession.issuerState || !presentationConfigId) return;
-        try {
-            const session = await this.sessionStore.getForTenant(
+        steps: readonly CompletedStep[],
+    ): Promise<SessionUpdate> {
+        const presentations = steps.filter(
+            (step) => step.presentationSessionId,
+        );
+        const last = presentations.at(-1)?.presentationSessionId;
+        if (!last) return NOTHING_PRESENTED;
+        const configIds = presentations.flatMap(
+            ({ presentationConfigId }) => presentationConfigId ?? [],
+        );
+        return {
+            credentials: await presentedCredentials(
+                this.sessionStore,
                 tenantId,
-                authSession.issuerState,
-            );
-            const completed = session.completedPresentationConfigIds ?? [];
-            if (completed.includes(presentationConfigId)) return;
-            await this.sessionStore.updateForTenant(
-                tenantId,
-                authSession.issuerState,
-                {
-                    completedPresentationConfigIds: [
-                        ...completed,
-                        presentationConfigId,
-                    ],
-                },
-            );
-        } catch (error) {
-            // Only a policy that requires the presentation needs the record,
-            // and that policy refuses the credential request without it.
-            this.logger.warn(
-                `Could not record the completed presentation ${presentationConfigId} on session ${authSession.issuerState}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-        }
+                last,
+                "invalid_request",
+            ),
+            completedPresentationConfigIds: [...new Set(configIds)],
+        };
     }
 
     /** Verifier session of the current presentation request of an auth session. */
@@ -1178,54 +1166,48 @@ export class InteractiveAuthorizationService {
      */
     private async issueAuthorizationCode(
         authSession: InteractiveAuthSession,
+        completedSteps: readonly CompletedStep[],
     ): Promise<InteractiveAuthorizationResponse> {
         const authorizationCode = randomUUID();
 
-        // Update the session with the authorization code (only its hash is stored)
+        // The offer's session first: a code of an offer that was redeemed
+        // meanwhile is not issued. Only the hash of the code is stored.
+        if (authSession.issuerState) {
+            await updateRedeemableIssuance(
+                this.sessionStore,
+                authSession.tenantId,
+                authSession.issuerState,
+                {
+                    ...(await this.presentedIn(
+                        authSession.tenantId,
+                        completedSteps,
+                    )),
+                    authorization_code:
+                        hashAuthorizationCode(authorizationCode),
+                    // Short-lived like codes of the authorization endpoint.
+                    authorization_code_expires_at: new Date(
+                        Date.now() + AUTHORIZATION_CODE_LIFETIME_SECONDS * 1000,
+                    ),
+                    // The token endpoint verifies the code_verifier
+                    // against this challenge (RFC 7636 Section 4.6).
+                    // It also derives the token's authorization_details
+                    // from the request's; the steps covered all of them.
+                    auth_queries: {
+                        scope: authSession.scope,
+                        code_challenge: authSession.codeChallenge,
+                        code_challenge_method: authSession.codeChallengeMethod,
+                        authorization_details: authSession.authorizationDetails
+                            ? JSON.parse(authSession.authorizationDetails)
+                            : undefined,
+                    },
+                },
+                "invalid_request",
+            );
+        }
         await this.authSessionRepository.update(authSession.id, {
             authorizationCode: hashAuthorizationCode(authorizationCode),
             status: "code_issued",
         });
-
-        // If there's an issuer_state, also update the main session
-        if (authSession.issuerState) {
-            try {
-                await this.sessionStore.updateForTenant(
-                    authSession.tenantId,
-                    authSession.issuerState,
-                    {
-                        authorization_code:
-                            hashAuthorizationCode(authorizationCode),
-                        // Short-lived like codes of the authorization endpoint.
-                        authorization_code_expires_at: new Date(
-                            Date.now() +
-                                AUTHORIZATION_CODE_LIFETIME_SECONDS * 1000,
-                        ),
-                        // The token endpoint verifies the code_verifier
-                        // against this challenge (RFC 7636 Section 4.6).
-                        // It also derives the token's authorization_details
-                        // from the request's; the steps covered all of them.
-                        auth_queries: {
-                            scope: authSession.scope,
-                            code_challenge: authSession.codeChallenge,
-                            code_challenge_method:
-                                authSession.codeChallengeMethod,
-                            authorization_details:
-                                authSession.authorizationDetails
-                                    ? JSON.parse(
-                                          authSession.authorizationDetails,
-                                      )
-                                    : undefined,
-                        },
-                    },
-                );
-            } catch (error) {
-                this.logger.warn(
-                    "Could not update main session with authorization code:",
-                    error,
-                );
-            }
-        }
 
         await this.events.recordQuietly({
             tenantId: authSession.tenantId,
@@ -1285,6 +1267,18 @@ export class InteractiveAuthorizationService {
             error_description: errorDescription,
         };
     }
+}
+
+/** A completed step, stored as JSON in `completedStepsData`. */
+interface CompletedStep {
+    stepIndex: number;
+    type: IaeActionType;
+    completedAt: string;
+    /** The wallet's `openid4vp_response`. */
+    data?: string;
+    /** Verifier session that holds the credentials of a presentation. */
+    presentationSessionId?: string;
+    presentationConfigId?: string;
 }
 
 /**

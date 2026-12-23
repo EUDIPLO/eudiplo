@@ -66,8 +66,14 @@ export class TypeOrmChainedAsSessionRepository
         });
     }
 
-    findByIssuerState(tenantId: string, issuerState: string) {
-        return this.sessions.findOne({ where: { tenantId, issuerState } });
+    findTokenIssued(tenantId: string, issuerState: string) {
+        return this.sessions.find({
+            where: {
+                tenantId,
+                issuerState,
+                status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            },
+        });
     }
 
     async revokeRefreshToken(tenantId: string, id: string): Promise<boolean> {

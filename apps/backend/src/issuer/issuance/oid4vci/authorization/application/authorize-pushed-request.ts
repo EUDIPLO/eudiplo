@@ -82,8 +82,19 @@ export class AuthorizePushedRequest {
             );
         }
 
+        const now = new Date();
+        const requestUriUsed = () =>
+            redirectError(
+                "invalid_request_uri",
+                "request_uri is expired or was already used",
+            );
+        const expiresAt = session.request_uri_expires_at;
+        // Before the offer: once its tokens are issued the offer is redeemed
+        // too, but the error is still about the request_uri used again.
+        if (!expiresAt || expiresAt <= now) return requestUriUsed();
+
         try {
-            assertOfferRedeemable(session, new Date(), "invalid_request");
+            assertOfferRedeemable(session, now, "invalid_request");
         } catch (error) {
             if (error instanceof OAuthError) {
                 return redirectError(error.code, error.description ?? "");
@@ -94,21 +105,13 @@ export class AuthorizePushedRequest {
         // Expire the request_uri on use so it cannot be redeemed twice (RFC 9126
         // Section 7.3). The conditional update lets exactly one of several
         // concurrent requests win; the others are treated as already used.
-        const now = new Date();
-        const redeemed =
-            !!session.request_uri_expires_at &&
-            (await this.sessions.consumeRequestUri(
-                tenantId,
-                session.id,
-                session.request_uri_expires_at,
-                now,
-            ));
-        if (!redeemed) {
-            return redirectError(
-                "invalid_request_uri",
-                "request_uri is expired or was already used",
-            );
-        }
+        const redeemed = await this.sessions.consumeRequestUri(
+            tenantId,
+            session.id,
+            expiresAt,
+            now,
+        );
+        if (!redeemed) return requestUriUsed();
 
         const code = randomUUID();
         await this.sessions.updateForTenant(tenantId, session.id, {

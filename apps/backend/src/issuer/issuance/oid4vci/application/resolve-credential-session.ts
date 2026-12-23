@@ -64,6 +64,7 @@ export class ResolveCredentialSession {
                 ? await this.sources.upstreamIdentity(
                       tenantId,
                       reference.sessionId,
+                      token,
                   )
                 : undefined;
             identity = upstream ?? {

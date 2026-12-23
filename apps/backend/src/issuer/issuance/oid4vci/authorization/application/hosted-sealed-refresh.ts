@@ -1,6 +1,10 @@
 import type { CreateSession } from "../../../../../session/application/create-session.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
+import type {
+    SessionData,
+    SessionUpdate,
+} from "../../../../../session/domain/session-data.js";
 import type { AuthorizationIdentity } from "../../../../configuration/credentials/domain/authorization-identity.js";
 import {
     namedConfigurationIds,
@@ -41,10 +45,7 @@ export class HostedSealedRefresh {
             ResolveSealedClaims,
             "execute" | "requiresApproval"
         >,
-        private readonly sessions: Pick<
-            SessionStore,
-            "getForTenant" | "updateForTenant"
-        >,
+        private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly createSession: Pick<CreateSession, "execute">,
         private readonly statuses: RefreshGrantCredentialStatuses,
     ) {}
@@ -117,8 +118,8 @@ export class HostedSealedRefresh {
 
     /**
      * The refresh token of a first token request: the claims of the
-     * granted configurations, resolved now and stored inline on the
-     * issuance session for the first batch, sealed with the grant.
+     * granted configurations, resolved now and added inline to `redemption`
+     * for the first batch, sealed with the grant.
      * `undefined` when there is no issuance session, a granted
      * configuration requires approval or a source defers; the token then gets
      * no refresh token.
@@ -129,18 +130,22 @@ export class HostedSealedRefresh {
         tenantId: string;
         server: string;
         session: ChainedAsSession;
+        redemption: SessionUpdate;
         identity: AuthorizationIdentity;
         expiresAt: Date;
     }): Promise<string | undefined> {
-        const { session } = input;
-        const issuance = await this.sessions
+        const { session, redemption } = input;
+        const stored = await this.sessions
             .getForTenant(input.tenantId, session.issuerState)
             // The issuance session was deleted meanwhile.
             .catch((error: unknown) => {
                 if (error instanceof SessionNotFound) return undefined;
                 throw error;
             });
-        if (!issuance) return undefined;
+        if (!stored) return undefined;
+        // As the redemption leaves it, with the credentials presented for
+        // this authorization.
+        const issuance: SessionData = { ...stored, ...redemption };
         // Set for every token request, see hostedAuthorizationDetails.
         const cfg = storedConfigurationIds(session.authorizationDetails);
         const sealed = await this.claims
@@ -154,10 +159,11 @@ export class HostedSealedRefresh {
                 if (claimsUnavailable(error)) return undefined;
                 throw error;
             });
+        // Also of a refused check, which the credential endpoint repeats.
+        if (issuance.subjectBindings)
+            redemption.subjectBindings = issuance.subjectBindings;
         if (!sealed) return undefined;
-        await this.sessions.updateForTenant(input.tenantId, issuance.id, {
-            credentialPayload: inlineSealedClaims(issuance, sealed),
-        });
+        redemption.credentialPayload = inlineSealedClaims(issuance, sealed);
         const req = namedConfigurationIds(session.authorizationDetails);
         const token = await this.sealer.seal({
             v: 1,
@@ -180,9 +186,7 @@ export class HostedSealedRefresh {
         if (!fitsTokenRequest(token)) return undefined;
         // The authorization session is the grant record; the credentials
         // of the issuance session are checked before the grant refreshes.
-        await this.sessions.updateForTenant(input.tenantId, issuance.id, {
-            refreshGrantId: session.id,
-        });
+        redemption.refreshGrantId = session.id;
         return token;
     }
 
@@ -200,6 +204,12 @@ export class HostedSealedRefresh {
         sealedClaims: boolean;
         /** Grant of the presented refresh token, from {@link openForRefresh}. */
         grant: SealedRefreshGrant | undefined;
+        /**
+         * What redeeming the code writes to the issuance session. A first
+         * sealed token adds its claims and grant, so that they are stored
+         * only if this request is the one that redeems the offer.
+         */
+        redemption: SessionUpdate;
         identity: () => AuthorizationIdentity;
     }): ((expiresAt: Date) => Promise<string | undefined>) | undefined {
         const { grant } = input;
@@ -211,6 +221,7 @@ export class HostedSealedRefresh {
                 tenantId: input.tenantId,
                 server: input.server,
                 session: input.session,
+                redemption: input.redemption,
                 identity: input.identity(),
                 expiresAt,
             });

@@ -59,6 +59,7 @@ describe("ResolveSealedClaims", () => {
             expect.objectContaining({
                 credentialConfigurationId: "pid",
                 stage: "credential_request",
+                storedByCaller: true,
                 sourceAnswer: { session: "session-1" },
             }),
         );

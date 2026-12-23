@@ -1656,7 +1656,7 @@ describe("Built-in authorization server PAR endpoint", () => {
             TENANT,
             "wallet-1",
         );
-        expect(h.sessions.updateForTenant).toHaveBeenCalledWith(
+        expect(h.sessions.updateIfUnconsumed).toHaveBeenCalledWith(
             TENANT,
             "offer-1",
             expect.objectContaining({
@@ -1680,6 +1680,11 @@ describe("Built-in authorization server PAR endpoint", () => {
             { status: "completed" as SessionData["status"] },
             "The credential offer is no longer valid",
         ],
+        [
+            "redeemed",
+            { consumed: true },
+            "The credential offer has already been used",
+        ],
     ])(
         "rejects an issuer_state whose offer is %s",
         async (_case, values, description) => {
@@ -1689,10 +1694,22 @@ describe("Built-in authorization server PAR endpoint", () => {
             expect(
                 await par({ ...validPar, issuer_state: "wallet-1" }),
             ).toEqual(tokenError("invalid_request", description));
-            expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
+            expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
             expect(h.createSession.execute).not.toHaveBeenCalled();
         },
     );
+
+    it("rejects an offer that was redeemed while the request was checked", async () => {
+        h.sessions.updateIfUnconsumed.mockResolvedValue(false);
+        h.sessions.getForTenant.mockResolvedValue(session({ consumed: true }));
+        expect(await par({ ...validPar, issuer_state: "wallet-1" })).toEqual(
+            tokenError(
+                "invalid_request",
+                "The credential offer has already been used",
+            ),
+        );
+        expect(h.createSession.execute).not.toHaveBeenCalled();
+    });
 
     it("creates a session when issuer_state is unknown or absent", async () => {
         h.sessions.getIssuanceForWalletReference.mockRejectedValue(
@@ -1700,7 +1717,7 @@ describe("Built-in authorization server PAR endpoint", () => {
         );
         await par({ ...validPar, issuer_state: "unknown" });
         await par(validPar);
-        expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
+        expect(h.sessions.updateIfUnconsumed).not.toHaveBeenCalled();
         expect(h.createSession.execute).toHaveBeenCalledTimes(2);
         expect(h.createSession.execute).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -1795,9 +1812,16 @@ describe("Built-in authorization server authorize endpoint", () => {
         expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
     });
 
-    it("redirects with an error when the request_uri expired", async () => {
+    it.each([
+        ["expired", {}],
+        ["was used and the offer redeemed", { consumed: true }],
+        ["has no expiry", { request_uri_expires_at: undefined }],
+    ])("redirects with an error when the request_uri %s", async (_, state) => {
         h.sessions.getByRequestUri.mockResolvedValue(
-            parSession({ request_uri_expires_at: new Date(Date.now() - 1) }),
+            parSession({
+                request_uri_expires_at: new Date(Date.now() - 1),
+                ...state,
+            }),
         );
         const url = await h.service.sendAuthorizationResponse(
             { request_uri: "urn:r", client_id: "wallet-client" },
@@ -1809,27 +1833,38 @@ describe("Built-in authorization server authorize endpoint", () => {
         expect(new URL(url).searchParams.get("error_description")).toBe(
             "request_uri is expired or was already used",
         );
-        expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
-    });
-
-    it("redirects with an error when the credential offer expired", async () => {
-        h.sessions.getByRequestUri.mockResolvedValue(
-            parSession({ expiresAt: new Date(Date.now() - 1) }),
-        );
-        const url = new URL(
-            await h.service.sendAuthorizationResponse(
-                { request_uri: "urn:r", client_id: "wallet-client" },
-                TENANT,
-            ),
-        );
-        expect(url.searchParams.get("error")).toBe("invalid_request");
-        expect(url.searchParams.get("error_description")).toBe(
-            "The credential offer has expired",
-        );
-        expect(url.searchParams.get("state")).toBe("wallet-state");
         expect(h.sessions.consumeRequestUri).not.toHaveBeenCalled();
         expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
     });
+
+    it.each([
+        [
+            "expired",
+            { expiresAt: new Date(Date.now() - 1) },
+            "The credential offer has expired",
+        ],
+        [
+            "was redeemed",
+            { consumed: true },
+            "The credential offer has already been used",
+        ],
+    ])(
+        "redirects with an error when the credential offer %s",
+        async (_, state, description) => {
+            h.sessions.getByRequestUri.mockResolvedValue(parSession(state));
+            const url = new URL(
+                await h.service.sendAuthorizationResponse(
+                    { request_uri: "urn:r", client_id: "wallet-client" },
+                    TENANT,
+                ),
+            );
+            expect(url.searchParams.get("error")).toBe("invalid_request");
+            expect(url.searchParams.get("error_description")).toBe(description);
+            expect(url.searchParams.get("state")).toBe("wallet-state");
+            expect(h.sessions.consumeRequestUri).not.toHaveBeenCalled();
+            expect(h.sessions.updateForTenant).not.toHaveBeenCalled();
+        },
+    );
 
     it("redirects with an error when a concurrent request already used the request_uri", async () => {
         h.sessions.getByRequestUri.mockResolvedValue(parSession());

@@ -1858,11 +1858,11 @@ describe("Issuance - Chained AS Flow", () => {
 
     /** The chained AS session that authorizes the issuance session. */
     async function chainedSessionOf(sessionId: string) {
-        const chained = await app
+        const [chained] = await app
             .get<ChainedAsSessionRepository>(CHAINED_AS_SESSION_REPOSITORY)
-            .findByIssuerState("haip", sessionId);
-        expect(chained).not.toBeNull();
-        return chained!;
+            .findTokenIssued("haip", sessionId);
+        expect(chained).toBeDefined();
+        return chained;
     }
 
     test("a refresh through the issuance session is refused once retention removed its claims", async () => {
@@ -1945,10 +1945,11 @@ describe("Issuance - Chained AS Flow", () => {
             "session-mode-user",
         );
         const chainedAs = app.get(ChainedAsService);
+        const origin = decodeJwt(first.body.access_token);
         // Within the claim retention, the credential endpoint reads the
         // person's upstream identity.
         await expect(
-            chainedAs.getUpstreamIdentityByIssuerState("haip", sessionId),
+            chainedAs.getUpstreamIdentity("haip", sessionId, origin),
         ).resolves.toMatchObject({ sub: "session-mode-user" });
 
         // Older than the claim retention, under a legal hold.
@@ -1981,7 +1982,7 @@ describe("Issuance - Chained AS Flow", () => {
         expect(chained.upstreamAccessTokenClaims).toBeNull();
         expect(chained.refreshToken).toBeTruthy();
         await expect(
-            chainedAs.getUpstreamIdentityByIssuerState("haip", sessionId),
+            chainedAs.getUpstreamIdentity("haip", sessionId, origin),
         ).resolves.toBeUndefined();
         // Without the session, the refresh is accepted (its credential
         // request fails), and the new access token names no upstream user.
@@ -2065,9 +2066,9 @@ describe("Issuance - Chained AS Flow", () => {
         expect(refreshToken.split(".")).toHaveLength(5);
         expect(refreshToken).not.toContain("SEALED");
         // The upstream identity is not kept once the claims are sealed.
-        const chained = await app
+        const [chained] = await app
             .get<ChainedAsSessionRepository>(CHAINED_AS_SESSION_REPOSITORY)
-            .findByIssuerState("haip", sessionId);
+            .findTokenIssued("haip", sessionId);
         expect(chained?.upstreamIdTokenClaims ?? null).toBeNull();
 
         // Retention clears the issuance session's claims.

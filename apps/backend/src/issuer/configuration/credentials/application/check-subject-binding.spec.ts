@@ -109,6 +109,26 @@ describe("CheckSubjectBinding", () => {
         expect(f.session.subjectBindings?.membership).toBe(record);
     });
 
+    it("collects the records for a caller that stores them", async () => {
+        const f = fixture(rule);
+        const check = (credentialConfigurationId: string) =>
+            f.useCase.execute({
+                session: f.session,
+                credentialConfigurationId,
+                claims: { surname: "MULLER" },
+                stage: "credential_request",
+                storedByCaller: true,
+            });
+        const membership = await check("membership");
+        const second = await check("second");
+        expect(f.sessions.updateForTenant).not.toHaveBeenCalled();
+        expect(f.session.subjectBindings).toMatchObject({
+            parallel: { outcome: "mismatch" },
+            membership,
+            second,
+        });
+    });
+
     it("stores and records keyed digests only", async () => {
         const f = fixture(rule);
         const record = await f.useCase.execute({

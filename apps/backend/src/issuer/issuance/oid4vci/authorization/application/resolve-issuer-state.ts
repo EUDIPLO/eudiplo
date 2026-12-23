@@ -20,7 +20,7 @@ export class InvalidIssuerState extends Error {
  * the offer's wallet reference, never its session ID; from here on the
  * session ID stands for the offer.
  * @throws InvalidIssuerState when no usable offer has this wallet reference,
- *   or the server `serverId` may not redeem it
+ *   it was redeemed already, or the server `serverId` may not redeem it
  */
 export class ResolveIssuerState {
     constructor(
@@ -42,7 +42,9 @@ export class ResolveIssuerState {
                 issuerState,
             );
             assertSessionUsable(offer, now);
-            if (!mayAuthorizeOffer(offer, serverId))
+            // Redeemed: a further login could only change what the wallet
+            // that holds its tokens gets.
+            if (offer.consumed || !mayAuthorizeOffer(offer, serverId))
                 throw new InvalidIssuerState();
             return {
                 id: offer.id,

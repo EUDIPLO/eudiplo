@@ -123,29 +123,3 @@ export async function keepWalletInitiatedIssuanceForCode(
         expiresAt: codeExpiresAt,
     });
 }
-
-/**
- * Marks the issuance session of a wallet-initiated request as redeemed when
- * its code is exchanged, as the built-in server does: from then on it can no
- * longer be cancelled. The same conditional update as a cancellation, so
- * exactly one of them wins. Sessions of offers are left as they are.
- *
- * @throws OAuthError `invalid_grant` when the session was cancelled or
- * redeemed, or has expired
- */
-export async function redeemWalletInitiatedIssuance(
-    sessions: Pick<SessionStore, "getForTenant" | "updateIfUnconsumed">,
-    tenantId: string,
-    sessionId: string,
-): Promise<void> {
-    if (!(await walletInitiatedIssuance(sessions, tenantId, sessionId))) return;
-    const redeemed = await sessions.updateIfUnconsumed(tenantId, sessionId, {
-        consumed: true,
-        consumedAt: new Date(),
-    });
-    if (!redeemed)
-        throw new OAuthError(
-            "invalid_grant",
-            "The issuance has expired or was cancelled, or its authorization code was already used",
-        );
-}

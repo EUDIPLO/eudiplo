@@ -2,6 +2,7 @@ import type { IssuanceService } from "../../../configuration/issuance/issuance.s
 import type { AuthorizationServersService } from "../authorization/authorization-servers/authorization-servers.service.js";
 import type { AuthorizeService } from "../authorization/authorize/authorize.service.js";
 import type { ChainedAsService } from "../authorization/chained-as/chained-as.service.js";
+import type { AccessTokenOrigin } from "../authorization/domain/chained-as-session.js";
 import type { Oid4vciSettings } from "../oid4vci-settings.js";
 import type { CredentialAuthorizationSources } from "../ports/credential-authorization-sources.js";
 
@@ -50,10 +51,11 @@ export class ConfiguredCredentialAuthorizationSources
                 : undefined,
         };
     }
-    upstreamIdentity(tenantId: string, issuerState: string) {
-        return this.chained.getUpstreamIdentityByIssuerState(
-            tenantId,
-            issuerState,
-        );
+    upstreamIdentity(
+        tenantId: string,
+        issuerState: string,
+        token: AccessTokenOrigin,
+    ) {
+        return this.chained.getUpstreamIdentity(tenantId, issuerState, token);
     }
 }
