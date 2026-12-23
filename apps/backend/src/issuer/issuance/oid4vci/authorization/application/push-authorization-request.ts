@@ -18,6 +18,7 @@ import {
     mayAuthorizeOffer,
 } from "../domain/offer-redemption.js";
 import {
+    AUTHORIZATION_CODE_LIFETIME_SECONDS,
     assertValidPushedAuthorizationRequest,
     PAR_REQUEST_URI_LIFETIME_SECONDS,
 } from "../domain/pushed-authorization-request.js";
@@ -201,6 +202,15 @@ export class PushAuthorizationRequest {
             await this.createSession.execute({
                 id: v4(),
                 tenantId,
+                // Without an offer the session ends with the flow, so that
+                // one the wallet abandons does not stay active.
+                expiresAt: new Date(
+                    Date.now() +
+                        (PAR_REQUEST_URI_LIFETIME_SECONDS +
+                            AUTHORIZATION_CODE_LIFETIME_SECONDS) *
+                            1000,
+                ),
+                requestedConfigurationIds: granted.ids,
                 ...parValues,
             });
         }

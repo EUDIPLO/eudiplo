@@ -132,7 +132,7 @@ export class SessionQueryDto
 
     @ApiPropertyOptional({
         description:
-            "Credential configuration id of an issuance offer (exact match). Only sessions created since this filter exists record it.",
+            "Credential configuration id that an issuance session offers, or that the wallet requested without an offer (exact match). Older sessions may not record it.",
         maxLength: MAX_ID_LENGTH,
     })
     credentialConfigurationId?: string;

@@ -63,6 +63,7 @@ import {
 import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import {
     assertWalletInitiatedAllowed,
+    keepWalletInitiatedIssuanceForCode,
     redeemWalletInitiatedIssuance,
     startWalletInitiatedIssuance,
 } from "../application/wallet-initiated-issuance.js";
@@ -513,6 +514,7 @@ export class ChainedAsService {
                 this.createSession,
                 tenantId,
                 checked.authorizationDetails,
+                this.SESSION_LIFETIME_SECONDS + this.AUTH_CODE_LIFETIME_SECONDS,
             ));
 
         // Create the session
@@ -818,6 +820,12 @@ export class ChainedAsService {
             Date.now() + this.AUTH_CODE_LIFETIME_SECONDS * 1000,
         );
         await this.sessionRepository.save(session);
+        await keepWalletInitiatedIssuanceForCode(
+            this.sessionStore,
+            tenantId,
+            session.issuerState,
+            session.authorizationCodeExpiresAt,
+        );
 
         this.logger.debug(
             `Upstream auth completed for session ${session.id}, redirecting to wallet`,

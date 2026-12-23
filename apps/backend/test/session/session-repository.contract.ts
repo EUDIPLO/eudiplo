@@ -1157,6 +1157,19 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     total: 1,
                     ids: [ids.pidOffer],
                 });
+                // A session without an offer matches by what the wallet asked for.
+                await getDataSource()
+                    .getRepository(Session)
+                    .update(ids.mdlOffer, {
+                        credentialConfigurationIds: [],
+                        requestedConfigurationIds: ["loyalty"],
+                    });
+                expect(
+                    await list({ credentialConfigurationId: "loyalty" }),
+                ).toEqual({ total: 1, ids: [ids.mdlOffer] });
+                expect(
+                    await list({ credentialConfigurationId: "mdl" }),
+                ).toEqual({ total: 0, ids: [] });
                 // Only whole configuration ids match.
                 expect(await list({ credentialConfigurationId: "pi" })).toEqual(
                     {

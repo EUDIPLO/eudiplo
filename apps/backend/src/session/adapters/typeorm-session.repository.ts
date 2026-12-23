@@ -466,7 +466,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             });
         if (query.credentialConfigurationId)
             qb.andWhere(
-                ...this.offersCredentialConfiguration(
+                ...this.namesCredentialConfiguration(
                     query.credentialConfigurationId,
                 ),
             );
@@ -536,17 +536,23 @@ export class TypeOrmSessionRepository implements SessionRepository {
               ];
     }
 
-    /** JSON array membership; neither dialect can index it, the tenant scope bounds it. */
-    private offersCredentialConfiguration(
+    /**
+     * The session offers the configuration, or the wallet requested it
+     * without an offer.
+     *
+     * JSON array membership; neither dialect can index it, the tenant scope
+     * bounds it.
+     */
+    private namesCredentialConfiguration(
         id: string,
     ): [string, { credentialConfigurationId: string }] {
         return this.sessions.manager.connection.options.type === "postgres"
             ? [
-                  "CAST(s.credentialConfigurationIds AS jsonb) @> CAST(:credentialConfigurationId AS jsonb)",
+                  "(CAST(s.credentialConfigurationIds AS jsonb) @> CAST(:credentialConfigurationId AS jsonb) OR CAST(s.requestedConfigurationIds AS jsonb) @> CAST(:credentialConfigurationId AS jsonb))",
                   { credentialConfigurationId: JSON.stringify([id]) },
               ]
             : [
-                  "EXISTS (SELECT 1 FROM json_each(s.credentialConfigurationIds) WHERE json_each.value = :credentialConfigurationId)",
+                  "(EXISTS (SELECT 1 FROM json_each(s.credentialConfigurationIds) WHERE json_each.value = :credentialConfigurationId) OR EXISTS (SELECT 1 FROM json_each(s.requestedConfigurationIds) WHERE json_each.value = :credentialConfigurationId))",
                   { credentialConfigurationId: id },
               ];
     }

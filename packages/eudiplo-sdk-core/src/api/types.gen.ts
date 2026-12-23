@@ -5953,6 +5953,10 @@ export type Session = {
      */
     status: 'active' | 'fetched' | 'completed' | 'expired' | 'failed' | 'cancelled';
     /**
+     * Credential configuration ids a wallet requested without an offer; unset for the session of an offer.
+     */
+    requestedConfigurationIds?: Array<string> | null;
+    /**
      * Issuance policy (ID, version and OID) of each credential configuration
      * of the session that references one. Recorded when the offer is created
      * and updated with the version that applied when a credential is issued.
@@ -11896,7 +11900,7 @@ export type SessionControllerGetAllSessionsData = {
          */
         requestId?: string;
         /**
-         * Credential configuration id of an issuance offer (exact match). Only sessions created since this filter exists record it.
+         * Credential configuration id that an issuance session offers, or that the wallet requested without an offer (exact match). Older sessions may not record it.
          */
         credentialConfigurationId?: string;
         /**

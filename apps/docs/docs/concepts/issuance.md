@@ -143,7 +143,7 @@ When the claim source answers `deferred`, or the credential configuration has `a
 stateDiagram-v2
     [*] --> active: offer created
     active --> fetched: first credential issued
-    active --> expired: offer not redeemed before expiresAt
+    active --> expired: not redeemed before expiresAt
     fetched --> completed: credential_accepted
     fetched --> failed: credential_failure or credential_deleted
     completed --> [*]

@@ -15,13 +15,13 @@ A session is EUDIPLO's record of one issuance or presentation flow. It ties the 
 | `fetched`   | First credential issued                                   | Wallet fetched the request object              |
 | `completed` | Wallet reported `credential_accepted`                     | Response verified                              |
 | `failed`    | Wallet reported `credential_failure` or `credential_deleted` | Verification failed, or the wallet sent an error |
-| `expired`   | Offer not redeemed before `expiresAt`                     | No response before `expiresAt`                 |
+| `expired`   | Not redeemed before `expiresAt`                           | No response before `expiresAt`                 |
 | `cancelled` | Offer [cancelled](#cancelling-an-offer) by an operator    | Request cancelled by an operator               |
 
 The flow diagrams are on [Issuance under the hood](issuance.md#session-states) and [Presentation under the hood](presentation.md#session-states).
 
 - **Terminal states are final.** `completed`, `failed`, `expired` and `cancelled` never change again. Redeeming the offer of a finished session, or answering its presentation request, is rejected and does not overwrite the result. This includes [OpenID4VCI notifications](../reference/session-outcome.md#issuance-notifications): the first event finishes the issuance session, later events are only recorded and forwarded.
-- **Expiry is checked when the wallet arrives.** A presentation request expires after the configuration's `lifeTime` (default 300 seconds). An offer expires after `offerLifetimeSeconds` of the offer or the issuance configuration, and never if neither is set. An issuance that a wallet started without an offer has no `expiresAt`: if the wallet gives up, it stays `active` until [retention](../operate/data-retention.md) removes it. The wallet-facing endpoints that redeem an offer (offer retrieval, PAR, authorization, token, and the credential endpoint for tokens of an [external authorization server](../issuance/authorization-servers.md#external)) or serve and answer a presentation request compare `expiresAt` with the current time, so an overdue session is rejected immediately (`invalid_grant` at the token endpoint, HTTP 400 or 404 elsewhere). The maintenance job only records the `expired` status afterwards.
+- **Expiry is checked when the wallet arrives.** A presentation request expires after the configuration's `lifeTime` (default 300 seconds). An offer expires after `offerLifetimeSeconds` of the offer or the issuance configuration, and never if neither is set. An issuance that a wallet started without an offer expires when the wallet does not exchange its authorization code in time: 2 minutes after the pushed authorization request at the built-in server, 15 minutes at chained and OID4VP-based servers, longer if the user finishes a slow login or presentation later and no session cleanup ran in between. The wallet-facing endpoints that redeem an offer (offer retrieval, PAR, authorization, token, and the credential endpoint for tokens of an [external authorization server](../issuance/authorization-servers.md#external)) or serve and answer a presentation request compare `expiresAt` with the current time, so an overdue session is rejected immediately (`invalid_grant` at the token endpoint, HTTP 400 or 404 elsewhere). The maintenance job only records the `expired` status afterwards.
 - **Redeemed offers do not expire.** Once the token exchange succeeded, or an [external authorization server's](../issuance/authorization-servers.md#external) token was accepted for the offer, the wallet can keep requesting credentials with its tokens; `expiresAt` only limits redemption.
 - **Results are structured.** A finished presentation stores an `outcome` with per-credential details, and a classified failure also a machine-readable failure code. An issuance session gets both from the wallet's [notification](../reference/session-outcome.md#issuance-notifications) ([Session outcome](../reference/session-outcome.md)).
 - **Changes are observable.** Each status change is published on the event stream `GET /api/session/{id}/events`, which starts with the current status and ends after a terminal one, and in the `sessions` metric ([Receive results](../presentation/receive-results.md), [Monitoring](../operate/monitoring.md)).
@@ -100,7 +100,7 @@ The web client offers the same action on the session page and as a bulk action i
 | `updatedFrom`, `updatedTo`  | Time of the last change, for example sessions that completed or failed in the last hour.                                        |
 | `status`                    | One or more states; repeat the parameter, for example `status=active&status=fetched` for pending sessions.                      |
 | `type`                      | `issuance` or `presentation`.                                                                                                   |
-| `credentialConfigurationId` | Issuance sessions that offer this credential configuration.                                                                     |
+| `credentialConfigurationId` | Issuance sessions that offer this credential configuration, or whose wallet requested it without an offer.                      |
 | `requestId`                 | Presentation sessions of this presentation configuration.                                                                       |
 | `failureCode`               | Failed sessions with this [failure code](../reference/session-outcome.md#failure-codes), for example `trust_chain_not_trusted`. |
 | `id`                        | Sessions whose ID starts with the value.                                                                                        |
@@ -114,7 +114,7 @@ The response is paged: `items` holds the sessions of the page, and `total` and `
 GET /api/session?type=presentation&status=failed&createdFrom=2026-10-02T08:00:00Z&requestId=age-check&sortBy=updatedAt&sortOrder=desc
 ```
 
-`credentialConfigurationId` only finds issuance sessions created with 9.x or later releases that store the offered configuration IDs next to the encrypted offer; older sessions are not backfilled.
+`credentialConfigurationId` only finds issuance sessions created with 9.x or later releases that store the offered configuration IDs next to the encrypted offer; older sessions are not backfilled. Sessions that a wallet started without an offer are found from the release after 11.3.0 on; `requestedConfigurationIds` of such a session holds what the wallet requested.
 
 ### Search
 

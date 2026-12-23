@@ -31,6 +31,7 @@ const SESSION_FIELDS = [
     "dcApiProtocol",
     "requestId",
     "credentialConfigurationIds",
+    "requestedConfigurationIds",
     "credentialConfigVersions",
     "completedPresentationConfigIds",
     "credentialLifetimes",
@@ -201,6 +202,9 @@ function typeLines(session: Json): [string, unknown][] {
     const lines: [string, unknown][] = [
         ["Credential configs", session.credentialConfigurationIds],
     ];
+    // A wallet that starts without an offer names what it wants itself.
+    if (session.requestedConfigurationIds)
+        lines.push(["Requested configs", session.requestedConfigurationIds]);
     const notifications = session.notifications;
     if (Array.isArray(notifications) && notifications.length > 0)
         lines.push([

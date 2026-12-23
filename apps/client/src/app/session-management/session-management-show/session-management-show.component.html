@@ -563,7 +563,8 @@
             <dd>{{ formatDate(session.updatedAt) }}</dd>
           </div>
 
-          @if (session.expiresAt) {
+          <!-- A redeemed issuance no longer expires: the time only limits redemption. -->
+          @if (session.expiresAt && !(isIssuanceSession() && session.consumed)) {
             <div class="info-item">
               <dt>Valid until</dt>
               <dd>{{ formatDate(session.expiresAt) }}</dd>
