@@ -42,6 +42,8 @@ import {
     namedConfigurationIds,
 } from "../domain/authorization-details.js";
 import {
+    assertPopUnused,
+    ClientAttestationPopReplayed,
     clientAttestationFailureReason,
     clientAttestationLogDetail,
 } from "../domain/client-attestation.js";
@@ -360,7 +362,22 @@ export class ExchangeAccessToken {
                 walletAttestationPolicy.walletProviderTrustLists,
                 walletAttestationPolicy.walletAttestationStatusCheckMode,
             )
+            // A verified proof of possession is accepted once: a registry
+            // that fails is a server error and passes the handler below.
+            .then(async (status) => {
+                await assertPopUnused(
+                    this.dpopProofs,
+                    parsed.clientAttestation,
+                ).catch((error: unknown) => {
+                    if (error instanceof ClientAttestationPopReplayed)
+                        throw error;
+                    throw new ClientAttestationRegistryFailure(error);
+                });
+                return status;
+            })
             .catch(async (err) => {
+                if (err instanceof ClientAttestationRegistryFailure)
+                    throw err.cause;
                 await this.events.recordQuietly({
                     ...eventSubject,
                     type: "wallet_attestation.checked",
@@ -591,9 +608,14 @@ export class ExchangeAccessToken {
                             !!session.dpop_jkt,
                         allowedSigningAlgs,
                         jwt: parsed.dpop?.jwt,
-                        expectedJwkThumbprint: clientAttestationJwt
-                            ? undefined
-                            : session.dpop_jkt,
+                        // Only a session bound to a client instance key
+                        // (checked above) may change its DPoP key: any other
+                        // refresh token stays bound to the DPoP key, also
+                        // when the request carries an attestation.
+                        expectedJwkThumbprint:
+                            clientAttestationJwt && session.client_key_jkt
+                                ? undefined
+                                : session.dpop_jkt,
                         ...dpopProofChecks,
                     },
                     authorizationServerMetadata,
@@ -1103,4 +1125,11 @@ function preAuthorizedCodeError(
                     : undefined,
         }),
     };
+}
+
+/** Carries a failure of the replay registry past the attestation handler. */
+class ClientAttestationRegistryFailure extends Error {
+    constructor(readonly cause: unknown) {
+        super("The client attestation replay registry failed");
+    }
 }

@@ -135,6 +135,10 @@ export class PushAuthorizationRequest {
                     body?.issuer_state,
                 ),
             context: `tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
         });
 
         assertValidPushedAuthorizationRequest(body);

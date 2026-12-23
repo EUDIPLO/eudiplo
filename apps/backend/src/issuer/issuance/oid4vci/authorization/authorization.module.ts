@@ -468,6 +468,8 @@ export const builtInAuthorizationServerProviders = [
     exports: [
         OID4VCI_SETTINGS,
         DISABLED_CREDENTIAL_CONFIGURATIONS,
+        // The credential endpoint stops by the rule of the refresh check.
+        REFRESH_GRANT_CREDENTIAL_STATUSES,
         AuthorizeService,
         InteractiveAuthorizationService,
         ChainedAsService,

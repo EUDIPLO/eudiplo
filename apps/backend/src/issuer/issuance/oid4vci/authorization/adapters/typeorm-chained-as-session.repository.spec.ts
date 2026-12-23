@@ -154,6 +154,49 @@ describe("SQLite chained AS refresh token revocation", () => {
             repository.revokeRefreshToken("tenant-1", id),
         ).resolves.toBe(false);
     });
+
+    it("ends a session only while it has the status it was read with, within the tenant", async () => {
+        const id = randomUUID();
+        const sessions = db.getRepository(ChainedAsSessionEntity);
+        await sessions.save({
+            id,
+            tenantId: "tenant-1",
+            status: ChainedAsSessionStatus.TOKEN_ISSUED,
+            issuerState: "issuance-2",
+            clientId: "wallet",
+            redirectUri: "https://wallet.example/cb",
+            expiresAt: new Date(Date.now() + 60_000),
+        });
+        const repository = new TypeOrmChainedAsSessionRepository(sessions);
+        const status = async () =>
+            (await sessions.findOneByOrFail({ id })).status;
+
+        // A step that read it while the login was under way lost the race.
+        await expect(
+            repository.expireIfStatus(
+                "tenant-1",
+                id,
+                ChainedAsSessionStatus.PENDING_UPSTREAM_CALLBACK,
+            ),
+        ).resolves.toBe(false);
+        await expect(
+            repository.expireIfStatus(
+                "tenant-2",
+                id,
+                ChainedAsSessionStatus.TOKEN_ISSUED,
+            ),
+        ).resolves.toBe(false);
+        expect(await status()).toBe(ChainedAsSessionStatus.TOKEN_ISSUED);
+
+        await expect(
+            repository.expireIfStatus(
+                "tenant-1",
+                id,
+                ChainedAsSessionStatus.TOKEN_ISSUED,
+            ),
+        ).resolves.toBe(true);
+        expect(await status()).toBe(ChainedAsSessionStatus.EXPIRED);
+    });
 });
 
 describe("SQLite chained AS refresh token rotation", () => {

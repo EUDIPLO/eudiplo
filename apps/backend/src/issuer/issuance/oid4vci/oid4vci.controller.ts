@@ -17,14 +17,20 @@ import {
     ApiResponse,
     ApiTags,
 } from "@nestjs/swagger";
-import { Oauth2ServerErrorResponseError } from "@openid4vc/oauth2";
+import {
+    Oauth2ResourceUnauthorizedError,
+    Oauth2ServerErrorResponseError,
+} from "@openid4vc/oauth2";
 import type {
     CreateCredentialResponseReturn,
     CredentialResponse,
     DeferredCredentialResponse,
 } from "@openid4vc/openid4vci";
 import type { Request, Response } from "express";
-import { CredentialNotificationNotFound } from "./application/record-credential-notification.js";
+import {
+    CredentialNotificationNotFound,
+    InvalidCredentialNotificationRequest,
+} from "./application/record-credential-notification.js";
 import { DeferredCredentialRequestDto } from "./dto/deferred-credential-request.dto.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
 import {
@@ -74,14 +80,15 @@ export class Oid4vciController {
         const requestContext = await this.toRequestContext(req);
         return this.oid4vciService.getCredential(requestContext, tenantId).then(
             (result) => {
-                // Check if this is a deferred response (has non-null transaction_id)
+                // A deferral, plain or encrypted: accepted, not issued.
                 if ("transaction_id" in result && result.transaction_id) {
                     res.status(HttpStatus.ACCEPTED);
                     return result;
                 }
-
                 const credentialResult =
                     result as CreateCredentialResponseReturn;
+                if (credentialResult.credentialResponse.transaction_id)
+                    res.status(HttpStatus.ACCEPTED);
 
                 // If the response is encrypted, return the JWE string directly
                 // See: https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-credential-response
@@ -93,7 +100,6 @@ export class Oid4vciController {
                 return credentialResult.credentialResponse;
             },
             (err) => {
-                console.log(err);
                 // Re-throw if already a spec-compliant CredentialRequestException
                 // ... or the issuer's own failure, such as a failed signing
                 // call, which the wallet may send again.
@@ -261,8 +267,11 @@ export class Oid4vciController {
      * @returns
      */
     @Post("notification")
+    @ApiBody({ type: NotificationRequestDto })
     notifications(
-        @Body() body: NotificationRequestDto,
+        // Validated after the access token, with the notification's own
+        // error code (OID4VCI 1.0 Section 11.3), not by the global pipe.
+        @Body() body: Record<string, unknown>,
         @Req() req: Request,
         @Param("tenantId") tenantId: string,
         @Res({ passthrough: true }) res: Response,
@@ -281,6 +290,15 @@ export class Oid4vciController {
             )
             .catch((err) => {
                 // OID4VCI Section 11.3 Notification Error Response
+                if (err instanceof InvalidCredentialNotificationRequest) {
+                    throw new HttpException(
+                        {
+                            error: "invalid_notification_request",
+                            error_description: err.message,
+                        },
+                        HttpStatus.BAD_REQUEST,
+                    );
+                }
                 if (err instanceof CredentialNotificationNotFound) {
                     throw new HttpException(
                         {
@@ -308,37 +326,28 @@ export class Oid4vciController {
 
 /**
  * Map an access-token or DPoP failure of a protected resource request to
- * RFC 6750 / RFC 9449 semantics: 401 `invalid_token` with `WWW-Authenticate`.
+ * RFC 6750 Section 3 and RFC 9449 Section 7.1: 401 with the challenge of the
+ * failure in `WWW-Authenticate`, so that a wallet can tell a refused DPoP
+ * proof (`invalid_dpop_proof`) from a refused token (`invalid_token`).
  * Returns undefined for other errors.
  */
 function toResourceAuthError(
     err: unknown,
     res: Response,
 ): HttpException | undefined {
-    const resourceAuthError = err as
-        | {
-              message?: string;
-              wwwAuthenticateHeaders?: Array<{ scheme?: string }>;
-          }
-        | undefined;
-    if (
-        !Array.isArray(resourceAuthError?.wwwAuthenticateHeaders) ||
-        resourceAuthError.wwwAuthenticateHeaders.length === 0
-    ) {
-        return undefined;
-    }
-    const wwwAuthenticateValue = resourceAuthError.wwwAuthenticateHeaders
-        .map((header) => header.scheme)
-        .filter((scheme): scheme is string => Boolean(scheme))
-        .join(", ");
-    if (wwwAuthenticateValue) {
-        res.setHeader("WWW-Authenticate", wwwAuthenticateValue);
-    }
+    if (!(err instanceof Oauth2ResourceUnauthorizedError)) return undefined;
+    // The challenge of the failure; a request without a usable
+    // Authorization header has only the accepted schemes.
+    const failed = err.wwwAuthenticateHeaders.find(
+        (challenge) => challenge.error,
+    );
+    res.setHeader("WWW-Authenticate", err.toHeaderValue());
     return new HttpException(
         {
-            error: "invalid_token",
+            error: failed?.error ?? "invalid_token",
             error_description:
-                resourceAuthError.message ?? "Access token validation failed",
+                failed?.error_description ??
+                "The request has no valid access token",
         },
         HttpStatus.UNAUTHORIZED,
     );

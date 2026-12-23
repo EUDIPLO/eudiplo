@@ -22,7 +22,7 @@ Each entry in `credentials` is one credential query. `id`, `format`, `meta` and 
 }
 ```
 
-For mDOC, `meta.doctype_value` names the document type and each claim path is `[namespace, element]`:
+For mDOC, `meta.doctype_value` names the document type and each claim path is `[namespace, element]`. The value is taken from that namespace only, also when another namespace of the credential has an element of the same name:
 
 ```json
 {
@@ -82,7 +82,7 @@ In OpenID4VP flows EUDIPLO checks the presented value again, because a wallet ma
 { "path": ["age_equal_or_over", "18"], "values": [true] }
 ```
 
-With `claim_sets`, a set counts only if all its claims are disclosed with accepted values. If a path selects several array elements, one of them must match. mDOC values are compared by element name, like the presence check. [ISO 18013-7 requests](requests.md#iso-18013-7-annex-c) do not check `values`.
+With `claim_sets`, a set counts only if all its claims are disclosed with accepted values. If a path selects several array elements, one of them must match. mDOC values are compared in the namespace of the path, like the presence check. [ISO 18013-7 requests](requests.md#iso-18013-7-annex-c) do not check `values`.
 
 ## Alternative claims
 

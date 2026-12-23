@@ -172,6 +172,8 @@ export class AuthorizeController {
     @Post("token")
     @HttpCode(HttpStatus.OK)
     @Header("Cache-Control", "no-store")
+    // RFC 6749 Section 5.1 asks for both headers on a token response.
+    @Header("Pragma", "no-cache")
     token(
         @Body() body: any,
         @Req() req: Request,

@@ -1615,6 +1615,20 @@ describe("OID4VP request object signing key", () => {
         );
     });
 
+    it.each(["x509_san_dns:verifier.example", "x509_hash:abc"])(
+        "signs a request of client %s with the static audience",
+        async (clientId) => {
+            const { service, signJWT } = createService({ clientId });
+
+            await service.createAuthorizationRequest("session");
+
+            // OpenID4VP 1.0 Section 5.8: never the verifier's own URL.
+            expect(signJWT.mock.calls[0][0].aud).toBe(
+                "https://self-issued.me/v2",
+            );
+        },
+    );
+
     it("signs a federation request without x5c and encrypts to the published tenant key", async () => {
         const { service, signJWT } = createService({
             clientId: federationClientId,

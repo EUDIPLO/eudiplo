@@ -469,6 +469,20 @@ describe("Presentation - Direct Post Security (Section 13.3)", () => {
         expect(responseCode).toBeDefined();
         expect(responseCode!.length).toBeGreaterThan(0);
 
+        // The response is accepted once: the same one again is refused and
+        // gives no second response_code.
+        const replay = await client.submitOpenid4vpAuthorizationResponse({
+            authorizationResponsePayload:
+                authorizationResponse.authorizationResponsePayload,
+            authorizationRequestPayload:
+                resolved.authorizationRequestPayload as Openid4vpAuthorizationRequest,
+        });
+        expect(replay.response.status).toBeGreaterThanOrEqual(400);
+        expect(replay.response.status).toBeLessThan(500);
+        expect(JSON.stringify(await replay.response.json())).not.toContain(
+            "response_code",
+        );
+
         // The redirect_uri should also contain the sessionId placeholder replaced
         expect(redirectUrl.searchParams.get("session")).toBe(sessionId);
     });

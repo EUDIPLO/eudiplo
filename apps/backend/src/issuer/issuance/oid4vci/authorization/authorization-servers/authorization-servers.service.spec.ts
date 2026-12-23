@@ -350,6 +350,18 @@ describe("AuthorizationServersService OID4VP callback", () => {
         const sessionRepository = {
             findForTenant: vi.fn().mockResolvedValue(session),
             save: vi.fn(async (saved: ChainedAsSession) => saved),
+            // The conditional update of the adapter, on the one session.
+            expireIfStatus: vi.fn(
+                async (
+                    _tenantId: string,
+                    _id: string,
+                    status: ChainedAsSessionStatus,
+                ) => {
+                    if (session.status !== status) return false;
+                    session.status = ChainedAsSessionStatus.EXPIRED;
+                    return true;
+                },
+            ),
         };
         const sessionStore = {
             getForTenant: vi.fn().mockResolvedValue({
@@ -455,7 +467,8 @@ describe("AuthorizationServersService OID4VP callback", () => {
     it.each(["expired", "cancelled"])(
         "ends the authorization with invalid_request once the presentation is %s",
         async (status) => {
-            const { call, session, recordQuietly } = callback({ status });
+            const { call, session, sessionRepository, recordQuietly } =
+                callback({ status });
 
             const location = new URL(await call());
 
@@ -470,6 +483,13 @@ describe("AuthorizationServersService OID4VP callback", () => {
                     reason: `The presentation session is ${status}`,
                 }),
             );
+            // Ended only while the presentation was still awaited.
+            expect(sessionRepository.expireIfStatus).toHaveBeenCalledWith(
+                "tenant-1",
+                session.id,
+                ChainedAsSessionStatus.PENDING_VP_CALLBACK,
+            );
+            expect(sessionRepository.save).not.toHaveBeenCalled();
         },
     );
 

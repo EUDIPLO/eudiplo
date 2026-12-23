@@ -24,9 +24,19 @@ export interface ChainedAsSessionRepository {
     findByUpstreamState(
         tenantId: string,
         upstreamState: string,
-        status?: ChainedAsSessionStatus,
+        status: ChainedAsSessionStatus,
     ): Promise<ChainedAsSession | null>;
-    /** Session whose authorization code was issued and not yet redeemed. */
+    /**
+     * Ends the tenant's session with this ID, in one conditional update and
+     * only while it still has `status`: a step that failed must not end a
+     * session that a concurrent request moved on meanwhile. `true` when it
+     * was ended.
+     */
+    expireIfStatus(
+        tenantId: string,
+        id: string,
+        status: ChainedAsSessionStatus,
+    ): Promise<boolean>;
     /** Authorized session holding this code hash, see `hashAuthorizationCode`. */
     findAuthorizedByCode(
         tenantId: string,

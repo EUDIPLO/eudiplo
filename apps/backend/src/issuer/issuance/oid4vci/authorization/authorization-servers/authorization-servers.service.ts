@@ -381,6 +381,10 @@ export class AuthorizationServersService {
                     request.issuer_state,
                 ),
             context: `PAR at authorization server ${authorizationServerId} of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
         }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
@@ -503,8 +507,11 @@ export class AuthorizationServersService {
         }
 
         if (session.expiresAt < new Date()) {
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
+            await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             throw new BadRequestException("Session expired");
         }
 
@@ -593,25 +600,29 @@ export class AuthorizationServersService {
             verifierSession.status !== SessionStatus.Completed &&
             isTerminalStatus(verifierSession.status);
         if (endedWithoutSuccess) {
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
+            const ended = await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             // The register keeps no text the wallet chose, and the error of the
             // query is ignored altogether: anyone can call this URL.
-            await this.events.recordQuietly({
-                tenantId,
-                sessionId: session.issuerState ?? null,
-                type: "presentation.verified",
-                outcome: "failure",
-                reason:
-                    verifierSession.status === SessionStatus.Failed
-                        ? "The presentation could not be verified"
-                        : `The presentation session is ${verifierSession.status}`,
-                diagnosis: verifierSession.errorReason ?? undefined,
-                details: {
-                    step: "openid4vp_authorization_server",
-                    presentationSessionId: verifierSession.id,
-                },
-            });
+            if (ended)
+                await this.events.recordQuietly({
+                    tenantId,
+                    sessionId: session.issuerState ?? null,
+                    type: "presentation.verified",
+                    outcome: "failure",
+                    reason:
+                        verifierSession.status === SessionStatus.Failed
+                            ? "The presentation could not be verified"
+                            : `The presentation session is ${verifierSession.status}`,
+                    diagnosis: verifierSession.errorReason ?? undefined,
+                    details: {
+                        step: "openid4vp_authorization_server",
+                        presentationSessionId: verifierSession.id,
+                    },
+                });
             return buildAuthorizationErrorRedirect(
                 session.redirectUri,
                 error ?? "invalid_request",
@@ -760,6 +771,10 @@ export class AuthorizationServersService {
                     refreshTokenPolicy(config.token),
                 ).then(({ issuerState }) => ({ id: issuerState })),
             context: `token request at authorization server ${authorizationServerId} of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
         }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });

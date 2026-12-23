@@ -702,7 +702,11 @@ describe("ChainedAsService failed upstream sign-in", () => {
                 logger: { warn: vi.fn() },
                 sessionRepository: {
                     findByUpstreamState: vi.fn().mockResolvedValue(session),
-                    save: vi.fn(),
+                    // Ended by the first callback.
+                    expireIfStatus: vi
+                        .fn()
+                        .mockResolvedValueOnce(true)
+                        .mockResolvedValue(false),
                 },
                 sessionLog: { logFailedAuthorization },
             },
@@ -742,7 +746,7 @@ describe("ChainedAsService failed upstream sign-in", () => {
                         redirectUri: "https://wallet.example/cb",
                         expiresAt: new Date(Date.now() + 60_000),
                     }),
-                    save: vi.fn(),
+                    expireIfStatus: vi.fn().mockResolvedValue(true),
                 },
                 sessionLog: { logFailedAuthorization },
                 getChainedAsConfig: vi.fn().mockResolvedValue({

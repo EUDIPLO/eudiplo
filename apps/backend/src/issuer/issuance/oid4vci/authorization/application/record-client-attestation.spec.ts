@@ -1,3 +1,4 @@
+import { type JWTPayload, UnsecuredJWT } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import {
     offerOfPushedRequest,
@@ -7,6 +8,9 @@ import {
 function setup(
     options: {
         attestationJwt?: string;
+        replay?: Parameters<
+            typeof verifyRecordedClientAttestation
+        >[0]["replay"];
         verify?: () => Promise<unknown>;
         findSubject?: () => Promise<{ id: string } | undefined>;
     } = {},
@@ -26,6 +30,10 @@ function setup(
             verify: async () => undefined,
             findSubject: async () => ({ id: "session-1" }),
             context: "tenant tenant-1",
+            replay: {
+                registry: { register: async () => true },
+                attestation: undefined,
+            },
             ...options,
         });
     return { events, check };
@@ -77,6 +85,31 @@ describe("verifyRecordedClientAttestation", () => {
                 reason: "Wallet attestation verification failed",
                 diagnosis:
                     "Wallet attestation verification failed: https://list did not load",
+            }),
+        );
+    });
+
+    it("records a proof of possession that was used before", async () => {
+        const jwt = (claims: JWTPayload) => new UnsecuredJWT(claims).encode();
+        const { events, check } = setup({
+            replay: {
+                registry: { register: async () => false },
+                attestation: {
+                    clientAttestationJwt: jwt({
+                        cnf: {
+                            jwk: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+                        },
+                    }),
+                    clientAttestationPopJwt: jwt({ jti: "used" }),
+                },
+            },
+        });
+
+        await expect(check()).rejects.toMatchObject({ code: "invalid_client" });
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                outcome: "failure",
+                reason: "The client attestation proof of possession was already used",
             }),
         );
     });

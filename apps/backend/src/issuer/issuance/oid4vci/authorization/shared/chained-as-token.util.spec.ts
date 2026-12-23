@@ -269,22 +269,63 @@ describe("assertTokenRequestSessionValid", () => {
             authorizationCodeExpiresAt: new Date(NOW.getTime() - 1),
         });
 
-        const save = vi.fn();
+        const expireIfStatus = vi.fn(async () => true);
+        const status = session.status;
         await expectTokenError(
-            assertTokenRequestSessionValid({ save }, session, {
+            assertTokenRequestSessionValid({ expireIfStatus }, session, {
                 grant_type: "authorization_code",
                 code: "wallet-code",
             } as ChainedAsTokenRequestDto),
             "invalid_grant",
         );
-        expect(session.status).toBe(ChainedAsSessionStatus.EXPIRED);
-        expect(save).toHaveBeenCalledWith(session);
+        // Only while the session is as it was read.
+        expect(expireIfStatus).toHaveBeenCalledExactlyOnceWith(
+            session.tenantId,
+            session.id,
+            status,
+        );
     });
+
+    it.each(["authorization_code", "refresh_token"])(
+        "answers invalid_grant for a %s request that names another client",
+        async (grant_type) => {
+            const session = chainedSession();
+            await expectTokenError(
+                assertTokenRequestSessionValid(
+                    { expireIfStatus: vi.fn() },
+                    session,
+                    {
+                        grant_type,
+                        code: "wallet-code",
+                        client_id: "another-client",
+                    } as ChainedAsTokenRequestDto,
+                ),
+                "invalid_grant",
+            ).catch(() => undefined);
+            // The refusal of the client, not of PKCE or the code.
+            await expect(
+                assertTokenRequestSessionValid(
+                    { expireIfStatus: vi.fn() },
+                    session,
+                    {
+                        grant_type,
+                        code: "wallet-code",
+                        client_id: "another-client",
+                    } as ChainedAsTokenRequestDto,
+                ),
+            ).rejects.toMatchObject({
+                response: {
+                    error_description:
+                        "client_id does not match the client the grant was issued to",
+                },
+            });
+        },
+    );
 
     it("answers invalid_grant for another redirect_uri", async () => {
         await expectTokenError(
             assertTokenRequestSessionValid(
-                { save: vi.fn() },
+                { expireIfStatus: vi.fn() },
                 chainedSession(),
                 {
                     grant_type: "authorization_code",
@@ -299,7 +340,7 @@ describe("assertTokenRequestSessionValid", () => {
     it("ignores redirect_uri on a refresh request", async () => {
         await expect(
             assertTokenRequestSessionValid(
-                { save: vi.fn() },
+                { expireIfStatus: vi.fn() },
                 chainedSession(),
                 {
                     grant_type: "refresh_token",

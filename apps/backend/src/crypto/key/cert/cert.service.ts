@@ -444,13 +444,22 @@ export class CertService {
     }
 
     /**
-     * Return the first DNS Subject Alternative Name from the leaf certificate.
+     * Return a DNS Subject Alternative Name of the leaf certificate: the one
+     * that equals `preferredHost` when the certificate has it, otherwise the
+     * first one.
      */
-    getCertDnsName(cert: CertificateInfo): string {
+    getCertDnsName(cert: CertificateInfo, preferredHost?: string): string {
         const leafPem = cert.crt[0];
         const x509Cert = parseX509Certificate(leafPem);
         const san = x509Cert.getExtension(x509.SubjectAlternativeNameExtension);
-        const dnsName = san?.names.items.find((name) => name.type === x509.DNS);
+        const dnsNames =
+            san?.names.items.filter((name) => name.type === x509.DNS) ?? [];
+        const dnsName =
+            dnsNames.find(
+                (name) =>
+                    preferredHost !== undefined &&
+                    name.value.toLowerCase() === preferredHost.toLowerCase(),
+            ) ?? dnsNames[0];
 
         if (!dnsName) {
             throw new BadRequestException(

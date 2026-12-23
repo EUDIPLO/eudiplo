@@ -43,6 +43,25 @@ describe("MdocverifierService failure classification", () => {
             logger as any,
         );
     });
+    it("writes no configured namespace, element or docType to an object prototype", () => {
+        const build = (docType: string, paths: string[][]) =>
+            (
+                service as unknown as {
+                    buildDeviceRequest(
+                        docType: string,
+                        paths: string[][],
+                        claimsByNamespace: Record<string, unknown>,
+                    ): unknown;
+                }
+            ).buildDeviceRequest(docType, paths, {});
+
+        build("org.iso.18013.5.1.mDL", [["__proto__", "pollutedByNamespace"]]);
+        build("__proto__", [["pollutedByDocType"]]);
+
+        const fresh = {} as Record<string, unknown>;
+        expect(fresh.pollutedByNamespace).toBeUndefined();
+        expect(fresh.pollutedByDocType).toBeUndefined();
+    });
 
     it("rejects an mDOC whose only trusted authority is an OpenID Federation", async () => {
         const result = await (service as any).validateIssuerCertificateChain(

@@ -14,6 +14,18 @@ export class CredentialNotificationNotFound extends Error {
     readonly notificationId: string;
 }
 
+/**
+ * The notification request is not one the endpoint understands: a required
+ * parameter is missing or a value is not allowed (OID4VCI 1.0 Section 11.3,
+ * `invalid_notification_request`).
+ */
+export class InvalidCredentialNotificationRequest extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "InvalidCredentialNotificationRequest";
+    }
+}
+
 export class RecordCredentialNotification {
     constructor(
         private readonly sessions: Pick<SessionStore, "updateForTenant">,

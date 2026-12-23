@@ -131,7 +131,11 @@ describe("Issuance - subject binding", () => {
         return offer;
     }
 
-    async function requestCredential(offer: any, proofCount = 1) {
+    async function requestCredential(
+        offer: any,
+        proofCount = 1,
+        rawProofs?: (jwts: string[]) => string[],
+    ) {
         const holderKeyPair = await generateKeyPair("ES256", {
             extractable: true,
         });
@@ -156,23 +160,51 @@ describe("Issuance - subject binding", () => {
                 issuerMetadata,
             });
         const nonce = await client.requestNonce({ issuerMetadata });
-        const { jwt } = await client.createCredentialRequestJwtProof({
-            issuerMetadata,
-            signer: {
-                method: "jwk",
-                alg: "ES256",
-                publicJwk: holderPublicKeyJwk,
-            } as JwsSignerJwk,
-            clientId,
-            issuedAt: new Date(),
-            credentialConfigurationId: "citizen",
-            nonce: nonce.c_nonce,
-        });
+        // Each proof differs: the same proof twice is refused as such.
+        const jwts: string[] = [];
+        for (let i = 0; i < proofCount; i++) {
+            const { jwt } = await client.createCredentialRequestJwtProof({
+                issuerMetadata,
+                signer: {
+                    method: "jwk",
+                    alg: "ES256",
+                    publicJwk: holderPublicKeyJwk,
+                } as JwsSignerJwk,
+                clientId,
+                issuedAt: new Date(Date.now() - i * 1000),
+                credentialConfigurationId: "citizen",
+                nonce: nonce.c_nonce,
+            });
+            jwts.push(jwt);
+        }
+        if (rawProofs) {
+            // Past the wallet library, which sends no more proofs than the
+            // published batch_size.
+            const response = await request(app.getHttpServer())
+                .post(
+                    new URL(issuerMetadata.credentialIssuer.credential_endpoint)
+                        .pathname,
+                )
+                .trustLocalhost()
+                .set(
+                    "Authorization",
+                    `Bearer ${accessTokenResponse.access_token}`,
+                )
+                .send({
+                    credential_configuration_id: "citizen",
+                    proofs: { jwt: rawProofs(jwts) },
+                });
+            throw Object.assign(new Error("credential request refused"), {
+                response: {
+                    credentialErrorResponseResult: { data: response.body },
+                },
+            });
+        }
         const result = await client.retrieveCredentials({
             accessToken: accessTokenResponse.access_token,
             credentialConfigurationId: "citizen",
             issuerMetadata,
-            proofs: { jwt: Array.from({ length: proofCount }, () => jwt) },
+            proofs: { jwt: jwts },
         });
         /** Polls the Deferred Credential Endpoint as the wallet does. */
         const poll = async (transactionId: string) => {
@@ -191,8 +223,16 @@ describe("Issuance - subject binding", () => {
         return { ...result, poll };
     }
 
-    async function credentialError(offer: any, proofCount = 1) {
-        const error = await requestCredential(offer, proofCount).then(
+    async function credentialError(
+        offer: any,
+        proofCount = 1,
+        rawProofs?: (jwts: string[]) => string[],
+    ) {
+        const error = await requestCredential(
+            offer,
+            proofCount,
+            rawProofs,
+        ).then(
             () => {
                 throw new Error("Expected the credential request to fail");
             },
@@ -401,13 +441,50 @@ describe("Issuance - subject binding", () => {
 
     test("denies a batch request held for review instead of reporting its proofs as invalid", async () => {
         await useRule(rule({ onMismatch: "defer" }));
-        const offer = await offerWithPresentedPid((session) => ({
-            session,
-            citizen: { town: "Berlin" },
-        }));
-        expect(await credentialError(offer, 2)).toMatchObject({
-            error: "credential_request_denied",
-            error_description: expect.stringContaining("single key proof"),
-        });
+        const setBatchSize = (batchSize: number) =>
+            request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ batchSize })
+                .expect(201);
+        const offer = () =>
+            offerWithPresentedPid((session) => ({
+                session,
+                citizen: { town: "Berlin" },
+            }));
+        const configured = (
+            await request(app.getHttpServer())
+                .get("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200)
+        ).body.batchSize as number;
+        try {
+            await setBatchSize(2);
+            expect(await credentialError(await offer(), 2)).toMatchObject({
+                error: "credential_request_denied",
+                error_description: expect.stringContaining("single key proof"),
+            });
+            // More key proofs than the published batch_size, and the same
+            // proof twice, are refused before a proof is looked at or the
+            // claims are fetched (so these come last: their claim source
+            // is never asked).
+            expect(
+                await credentialError(await offer(), 1, ([jwt]) => [jwt, jwt]),
+            ).toMatchObject({
+                error: "invalid_proof",
+                error_description: expect.stringContaining("more than once"),
+            });
+            await setBatchSize(1);
+            expect(
+                await credentialError(await offer(), 2, (jwts) => jwts),
+            ).toMatchObject({
+                error: "invalid_credential_request",
+                error_description: expect.stringContaining("at most 1"),
+            });
+        } finally {
+            await setBatchSize(configured);
+        }
     });
 });

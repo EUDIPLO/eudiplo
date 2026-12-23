@@ -45,6 +45,22 @@ describe("BuildBuiltInAuthorizationServerMetadata", () => {
         });
     });
 
+    it("publishes that a pre-authorized code is redeemed without client_id, unless an attestation is required", async () => {
+        const flag = "pre-authorized_grant_anonymous_access_supported";
+        await expect(
+            metadata([{ type: "built-in", id: "built-in" }]),
+        ).resolves.toMatchObject({ [flag]: true });
+        expect(
+            await metadata([
+                {
+                    type: "built-in",
+                    id: "built-in",
+                    walletAttestationRequired: true,
+                },
+            ]),
+        ).not.toHaveProperty(flag);
+    });
+
     it("omits the refresh_token grant when the built-in server disables it", async () => {
         await expect(
             metadata([

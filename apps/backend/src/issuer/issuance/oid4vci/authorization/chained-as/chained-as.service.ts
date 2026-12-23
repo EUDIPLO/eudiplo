@@ -499,6 +499,10 @@ export class ChainedAsService {
                     request.issuer_state,
                 ),
             context: `chained AS PAR of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
         }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
@@ -637,8 +641,11 @@ export class ChainedAsService {
 
         // Check expiration
         if (session.expiresAt < new Date()) {
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
+            await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             throw new BadRequestException("Session expired");
         }
 
@@ -697,19 +704,25 @@ export class ChainedAsService {
         errorDescription?: string,
     ): Promise<string> {
         this.logger.warn(`Upstream OIDC error: ${error} - ${errorDescription}`);
+        // Only a login under way: an error replayed for a session that
+        // already has its code or token must not end it.
         const session = await this.sessionRepository.findByUpstreamState(
             tenantId,
             state,
+            ChainedAsSessionStatus.PENDING_UPSTREAM_CALLBACK,
         );
         if (session) {
+            const ended = await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             // The browser can repeat the callback; it is logged once.
-            if (session.status !== ChainedAsSessionStatus.EXPIRED)
+            if (ended)
                 this.logUpstreamFailure(
                     session,
                     errorDescription ? `${error}: ${errorDescription}` : error,
                 );
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
             return buildAuthorizationErrorRedirect(
                 session.redirectUri,
                 error,
@@ -847,8 +860,11 @@ export class ChainedAsService {
                 session,
                 err instanceof Error ? err.message : String(err),
             );
-            session.status = ChainedAsSessionStatus.EXPIRED;
-            await this.sessionRepository.save(session);
+            await this.sessionRepository.expireIfStatus(
+                session.tenantId,
+                session.id,
+                session.status,
+            );
             return buildAuthorizationErrorRedirect(
                 session.redirectUri,
                 "server_error",
@@ -1000,6 +1016,10 @@ export class ChainedAsService {
                     refreshTokenPolicy(config.token),
                 ).then(({ issuerState }) => ({ id: issuerState })),
             context: `chained AS token request of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
         }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });

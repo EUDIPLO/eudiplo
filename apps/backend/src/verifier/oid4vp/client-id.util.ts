@@ -20,10 +20,22 @@ export function createClientId(
     cert: CertificateInfo,
     certService: ClientIdCertService,
     scheme: ClientIdSchemeValue = ClientIdScheme.X509_HASH,
+    publicUrl?: string,
 ): string {
     if (scheme === ClientIdScheme.X509_SAN_DNS) {
-        return `${scheme}:${certService.getCertDnsName(cert)}`;
+        // The wallet compares the name with the host of the response_uri
+        // (OpenID4VP 1.0 Section 5.9.3), which is built from PUBLIC_URL.
+        return `${scheme}:${certService.getCertDnsName(cert, hostOf(publicUrl))}`;
     }
 
     return `${ClientIdScheme.X509_HASH}:${certService.getCertHash(cert)}`;
+}
+
+function hostOf(url: string | undefined): string | undefined {
+    if (!url) return undefined;
+    try {
+        return new URL(url).hostname;
+    } catch {
+        return undefined;
+    }
 }

@@ -26,13 +26,14 @@ export class ValidateAndConsumeCredentialNonces {
         const uniqueNonces = new Set<string>();
         for (const proof of proofs) {
             const nonce = decodeJwt(proof).nonce;
-            if (!nonce) {
+            // Only a string is looked up: anything else is no nonce.
+            if (typeof nonce !== "string" || !nonce) {
                 throw new CredentialNonceValidationError(
                     "invalid_proof",
                     `All ${proofType} key proofs must contain a nonce when the nonce endpoint is offered`,
                 );
             }
-            uniqueNonces.add(nonce as string);
+            uniqueNonces.add(nonce);
         }
 
         for (const nonce of uniqueNonces) {

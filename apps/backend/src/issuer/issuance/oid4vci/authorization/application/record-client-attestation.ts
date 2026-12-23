@@ -28,6 +28,8 @@ interface RecordedAttestationCheck<T> {
     findSubject: () => Promise<EventSubject | undefined>;
     /** Names the tenant and server in the log entry. */
     context: string;
+    /** As for {@link verifyClientAttestation}. */
+    replay: Parameters<typeof verifyClientAttestation>[3];
 }
 
 /**
@@ -48,6 +50,7 @@ export async function verifyRecordedClientAttestation<T>({
     verify,
     findSubject,
     context,
+    replay,
 }: RecordedAttestationCheck<T>): Promise<
     (subject: EventSubject) => Promise<void>
 > {
@@ -58,29 +61,26 @@ export async function verifyRecordedClientAttestation<T>({
     };
     const status = await verifyClientAttestation(
         endpoint,
-        async () => {
-            try {
-                return await verify();
-            } catch (error) {
-                const subject = await findSubject().catch(() => undefined);
-                if (subject)
-                    await events.recordQuietly({
-                        tenantId,
-                        sessionId: subject.id,
-                        reference: subject.reference ?? null,
-                        type: "wallet_attestation.checked",
-                        outcome: "failure",
-                        reason:
-                            error instanceof Error
-                                ? error.message
-                                : "Client attestation validation failed",
-                        diagnosis: clientAttestationFailureReason(error),
-                        details,
-                    });
-                throw error;
-            }
-        },
+        verify,
         context,
+        replay,
+        async (error) => {
+            const subject = await findSubject().catch(() => undefined);
+            if (!subject) return;
+            await events.recordQuietly({
+                tenantId,
+                sessionId: subject.id,
+                reference: subject.reference ?? null,
+                type: "wallet_attestation.checked",
+                outcome: "failure",
+                reason:
+                    error instanceof Error
+                        ? error.message
+                        : "Client attestation validation failed",
+                diagnosis: clientAttestationFailureReason(error),
+                details,
+            });
+        },
     );
     return async (subject) => {
         if (!attestationJwt) return;

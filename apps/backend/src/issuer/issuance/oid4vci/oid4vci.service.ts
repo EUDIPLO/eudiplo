@@ -75,7 +75,10 @@ import {
 import { CreateCredentialOffer } from "./application/create-credential-offer.js";
 import { HandleCredentialNotification } from "./application/handle-credential-notification.js";
 import { IssueCredentialsFromProofs } from "./application/issue-credentials-from-proofs.js";
-import { CredentialNotificationNotFound } from "./application/record-credential-notification.js";
+import {
+    CredentialNotificationNotFound,
+    InvalidCredentialNotificationRequest,
+} from "./application/record-credential-notification.js";
 import {
     CredentialAuthorizationError,
     ResolveAuthorizedCredentialConfiguration,
@@ -113,7 +116,7 @@ import { approvalsRequired } from "./domain/deferred-approval.js";
 import { deferralCause } from "./domain/deferred-transaction-event.js";
 import { disabledConfigurationRequestRefused } from "./domain/disabled-configuration-request.js";
 import type { KeyAttestationRequirements } from "./domain/key-attestation-requirements.js";
-import { NotificationRequestDto } from "./dto/notification-request.dto.js";
+import { NotificationRequestSchema } from "./dto/notification-request.dto.js";
 import { OfferRequestDto, OfferResponse } from "./dto/offer-request.dto.js";
 import {
     CredentialIssuerServerError,
@@ -562,6 +565,7 @@ export class Oid4vciService {
         tenantId: string,
         credentialConfigurationId: string,
         proofs: unknown,
+        batchSize: number | undefined,
     ): Promise<{
         parsedProofs?: ResolvedCredentialProofs;
         keyAttestationsRequired?: KeyAttestationRequirements;
@@ -586,13 +590,11 @@ export class Oid4vciService {
         try {
             parsedProofs = this.resolveCredentialProofs.execute(proofs, {
                 required: requirements.keyProofRequired,
+                batchSize,
             });
         } catch (error) {
             if (error instanceof CredentialProofResolutionError) {
-                throw new CredentialRequestException(
-                    "invalid_proof",
-                    error.message,
-                );
+                throw new CredentialRequestException(error.code, error.message);
             }
             throw error;
         }
@@ -878,6 +880,7 @@ export class Oid4vciService {
                 tenantId,
                 credentialConfigurationId,
                 parsedCredentialRequest.proofs,
+                issuanceConfig.batchSize,
             );
         const proofType = parsedProofs?.proofType ?? "none";
         const proofCount = parsedProofs?.values.length ?? 0;
@@ -1023,7 +1026,45 @@ export class Oid4vciService {
                                 session,
                                 credentialConfigurationId,
                             );
-                            return response;
+                            // A wallet that asked for an encrypted response
+                            // gets the deferral encrypted as well, as it
+                            // gets the credential (OID4VCI 1.0 Section 8.3).
+                            const encryption =
+                                parsedCredentialRequest.credentialResponseEncryption;
+                            const transactionId = response.transaction_id;
+                            if (!encryption || !transactionId) return response;
+                            return issuer
+                                .createCredentialResponse({
+                                    transactionId,
+                                    interval: response.interval,
+                                    credentialRequest: parsedCredentialRequest,
+                                    credentialResponseEncryption: encryption,
+                                })
+                                .catch(async () => {
+                                    // The wallet never learns the
+                                    // transaction: nobody should approve or
+                                    // complete it. The parser checked alg
+                                    // and enc but not the key itself, and
+                                    // the only key used here is the
+                                    // wallet's.
+                                    await this.deferredCredentialService.abandonTransaction(
+                                        tenantId,
+                                        transactionId,
+                                        "The deferral could not be encrypted for the wallet",
+                                    );
+                                    const refused =
+                                        new CredentialRequestException(
+                                            "invalid_encryption_parameters",
+                                            "The response cannot be encrypted to the jwk in credential_response_encryption",
+                                        );
+                                    await this.recordRejection(
+                                        session,
+                                        credentialConfigurationId,
+                                        walletError(refused),
+                                        refused,
+                                    );
+                                    throw refused;
+                                });
                         },
                         async (cause: unknown) => {
                             const error = toHttpError(cause);
@@ -1161,7 +1202,7 @@ export class Oid4vciService {
     @Span("oid4vci.handleNotification")
     async handleNotification(
         req: Oid4vciRequestContext,
-        body: NotificationRequestDto,
+        rawBody: unknown,
         tenantId: string,
     ) {
         const issuanceConfig =
@@ -1182,6 +1223,21 @@ export class Oid4vciService {
             issuerMetadata,
             issuanceConfig.dPopRequired,
         );
+
+        // After the token: a caller without one learns nothing about the
+        // request (OID4VCI 1.0 Section 11.3).
+        const parsed = NotificationRequestSchema.safeParse(rawBody);
+        if (!parsed.success) {
+            throw new InvalidCredentialNotificationRequest(
+                parsed.error.issues
+                    .map(
+                        (issue) =>
+                            `${issue.path.join(".") || "body"}: ${issue.message}`,
+                    )
+                    .join("; "),
+            );
+        }
+        const body = parsed.data;
 
         let session: SessionData;
         try {

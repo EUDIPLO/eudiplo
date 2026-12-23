@@ -208,6 +208,8 @@ export class ChainedAsController {
     @HttpCode(HttpStatus.OK)
     // RFC 6749 Section 5.1: responses with tokens are not cached.
     @Header("Cache-Control", "no-store")
+    // RFC 6749 Section 5.1 asks for both headers on a token response.
+    @Header("Pragma", "no-cache")
     @ApiOperation({
         summary: "Token endpoint",
         description:

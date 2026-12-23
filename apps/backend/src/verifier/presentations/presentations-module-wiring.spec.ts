@@ -59,6 +59,7 @@ describe("PresentationsModule wiring", () => {
                 {
                     id: "session",
                     tenantId: "tenant",
+                    vp_nonce: "nonce",
                     requestObject: `${encode({})}.${encode({ dcql_query: { credentials } })}.sig`,
                 } as any,
             );

@@ -26,6 +26,17 @@ describe("CertService.getCertDnsName", () => {
         ).toBe("verifier.example.com");
     });
 
+    it("prefers the DNS name that equals the given host, whatever its case and position", () => {
+        const cert = certificateInfo(CERT_WITH_DNS_SAN);
+        expect(certService.getCertDnsName(cert, "Backup.Example.com")).toBe(
+            "backup.example.com",
+        );
+        // No name of the certificate equals the host: the first one.
+        expect(certService.getCertDnsName(cert, "other.example.com")).toBe(
+            "verifier.example.com",
+        );
+    });
+
     it("rejects a certificate without a DNS Subject Alternative Name", () => {
         const certWithoutSan = readFileSync(
             new URL("../../../../test/cert.pem", import.meta.url),

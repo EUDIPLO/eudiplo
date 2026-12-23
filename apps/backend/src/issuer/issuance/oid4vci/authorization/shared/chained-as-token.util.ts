@@ -14,7 +14,6 @@ import {
 } from "../domain/authorization-details.js";
 import {
     type ChainedAsSession,
-    ChainedAsSessionStatus,
     heldByAuthorizationServer,
 } from "../domain/chained-as-session.js";
 import { OAuthError, type OAuthErrorCode } from "../domain/oauth-error.js";
@@ -203,7 +202,7 @@ export async function resolveSessionForTokenRequest(
 }
 
 export async function assertTokenRequestSessionValid(
-    sessionRepository: Pick<ChainedAsSessionRepository, "save">,
+    sessionRepository: Pick<ChainedAsSessionRepository, "expireIfStatus">,
     session: ChainedAsSession,
     request: ChainedAsTokenRequestDto,
 ): Promise<void> {
@@ -212,9 +211,22 @@ export async function assertTokenRequestSessionValid(
         session.authorizationCodeExpiresAt &&
         session.authorizationCodeExpiresAt < new Date()
     ) {
-        session.status = ChainedAsSessionStatus.EXPIRED;
-        await sessionRepository.save(session);
+        await sessionRepository.expireIfStatus(
+            session.tenantId,
+            session.id,
+            session.status,
+        );
         tokenError("invalid_grant", "Authorization code expired");
+    }
+
+    // RFC 6749 Sections 4.1.3 and 6: a code or refresh token is redeemed
+    // by the client it was issued to. PKCE and DPoP bind it as well; a
+    // request that names another client is refused all the same.
+    if (request.client_id && request.client_id !== session.clientId) {
+        tokenError(
+            "invalid_grant",
+            "client_id does not match the client the grant was issued to",
+        );
     }
 
     // RFC 6749 Section 4.1.3; a refresh request (Section 6) has no redirect_uri.

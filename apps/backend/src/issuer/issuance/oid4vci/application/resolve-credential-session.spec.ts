@@ -4,11 +4,16 @@ import type { SessionData } from "../../../../session/domain/session-data.js";
 import { CorrelateCredentialTokenSession } from "./correlate-credential-token-session.js";
 import { ResolveCredentialSession } from "./resolve-credential-session.js";
 
-function fixture() {
+function fixture(sessionOverrides: Record<string, unknown> = {}) {
     const session = {
         id: "session",
         tenantId: "tenant",
         credentialConfigurationIds: ["pid"],
+        ...sessionOverrides,
+    };
+    const statuses = {
+        sessionStatuses: vi.fn(async (): Promise<number[]> => []),
+        statuses: vi.fn(async (): Promise<number[]> => []),
     };
     const sources = {
         tokenIssuers: vi.fn().mockResolvedValue({
@@ -59,8 +64,10 @@ function fixture() {
             external,
             claims,
             subjectBinding,
+            statuses,
         ),
         subjectBinding,
+        statuses,
     };
 }
 
@@ -81,6 +88,83 @@ describe("ResolveCredentialSession", () => {
         expect(onSession).not.toHaveBeenCalled();
         await expect(execute("session")).rejects.toThrow("offline");
         expect(onSession).toHaveBeenCalledWith(f.session);
+    });
+
+    const local = { iss: "local", sub: "session" };
+
+    it.each([
+        [1, "The credentials of this session were revoked"],
+        [2, "The credentials of this session are suspended"],
+    ])(
+        "issues nothing more for a session with a credential of status %i, before its claims are fetched",
+        async (status, message) => {
+            const f = fixture();
+            f.statuses.sessionStatuses.mockResolvedValue([status]);
+
+            const onSession = vi.fn();
+            await expect(
+                f.useCase.execute("tenant", "pid", local, onSession),
+            ).rejects.toThrow(message);
+            expect(f.statuses.sessionStatuses).toHaveBeenCalledWith(
+                "tenant",
+                "session",
+            );
+            expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+            // Told first, so that the refusal is recorded on the session.
+            expect(onSession).toHaveBeenCalledWith(f.session);
+        },
+    );
+
+    it("reads the status of the whole refresh grant for a session that belongs to one", async () => {
+        const f = fixture({
+            refreshGrantId: "grant",
+            credentialPayload: { flow: "pre_authorized_code" },
+        });
+        f.statuses.statuses.mockResolvedValue([1]);
+
+        await expect(
+            f.useCase.execute("tenant", "pid", local, vi.fn()),
+        ).rejects.toThrow("revoked");
+        expect(f.statuses.statuses).toHaveBeenCalledWith("tenant", "grant");
+        expect(f.statuses.sessionStatuses).not.toHaveBeenCalled();
+    });
+
+    it("applies the rule to a session of the chained authorization server", async () => {
+        const f = fixture();
+        f.statuses.sessionStatuses.mockResolvedValue([1]);
+
+        await expect(
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                { iss: "chained", sub: "user", issuer_state: "session" },
+                vi.fn(),
+            ),
+        ).rejects.toThrow("The credentials of this session were revoked");
+        expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+    });
+
+    it("issues nothing for a cancelled session", async () => {
+        const f = fixture({ status: "cancelled" });
+        await expect(
+            f.useCase.execute("tenant", "pid", local, vi.fn()),
+        ).rejects.toThrow("The issuance session was cancelled");
+        expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+    });
+
+    it("leaves the sessions of an external authorization server to their own rule", async () => {
+        const f = fixture({ status: "cancelled" });
+        f.statuses.sessionStatuses.mockResolvedValue([1]);
+
+        await f.useCase.execute(
+            "tenant",
+            "pid",
+            { iss: "external", sub: "user", binding: "correlation" },
+            vi.fn(),
+        );
+        expect(f.statuses.sessionStatuses).not.toHaveBeenCalled();
+        expect(f.statuses.statuses).not.toHaveBeenCalled();
+        expect(f.claims.resolveClaims).toHaveBeenCalled();
     });
 
     it("resolves local token subjects within their tenant", async () => {

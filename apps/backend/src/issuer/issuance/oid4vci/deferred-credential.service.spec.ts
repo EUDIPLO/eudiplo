@@ -36,6 +36,7 @@ function setup(
         holderKeys?: unknown[];
         keyAttestation?: VerifiedKeyAttestation;
         nonceDeleted?: boolean;
+        nonceExpiresAt?: Date;
         stored?: DeferredTransactionData | null;
         markRetrieved?: boolean;
         authorizationDetails?: unknown;
@@ -56,6 +57,17 @@ function setup(
     }));
     const prepare = vi.fn(async () => ({ verify }));
     const nonces = {
+        find: vi.fn(async () =>
+            options.nonceDeleted === false
+                ? null
+                : {
+                      nonce: "nonce-1",
+                      tenantId: "tenant-1",
+                      expiresAt:
+                          options.nonceExpiresAt ??
+                          new Date(Date.now() + 60_000),
+                  },
+        ),
         delete: vi.fn(async () => options.nonceDeleted ?? true),
     };
     const accessTokens = {
@@ -238,6 +250,17 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
             await protocolError(create(reused.service, "jwt")),
         ).toMatchObject({ error: "invalid_nonce" });
         expect(reused.prepare).not.toHaveBeenCalled();
+    });
+
+    it("rejects an expired nonce, as a credential issued at once does", async () => {
+        const expired = setup({ nonceExpiresAt: new Date(Date.now() - 1) });
+        expect(await protocolError(create(expired.service, "jwt"))).toEqual({
+            error: "invalid_nonce",
+            error_description: "The nonce in the key proof has expired",
+        });
+        // Used up all the same, and no proof is verified.
+        expect(expired.nonces.delete).toHaveBeenCalled();
+        expect(expired.prepare).not.toHaveBeenCalled();
     });
 
     it("requires exactly one attested key", async () => {

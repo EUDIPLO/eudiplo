@@ -4,11 +4,15 @@ import {
     DeviceRequest,
     DeviceResponse,
     DocRequest,
+    IdentifierFoundInRevokedListError,
     ItemsRequest,
     type MobileSecurityObject,
     SessionTranscript,
+    StatusListEntryNotValidError,
     VerificationError,
     Verifier,
+    verifyIdentifierListToken,
+    verifyStatusListToken,
 } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { Span } from "nestjs-otel";
@@ -53,6 +57,7 @@ import {
 } from "../verification-failure.js";
 import { toProvenance } from "../verification-provenance.js";
 import { assertUniqueDeviceResponseMapKeys } from "./cbor-map-keys.js";
+import { flattenMdocClaims } from "./flatten-mdoc-claims.js";
 import { toJsonClaims } from "./mdoc-claim-json.js";
 
 /**
@@ -97,6 +102,11 @@ export type RequestedMdocClaimPath = string[];
 export type MdocVerificationResult = {
     verified: boolean;
     claims: Record<string, unknown>;
+    /**
+     * The claims of a verified mDOC per namespace: a requested claim
+     * `[namespace, element]` is checked against its own namespace.
+     */
+    claimsByNamespace?: Record<string, Record<string, unknown>>;
     payload: string;
     docType?: string;
     failureType?: VerificationFailureType;
@@ -184,21 +194,24 @@ export class MdocverifierService {
             const namespacesMap =
                 issuerSigned.issuerNamespaces?.issuerNamespaces ??
                 new Map<string, unknown>();
+            // No prototype: a namespace may have any name, `__proto__`
+            // included.
             const claimsByNamespace: Record<
                 string,
                 Record<string, unknown>
-            > = {};
-            const claims: Record<string, unknown> = {};
+            > = Object.create(null);
             for (const [ns] of namespacesMap.entries()) {
                 const prettyClaims = issuerSigned.getPrettyClaims(ns);
                 if (prettyClaims) {
                     // Decoded CBOR values (maps, byte strings, bigints,
                     // tagged dates) as plain JSON for the session result.
-                    const nsClaims = toJsonClaims(prettyClaims);
-                    claimsByNamespace[ns] = nsClaims;
-                    Object.assign(claims, nsClaims);
+                    claimsByNamespace[ns] = toJsonClaims(prettyClaims);
                 }
             }
+            const claims = flattenMdocClaims(
+                claimsByNamespace,
+                requestedClaimPaths,
+            );
 
             // 3) Build the session transcript for verification
             let sessionTranscript: SessionTranscript | Uint8Array;
@@ -403,6 +416,51 @@ export class MdocverifierService {
                     },
                     verificationContext,
                 );
+
+                // That retry skipped every status mechanism of the MSO, also
+                // one whose list can be fetched: an mDOC revoked through its
+                // identifier list must not pass because its status list is
+                // down. Each mechanism is checked on its own; only the one
+                // whose list is unavailable is let through.
+                const status =
+                    mdocDocument?.issuerSigned?.issuerAuth?.mobileSecurityObject
+                        ?.status;
+                const statusAnchors = [
+                    ...new Set(anchorEntries.flatMap((entry) => entry.status)),
+                ];
+                const mechanisms = [
+                    status?.statusList &&
+                        (() =>
+                            verifyStatusListToken(
+                                {
+                                    statusListInfo: status.statusList!,
+                                    trustedCertificates: statusAnchors,
+                                    checkFreshness: true,
+                                },
+                                verificationContext,
+                            )),
+                    status?.identifierList &&
+                        (() =>
+                            verifyIdentifierListToken(
+                                {
+                                    identifierListInfo: status.identifierList!,
+                                    trustedCertificates: statusAnchors,
+                                    checkFreshness: true,
+                                },
+                                verificationContext,
+                            )),
+                ].filter((check) => typeof check === "function");
+                // Without status anchors the library cannot check a list.
+                for (const check of statusAnchors.length > 0
+                    ? mechanisms
+                    : []) {
+                    revocationListUnavailable = false;
+                    try {
+                        await check();
+                    } catch (mechanismError) {
+                        if (!revocationListUnavailable) throw mechanismError;
+                    }
+                }
             }
 
             // 6) Validate certificate chain using shared CredentialChainValidationService
@@ -463,6 +521,7 @@ export class MdocverifierService {
             return {
                 verified: true,
                 claims,
+                claimsByNamespace,
                 payload: vp,
                 docType,
                 provenance: toProvenance(chainResult.matchedEntity),
@@ -947,38 +1006,47 @@ export class MdocverifierService {
     ): DeviceRequest {
         // Prefer original DCQL claim paths because deviceAuth is bound to the
         // request semantics, not just the disclosed claims returned by the wallet.
-        const namespaces: Record<string, Record<string, boolean>> = {};
+        // Collected in maps: a configured path or the wallet's docType may
+        // be any string, `__proto__` included, and must never be written to
+        // an object's prototype.
+        const requested = new Map<string, Map<string, boolean>>();
+        const request = (namespace: string, element: string) => {
+            const elements = requested.get(namespace) ?? new Map();
+            elements.set(element, true);
+            requested.set(namespace, elements);
+        };
 
-        if (requestedClaimPaths && requestedClaimPaths.length > 0) {
-            for (const path of requestedClaimPaths) {
-                if (path.length === 0) {
-                    continue;
-                }
-
-                const namespace = path.length > 1 ? path[0] : docType;
-                const claimName =
-                    path.length > 1 ? path.slice(1).join(".") : path[0];
-
-                if (!namespaces[namespace]) {
-                    namespaces[namespace] = {};
-                }
-                namespaces[namespace][claimName] = true;
+        for (const path of requestedClaimPaths ?? []) {
+            if (path.length === 0) {
+                continue;
             }
+            request(
+                String(path.length > 1 ? path[0] : docType),
+                path.length > 1 ? path.slice(1).join(".") : String(path[0]),
+            );
         }
 
-        if (Object.keys(namespaces).length === 0) {
+        if (requested.size === 0) {
             // Fallback: build namespace map from disclosed claims.
             // This is less strict than using original DCQL but keeps compatibility
             // for flows where no explicit mDOC claims were requested.
-            for (const [ns, nsClaims] of Object.entries(claimsByNamespace)) {
-                if (Object.keys(nsClaims).length > 0) {
-                    namespaces[ns] = {};
-                    for (const claimKey of Object.keys(nsClaims)) {
-                        namespaces[ns][claimKey] = true;
-                    }
+            for (const ns of Object.keys(claimsByNamespace)) {
+                for (const claimKey of Object.keys(claimsByNamespace[ns])) {
+                    request(ns, claimKey);
                 }
             }
         }
+
+        // `Object.fromEntries` defines own properties, whatever the key.
+        const namespaces: Record<
+            string,
+            Record<string, boolean>
+        > = Object.fromEntries(
+            [...requested].map(([namespace, elements]) => [
+                namespace,
+                Object.fromEntries(elements),
+            ]),
+        );
 
         return DeviceRequest.create({
             docRequests: [
@@ -1006,6 +1074,14 @@ function epochSeconds(date: Date): number {
 function revocationFailureType(
     error: unknown,
 ): VerificationFailureType | undefined {
+    // Thrown as they are by the check of one status mechanism on its own
+    // (best-effort retry): the same outcome as on the usual path.
+    if (error instanceof IdentifierFoundInRevokedListError) {
+        return "credential_revoked";
+    }
+    if (error instanceof StatusListEntryNotValidError) {
+        return statusFailureType(error.status);
+    }
     if (!(error instanceof VerificationError)) {
         return undefined;
     }
