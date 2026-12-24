@@ -32,6 +32,12 @@ import ConfigTable from "@site/src/components/ConfigTable";
 
 <ConfigTable group="encryption" />
 
+## Event register
+
+See [Event register: personal data](../concepts/event-register.md#personal-data).
+
+<ConfigTable group="event-register" />
+
 ## Federation
 
 See [OpenID Federation](../trust/federation.md).

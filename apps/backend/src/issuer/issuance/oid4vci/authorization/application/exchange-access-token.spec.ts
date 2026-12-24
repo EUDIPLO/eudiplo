@@ -725,7 +725,8 @@ describe("ExchangeAccessToken", () => {
             expect(events.recordQuietly).toHaveBeenLastCalledWith(
                 expect.objectContaining({
                     outcome: "failure",
-                    reason: "Attestation expired",
+                    reason: "The client authentication was refused",
+                    diagnosis: "Attestation expired",
                     details: { endpoint: "token", error: "invalid_client" },
                 }),
             );

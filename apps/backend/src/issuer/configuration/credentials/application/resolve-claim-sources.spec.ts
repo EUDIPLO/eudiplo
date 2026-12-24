@@ -56,6 +56,7 @@ function setup(
         }),
         keyedDigest: vi.fn(async () => "hmac-sha-256:digest"),
     };
+    const logger = { warn: vi.fn() };
     const calls: ClaimSourceCalls = {
         query: vi.fn(async (source) => {
             const answer = answers[source.id];
@@ -65,7 +66,7 @@ function setup(
         }),
         verify: verify ?? vi.fn(),
     };
-    const resolve = new ResolveClaimSources(calls, events, () => NOW);
+    const resolve = new ResolveClaimSources(calls, events, logger, () => NOW);
     const run = (rules: ClaimSources, defaults = {}) =>
         resolve.execute({
             session,
@@ -73,7 +74,7 @@ function setup(
             rules,
             defaults,
         });
-    return { run, calls, recorded };
+    return { run, calls, recorded, logger };
 }
 
 const provider = (id: string) => ({ type: "attributeProvider" as const, id });
@@ -156,8 +157,8 @@ describe("ResolveClaimSources", () => {
         expect(JSON.stringify(recorded)).not.toContain("Main St");
     });
 
-    it("counts a failing source as unavailable and records the failure", async () => {
-        const { run, recorded } = setup({
+    it("counts a failing source as unavailable, records the failure and logs its cause", async () => {
+        const { run, recorded, logger } = setup({
             cases: new Error("Request to https://cases.example failed"),
             register: answered({ address: "Main St 1" }),
         });
@@ -172,9 +173,13 @@ describe("ResolveClaimSources", () => {
         expect(result.claims).toEqual({ address: "Main St 1" });
         expect(recorded[0]).toMatchObject({
             outcome: "failure",
-            reason: "Request to https://cases.example failed",
+            reason: "The claim source call failed",
+            diagnosis: "Request to https://cases.example failed",
             details: { sourceId: "cases", status: "failed" },
         });
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            "[tenant-1] Claim source attributeProvider 'cases' (claims) failed: sessionId=session-1, credentialConfigurationId=residence, error=\"Request to https://cases.example failed\"",
+        );
     });
 
     it("tries the next source after a malformed valid_until", async () => {

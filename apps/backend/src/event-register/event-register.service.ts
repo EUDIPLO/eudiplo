@@ -28,6 +28,10 @@ import {
     type EncryptionKeyProvider,
 } from "../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { RegisterEventEntity } from "./entities/register-event.entity.js";
+import {
+    EVENT_REGISTER_SETTINGS,
+    type EventRegisterSettings,
+} from "./event-register-settings.js";
 import type { EventDetailFilter, EventReader } from "./ports/event-reader.js";
 import {
     EVENT_RECORDED,
@@ -84,6 +88,11 @@ export class EventRegisterService implements EventRecorder, EventReader {
         private readonly keyProvider?: EncryptionKeyProvider,
         @Optional()
         private readonly emitter?: EventEmitter2,
+        @Optional()
+        @Inject(EVENT_REGISTER_SETTINGS)
+        private readonly settings: EventRegisterSettings = {
+            storeReference: true,
+        },
     ) {}
 
     async keyedDigest(tenantId: string, value: unknown): Promise<string> {
@@ -95,7 +104,12 @@ export class EventRegisterService implements EventRecorder, EventReader {
                 Buffer.from(
                     hkdfSync("sha256", root, "", KEYED_DIGEST_INFO, 32),
                 ),
-            );
+            )
+            .catch((error) => {
+                // The next call tries again.
+                this.digestKey = undefined;
+                throw error;
+            });
         const json = canonicalJson(JSON.parse(JSON.stringify(value ?? null)));
         const mac = createHmac("sha256", await this.digestKey)
             .update(`${tenantId}|${json}`)
@@ -168,7 +182,7 @@ export class EventRegisterService implements EventRecorder, EventReader {
     ): Promise<RegisterEvent> {
         for (let attempt = 1; ; attempt++) {
             const head = await this.head(input.tenantId);
-            const event = await buildEvent(input, head);
+            const event = await buildEvent(input, head, this.settings);
             try {
                 await this.repository.insert(
                     event as QueryDeepPartialEntity<RegisterEventEntity>,
@@ -431,6 +445,7 @@ export class EventRegisterService implements EventRecorder, EventReader {
 async function buildEvent(
     input: RecordEventInput,
     head: { sequence: number; hash: string } | undefined,
+    { storeReference }: EventRegisterSettings,
 ): Promise<RegisterEvent> {
     const event: Omit<RegisterEvent, "hash"> = {
         eventId: randomUUID(),
@@ -438,7 +453,7 @@ async function buildEvent(
         sequence: (head?.sequence ?? 0) + 1,
         timestamp: new Date().toISOString(),
         sessionId: input.sessionId ?? null,
-        reference: input.reference ?? null,
+        reference: storeReference ? (input.reference ?? null) : null,
         type: input.type,
         outcome: input.outcome ?? "success",
         reason: input.reason ?? null,

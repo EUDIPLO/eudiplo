@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { CallbackContext } from "@openid4vc/oauth2";
+import { rejectionReason } from "../../../../../event-register/domain/event-reasons.js";
 import type { EventRecorder } from "../../../../../event-register/ports/event-recorder.js";
 import type { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import {
@@ -473,7 +474,8 @@ export async function recordingTokenRejection<T>(
                 sessionId: subject.issuanceSessionId,
                 type: "issuance.rejected",
                 outcome: "failure",
-                reason: answer.error_description ?? answer.error,
+                reason: rejectionReason(answer.error),
+                diagnosis: answer.error_description ?? answer.error,
                 details: {
                     endpoint: "token",
                     error: answer.error,

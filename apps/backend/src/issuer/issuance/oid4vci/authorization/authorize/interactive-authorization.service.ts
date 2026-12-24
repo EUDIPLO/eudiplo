@@ -12,6 +12,7 @@ import {
 import { Jwk } from "@owf/jose";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
+import { EVENT_REASONS } from "../../../../../event-register/domain/event-reasons.js";
 import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
 import {
     EVENT_RECORDER,
@@ -839,7 +840,9 @@ export class InteractiveAuthorizationService {
             await this.events.recordQuietly({
                 ...presentationEvent,
                 outcome: "failure",
-                reason: rejection ?? "The presentation could not be verified",
+                reason: EVENT_REASONS.presentationNotVerified,
+                // A wallet's error response is no rejection, only on the session.
+                diagnosis: rejection ?? verified?.errorReason ?? undefined,
                 details: {
                     step: "openid4vp_presentation",
                     presentationSessionId: presentation.id,

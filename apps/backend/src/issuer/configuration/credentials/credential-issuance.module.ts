@@ -1,4 +1,4 @@
-import { Module } from "@nestjs/common";
+import { Logger, Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
     EVENT_RECORDER,
@@ -169,7 +169,11 @@ import {
             provide: ResolveClaimSources,
             inject: [CLAIM_SOURCE_CALLS, EVENT_RECORDER],
             useFactory: (calls: ClaimSourceCalls, events: EventRecorder) =>
-                new ResolveClaimSources(calls, events),
+                new ResolveClaimSources(
+                    calls,
+                    events,
+                    new Logger(ResolveClaimSources.name),
+                ),
         },
         {
             provide: ConfiguredCredentialClaimsProvider,
@@ -193,6 +197,7 @@ import {
                     remote,
                     claimSources,
                     events,
+                    new Logger(ConfiguredCredentialClaimsProvider.name),
                 ),
         },
         {

@@ -12,6 +12,7 @@ import {
 } from "@openid4vc/oauth2";
 import { v4 } from "uuid";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
+import { rejectionReason } from "../../../../../event-register/domain/event-reasons.js";
 import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
 import {
     type EventRecorder,
@@ -268,7 +269,8 @@ export class ExchangeAccessToken {
                     reference: found.session.reference ?? null,
                     type: "issuance.rejected",
                     outcome: "failure",
-                    reason: error.description ?? error.code,
+                    reason: rejectionReason(error.code),
+                    diagnosis: error.description ?? error.code,
                     details: { endpoint: "token", error: error.code },
                 });
             }

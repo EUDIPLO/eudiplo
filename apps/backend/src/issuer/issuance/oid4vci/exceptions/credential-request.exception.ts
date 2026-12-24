@@ -50,6 +50,8 @@ export class CredentialRequestException extends HttpException {
             response.error_description = errorDescription;
         }
         super(response, HttpStatus.BAD_REQUEST, options);
+        // Nest would name the class instead, and the logs with it.
+        if (errorDescription) this.message = errorDescription;
     }
 }
 

@@ -1,3 +1,4 @@
+import { EVENT_REASONS } from "../../../../event-register/domain/event-reasons.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -19,7 +20,10 @@ import type { CredentialConfigurationRepository } from "../ports/credential-conf
 import type { RemoteCredentialClaims } from "../ports/remote-credential-claims.js";
 import { buildClaims } from "../utils/derive.js";
 import type { ClaimFieldDefinition } from "../utils/types.js";
-import type { ResolveClaimSources } from "./resolve-claim-sources.js";
+import type {
+    ClaimSourceLogger,
+    ResolveClaimSources,
+} from "./resolve-claim-sources.js";
 
 /** The single source of a configuration without claim source rules. */
 type SingleSource =
@@ -40,6 +44,7 @@ export class ConfiguredCredentialClaimsProvider
         private readonly remoteClaims: RemoteCredentialClaims,
         private readonly claimSources?: Pick<ResolveClaimSources, "execute">,
         private readonly events: EventRecorder = NO_EVENTS,
+        private readonly logger: ClaimSourceLogger = { warn: () => undefined },
     ) {}
 
     async resolveClaims({
@@ -208,10 +213,18 @@ export class ConfiguredCredentialClaimsProvider
             attestedBy: null,
         };
         if (!answer) {
+            const cause =
+                error instanceof Error ? error.message : String(error);
+            // The token endpoint goes on without the claims, so no other line
+            // names the session with the cause.
+            this.logger.warn(
+                `[${session.tenantId}] Claim source ${details.sourceType}${source?.id ? ` '${source.id}'` : ""} (claims) failed: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, error=${JSON.stringify(cause)}`,
+            );
             await this.events.recordQuietly({
                 ...base,
                 outcome: "failure",
-                reason: error instanceof Error ? error.message : String(error),
+                reason: EVENT_REASONS.claimSourceFailed,
+                diagnosis: cause,
                 details: {
                     ...details,
                     status: "failed",

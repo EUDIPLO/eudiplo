@@ -1,4 +1,5 @@
 import type { EventOutcome } from "@eudiplo/config-format/event-register.js";
+import type { EventReason } from "../domain/event-reasons.js";
 import type { EventType } from "../domain/event-types.js";
 
 /** What a caller records; the register adds ID, sequence, time and hashes. */
@@ -10,14 +11,20 @@ export interface RecordEventInput {
     sessionId?: string | null;
     /** The session's caller reference (`Session.reference`). */
     reference?: string | null;
-    /** Why the step failed. Never a secret or a claim value. */
-    reason?: string | null;
+    /**
+     * Why the step failed. The register keeps it forever, so it is a fixed
+     * text; what came with the request goes to `diagnosis`.
+     */
+    reason?: EventReason | null;
     /** JSON values only; identifiers, outcomes and digests (see `EVENT_TYPES`). */
     details?: Record<string, unknown> | null;
     /**
      * What the operator needs to understand a failure and the register does
-     * not keep, such as the trust list URL that did not load. Not recorded;
-     * only the listeners of {@link EVENT_RECORDED} get it.
+     * not keep, such as the message of the error or the trust list URL that
+     * did not load. Not recorded; only the listeners of
+     * {@link EVENT_RECORDED} get it. The session log is off by default, so
+     * whoever sets it makes sure that the server log or a stored record,
+     * such as the session, has the cause too.
      */
     diagnosis?: string;
 }

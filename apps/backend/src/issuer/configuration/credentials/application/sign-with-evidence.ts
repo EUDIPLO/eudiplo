@@ -1,4 +1,5 @@
 import { digestOf } from "../../../../event-register/domain/digest.js";
+import { EVENT_REASONS } from "../../../../event-register/domain/event-reasons.js";
 import type { EventRecorder } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type { AppliedIssuancePolicy } from "../domain/credential-issuer-format.js";
@@ -86,7 +87,7 @@ export async function signWithEvidence(
             ...subject,
             type: "credential.signed",
             outcome: "failure",
-            reason: "Signing the credential failed",
+            reason: EVENT_REASONS.signingFailed,
             details: signing,
         });
         throw error;

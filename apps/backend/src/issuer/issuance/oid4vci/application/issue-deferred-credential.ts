@@ -1,4 +1,5 @@
 import type { Jwk } from "@owf/jose";
+import { configuredReason } from "../../../../event-register/domain/event-reasons.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -101,7 +102,7 @@ export class IssueDeferredCredential {
                     ...event,
                     type: "deferred.failed",
                     outcome: "failure",
-                    reason: error.message,
+                    reason: configuredReason(error.message),
                 });
                 await this.transactionEvents.publish({
                     ...report,

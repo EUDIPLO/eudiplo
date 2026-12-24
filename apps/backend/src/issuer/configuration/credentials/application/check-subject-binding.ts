@@ -1,3 +1,4 @@
+import { configuredReason } from "../../../../event-register/domain/event-reasons.js";
 import type { EventRecorder } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
@@ -172,7 +173,9 @@ export function subjectBindingCheckedEvent(
         sessionId: session.id,
         reference: session.reference ?? null,
         reason:
-            record.outcome === "match" ? null : subjectBindingReason(record),
+            record.outcome === "match"
+                ? null
+                : configuredReason(subjectBindingReason(record)),
         details: {
             credentialConfigurationId: record.credentialConfigurationId,
             stage: record.stage,

@@ -10,6 +10,10 @@ import { TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
+import {
+    EVENT_REASONS,
+    type EventReason,
+} from "../../../../../event-register/domain/event-reasons.js";
 import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
 import {
     EVENT_RECORDER,
@@ -112,6 +116,13 @@ import {
     type TokenRequestSubject,
     verifyChainedAsDpopProof,
 } from "../shared/index.js";
+
+/** Why a presentation that ended without a result does not count. */
+const ENDED_PRESENTATION_REASONS: Partial<Record<SessionStatus, EventReason>> =
+    {
+        [SessionStatus.Expired]: EVENT_REASONS.presentationExpired,
+        [SessionStatus.Cancelled]: EVENT_REASONS.presentationCancelled,
+    };
 
 type Oid4VpManagedAuthorizationServerConfig =
     ManagedAuthorizationServerConfig & {
@@ -614,9 +625,8 @@ export class AuthorizationServersService {
                     type: "presentation.verified",
                     outcome: "failure",
                     reason:
-                        verifierSession.status === SessionStatus.Failed
-                            ? "The presentation could not be verified"
-                            : `The presentation session is ${verifierSession.status}`,
+                        ENDED_PRESENTATION_REASONS[verifierSession.status] ??
+                        EVENT_REASONS.presentationNotVerified,
                     diagnosis: verifierSession.errorReason ?? undefined,
                     details: {
                         step: "openid4vp_authorization_server",

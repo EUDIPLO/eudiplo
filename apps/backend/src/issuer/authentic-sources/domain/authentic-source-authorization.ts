@@ -74,6 +74,8 @@ export class AuthenticSourceAuthorizationFailed extends Error {
      * authentic source failed.
      */
     readonly walletError: WalletError;
+    /** The authorization that failed, for the log; undefined while unknown. */
+    readonly authorization?: { sessionId: string; sourceId: string };
 
     constructor(
         message: string,
@@ -81,12 +83,14 @@ export class AuthenticSourceAuthorizationFailed extends Error {
             cause?: unknown;
             walletReturn?: WalletReturn;
             walletError?: WalletError;
+            authorization?: { sessionId: string; sourceId: string };
         },
     ) {
         super(message, options);
         this.name = "AuthenticSourceAuthorizationFailed";
         this.walletReturn = options?.walletReturn;
         this.walletError = options?.walletError ?? "access_denied";
+        this.authorization = options?.authorization;
     }
 }
 

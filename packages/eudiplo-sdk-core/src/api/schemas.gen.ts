@@ -244,7 +244,7 @@ export const RegisterEventResponseDtoSchema = {
                 'string',
                 'null'
             ],
-            description: 'The caller\'s reference of the session (`reference` of the offer request), if any'
+            description: 'The caller\'s reference of the session (`reference` of the offer request), if any; always null in events recorded with `EVENT_REGISTER_REFERENCE=false`'
         },
         type: {
             type: 'string',
@@ -261,7 +261,8 @@ export const RegisterEventResponseDtoSchema = {
             type: [
                 'string',
                 'null'
-            ]
+            ],
+            description: 'Why the step failed, as a general text that leaves out causes which can quote a request'
         },
         details: {
             type: [

@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+    EVENT_REASONS,
+    rejectionReason,
+} from "../../event-register/domain/event-reasons.js";
 import type { RecordEventInput } from "../../event-register/ports/event-recorder.js";
 import { RegisterEventSessionLog } from "./register-event-session-log.js";
 import type { SessionLoggerService } from "./session-logger.service.js";
@@ -34,10 +38,10 @@ describe("RegisterEventSessionLog", () => {
         ]);
     });
 
-    it("logs a refusal as an error with the diagnosis instead of the wallet's reason", () => {
+    it("logs a refusal as an error with the diagnosis instead of the general reason", () => {
         const [[, level, , message]] = logged({
             outcome: "failure",
-            reason: "Wallet attestation verification failed",
+            reason: EVENT_REASONS.walletAttestationRefused,
             diagnosis:
                 "Wallet attestation verification failed: https://list did not load",
         });
@@ -52,7 +56,8 @@ describe("RegisterEventSessionLog", () => {
         const [[, level, , message]] = logged({
             type: "claim_source.called",
             outcome: "failure",
-            reason: "HTTP 503",
+            reason: EVENT_REASONS.claimSourceFailed,
+            diagnosis: "HTTP 503",
         });
 
         expect(level).toBe("warn");
@@ -64,11 +69,16 @@ describe("RegisterEventSessionLog", () => {
             logged({
                 type: "issuance.rejected",
                 outcome: "failure",
-                reason: "PKCE verification failed",
-                details: { endpoint },
+                reason: rejectionReason("invalid_grant"),
+                diagnosis: "PKCE verification failed",
+                details: { endpoint, error: "invalid_grant" },
             });
 
-        expect(rejected("token")).toHaveLength(1);
+        expect(rejected("token")).toEqual([
+            expect.arrayContaining([
+                expect.stringContaining("PKCE verification failed"),
+            ]),
+        ]);
         expect(rejected("credential")).toHaveLength(0);
     });
 
