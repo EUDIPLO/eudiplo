@@ -36,8 +36,9 @@ file, or `LOG_FORMAT=json` if the platform collects the output of the container.
 With `LOG_FORMAT=json`, one `info` line with port, TLS and sign-in mode replaces
 the start banner, which the default format prints at every level. Some output
 stays plain text: messages of database migrations and of the container's
-entrypoint, and the error of a start that fails before the logger is set up,
-such as an invalid variable. The file is not rotated; use `logrotate` or similar.
+entrypoint, the error of a start that fails before the logger is set up,
+such as an invalid variable, and the OpenTelemetry SDK's own messages
+(`OTEL_LOG_LEVEL`). The file is not rotated; use `logrotate` or similar.
 
 Of an error, the logs contain its type, message, stack trace, code and HTTP
 status, with the causes and the errors of an `AggregateError`. Other properties

@@ -33,7 +33,10 @@ OTEL_SERVICE_NAME=eudiplo-backend                        # default
 The exporter speaks OTLP over HTTP (protobuf) only; point it at the collector's
 port 4318, not the gRPC port 4317. Metrics are pushed every 30 seconds. Set
 `OTEL_SDK_DISABLED=true` to turn off all export, for example when no collector
-runs.
+runs. While it runs, the backend does not log failed exports unless you set
+`OTEL_LOG_LEVEL`, for example to `error`. It is a variable of the OpenTelemetry
+SDK for the SDK's own messages, which go to the console and do not follow
+`LOG_FORMAT`, and is unrelated to `LOG_OTEL_LEVEL` below.
 
 The container image logs only warnings and errors by default. To find the steps
 of a flow in Loki as well, set `LOG_OTEL_LEVEL=info` and
