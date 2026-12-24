@@ -532,26 +532,11 @@ export class KmsTenantConfigService {
             if (hostBound) throw hostBound.exception;
         }
         if (!writer.operator) {
-            const stored = await this.getTenantConfig(tenantId);
-            try {
-                assertNoNewKmsPlaceholders(validatedConfig, stored);
-            } catch (error) {
-                if (error instanceof KmsPlaceholderRefusedError) {
-                    throw new BadRequestException(error.message);
-                }
-                throw error;
-            }
-            // Every reference, also one the stored configuration holds: its
-            // address may have changed, or the policy since it was stored.
-            await this.assertCredentialReferences(tenantId, validatedConfig);
-            // After the policy, whose refusal names the secret that reads a
-            // reference when there is one.
-            const ownReference = writer.managesSecrets
-                ? undefined
-                : newKmsOwnReferenceRefusal(validatedConfig, stored, (value) =>
-                      this.secrets.isTenantsOwn(value, tenantId),
-                  );
-            if (ownReference) throw new BadRequestException(ownReference);
+            await this.assertApiWriterMay(
+                tenantId,
+                validatedConfig,
+                writer.managesSecrets,
+            );
         }
         const taken = await this.takenProviderIdRefusal(
             tenantId,
@@ -576,6 +561,39 @@ export class KmsTenantConfigService {
         if (!written) return null;
         this.refreshTenantConfig(tenantId);
         return this.getEffectiveConfig(tenantId);
+    }
+
+    /**
+     * What a writer other than the operator may not bring into the tenant
+     * configuration: a new `${VAR}` placeholder, a credential reference the
+     * policy refuses and, without `managesSecrets`, a new reference of the
+     * tenant's own namespace.
+     */
+    private async assertApiWriterMay(
+        tenantId: string,
+        validatedConfig: KmsConfig,
+        managesSecrets: boolean | undefined,
+    ): Promise<void> {
+        const stored = await this.getTenantConfig(tenantId);
+        try {
+            assertNoNewKmsPlaceholders(validatedConfig, stored);
+        } catch (error) {
+            if (error instanceof KmsPlaceholderRefusedError) {
+                throw new BadRequestException(error.message);
+            }
+            throw error;
+        }
+        // Every reference, also one the stored configuration holds: its
+        // address may have changed, or the policy since it was stored.
+        await this.assertCredentialReferences(tenantId, validatedConfig);
+        // After the policy, whose refusal names the secret that reads a
+        // reference when there is one.
+        const ownReference = managesSecrets
+            ? undefined
+            : newKmsOwnReferenceRefusal(validatedConfig, stored, (value) =>
+                  this.secrets.isTenantsOwn(value, tenantId),
+              );
+        if (ownReference) throw new BadRequestException(ownReference);
     }
 
     async deleteTenantConfig(tenantId: string): Promise<void> {
