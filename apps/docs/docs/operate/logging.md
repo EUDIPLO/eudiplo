@@ -68,7 +68,9 @@ LOG_SESSION_STORE=errors
 | `all`               | All events                                                              |
 | `verbose`           | All events, and the stack trace of each error                           |
 
-`LOG_SESSION_STORE` has no effect without `LOG_ENABLE_SESSION_LOGGER=true`.
+`LOG_SESSION_STORE` has no effect without `LOG_ENABLE_SESSION_LOGGER=true`. While
+nothing is stored, the **Logs** tab of a session without entries says so in the
+web client.
 
 | `level` | Entries |
 | --- | --- |
@@ -112,6 +114,10 @@ seconds; entries of sessions under legal hold are kept ([Data Retention](data-re
 `verbose` exposes internal file paths of the server to everyone who can read
 the session logs; use it for debugging only. The web client shows a stored
 stack trace collapsed under **Stack trace**.
+
+With [OpenTelemetry](monitoring.md), an entry's `detail` also holds the `traceId`
+of the request that logged it, if the trace was sampled. With `GRAFANA_URL`, the
+web client links the entry to its trace; without it, it shows the ID.
 
 ## Correlate logs with sessions
 

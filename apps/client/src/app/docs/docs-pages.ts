@@ -28,6 +28,7 @@ export const DOCS_PAGES = {
   statusLists: 'issuance/revocation#manage-status-lists',
   statusListPublication: 'issuance/revocation#publish-status-lists-outside-eudiplo',
   sessions: 'concepts/sessions',
+  sessionLogs: 'operate/logging#session-logs',
   sessionSettings: 'operate/data-retention#change-the-settings',
   verificationConfigs: 'presentation/configure-verification',
   oidcClients: 'presentation/openid-connect',

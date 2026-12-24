@@ -14,6 +14,8 @@ export interface SessionLogView {
   fields: SessionLogField[];
   /** Everything else in the detail (objects, arrays), as formatted JSON; behind a "Details" toggle. */
   extra?: string;
+  /** Trace of the request that logged the entry; a button with Grafana, a field without. */
+  traceId?: string;
   /** Stack trace, stored only with `LOG_SESSION_STORE=verbose`; behind a "Stack trace" toggle. */
   stack?: string;
 }
@@ -28,6 +30,10 @@ export function sessionLogView(entry: SessionLogEntry): SessionLogView {
 
   for (const [key, value] of Object.entries(entry.detail ?? {})) {
     if (value === undefined || value === null) continue;
+    if (key === 'traceId' && typeof value === 'string') {
+      view.traceId = value;
+      continue;
+    }
     if (key === 'errorName' && typeof value === 'string') {
       view.errorName = value;
     } else if (key === 'errorStack' && typeof value === 'string') {

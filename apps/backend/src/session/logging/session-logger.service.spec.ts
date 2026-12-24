@@ -7,16 +7,14 @@ import {
 } from "../../platform/observability/log-context.js";
 import { RequestSessionContext } from "../adapters/request-session-context.js";
 import type { SessionLogEntry } from "../entities/session-log-entry.entity.js";
-import {
-    SessionLogStoreService,
-    type SessionStoreMode,
-} from "./session-log-store.service.js";
+import { SessionLogStoreService } from "./session-log-store.service.js";
 import {
     MAX_FAILED_AUTHORIZATION_ENTRIES,
     MAX_NOTE_ENTRIES,
     MAX_REFUSED_REQUEST_ENTRIES,
     SessionLoggerService,
 } from "./session-logger.service.js";
+import type { SessionStoreMode } from "./session-logging-settings.js";
 
 const context = {
     sessionId: "session-1",

@@ -68,6 +68,13 @@ describe('sessionLogView', () => {
     expect(view.fields).toEqual([{ key: 'errorMessage', value: '' }]);
   });
 
+  it('keeps the trace ID apart from the fields', () => {
+    const view = sessionLogView(entry('Flow started', { traceId: '0af76519', attempts: 2 }));
+
+    expect(view.traceId).toBe('0af76519');
+    expect(view.fields).toEqual([{ key: 'attempts', value: '2' }]);
+  });
+
   it('returns no fields for an entry without detail', () => {
     expect(sessionLogView(entry('Flow completed'))).toEqual({ fields: [] });
   });
