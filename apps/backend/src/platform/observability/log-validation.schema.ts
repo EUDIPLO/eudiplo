@@ -1,19 +1,41 @@
 import Joi from "joi";
 
+const LOG_LEVELS = ["trace", "debug", "info", "warn", "error", "fatal"];
+
 /**
  * Validation schema for logging configuration
  */
 export const LOG_VALIDATION_SCHEMA = Joi.object({
     LOG_LEVEL: Joi.string()
-        .valid("trace", "debug", "info", "warn", "error", "fatal")
+        .valid(...LOG_LEVELS)
         .default(process.env.NODE_ENV === "production" ? "warn" : "debug")
-        .description("Application log level")
+        .description(
+            "Level of the logs on the console and in the log file. Also the level of the exported logs unless LOG_OTEL_LEVEL is set.",
+        )
         .meta({
             group: "log",
             order: 10,
             defaultText:
                 "`warn` when `NODE_ENV` is `production` (as in the container image), otherwise `debug`",
         }),
+    LOG_OTEL_LEVEL: Joi.string()
+        .valid(...LOG_LEVELS)
+        .default((parent) => parent.LOG_LEVEL)
+        .description(
+            "Level of the logs exported via OpenTelemetry. It may be lower or higher than LOG_LEVEL.",
+        )
+        .meta({
+            group: "log",
+            order: 12,
+            defaultText: "the value of `LOG_LEVEL`",
+        }),
+    LOG_FORMAT: Joi.string()
+        .valid("pretty", "json")
+        .default("pretty")
+        .description(
+            "Format of the console logs: 'pretty' writes coloured text over several lines, 'json' one JSON object per line for log collectors.",
+        )
+        .meta({ group: "log", order: 15 }),
     LOG_ENABLE_HTTP_LOGGER: Joi.boolean()
         .default(false)
         .description("Enable HTTP request logging")
@@ -71,7 +93,9 @@ export const LOG_VALIDATION_SCHEMA = Joi.object({
         .meta({ group: "log", order: 70 }),
     OTEL_SDK_DISABLED: Joi.boolean()
         .default(false)
-        .description("Disable OpenTelemetry SDK (and OTel log forwarding)")
+        .description(
+            "Disable the OpenTelemetry SDK and with it the export of traces, metrics and logs",
+        )
         .meta({ group: "log", order: 80 }),
     // The OTel variables below are read by tracing.ts and the OpenTelemetry
     // SDK before NestJS starts. No Joi defaults: @nestjs/config writes

@@ -22,6 +22,7 @@ import {
     type AuditObjectType,
     actionTypesMatching,
     actionTypesOf,
+    EXPORT_ACTION_TYPES,
 } from "./audit-action-types.js";
 import { AuditLogEntity } from "./entities/audit-log.entity.js";
 
@@ -224,20 +225,25 @@ export class AuditLogService {
         }
 
         if (maxEntries > 0) {
-            // Access entries have a budget of their own.
-            const accessWhere = { tenantId, actionType: In(ACCESS) };
-            const accessCount = await this.auditLogRepository.count({
-                where: accessWhere,
-            });
-            if (accessCount > maxEntries) {
-                deleted += await this.deleteAllButNewest(
-                    accessWhere,
-                    maxEntries,
-                );
-                applied.maxEntriesPerTenant = maxEntries;
+            // Access entries and exports have a budget of their own each.
+            for (const actionTypes of [
+                ACCESS_ACTION_TYPES,
+                EXPORT_ACTION_TYPES,
+            ]) {
+                const where = { tenantId, actionType: In([...actionTypes]) };
+                const count = await this.auditLogRepository.count({ where });
+                if (count > maxEntries) {
+                    deleted += await this.deleteAllButNewest(where, maxEntries);
+                    applied.maxEntriesPerTenant = maxEntries;
+                }
             }
 
-            const changeWhere = { tenantId, actionType: Not(In(ACCESS)) };
+            const changeWhere = {
+                tenantId,
+                actionType: Not(
+                    In([...ACCESS_ACTION_TYPES, ...EXPORT_ACTION_TYPES]),
+                ),
+            };
             const count = await this.auditLogRepository.count({
                 where: changeWhere,
             });
@@ -302,7 +308,6 @@ export class AuditLogService {
     }
 }
 
-const ACCESS = [...ACCESS_ACTION_TYPES];
 const NEWEST_FIRST = { timestamp: "DESC", id: "DESC" } as const;
 const PRUNE_BATCH_SIZE = 500;
 
