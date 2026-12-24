@@ -19,7 +19,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: eudiplo
-          image: ghcr.io/eudiplo/eudiplo:11.2.0
+          image: ghcr.io/eudiplo/eudiplo:11.3.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
