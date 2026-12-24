@@ -151,6 +151,9 @@ again after major upgrades. Each item links to the guide that explains it.
 - [ ] The [event register](../concepts/event-register.md#retention), which is
       not pruned, has room to grow, and its exports are kept where the
       database administrators cannot change them.
+- [ ] Where the register is evidence, its [signed checkpoints](event-checkpoints.md)
+      go to a bucket with Object Lock that the database administrators do not
+      control, and the key's thumbprint is with the people who verify.
 - [ ] Logs do not capture personal data: `LOG_REDACT_SENSITIVE_DATA=true`,
       `LOG_HTTP_RESPONSE_BODY=false`, `LOG_OID4VP_DECRYPTED_RESPONSE=false`
       ([Logging](logging.md)).

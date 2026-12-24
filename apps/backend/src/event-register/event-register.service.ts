@@ -27,6 +27,7 @@ import {
     type EncryptionKeyProvider,
 } from "../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { RegisterEventEntity } from "./entities/register-event.entity.js";
+import type { CheckpointRegister } from "./ports/checkpoint-register.js";
 import type { EventDetailFilter, EventReader } from "./ports/event-reader.js";
 import type {
     EventRecorder,
@@ -68,7 +69,9 @@ const DETAIL_KEY = /^[A-Za-z][A-Za-z0-9]*$/;
  * delete an event.
  */
 @Injectable()
-export class EventRegisterService implements EventRecorder, EventReader {
+export class EventRegisterService
+    implements EventRecorder, EventReader, CheckpointRegister
+{
     private readonly logger = new Logger(EventRegisterService.name);
     /** Appends of this process, per tenant, run one after another. */
     private readonly tails = new Map<string, Promise<unknown>>();
@@ -201,6 +204,25 @@ export class EventRegisterService implements EventRecorder, EventReader {
             where: { tenantId, sequence },
         });
         return event?.hash;
+    }
+
+    /**
+     * Every tenant ID with events, also of deleted tenants. One index lookup
+     * per tenant: a `DISTINCT` would read the entry of every event.
+     */
+    async tenantIds(): Promise<string[]> {
+        const tenantIds: string[] = [];
+        for (;;) {
+            const row = await this.repository
+                .createQueryBuilder("event")
+                .select("MIN(event.tenantId)", "next")
+                .where("event.tenantId > :last", {
+                    last: tenantIds.at(-1) ?? "",
+                })
+                .getRawOne<{ next: string | null }>();
+            if (!row?.next) return tenantIds;
+            tenantIds.push(row.next);
+        }
     }
 
     /** Events of the tenant in sequence order, at most `limit`. */

@@ -32,6 +32,12 @@ import ConfigTable from "@site/src/components/ConfigTable";
 
 <ConfigTable group="encryption" />
 
+## Event register
+
+See [Event Register Checkpoints](../operate/event-checkpoints.md).
+
+<ConfigTable group="event-register" />
+
 ## Federation
 
 See [OpenID Federation](../trust/federation.md).

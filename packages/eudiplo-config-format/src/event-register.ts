@@ -279,11 +279,15 @@ export interface EventExportCheck {
 /**
  * Verify a JSON Lines export: the first line is the manifest, every further
  * non-empty line an event. The chain must verify and the manifest's count,
- * sequences and hashes must match the events.
+ * sequences and hashes must match the events. `onEvent` receives each event
+ * once it verified.
  */
 export async function verifyEventExport(
     lines: Iterable<string> | AsyncIterable<string>,
-    options: { expectedPrevHash?: string } = {},
+    options: {
+        expectedPrevHash?: string;
+        onEvent?: (event: RegisterEvent) => void;
+    } = {},
 ): Promise<EventExportCheck & { manifest: EventExportManifest | null }> {
     let manifest: EventExportManifest | null = null;
     let verifier: EventChainVerifier | null = null;
@@ -333,6 +337,7 @@ export async function verifyEventExport(
             continue;
         }
         if (!(await verifier!.add(parsed as RegisterEvent))) break;
+        options.onEvent?.(parsed as RegisterEvent);
     }
     const chain = (verifier ?? new EventChainVerifier()).result();
     if (!manifest) {

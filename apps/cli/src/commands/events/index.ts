@@ -50,6 +50,17 @@ export function createEventsCommand(
                 "--prev-hash <hash>",
                 "hash the first event must link to, such as the headHash of the previous export",
             )
+            .option(
+                "--checkpoints <path>",
+                "signed checkpoint, or folder with the .jwt checkpoints of the tenant, to compare the events with",
+            )
+            .option(
+                "--checkpoint-key <thumbprint>",
+                "thumbprint (kid) of a key trusted to sign checkpoints; repeat for several, required with --checkpoints",
+                // Joined: ParsedArgs holds strings, a thumbprint has no comma.
+                (value: string, previous?: string) =>
+                    previous ? `${previous},${value}` : value,
+            )
             .action(async (file: string, options) => {
                 setExitCode(
                     await runEventsVerify(

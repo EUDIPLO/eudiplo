@@ -300,6 +300,18 @@ export function eventRegisterContract(getDb: () => DataSource): void {
         });
     });
 
+    test("tenantIds names every tenant with events once", async () => {
+        expect(await service.tenantIds()).toEqual([]);
+        await append("t2", 2);
+        await append("t1", 3);
+        await append("a-b", 1);
+        expect((await service.tenantIds()).toSorted()).toEqual([
+            "a-b",
+            "t1",
+            "t2",
+        ]);
+    });
+
     describe("list", () => {
         test("filters by session and type and pages by sequence", async () => {
             await append("t1", 2, "s1");
