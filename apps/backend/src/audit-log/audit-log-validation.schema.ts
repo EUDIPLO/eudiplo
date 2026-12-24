@@ -20,7 +20,7 @@ export const AUDIT_LOG_VALIDATION_SCHEMA = Joi.object({
     AUDIT_LOG_READS: Joi.boolean()
         .default(false)
         .description(
-            "Record reads of sessions, session logs, session events and the credential status of a session in the tenant audit log. Identical reads are recorded at most once per minute.",
+            "Record reads of sessions, session logs, session events and the credential status of a session, and of the event register and the audit log, in the tenant audit log. Identical reads are recorded at most once per minute.",
         )
         .meta({ group: "log", order: 91 }),
     AUDIT_LOG_DENIALS: Joi.boolean()

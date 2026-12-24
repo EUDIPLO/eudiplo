@@ -41,7 +41,7 @@ The hash is not keyed or signed. Anyone who can write to the database can delete
 
 ## Verify and export
 
-Callers with the `audit:read` role can list, verify and export the register through `GET /api/events`, `/api/events/verify` and `/api/events/export`. The export is JSON Lines with a manifest and can be checked without EUDIPLO, with `eudiplo events verify` or a few lines of code in any language; the [format reference](../reference/event-register.md#export-format) describes the endpoints, the file and the [checks](../reference/event-register.md#verify-without-eudiplo). Exporting at regular intervals and keeping each export's `headHash` lets you show later that the register has not been rewritten since: the next export's first event must link to it.
+Callers with the `audit:read` role can list, verify and export the register through `GET /api/events`, `/api/events/verify` and `/api/events/export`. The export is JSON Lines with a manifest and can be checked without EUDIPLO, with `eudiplo events verify` or a few lines of code in any language; the [format reference](../reference/event-register.md#export-format) describes the endpoints, the file and the [checks](../reference/event-register.md#verify-without-eudiplo). Exporting at regular intervals and keeping each export's `headHash` lets you show later that the register has not been rewritten since: the next export's first event must link to it. Every export through `/api/events/export` is recorded in the [audit log](../operate/logging.md#reads-of-sessions-and-evidence) as `event_register_exported`, a [tenant export](../reference/tenant-export.md), which contains the register too, as `tenant_exported`; lists and checks are recorded with `AUDIT_LOG_READS=true`.
 
 ## Retention
 
