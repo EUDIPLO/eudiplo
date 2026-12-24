@@ -8,9 +8,11 @@ import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import type { Session } from '@eudiplo/sdk-core';
 import { JwtService } from '../../services/jwt.service';
+import { FrontendConfigService, type FrontendConfig } from '../../services/frontend-config.service';
+import { GrafanaLinkService } from '../../services/grafana-link.service';
 import { CredentialStatusCardComponent } from '../credential-status/credential-status-card.component';
 import { of, throwError } from 'rxjs';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { SessionManagementShowComponent } from './session-management-show.component';
 import { SessionManagementService } from '../session-management.service';
@@ -973,7 +975,8 @@ describe('SessionManagementShowComponent errors', () => {
       { open: () => ({ afterClosed: () => of({ reason: 'test' }) }) } as never,
       // The caller may change the session, so cancel and the offer are offered.
       { hasRole: () => true } as never,
-      TestBed.inject(Injector)
+      TestBed.inject(Injector),
+      { getConfig: () => Promise.resolve(null) } as never
     );
     component.session = { id: 'session', status: 'active', ...session } as Session;
     return component;
@@ -1545,7 +1548,19 @@ describe('SessionManagementShowComponent live updates', () => {
 });
 
 describe('SessionManagementShowComponent logs', () => {
+  const getConfig = vi.fn<() => Promise<Partial<FrontendConfig> | null>>();
+  const grafana = {
+    getConfig: vi.fn().mockResolvedValue(null),
+    isEnabled: vi.fn(() => true),
+    buildTraceUrl: vi.fn(),
+    buildSessionTracesUrl: vi.fn(),
+    buildSessionLogsUrl: vi.fn(),
+  };
+
   beforeEach(async () => {
+    vi.clearAllMocks();
+    grafana.isEnabled.mockReturnValue(true);
+    getConfig.mockResolvedValue({ sessionLogStore: 'verbose' });
     await TestBed.configureTestingModule({
       imports: [SessionManagementShowComponent],
       providers: [
@@ -1558,6 +1573,8 @@ describe('SessionManagementShowComponent logs', () => {
               id: 'session-1',
               status: 'failed',
               requestId: 'age-check',
+              createdAt: '2026-11-26T15:49:25Z',
+              updatedAt: '2026-11-26T15:55:00Z',
             }),
             getSessionLogs: vi.fn().mockResolvedValue([
               {
@@ -1581,17 +1598,177 @@ describe('SessionManagementShowComponent logs', () => {
                   errorMessage: 'Status is not valid',
                   errorStack: 'SdJwtError: Status is not valid\n    at checkStatusListEntry',
                   action: 'process_presentation_response',
+                  traceId: '0af7651916cd43dd8448eb211c80319c',
                 },
               },
             ]),
           },
         },
         { provide: JwtService, useValue: { hasRole: () => true } },
+        { provide: FrontendConfigService, useValue: { getConfig } },
+        { provide: GrafanaLinkService, useValue: grafana },
       ],
     }).compileComponents();
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  /** The Logs tab of a session for which the backend returns no entries. */
+  async function openEmptyLogsTab() {
+    const fixture = TestBed.createComponent(SessionManagementShowComponent);
+    const page = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const logsTab = [...page.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (tab) => tab.textContent?.trim() === 'Logs'
+    );
+    logsTab!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return { fixture, page, text: () => page.querySelector('.empty-state')?.textContent ?? '' };
+  }
+
+  it('says that session logs are turned off, and how to turn them on', async () => {
+    getConfig.mockResolvedValue({ sessionLogStore: 'off' });
+    vi.mocked(TestBed.inject(SessionManagementService).getSessionLogs).mockResolvedValue([]);
+
+    const { page, text } = await openEmptyLogsTab();
+
+    expect(text()).toContain('Session logs are turned off');
+    expect(text()).toContain('LOG_ENABLE_SESSION_LOGGER=true');
+    expect(page.querySelector('.empty-state a')?.getAttribute('href')).toContain('#session-logs');
+  });
+
+  it.each([
+    ['errors', 'No warnings or errors'],
+    ['all', 'No log entries'],
+    // A backend that does not report the setting: claim nothing about it.
+    [undefined, 'may not store session logs'],
+  ] as const)('with stored entries "%s", an empty list says "%s"', async (store, message) => {
+    getConfig.mockResolvedValue({ sessionLogStore: store });
+    vi.mocked(TestBed.inject(SessionManagementService).getSessionLogs).mockResolvedValue([]);
+
+    const { text } = await openEmptyLogsTab();
+
+    expect(text()).toContain(message);
+    expect(text()).not.toContain('turned off');
+  });
+
+  it('offers a retry when the logs could not be loaded', async () => {
+    const getSessionLogs = vi.mocked(TestBed.inject(SessionManagementService).getSessionLogs);
+    getSessionLogs.mockRejectedValueOnce({ message: 'The database is locked' });
+    const { fixture, page } = await openEmptyLogsTab();
+    // Only an attached page can hold the focus.
+    document.body.append(page);
+    onTestFinished(() => page.remove());
+
+    const loadError = page.querySelector<HTMLElement>('app-load-error')!;
+    expect(loadError.textContent).toContain('The database is locked');
+    const retry = loadError.querySelector<HTMLButtonElement>('button')!;
+    retry.focus();
+    retry.click();
+    fixture.detectChanges();
+    // The retry shows that it runs, and cannot be clicked twice.
+    expect(page.querySelector('app-load-error')).toBeNull();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(page.querySelectorAll('.log-entry')).toHaveLength(2);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Session logs');
+  });
+
+  it('says why a retry failed again, and shows the entries once a later request succeeds', async () => {
+    const getSessionLogs = vi.mocked(TestBed.inject(SessionManagementService).getSessionLogs);
+    getSessionLogs
+      .mockRejectedValueOnce({ message: 'The database is locked' })
+      .mockRejectedValueOnce({ message: 'The disk is full' });
+    const { fixture, page } = await openEmptyLogsTab();
+    document.body.append(page);
+    onTestFinished(() => page.remove());
+
+    await fixture.componentInstance.retrySessionLogs('session-1');
+    fixture.detectChanges();
+    expect(page.querySelector('app-load-error')?.textContent).toContain('The disk is full');
+
+    page.querySelector<HTMLButtonElement>('app-load-error button')!.focus();
+    await fixture.componentInstance.loadSessionLogs('session-1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Session logs');
+    expect(page.querySelector('app-load-error')).toBeNull();
+    expect(page.querySelectorAll('.log-entry')).toHaveLength(2);
+  });
+
+  it('keeps the entries on the page when a later request fails', async () => {
+    const { fixture } = await openLogsTab();
+    const getSessionLogs = vi.mocked(TestBed.inject(SessionManagementService).getSessionLogs);
+    getSessionLogs.mockRejectedValueOnce(new Error('Failed to fetch'));
+
+    await fixture.componentInstance.loadSessionLogs('session-1');
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelectorAll('.log-entry')).toHaveLength(2);
+    expect(page.querySelector('app-load-error')).toBeNull();
+  });
+
+  it('says nothing about the entries until they are loaded', async () => {
+    vi.mocked(TestBed.inject(SessionManagementService).getSessionLogs).mockReturnValue(
+      new Promise(() => {})
+    );
+
+    const { page } = await openEmptyLogsTab();
+
+    expect(page.querySelector('[aria-label="Loading the session logs"]')).not.toBeNull();
+    expect(page.querySelector('.empty-state')).toBeNull();
+  });
+
+  it('links an entry to its trace, around the time of the entry', async () => {
+    const { entries } = await openLogsTab();
+
+    // Not repeated among the fields, and no button without a trace.
+    expect(entries[1].textContent).not.toContain('0af7651916cd43dd8448eb211c80319c');
+    expect(entries[0].querySelector('.trace-link-btn')).toBeNull();
+    entries[1].querySelector<HTMLButtonElement>('.trace-link-btn')!.click();
+
+    expect(grafana.buildTraceUrl).toHaveBeenCalledWith(
+      '0af7651916cd43dd8448eb211c80319c',
+      new Date('2026-11-26T15:39:27Z'),
+      new Date('2026-11-26T15:59:27Z')
+    );
+  });
+
+  it('shows the trace ID as text without Grafana', async () => {
+    grafana.isEnabled.mockReturnValue(false);
+    const { entries } = await openLogsTab();
+
+    expect(entries[1].querySelector('.trace-link-btn')).toBeNull();
+    expect(entries[1].querySelector('.log-fields')?.textContent).toContain(
+      '0af7651916cd43dd8448eb211c80319c'
+    );
+  });
+
+  it('searches traces and logs of the session from shortly before its creation', async () => {
+    const { fixture } = await openLogsTab();
+    const start = new Date('2026-11-26T15:39:25Z');
+
+    fixture.componentInstance.openGrafanaTraces();
+    fixture.componentInstance.openGrafanaLogs();
+    expect(grafana.buildSessionTracesUrl).toHaveBeenLastCalledWith(
+      'session-1',
+      start,
+      new Date('2026-11-26T16:05:00Z')
+    );
+    // The credential status can still change after the session has finished.
+    expect(grafana.buildSessionLogsUrl).toHaveBeenLastCalledWith('session-1', start);
+
+    fixture.componentInstance.session!.status = 'active';
+    fixture.componentInstance.openGrafanaTraces();
+    expect(grafana.buildSessionTracesUrl).toHaveBeenLastCalledWith('session-1', start, undefined);
+  });
 
   async function openLogsTab() {
     const fixture = TestBed.createComponent(SessionManagementShowComponent);

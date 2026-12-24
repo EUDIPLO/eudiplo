@@ -64,6 +64,11 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     session_logs_read: "session_logs",
     session_events_read: "session_events",
     session_credential_status_read: "session_credential_status",
+    // Exports are always recorded, the others with AUDIT_LOG_READS.
+    event_register_exported: "event_register",
+    event_register_read: "event_register",
+    event_register_verified: "event_register",
+    audit_log_read: "audit_log",
     // Refused management API requests and failed client authentication,
     // recorded unless AUDIT_LOG_DENIALS is false.
     access_denied: "access",
@@ -125,8 +130,21 @@ export const ACCESS_ACTION_TYPES: readonly AuditActionType[] = [
     "session_logs_read",
     "session_events_read",
     "session_credential_status_read",
+    "event_register_read",
+    "event_register_verified",
+    "audit_log_read",
     "access_denied",
     "client_authentication_failed",
+];
+
+/**
+ * Exports `audit:read` alone allows, each of them recorded, repeats too.
+ * Pruned apart from both other groups: a flood of cheap exports must push
+ * out neither changes nor access entries.
+ */
+export const EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
+    "event_register_exported",
+    "tenant_exported",
 ];
 
 export const AUDIT_ACTOR_TYPES = ["user", "client", "system"] as const;

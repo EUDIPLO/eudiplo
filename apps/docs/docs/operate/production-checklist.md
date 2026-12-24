@@ -145,7 +145,8 @@ again after major upgrades. Each item links to the guide that explains it.
       ([Data Retention](data-retention.md),
       [Webhook delivery](../reference/webhooks.md#delivery),
       [Logging](logging.md#audit-log)).
-- [ ] `AUDIT_LOG_READS=true` where reads of sessions and evidence must be
+- [ ] `AUDIT_LOG_READS=true` where reads of sessions, evidence, the event
+      register or the audit log must be
       traceable, and `AUDIT_LOG_DENIALS` is not `false`
       ([Logging](logging.md#reads-of-sessions-and-evidence)).
 - [ ] The [event register](../concepts/event-register.md#retention), which is

@@ -1,10 +1,8 @@
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import type {
-    SessionLogStoreService,
-    SessionStoreMode,
-} from "./session-log-store.service.js";
+import type { SessionLogStoreService } from "./session-log-store.service.js";
 import { SessionLoggerService } from "./session-logger.service.js";
+import type { SessionStoreMode } from "./session-logging-settings.js";
 
 const context = {
     sessionId: "session-1",

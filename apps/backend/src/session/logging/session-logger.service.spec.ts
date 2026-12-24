@@ -7,16 +7,14 @@ import {
 } from "../../platform/observability/log-context.js";
 import { RequestSessionContext } from "../adapters/request-session-context.js";
 import type { SessionLogEntry } from "../entities/session-log-entry.entity.js";
-import {
-    SessionLogStoreService,
-    type SessionStoreMode,
-} from "./session-log-store.service.js";
+import { SessionLogStoreService } from "./session-log-store.service.js";
 import {
     MAX_FAILED_AUTHORIZATION_ENTRIES,
     MAX_NOTE_ENTRIES,
     MAX_REFUSED_REQUEST_ENTRIES,
     SessionLoggerService,
 } from "./session-logger.service.js";
+import type { SessionStoreMode } from "./session-logging-settings.js";
 
 const context = {
     sessionId: "session-1",
@@ -93,6 +91,16 @@ describe("SessionLoggerService", () => {
         await settle();
 
         expect(rows.map(({ level }) => level)).toEqual(["warn"]);
+    });
+
+    it("stores nothing with LOG_SESSION_STORE=off, but logs", async () => {
+        const { logger, pino, rows } = setup("off");
+        logger.logStep(context, "info", "initialization", "Offer created");
+        logger.logNote(context, "Status could not be checked");
+        await settle();
+
+        expect(rows).toEqual([]);
+        expect(pino.info).toHaveBeenCalledOnce();
     });
 
     it("stores a limited number of refused requests, but logs each", async () => {

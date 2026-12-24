@@ -48,6 +48,8 @@ export interface GracefulShutdownOptions {
 export function registerGracefulShutdown(options: GracefulShutdownOptions): {
     /** Close this application on the next signal: lifecycle hooks, HTTP server, database. */
     attach: (close: () => Promise<void>) => void;
+    /** Stop after a failed start: log the cause, export telemetry, exit with 1. */
+    fail: (cause: unknown) => Promise<void>;
 } {
     const target = options.signals ?? process;
     let shuttingDown = false;
@@ -71,6 +73,20 @@ export function registerGracefulShutdown(options: GracefulShutdownOptions): {
             }
         }
         options.exit(code);
+    };
+
+    const flushTelemetry = async (): Promise<void> => {
+        if (!options.flushTelemetry) return;
+        try {
+            await withTimeout(
+                options.flushTelemetry(),
+                options.telemetryTimeoutMs ?? TELEMETRY_FLUSH_TIMEOUT_MS,
+                "Flushing telemetry",
+            );
+        } catch (cause) {
+            // Lost telemetry does not make the shutdown fail.
+            options.warn("Telemetry was not flushed", cause);
+        }
     };
 
     const shutdown = async (signal: string): Promise<void> => {
@@ -97,19 +113,7 @@ export function registerGracefulShutdown(options: GracefulShutdownOptions): {
             }
         }
 
-        if (options.flushTelemetry) {
-            try {
-                await withTimeout(
-                    options.flushTelemetry(),
-                    options.telemetryTimeoutMs ?? TELEMETRY_FLUSH_TIMEOUT_MS,
-                    "Flushing telemetry",
-                );
-            } catch (cause) {
-                // Lost telemetry does not make the shutdown fail.
-                options.warn("Telemetry was not flushed", cause);
-            }
-        }
-
+        await flushTelemetry();
         await exit(code);
     };
 
@@ -120,6 +124,14 @@ export function registerGracefulShutdown(options: GracefulShutdownOptions): {
     return {
         attach: (closeApplication) => {
             close = closeApplication;
+        },
+        fail: async (cause) => {
+            // A signal during startup can make it fail; that shutdown goes on.
+            if (shuttingDown) return;
+            shuttingDown = true;
+            options.error("The backend did not start", cause);
+            await flushTelemetry();
+            await exit(1);
         },
     };
 }

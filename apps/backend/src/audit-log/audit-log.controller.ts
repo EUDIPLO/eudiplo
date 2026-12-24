@@ -5,6 +5,7 @@ import { Secured } from "../auth/secure.decorator.js";
 import { requireTenantContext } from "../auth/tenant-context.util.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
 import { AuditLogService } from "./audit-log.service.js";
+import { Audited } from "./audited.decorator.js";
 import { AuditLogPageResponseDto } from "./dto/audit-log-page-response.dto.js";
 import {
     AuditLogListQueryDto,
@@ -29,6 +30,7 @@ export class AuditLogController {
             "Returns the newest entries that match the filters, at most `limit`. Use `GET /api/admin/audit-logs/search` to page through all entries.",
     })
     @ApiResponse({ status: 200, type: [AuditLogResponseDto] })
+    @Audited("audit_log_read", { kind: "read" })
     getAuditLogs(
         @Token() user: TokenPayload,
         @Query({ schema: AuditLogListQueryDto }) query: AuditLogListQueryDto,
@@ -51,6 +53,7 @@ export class AuditLogController {
             "Returns one page of the entries that match all given filters, newest first.",
     })
     @ApiResponse({ status: 200, type: AuditLogPageResponseDto })
+    @Audited("audit_log_read", { kind: "read" })
     searchAuditLogs(
         @Token() user: TokenPayload,
         @Query({ schema: AuditLogSearchQueryDto })

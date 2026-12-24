@@ -792,9 +792,50 @@
         }
 
         <!-- Session Logs Tab -->
-        @if (sessionLogs.length > 0) {
-          <mat-tab label="Logs ({{ sessionLogs.length }})">
-            <div class="tab-content">
+        <mat-tab [label]="sessionLogs.length ? 'Logs (' + sessionLogs.length + ')' : 'Logs'">
+          <section class="tab-content" #sessionLogsContent tabindex="-1" aria-label="Session logs">
+            @if (sessionLogsState === 'loading') {
+              <div class="loading-state">
+                <mat-spinner diameter="32" aria-label="Loading the session logs" />
+              </div>
+            } @else if (sessionLogsState === 'failed') {
+              <app-load-error [message]="sessionLogsError" (retry)="retrySessionLogs(session.id)" />
+            } @else if (sessionLogs.length === 0) {
+              <div class="empty-state">
+                <span class="empty-icon"><mat-icon>subject</mat-icon></span>
+                @if (sessionLogStore === 'off') {
+                  <strong>Session logs are turned off</strong>
+                  <p>
+                    This instance stores no session logs. The operator turns them on with
+                    <code>LOG_ENABLE_SESSION_LOGGER=true</code> and
+                    <code>LOG_SESSION_STORE=all</code>; they then record new requests. Reload this
+                    page after the change.
+                  </p>
+                } @else if (sessionLogStore === 'errors') {
+                  <strong>No warnings or errors</strong>
+                  <p>
+                    This instance stores only warnings and errors
+                    (<code>LOG_SESSION_STORE=errors</code>), and has none for this session. If a log
+                    retention time is set, older entries are deleted.
+                  </p>
+                } @else if (sessionLogStore) {
+                  <strong>No log entries</strong>
+                  <p>
+                    Steps taken before session logs were turned on are not recorded. If a log
+                    retention time is set, older entries are deleted.
+                  </p>
+                } @else {
+                  <strong>No log entries</strong>
+                  <p>This instance may not store session logs.</p>
+                }
+                <span class="empty-actions">
+                  <a matButton="tonal" [href]="sessionLogsDocs" target="_blank" rel="noopener">
+                    <mat-icon>open_in_new</mat-icon>
+                    About session logs<span class="visually-hidden"> (opens in a new tab)</span>
+                  </a>
+                </span>
+              </div>
+            } @else {
               @if (grafanaEnabled) {
                 <div class="grafana-links">
                   <button
@@ -823,12 +864,16 @@
                         <span class="log-error-name">{{ view.errorName }}</span>
                       }
                       <span class="log-timestamp">{{ formatDate(log.timestamp) }}</span>
-                      @if (grafanaEnabled && getTraceIdFromDetail(log.detail)) {
+                      @if (grafanaEnabled && view.traceId; as traceId) {
                         <button
                           matIconButton
-                          (click)="openGrafanaTrace(getTraceIdFromDetail(log.detail)!)"
+                          (click)="openGrafanaTrace(traceId, log.timestamp)"
                           matTooltip="View trace in Grafana Tempo"
-                          aria-label="View trace in Grafana Tempo"
+                          [attr.aria-label]="
+                            'View trace of the entry at ' +
+                            formatDate(log.timestamp) +
+                            ' in Grafana Tempo'
+                          "
                           class="trace-link-btn"
                         >
                           <mat-icon>timeline</mat-icon>
@@ -836,11 +881,16 @@
                       }
                     </div>
                     <div class="log-message">{{ log.message }}</div>
-                    @if (view.fields.length) {
+                    @let shownTraceId = grafanaEnabled ? undefined : view.traceId;
+                    @if (view.fields.length || shownTraceId) {
                       <dl class="log-fields">
                         @for (field of view.fields; track field.key) {
                           <dt>{{ field.key }}</dt>
                           <dd>{{ field.value }}</dd>
+                        }
+                        @if (shownTraceId) {
+                          <dt>traceId</dt>
+                          <dd>{{ shownTraceId }}</dd>
                         }
                       </dl>
                     }
@@ -887,9 +937,9 @@
                   </div>
                 }
               </div>
-            </div>
-          </mat-tab>
-        }
+            }
+          </section>
+        </mat-tab>
       </mat-tab-group>
     </mat-card>
   } @else if (loadError) {
