@@ -5,11 +5,12 @@ import { Openid4vpClient } from "@openid4vc/openid4vp";
 import { CryptoKey, decodeJwt, generateKeyPair, importJWK } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
-import { DataSource } from "typeorm";
+import { DataSource, Like } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
 import { KeyChainService } from "../../src/crypto/key/key-chain.service.js";
+import { RegisterEventEntity } from "../../src/event-register/entities/register-event.entity.js";
 import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import { TrustListCreateDto } from "../../src/issuer/trust-list/dto/trust-list-create.dto.js";
 import { Session } from "../../src/session/entities/session.entity.js";
@@ -963,6 +964,27 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
                 .expect(200);
             expect(session.body.credentials).toEqual([
                 expect.objectContaining({ id: "pid" }),
+            ]);
+
+            // The verifier adds no events of its own to those of the issuance.
+            const events = await app
+                .get(DataSource)
+                .getRepository(RegisterEventEntity)
+                .find({
+                    where: { tenantId, type: Like("presentation.%") },
+                });
+            expect(
+                events.map(({ type, sessionId, details }) => [
+                    type,
+                    sessionId,
+                    details?.step,
+                ]),
+            ).toEqual([
+                [
+                    "presentation.verified",
+                    offerSession,
+                    "openid4vp_presentation",
+                ],
             ]);
         });
 

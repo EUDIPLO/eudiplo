@@ -475,6 +475,9 @@ export class AdminActivityLogsComponent implements OnInit {
     if (log.actionType === 'client_authentication_failed') {
       return `${after['reason']}${similar}`;
     }
+    if (log.actionType === 'presentation_requested') {
+      return `${after['presentationConfigId']}, session ${after['sessionId']}`;
+    }
     return undefined;
   }
 

@@ -87,6 +87,7 @@ export class Oid4vpSignInPresentation implements SignInPresentation {
         tenantId: string,
         presentationConfigId: string,
         callbackUrl: string,
+        clientId: string,
     ): Promise<StartedPresentation> {
         const offer = await this.oid4vp.createRequest(
             presentationConfigId,
@@ -94,6 +95,7 @@ export class Oid4vpSignInPresentation implements SignInPresentation {
             tenantId,
             false,
             this.publicUrl,
+            { type: "oidc_client", clientId },
         );
         return {
             sessionId: offer.session,

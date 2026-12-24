@@ -162,7 +162,7 @@ To go from a log line or a pasted offer link to the session, search the session 
 
 ## Audit log
 
-The audit log covers management actions. The steps of each issuance are recorded in the tenant's hash-chained [event register](../concepts/event-register.md), which survives session deletion.
+The audit log covers management actions. The steps of each issuance and presentation are recorded in the tenant's hash-chained [event register](../concepts/event-register.md), which survives session deletion.
 
 Changes to a tenant and to its credential, issuance, presentation and
 status-list configurations, webhook endpoints, attribute providers,
@@ -170,7 +170,7 @@ federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
 and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
-reason), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), [tenant exports](../reference/tenant-export.md) of either variant (`tenant_exported`, with the variant, before the archive is sent), exports of the [event register](../concepts/event-register.md#verify-and-export) (`event_register_exported`, with the requested range as `after.from` and `after.to`, `null` where it is open), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
+reason), presentations a user requested (`presentation_requested`, with `after.sessionId` and `after.presentationConfigId`; those of API clients are only in the [event register](../concepts/event-register.md#presentations)), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), [tenant exports](../reference/tenant-export.md) of either variant (`tenant_exported`, with the variant, before the archive is sent), exports of the [event register](../concepts/event-register.md#verify-and-export) (`event_register_exported`, with the requested range as `after.from` and `after.to`, `null` where it is open), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
 resumed webhook endpoints and redelivered webhook events. Every change of an issued credential's status, requested or automatic,
 is recorded as `credential_status_changed` and every bulk revocation as
 `bulk_revocation_created` ([Reasons and requester](../issuance/revocation.md#reasons-and-requester)). Secrets are not recorded: the API keys of webhook endpoints and
@@ -320,9 +320,10 @@ AUDIT_LOG_MAX_ENTRIES_PER_TENANT=10000  # keep only the newest N per tenant, 0 =
 ```
 
 `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies to three groups, each on its own:
-access entries (reads, `access_denied`, `client_authentication_failed`), exports
-(`event_register_exported`, `tenant_exported`) and all other entries. A client
-that causes many refused requests, reads or exports therefore cannot push the
+access entries (reads, `access_denied`, `client_authentication_failed`,
+`presentation_requested`), exports (`event_register_exported`,
+`tenant_exported`) and all other entries. A caller that causes many refused
+requests, reads, presentation requests or exports therefore cannot push the
 record of a change out of the log; a tenant keeps up to three times N entries.
 
 Each run writes one `audit_log_pruned` entry from the `system` actor for each

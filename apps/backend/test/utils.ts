@@ -39,6 +39,7 @@ import {
 } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
+import { DataSource } from "typeorm";
 import { AllExceptionsFilter } from "../src/all-exceptions.filter.js";
 import { AppModule } from "../src/app.module.js";
 import { Role } from "../src/auth/roles/role.enum.js";
@@ -48,6 +49,7 @@ import {
 } from "../src/crypto/key/domain/signing-algs.js";
 import { KeyChainImportDto } from "../src/crypto/key/dto/key-chain-import.dto.js";
 import { KeyChainService } from "../src/crypto/key/key-chain.service.js";
+import { RegisterEventEntity } from "../src/event-register/entities/register-event.entity.js";
 import { CredentialConfigCreate } from "../src/issuer/configuration/credentials/dto/credential-config-create.dto.js";
 import { IssuanceDto } from "../src/issuer/configuration/issuance/dto/issuance.dto.js";
 import { CreateWebhookEndpointDto } from "../src/issuer/configuration/webhook-endpoint/dto/create-webhook-endpoint.dto.js";
@@ -525,6 +527,17 @@ export const getSignJwsCallback = (privateJwks: Jwk[]): SignJwsCallback => {
         };
     };
 };
+
+/** The events the register of the tenant "root" holds for a session. */
+export function registerEvents(app: INestApplication, sessionId: string) {
+    return app
+        .get(DataSource)
+        .getRepository(RegisterEventEntity)
+        .find({
+            where: { tenantId: "root", sessionId },
+            order: { sequence: "ASC" },
+        });
+}
 
 /**
  * Creates a client with `roles` in the tenant of `authToken` and returns an

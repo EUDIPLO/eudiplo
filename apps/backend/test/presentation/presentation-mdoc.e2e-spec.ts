@@ -27,6 +27,7 @@ import {
     PresentationTestContext,
     prepareMdocPresentation,
     readConfig,
+    registerEvents,
     setupPresentationTestApp,
 } from "../utils.js";
 
@@ -616,6 +617,17 @@ describe("Presentation - mDOC Credential", () => {
         const claims = credentialSet.values[0];
         expect(claims.first_name).toBe("First");
         expect(claims.last_name).toBe("Last");
+
+        const events = await registerEvents(app, sessionId);
+        expect(events.map((event) => event.type)).toEqual([
+            "presentation.requested",
+            "presentation.accepted",
+        ]);
+        // The configuration turns the status check off.
+        expect(events[1].details?.checks).toMatchObject({
+            status: "not_checked",
+        });
+        expect(JSON.stringify(events)).not.toMatch(/"(First|Last)"/);
     });
 
     test("an mDOC data element whose value is a CBOR map is stored as an object", async () => {

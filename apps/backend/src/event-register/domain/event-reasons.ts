@@ -14,8 +14,10 @@ export const EVENT_REASONS = {
     presentationCancelled: "The presentation session is cancelled",
     presentationExpired: "The presentation session is expired",
     presentationNotVerified: "The presentation could not be verified",
+    resultNotDelivered: "The result could not be delivered",
     signingFailed: "Signing the credential failed",
     walletAttestationRefused: "The wallet attestation was refused",
+    walletError: "The wallet returned an error",
 } as const;
 
 /** Reasons of a refused wallet request by its OAuth or OID4VCI error code. */

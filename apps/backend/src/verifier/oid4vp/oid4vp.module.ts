@@ -16,6 +16,7 @@ import {
     type PresentationResultPublisher,
 } from "../../webhook/ports/presentation-result-publisher.js";
 import { WebhookModule } from "../../webhook/webhook.module.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import { PresentationsModule } from "../presentations/presentations.module.js";
 import { IssuanceConfigVerifierFederationIdentity } from "./adapters/issuance-config-verifier-federation-identity.js";
 import { CompletePresentationResponse } from "./application/complete-presentation-response.js";
@@ -80,12 +81,20 @@ import { VerifierMetadataService } from "./verifier-metadata.service.js";
                 ParseAuthorizationResponse,
                 CompletePresentationResponse,
                 PRESENTATION_RESULT_PUBLISHER,
+                RecordPresentationEvidence,
             ],
             useFactory: (
                 state: ParseAuthorizationResponse,
                 complete: CompletePresentationResponse,
                 publisher: PresentationResultPublisher,
-            ) => new ProcessVerifiedPresentation(state, complete, publisher),
+                evidence: RecordPresentationEvidence,
+            ) =>
+                new ProcessVerifiedPresentation(
+                    state,
+                    complete,
+                    publisher,
+                    evidence,
+                ),
         },
         {
             provide: FailPresentationResponse,
@@ -93,12 +102,20 @@ import { VerifierMetadataService } from "./verifier-metadata.service.js";
                 SessionStore,
                 ChangeSessionState,
                 PRESENTATION_RESULT_PUBLISHER,
+                RecordPresentationEvidence,
             ],
             useFactory: (
                 sessions: SessionStore,
                 state: ChangeSessionState,
                 publisher: PresentationResultPublisher,
-            ) => new FailPresentationResponse(sessions, state, publisher),
+                evidence: RecordPresentationEvidence,
+            ) =>
+                new FailPresentationResponse(
+                    sessions,
+                    state,
+                    publisher,
+                    evidence,
+                ),
         },
         {
             provide: CompletePresentationResponse,

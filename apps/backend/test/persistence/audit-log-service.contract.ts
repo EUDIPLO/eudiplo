@@ -337,6 +337,7 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
 
         test.for([
             ["access_denied", "tenant_exported"],
+            ["presentation_requested", "tenant_exported"],
             ["event_register_exported", "session_read"],
             ["tenant_exported", "session_read"],
         ] as const)(

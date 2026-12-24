@@ -53,6 +53,8 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     config_resource_reattached: "config_resource",
     config_resource_exported: "config_resource",
     session_cancelled: "session",
+    // Requested by a user; the event register has every request.
+    presentation_requested: "presentation",
     deferred_transaction_approved: "deferred_transaction",
     deferred_transaction_rejected: "deferred_transaction",
     legal_hold_set: "legal_hold",
@@ -120,7 +122,8 @@ export const AUDIT_OBJECT_TYPES = [
 ] as AuditObjectType[];
 
 /**
- * Reads, refused requests and failed authentication. Count-based pruning
+ * Reads, refused requests, failed authentication and the presentations users
+ * request, which can be as many as the reads. Count-based pruning
  * keeps the newest N of these apart from the other entries, so a flood of
  * them cannot push the record of a change out of the log.
  */
@@ -135,6 +138,7 @@ export const ACCESS_ACTION_TYPES: readonly AuditActionType[] = [
     "audit_log_read",
     "access_denied",
     "client_authentication_failed",
+    "presentation_requested",
 ];
 
 /**

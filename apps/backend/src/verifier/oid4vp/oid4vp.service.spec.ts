@@ -7,6 +7,7 @@ import { CryptoImplementationService } from "../../crypto/key/crypto-implementat
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { SessionStatus } from "../../session/domain/session-state.js";
 import { SessionNotUsable } from "../../session/domain/session-usability.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import {
     CredentialVerificationFailedError,
     IncompletePresentationError,
@@ -1072,19 +1073,31 @@ describe("OID4VP encrypted response rejection", () => {
 });
 
 describe("OID4VP request creation", () => {
+    const requester = { type: "client", clientId: "shop" } as const;
+    let events: Record<
+        "record" | "recordQuietly" | "keyedDigest",
+        ReturnType<typeof vi.fn>
+    >;
+
     function createService(
         updateForTenant: ReturnType<typeof vi.fn>,
         presentationConfig: Record<string, unknown> = {
             allowedOrigins: ["https://rp"],
         },
     ) {
+        events = {
+            record: vi.fn().mockResolvedValue(undefined),
+            recordQuietly: vi.fn(),
+            keyedDigest: vi.fn().mockResolvedValue("hmac-sha-256:config"),
+        };
         return Object.assign(
             Object.create(Oid4vpService.prototype) as Oid4vpService,
             {
                 presentationConfigService: {
-                    getPresentationConfig: vi
-                        .fn()
-                        .mockResolvedValue(presentationConfig),
+                    getPresentationConfig: vi.fn().mockResolvedValue({
+                        dcql_query: { credentials: [] },
+                        ...presentationConfig,
+                    }),
                 },
                 certService: {
                     find: vi.fn().mockResolvedValue({ keyId: "access-a" }),
@@ -1107,9 +1120,72 @@ describe("OID4VP request creation", () => {
                         includeTrustChain: false,
                     }),
                 },
+                evidence: new RecordPresentationEvidence(events),
             },
         );
     }
+
+    it("records the request once its request object is stored, before the offer is returned", async () => {
+        const writes: string[] = [];
+        const service = createService(
+            vi.fn(async () => {
+                writes.push("stored");
+            }),
+        );
+        events.record.mockImplementation(async () => {
+            writes.push("recorded");
+        });
+        const request = () =>
+            service.createRequest(
+                "presentation",
+                { reference: "case-42" },
+                "tenant",
+                false,
+                undefined,
+                requester,
+            );
+
+        const offer = await request();
+
+        expect(writes).toEqual(["stored", "recorded"]);
+        expect(
+            (service as any).createSession.execute.mock.calls[0][0].createdBy,
+        ).toBe("client:shop");
+        const [event] = events.record.mock.calls[0];
+        expect(event).toMatchObject({
+            type: "presentation.requested",
+            sessionId: offer.session,
+            details: {
+                protocol: "openid4vp",
+                requestedBy: { type: "client", clientId: "shop" },
+            },
+        });
+        // No evidence, no request.
+        events.record.mockRejectedValue(new Error("register down"));
+        await expect(request()).rejects.toThrow("register down");
+    });
+
+    it("leaves the evidence of an existing session to the authorization that created it", async () => {
+        const service = createService(vi.fn().mockResolvedValue(undefined));
+
+        await service.createRequest(
+            "presentation",
+            { session: "existing" },
+            "tenant",
+            false,
+        );
+
+        expect(events.record).not.toHaveBeenCalled();
+    });
+
+    it("creates no session without its requester, which would leave no evidence", async () => {
+        const service = createService(vi.fn());
+
+        await expect(
+            service.createRequest("presentation", {}, "tenant", false),
+        ).rejects.toThrow("needs its requester");
+        expect((service as any).createSession.execute).not.toHaveBeenCalled();
+    });
 
     it("reads a configured endpoint as a stored webhook of its tenant", async () => {
         const findOneBy = vi.fn().mockResolvedValue({
@@ -1149,7 +1225,14 @@ describe("OID4VP request creation", () => {
             webhookEndpointId: "results",
         });
 
-        await service.createRequest("presentation", {}, "tenant", false);
+        await service.createRequest(
+            "presentation",
+            {},
+            "tenant",
+            false,
+            undefined,
+            requester,
+        );
 
         const execute = (
             service as unknown as {
@@ -1169,6 +1252,8 @@ describe("OID4VP request creation", () => {
             { clientIdScheme: "openid_federation" },
             "tenant",
             false,
+            undefined,
+            requester,
         );
 
         expect(new URLSearchParams(offer.uri).get("client_id")).toBe(
@@ -1194,6 +1279,8 @@ describe("OID4VP request creation", () => {
                 { clientIdScheme: "openid_federation" },
                 "tenant",
                 false,
+                undefined,
+                requester,
             )
             .catch((error) => error);
 
@@ -1217,6 +1304,8 @@ describe("OID4VP request creation", () => {
                 { clientIdScheme: "openid_federation" },
                 "tenant",
                 false,
+                undefined,
+                requester,
             )
             .catch((error) => error);
 
@@ -1246,6 +1335,8 @@ describe("OID4VP request creation", () => {
                     { transaction_data: [entry(["pid", "card"])] },
                     "tenant",
                     false,
+                    undefined,
+                    requester,
                 )
                 .catch((error) => error);
 
@@ -1262,7 +1353,14 @@ describe("OID4VP request creation", () => {
             });
 
             const error = await service
-                .createRequest("presentation", {}, "tenant", false)
+                .createRequest(
+                    "presentation",
+                    {},
+                    "tenant",
+                    false,
+                    undefined,
+                    requester,
+                )
                 .catch((error) => error);
 
             expect(error.getStatus()).toBe(400);
@@ -1290,6 +1388,8 @@ describe("OID4VP request creation", () => {
                 { transaction_data: [entry(["pid"])] },
                 "tenant",
                 false,
+                undefined,
+                requester,
             );
 
             expect(createSession).toHaveBeenCalledWith(
@@ -1312,7 +1412,14 @@ describe("OID4VP request creation", () => {
 
         let settled = false;
         const offer = service
-            .createRequest("presentation", {}, "tenant", true, "https://rp")
+            .createRequest(
+                "presentation",
+                {},
+                "tenant",
+                true,
+                "https://rp",
+                requester,
+            )
             .finally(() => {
                 settled = true;
             });
@@ -1344,6 +1451,7 @@ describe("OID4VP request creation", () => {
                 "tenant",
                 true,
                 "https://rp",
+                requester,
             ),
         ).rejects.toThrow("database unavailable");
         expect(updateForTenant).toHaveBeenCalledExactlyOnceWith(
@@ -1364,6 +1472,7 @@ describe("OID4VP request creation", () => {
             "tenant",
             true,
             "https://rp/checkout",
+            requester,
         );
 
         expect(
@@ -1403,7 +1512,14 @@ describe("OID4VP request creation", () => {
             const service = createService(updateForTenant, presentationConfig);
 
             const error = await service
-                .createRequest("presentation", {}, "tenant", true, origin)
+                .createRequest(
+                    "presentation",
+                    {},
+                    "tenant",
+                    true,
+                    origin,
+                    requester,
+                )
                 .catch((error) => error);
 
             expect(error.getStatus()).toBe(400);
@@ -1446,6 +1562,7 @@ describe("OID4VP request creation", () => {
             "tenant",
             true,
             "https://shop.example",
+            requester,
         );
 
         expect(
@@ -1465,6 +1582,7 @@ describe("OID4VP request creation", () => {
             "tenant",
             false,
             "https://evil.example",
+            requester,
         );
 
         expect(
@@ -1481,7 +1599,14 @@ describe("OID4VP request creation", () => {
     it("stores the access key chain of the client_id on a new session", async () => {
         const service = createService(vi.fn().mockResolvedValue(undefined));
 
-        await service.createRequest("presentation", {}, "tenant", false);
+        await service.createRequest(
+            "presentation",
+            {},
+            "tenant",
+            false,
+            undefined,
+            requester,
+        );
 
         expect(
             (service as unknown as { createSession: { execute: unknown } })

@@ -7,6 +7,7 @@ import {
     KMS_SIGNING_ALGS,
     signingAlgSpec,
 } from "../../crypto/key/domain/signing-algs.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import { mdocContext } from "../presentations/mdoc-context.js";
 import { buildIsoMdocDcApiTranscript } from "./cbor-request.js";
 import { Iso18013Service } from "./iso18013.service.js";
@@ -95,6 +96,7 @@ describe.each(KMS_SIGNING_ALGS)(
                         dcql_query: {
                             credentials: [
                                 {
+                                    id: "age",
                                     format: "mso_mdoc",
                                     meta: {
                                         doctype_value: "eu.europa.ec.av.1",
@@ -142,11 +144,14 @@ describe.each(KMS_SIGNING_ALGS)(
                 { error: loggerError } as any,
                 {} as any, // trustedAuthoritiesService
                 {} as any, // changeSessionState
+                new RecordPresentationEvidence(),
             );
         });
 
         it("signs the ReaderAuth with a public-only key chain through the provider, once", async () => {
-            const offer = await service.createOffer("pid", tenantId, origin);
+            const offer = await service.createOffer("pid", tenantId, origin, {
+                type: "system",
+            });
 
             expect(signBytes).toHaveBeenCalledTimes(1);
             expect(signBytes).toHaveBeenCalledWith(
@@ -187,7 +192,9 @@ describe.each(KMS_SIGNING_ALGS)(
             crt = [otherCertPem];
 
             await expect(
-                service.createOffer("pid", tenantId, origin),
+                service.createOffer("pid", tenantId, origin, {
+                    type: "system",
+                }),
             ).rejects.toThrow(/does not match its certificate/);
             expect(signBytes).not.toHaveBeenCalled();
             expect(loggerError).toHaveBeenCalled();
@@ -197,7 +204,9 @@ describe.each(KMS_SIGNING_ALGS)(
             signBytes.mockRejectedValueOnce(new Error("HSM unavailable"));
 
             await expect(
-                service.createOffer("pid", tenantId, origin),
+                service.createOffer("pid", tenantId, origin, {
+                    type: "system",
+                }),
             ).rejects.toThrow("HSM unavailable");
         });
     },

@@ -365,7 +365,7 @@ export class WebhookOutbox {
                 lastAttemptAt: now,
                 lastError: error,
             });
-            this.reporter.failed(event, error, true);
+            await this.report(() => this.reporter.failed(event, error, true));
             return { kind: "discarded", error };
         }
 
@@ -383,18 +383,27 @@ export class WebhookOutbox {
                 body,
             );
         }
+        let data: unknown;
         try {
-            const data = await this.transport.post(
-                resolved.webhook,
-                body,
-                headers,
-            );
+            data = await this.transport.post(resolved.webhook, body, headers);
             await this.store.markDelivered(event.id, this.clock(), attempts);
-            return { kind: "delivered", data };
         } catch (err) {
             const error = err instanceof Error ? err.message : String(err);
             await this.recordFailure(event, attempts, error);
             return { kind: "failed", error };
+        }
+        // Outside the try: an error of the reporter must not send the event,
+        // and the claims in it, a second time.
+        await this.report(() => this.reporter.delivered(event, attempts));
+        return { kind: "delivered", data };
+    }
+
+    /** An error of the reporter does not change what happens to the event. */
+    private async report(report: () => Promise<void>): Promise<void> {
+        try {
+            await report();
+        } catch (error) {
+            this.reporter.unexpected(error);
         }
     }
 
@@ -433,7 +442,7 @@ export class WebhookOutbox {
             lastAttemptAt: now,
             lastError: error,
         });
-        this.reporter.failed(event, error, true);
+        await this.report(() => this.reporter.failed(event, error, true));
         return { kind: "discarded", error };
     }
 
@@ -459,7 +468,7 @@ export class WebhookOutbox {
                 lastError: error,
                 nextAttemptAt: waiting && soonest < backoff ? soonest : backoff,
             });
-            this.reporter.failed(event, error, false);
+            await this.report(() => this.reporter.failed(event, error, false));
             return;
         }
         await this.store.markFailed(event.id, {
@@ -467,7 +476,7 @@ export class WebhookOutbox {
             lastAttemptAt: at,
             lastError: error,
         });
-        this.reporter.failed(event, error, true);
+        await this.report(() => this.reporter.failed(event, error, true));
         if (event.target.kind === "endpoint") {
             await this.store.pauseEndpoint(
                 event.tenantId,

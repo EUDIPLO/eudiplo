@@ -78,7 +78,7 @@ describe("WebhookOutbox", () => {
     let receiver: Receiver;
     let endpoints: Map<string, WebhookEndpointData>;
     let now: Date;
-    let reporter: { failed: any; unexpected: any };
+    let reporter: { delivered: any; failed: any; unexpected: any };
 
     function outbox(retryWindowMs = 24 * HOUR) {
         return new WebhookOutbox(
@@ -121,7 +121,11 @@ describe("WebhookOutbox", () => {
         receiver = new Receiver();
         endpoints = new Map([[`tenant-1/shop`, endpoint]]);
         now = new Date("2026-12-01T10:00:00.000Z");
-        reporter = { failed: vi.fn(), unexpected: vi.fn() };
+        reporter = {
+            delivered: vi.fn().mockResolvedValue(undefined),
+            failed: vi.fn().mockResolvedValue(undefined),
+            unexpected: vi.fn(),
+        };
     });
 
     it("sends each event with its envelope and records it as delivered", async () => {
@@ -535,6 +539,11 @@ describe("WebhookOutbox", () => {
             status: "failed",
             lastError: "the webhook endpoint no longer exists",
         });
+        expect(reporter.failed).toHaveBeenLastCalledWith(
+            expect.objectContaining({ id: store.rows[0].id }),
+            "the webhook endpoint no longer exists",
+            true,
+        );
     });
 
     describe("publishAndAwaitAnswer", () => {
@@ -670,6 +679,11 @@ describe("WebhookOutbox", () => {
         expect(store.rows[1].delivery.lastError).toBe(
             "the webhook endpoint was deleted while it was paused",
         );
+        expect(reporter.failed).toHaveBeenLastCalledWith(
+            expect.objectContaining({ id: store.rows[1].id }),
+            "the webhook endpoint was deleted while it was paused",
+            true,
+        );
         expect(receiver.sequences()).toEqual([3]);
     });
 
@@ -686,6 +700,80 @@ describe("WebhookOutbox", () => {
             }),
         ).rejects.toThrow("receives no webhook events");
         expect(store.rows).toHaveLength(0);
+    });
+
+    it("reports a delivery with its attempts, and a redelivery as another one", async () => {
+        const o = outbox();
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        expect(reporter.delivered).not.toHaveBeenCalled();
+        receiver.up = true;
+        now = new Date(now.getTime() + HOUR);
+        await o.deliverDue();
+
+        const event = expect.objectContaining({ id: store.rows[0].id });
+        expect(reporter.delivered).toHaveBeenCalledExactlyOnceWith(event, 2);
+
+        await o.redeliver("tenant-1", store.rows[0].id, everyone);
+        await settle();
+        expect(reporter.delivered).toHaveBeenCalledTimes(2);
+        expect(reporter.delivered).toHaveBeenLastCalledWith(event, 1);
+    });
+
+    it.each([
+        ["rejects", () => Promise.reject(new Error("register down"))],
+        [
+            "throws",
+            () => {
+                throw new Error("register down");
+            },
+        ],
+    ])(
+        "does not send an event again when the reporter %s",
+        async (_how, delivered) => {
+            reporter.delivered.mockImplementation(delivered);
+            receiver.answer = { redirectUri: "https://shop.example/done" };
+            const o = outbox();
+
+            await expect(
+                o.publishAndAwaitAnswer({
+                    tenantId: "tenant-1",
+                    webhook: stored(),
+                    session: session("s-1"),
+                    payload: { type: WebhookEvent.PresentationResult },
+                }),
+            ).resolves.toEqual(receiver.answer);
+            now = new Date(now.getTime() + HOUR);
+            await o.deliverDue();
+
+            expect(receiver.received).toHaveLength(1);
+            expect(store.rows[0].delivery.status).toBe("delivered");
+            expect(reporter.failed).not.toHaveBeenCalled();
+            expect(reporter.unexpected).toHaveBeenCalledWith(
+                new Error("register down"),
+            );
+        },
+    );
+
+    it("gives an event up and pauses its endpoint when the reporter fails", async () => {
+        reporter.failed.mockRejectedValue(new Error("register down"));
+        const o = outbox(HOUR);
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        expect(store.rows[0].delivery).toMatchObject({
+            status: "pending",
+            attempts: 1,
+        });
+        now = new Date(now.getTime() + 2 * HOUR);
+        await o.deliverDue();
+
+        expect(store.rows[0].delivery.status).toBe("failed");
+        expect(
+            (await o.endpointState("tenant-1", "shop")).pausedAt,
+        ).not.toBeNull();
+        expect(reporter.unexpected).toHaveBeenCalledTimes(2);
     });
 
     it("retries a URL the outbound policy refuses, as any failed attempt", async () => {

@@ -111,6 +111,11 @@ const SESSION_LOG_STEPS: Record<EventType, SessionLogStep | null> = {
         stage: "status",
         success: "Credential status changed",
     },
+    // The verifier logs its requests, their results and failed webhooks.
+    "presentation.requested": null,
+    "presentation.accepted": null,
+    "presentation.rejected": null,
+    "presentation.result_delivered": null,
     // The credential endpoint logs the start and end of each request, and
     // each credential it issues.
     "credential.requested": null,

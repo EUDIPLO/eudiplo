@@ -1443,6 +1443,7 @@ export const AuditLogResponseDtoSchema = {
                 'config_resource_reattached',
                 'config_resource_exported',
                 'session_cancelled',
+                'presentation_requested',
                 'deferred_transaction_approved',
                 'deferred_transaction_rejected',
                 'legal_hold_set',
@@ -13215,7 +13216,7 @@ export const SessionSchema = {
                 'string',
                 'null'
             ],
-            description: 'Who created the credential offer: `user:<subject>` or\n`client:<client ID>`. The four-eyes rule of deferred issuance with\napproval keeps this person from giving the second approval.'
+            description: 'Who created the credential offer: `user:<subject>` or\n`client:<client ID>`. The four-eyes rule of deferred issuance with\napproval keeps this person from giving the second approval. On a\npresentation session, who requested the presentation:\n`client:<client ID>`, `oidc_client:<client ID>` for an OpenID Connect\nsign-in, `user_via:<client ID>` for a user (named in the audit log\nonly), or `user` or `system` when no client is known.'
         },
         clientId: {
             type: 'string',
