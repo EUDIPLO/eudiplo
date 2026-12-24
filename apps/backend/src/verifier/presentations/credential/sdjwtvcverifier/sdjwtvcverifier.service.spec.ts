@@ -126,10 +126,12 @@ describe("SdjwtvcverifierService revocation mode", () => {
             failureType: "verification_error",
             verboseReason: expect.stringContaining("returned CWT"),
         });
-        // Rejected, not accepted with a best-effort warning.
-        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        // Rejected, not accepted with a best-effort warning. The list is at
+        // fault, not the credential.
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
             expect.stringContaining("(verification_error)"),
         );
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("fails closed in strict mode when status list is unavailable", async () => {
@@ -149,9 +151,11 @@ describe("SdjwtvcverifierService revocation mode", () => {
         });
 
         expect(verifyMock).toHaveBeenCalledOnce();
-        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        // An outage, not a refusal of the credential.
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
             "SD-JWT-VC verification failed (trust_list_unavailable): Status list unavailable",
         );
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("skips the status check entirely when revocation is disabled", async () => {

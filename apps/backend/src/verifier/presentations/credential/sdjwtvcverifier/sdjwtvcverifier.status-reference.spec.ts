@@ -960,7 +960,7 @@ describe("SdjwtvcverifierService x5c length limit", () => {
                 "verification_error",
                 /Status List JWT verification failed/,
             );
-            expect(logger.warn).toHaveBeenCalledWith(
+            expect(logger.error).toHaveBeenCalledWith(
                 expect.stringContaining(
                     "x5c holds 11 certificates; at most 10 are accepted",
                 ),

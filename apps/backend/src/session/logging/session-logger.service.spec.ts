@@ -93,6 +93,16 @@ describe("SessionLoggerService", () => {
         expect(rows.map(({ level }) => level)).toEqual(["warn"]);
     });
 
+    it("stores nothing with LOG_SESSION_STORE=off, but logs", async () => {
+        const { logger, pino, rows } = setup("off");
+        logger.logStep(context, "info", "initialization", "Offer created");
+        logger.logNote(context, "Status could not be checked");
+        await settle();
+
+        expect(rows).toEqual([]);
+        expect(pino.info).toHaveBeenCalledOnce();
+    });
+
     it("stores a limited number of refused requests, but logs each", async () => {
         const { logger, pino, rows } = setup();
         for (let i = 0; i < MAX_REFUSED_REQUEST_ENTRIES + 5; i++) {

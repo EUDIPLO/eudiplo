@@ -1,9 +1,9 @@
-import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
 import type {
     EventRecorder,
     RecordEventInput,
 } from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
+import { unverifiedJwtIssuer } from "../../../../../shared/utils/jwt-issuer.util.js";
 import {
     clientAttestationDiagnosis,
     verifyClientAttestation,

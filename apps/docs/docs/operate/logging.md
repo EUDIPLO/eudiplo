@@ -108,8 +108,11 @@ authentic source, a trust, status or revocation list that could not be loaded to
 check a presentation, and any unexpected error.
 
 `AllExceptionsFilter` writes an answer with a `4xx` status as `warn`, with its stack
-trace at `debug`, and a `5xx` as `error`. Other components, such as the credential
-verifiers, can still log the cause of a refusal as `error`.
+trace at `debug`, and a `5xx` as `error`. The credential verifiers write a credential
+they refuse, such as a revoked one, as `warn`. A credential rejected because a trust,
+status or revocation list could not be loaded, or because its status list failed its own
+checks, is an `error`, as is an unexpected failure. With `statusCheckMode: best_effort`,
+a status list that cannot be fetched is a `warn`, since the credential is accepted.
 
 If an entry cannot be stored, the flow goes on and the backend logs
 `Could not store an entry of the session log` as a `warn` with the `sessionId`.

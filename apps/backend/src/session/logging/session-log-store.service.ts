@@ -48,30 +48,11 @@ export class SessionLogStoreService {
         message: string,
         stage?: string,
         detail?: Record<string, unknown>,
-        // The database default has a resolution of one second on SQLite, too
-        // coarse to order the steps of one request.
-        timestamp = this.nextTimestamp(),
     ): Promise<void> {
-        if (!sessionId) return;
-        if (this.mode === "off") return;
-        if (this.mode === "errors" && level === "info") return;
-        // "all" and "verbose" store everything; with "verbose" the loggers add errorStack to error entries
-
-        const traceId = exportedTraceId();
-        await this.logRepository.save({
-            sessionId,
-            level,
-            message,
-            stage,
-            detail: traceId ? { ...detail, traceId } : detail,
-            timestamp,
-        });
-    }
-
-    /** Now, but later than the entry before, so that steps keep their order. */
-    private nextTimestamp(): Date {
-        this.lastTimestamp = Math.max(Date.now(), this.lastTimestamp + 1);
-        return new Date(this.lastTimestamp);
+        if (!this.stores(sessionId, level)) return;
+        await this.logRepository.save(
+            this.entry(sessionId, level, message, stage, detail),
+        );
     }
 
     /**
@@ -86,14 +67,49 @@ export class SessionLogStoreService {
         stage: string,
         detail?: Record<string, unknown>,
     ): Promise<void> {
-        if (!sessionId || this.mode === "off") return;
-        // Before the count, during which later steps may be appended.
-        const timestamp = this.nextTimestamp();
+        if (!this.stores(sessionId, level)) return;
+        // Timed before the count, during which later steps may be appended.
+        const entry = this.entry(sessionId, level, message, stage, detail);
         const stored = await this.logRepository.count({
             where: { sessionId, stage },
         });
         if (stored >= limit) return;
-        await this.append(sessionId, level, message, stage, detail, timestamp);
+        await this.logRepository.save(entry);
+    }
+
+    /** With "verbose", the loggers also add errorStack to error entries. */
+    private stores(sessionId: string, level: SessionLogLevel): boolean {
+        if (!sessionId || this.mode === "off") return false;
+        return this.mode !== "errors" || level !== "info";
+    }
+
+    /** The entry as of now, in the current trace. */
+    private entry(
+        sessionId: string,
+        level: SessionLogLevel,
+        message: string,
+        stage?: string,
+        detail?: Record<string, unknown>,
+    ) {
+        const traceId = exportedTraceId();
+        return {
+            sessionId,
+            level,
+            message,
+            stage,
+            detail: traceId ? { ...detail, traceId } : detail,
+            timestamp: this.nextTimestamp(),
+        };
+    }
+
+    /**
+     * Now, but later than the entry before, so that steps keep their order.
+     * The database default has a resolution of one second on SQLite, too
+     * coarse to order the steps of one request.
+     */
+    private nextTimestamp(): Date {
+        this.lastTimestamp = Math.max(Date.now(), this.lastTimestamp + 1);
+        return new Date(this.lastTimestamp);
     }
 
     /**
