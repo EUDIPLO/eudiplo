@@ -43,6 +43,7 @@ export class AuditLogStatusChangeSink implements CredentialStatusChangeSink {
                 });
             } catch (error) {
                 this.logger.error(
+                    { sessionId: event.sessionId },
                     `[${event.tenantId}] Could not record the status change of session ${event.sessionId} in the audit log: ${error instanceof Error ? error.message : String(error)}`,
                 );
             }

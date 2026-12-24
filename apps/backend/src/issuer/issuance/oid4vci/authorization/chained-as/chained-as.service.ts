@@ -25,6 +25,7 @@ import { CreateSession } from "../../../../../session/application/create-session
 import { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionUpdate } from "../../../../../session/domain/session-data.js";
+import { SessionLoggerService } from "../../../../../session/logging/session-logger.service.js";
 import { FederationTrustService } from "../../../../../trust/federation-trust.service.js";
 import { FederationTrustSource } from "../../../../../trust/types.js";
 import { WalletAttestationService } from "../../../../../trust/wallet-attestation.service.js";
@@ -58,6 +59,10 @@ import {
 import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import {
+    offerOfPushedRequest,
+    verifyRecordedClientAttestation,
+} from "../application/record-client-attestation.js";
+import {
     redeemableIssuance,
     updateRedeemableIssuance,
 } from "../application/redeem-offer.js";
@@ -76,7 +81,6 @@ import {
     heldByAuthorizationServer,
     sessionOfAccessToken,
 } from "../domain/chained-as-session.js";
-import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { CHAINED_SERVER, looksSealed } from "../domain/sealed-refresh-grant.js";
 import {
@@ -108,10 +112,12 @@ import {
     grantedTokenResponse,
     issueRefreshTokenIfEnabled,
     persistTokenRequestSession,
+    recordingTokenRejection,
     resolveSessionForTokenRequest,
     resolveTokenBinding,
     resolveWalletAttestationPolicy,
     retainSessionForIssuedTokens,
+    type TokenRequestSubject,
     verifyChainedAsDpopProof,
 } from "../shared/index.js";
 import {
@@ -199,6 +205,7 @@ export class ChainedAsService {
         private readonly unknownConfigurations: UnknownCredentialConfigurations,
         private readonly hostedSealedRefresh: HostedSealedRefresh,
         private readonly offerClaimsRemoved: OfferClaimsRemoved,
+        private readonly sessionLog: SessionLoggerService,
         @Optional() private readonly metricService?: MetricService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
@@ -468,9 +475,15 @@ export class ChainedAsService {
             config,
         );
 
-        await verifyClientAttestation(
-            "par",
-            () =>
+        // An accepted attestation is recorded at the token endpoint only:
+        // a wallet can push requests for an offer without limit.
+        await verifyRecordedClientAttestation({
+            events: this.events,
+            tenantId,
+            endpoint: "par",
+            authorizationServer: "chained",
+            attestationJwt: clientAttestation?.clientAttestationJwt,
+            verify: () =>
                 this.walletAttestationService.verifyWalletAttestation(
                     tenantId,
                     clientAttestation,
@@ -479,9 +492,18 @@ export class ChainedAsService {
                     walletAttestationPolicy.walletProviderTrustLists,
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
-            `chained AS PAR of tenant ${tenantId}`,
-            { registry: this.dpopProofs, attestation: clientAttestation },
-        ).catch((error) => {
+            findSubject: () =>
+                offerOfPushedRequest(
+                    this.sessionStore,
+                    tenantId,
+                    request.issuer_state,
+                ),
+            context: `chained AS PAR of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
+        }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
 
@@ -690,11 +712,17 @@ export class ChainedAsService {
             ChainedAsSessionStatus.PENDING_UPSTREAM_CALLBACK,
         );
         if (session) {
-            await this.sessionRepository.expireIfStatus(
+            const ended = await this.sessionRepository.expireIfStatus(
                 session.tenantId,
                 session.id,
                 session.status,
             );
+            // The browser can repeat the callback; it is logged once.
+            if (ended)
+                this.logUpstreamFailure(
+                    session,
+                    errorDescription ? `${error}: ${errorDescription}` : error,
+                );
             return buildAuthorizationErrorRedirect(
                 session.redirectUri,
                 error,
@@ -703,6 +731,14 @@ export class ChainedAsService {
             );
         }
         throw new BadRequestException("Invalid callback state");
+    }
+
+    /** Shows a failed upstream sign-in in the log of the issuance session. */
+    private logUpstreamFailure(session: ChainedAsSession, reason: string) {
+        this.sessionLog.logFailedAuthorization(
+            { sessionId: session.issuerState, tenantId: session.tenantId },
+            `Sign-in at the upstream provider failed: ${reason}`,
+        );
     }
 
     /**
@@ -820,6 +856,10 @@ export class ChainedAsService {
             );
         } catch (err) {
             this.logger.error("Failed to exchange code at upstream", err);
+            this.logUpstreamFailure(
+                session,
+                err instanceof Error ? err.message : String(err),
+            );
             await this.sessionRepository.expireIfStatus(
                 session.tenantId,
                 session.id,
@@ -903,6 +943,34 @@ export class ChainedAsService {
             clientAttestationPopJwt: string;
         },
     ): Promise<ChainedAsTokenResponseDto> {
+        return recordingTokenRejection(
+            this.events,
+            tenantId,
+            "chained",
+            (found) =>
+                this.exchangeToken(
+                    found,
+                    tenantId,
+                    request,
+                    dpopJwt,
+                    clientAttestation,
+                ),
+        );
+    }
+
+    /** @param found Gets the issuance session once the grant names it */
+    private async exchangeToken(
+        found: TokenRequestSubject,
+        tenantId: string,
+        request: ChainedAsTokenRequestDto,
+        dpopJwt: string | undefined,
+        clientAttestation:
+            | {
+                  clientAttestationJwt: string;
+                  clientAttestationPopJwt: string;
+              }
+            | undefined,
+    ): Promise<ChainedAsTokenResponseDto> {
         const config = await this.getChainedAsConfig(tenantId);
 
         if (
@@ -924,9 +992,13 @@ export class ChainedAsService {
             issuanceConfig,
             config,
         );
-        await verifyClientAttestation(
-            "token",
-            () =>
+        const recordAttestation = await verifyRecordedClientAttestation({
+            events: this.events,
+            tenantId,
+            endpoint: "token",
+            authorizationServer: "chained",
+            attestationJwt: clientAttestation?.clientAttestationJwt,
+            verify: () =>
                 this.walletAttestationService.verifyWalletAttestation(
                     tenantId,
                     clientAttestation,
@@ -935,9 +1007,20 @@ export class ChainedAsService {
                     walletAttestationPolicy.walletProviderTrustLists,
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
-            `chained AS token request of tenant ${tenantId}`,
-            { registry: this.dpopProofs, attestation: clientAttestation },
-        ).catch((error) => {
+            findSubject: () =>
+                resolveSessionForTokenRequest(
+                    this.sessionRepository,
+                    tenantId,
+                    CHAINED_SERVER,
+                    request,
+                    refreshTokenPolicy(config.token),
+                ).then(({ issuerState }) => ({ id: issuerState })),
+            context: `chained AS token request of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
+        }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
 
@@ -948,6 +1031,7 @@ export class ChainedAsService {
             request,
             refreshTokenPolicy(config.token),
         );
+        found.issuanceSessionId = session.issuerState;
 
         // Add session context to span for trace correlation
         this.traceService.getSpan()?.setAttributes({
@@ -975,7 +1059,12 @@ export class ChainedAsService {
                     tenantId,
                     session.issuerState,
                     "invalid_grant",
-                );
+                ).catch((error) => {
+                    // A redeemed or expired offer can be requested without
+                    // limit and has nothing left to record.
+                    found.issuanceSessionId = undefined;
+                    throw error;
+                });
             } catch (error) {
                 throw toOAuthHttpError(error, this.logger);
             }
@@ -1121,6 +1210,7 @@ export class ChainedAsService {
             session,
             request,
         );
+        await recordAttestation({ id: session.issuerState });
         await this.events.recordQuietly({
             tenantId,
             sessionId: session.issuerState ?? null,

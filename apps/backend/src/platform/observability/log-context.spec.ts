@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
     bindSessionToLogContext,
     logContextMixin,
+    noteForSession,
     runWithLogContext,
 } from "./log-context.js";
 
@@ -51,6 +52,23 @@ describe("log context", () => {
             { msg: "explicit", sessionId: "explicit", tenantId: "tenant-1" },
             { msg: "outside", sessionId: undefined, tenantId: undefined },
         ]);
+    });
+
+    it("hands notes, also earlier ones, to the first bound session only", async () => {
+        const first = vi.fn();
+        const second = vi.fn();
+
+        await runWithLogContext(async () => {
+            noteForSession("early");
+            bindSessionToLogContext(session, first);
+            bindSessionToLogContext({ id: "s2", tenantId: "t" }, second);
+            await Promise.resolve();
+            noteForSession("status not checked");
+        });
+        noteForSession("outside");
+
+        expect(first.mock.calls).toEqual([["early"], ["status not checked"]]);
+        expect(second).not.toHaveBeenCalled();
     });
 
     it("keeps requests apart", async () => {

@@ -37,8 +37,10 @@ import { SessionStore } from "../../../session/application/session-store.js";
 import type { IssuanceError } from "../../../session/domain/issuance-error.js";
 import type { SessionData } from "../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../session/domain/session-state.js";
-import { AuditLogContext } from "../../../session/logging/session-audit.service.js";
-import { SessionLoggerService } from "../../../session/logging/session-logger.service.js";
+import {
+    AuditLogContext,
+    SessionLoggerService,
+} from "../../../session/logging/session-logger.service.js";
 import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
 import {
@@ -321,6 +323,7 @@ export class Oid4vciService {
             },
             original as Error,
             { credentialConfigurationId },
+            { refused: isRefusal(original) },
         );
         await this.events.recordQuietly({
             tenantId: session.tenantId,
@@ -401,6 +404,7 @@ export class Oid4vciService {
                 throw new CredentialRequestException(
                     "credential_request_denied",
                     error.message,
+                    { cause: error },
                 );
             // Faults of the configuration or the source, not of the request;
             // the wallet has received this code for them all along.
@@ -411,6 +415,7 @@ export class Oid4vciService {
                 throw new CredentialRequestException(
                     "invalid_credential_request",
                     error.message,
+                    { cause: error },
                 );
             if (error instanceof CredentialAuthorizationError)
                 throw new CredentialRequestException(error.code, error.message);
@@ -1084,8 +1089,6 @@ export class Oid4vciService {
                     parsedProofs.values,
                     parsedProofs.proofType,
                     tenantId,
-                    logContext,
-                    credentialConfigurationId,
                 );
             }
 
@@ -1292,6 +1295,7 @@ export class Oid4vciService {
                     {
                         notificationId: body.notification_id,
                     },
+                    { refused: isRefusal(error) },
                 );
                 throw error;
             });
@@ -1599,6 +1603,24 @@ function rejectionOf(
             ? body.error_description
             : undefined;
     return { reason: description ?? error, details: { error } };
+}
+
+/**
+ * Whether the issuer refused the request on purpose. Anything else counts as a
+ * failure of the issuer, its configuration or its claim source, although the
+ * wallet gets a 4xx for most of them.
+ */
+function isRefusal(error: unknown): boolean {
+    if (error instanceof CredentialRequestException)
+        return !(
+            error.cause instanceof CredentialClaimsResolutionError ||
+            error.cause instanceof CredentialClaimsSourceFailed
+        );
+    return (
+        error instanceof InvalidCredentialProof ||
+        error instanceof CredentialLifetimeExhausted ||
+        error instanceof CredentialNotificationNotFound
+    );
 }
 
 /** Errors whose message the wallet is meant to receive. */

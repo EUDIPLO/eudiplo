@@ -12,6 +12,7 @@ import {
     type RegisterEvent,
 } from "@eudiplo/config-format/event-register.js";
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepository } from "@nestjs/typeorm";
 import {
     Between,
@@ -28,9 +29,10 @@ import {
 } from "../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { RegisterEventEntity } from "./entities/register-event.entity.js";
 import type { EventDetailFilter, EventReader } from "./ports/event-reader.js";
-import type {
-    EventRecorder,
-    RecordEventInput,
+import {
+    EVENT_RECORDED,
+    type EventRecorder,
+    type RecordEventInput,
 } from "./ports/event-recorder.js";
 
 /** Attempts to append when other instances take the same sequence number. */
@@ -80,6 +82,8 @@ export class EventRegisterService implements EventRecorder, EventReader {
         @Optional()
         @Inject(ENCRYPTION_KEY_PROVIDER)
         private readonly keyProvider?: EncryptionKeyProvider,
+        @Optional()
+        private readonly emitter?: EventEmitter2,
     ) {}
 
     async keyedDigest(tenantId: string, value: unknown): Promise<string> {
@@ -99,8 +103,9 @@ export class EventRegisterService implements EventRecorder, EventReader {
         return `hmac-sha-256:${mac}`;
     }
 
-    record(input: RecordEventInput): Promise<void> {
-        return this.append(input).then(() => undefined);
+    async record(input: RecordEventInput): Promise<void> {
+        await this.append(input);
+        this.emitter?.emit(EVENT_RECORDED, input);
     }
 
     async recordQuietly(input: RecordEventInput): Promise<void> {
@@ -129,7 +134,7 @@ export class EventRegisterService implements EventRecorder, EventReader {
                 );
                 return;
             }
-            await this.append(input);
+            await this.record(input);
         } catch (error) {
             this.logger.error(
                 `Could not record ${input.type} in the event register of tenant ${input.tenantId}: ${(error as Error).message}`,

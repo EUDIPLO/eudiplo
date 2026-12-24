@@ -1,7 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { v4 } from "uuid";
-import { AuditLogContext } from "../../../session/logging/session-audit.service.js";
-import { SessionLoggerService } from "../../../session/logging/session-logger.service.js";
 import {
     CredentialNonceValidationError,
     ValidateAndConsumeCredentialNonces,
@@ -21,7 +19,6 @@ export class NonceService {
         @Inject(CREDENTIAL_NONCE_REPOSITORY)
         private readonly nonceRepository: CredentialNonceRepository,
         private readonly validateAndConsumeCredentialNonces: ValidateAndConsumeCredentialNonces,
-        private readonly auditLogger: SessionLoggerService,
     ) {}
 
     async issue(tenantId: string): Promise<string> {
@@ -42,8 +39,6 @@ export class NonceService {
         proofs: string[],
         proofType: SupportedCredentialProofType,
         tenantId: string,
-        logContext: AuditLogContext,
-        credentialConfigurationId: string,
     ): Promise<void> {
         try {
             await this.validateAndConsumeCredentialNonces.execute(
@@ -55,16 +50,7 @@ export class NonceService {
             if (!(error instanceof CredentialNonceValidationError)) {
                 throw error;
             }
-            const protocolError = new CredentialRequestException(
-                error.code,
-                error.message,
-            );
-            if (error.shouldAudit) {
-                this.auditLogger.logFlowError(logContext, protocolError, {
-                    credentialConfigurationId,
-                });
-            }
-            throw protocolError;
+            throw new CredentialRequestException(error.code, error.message);
         }
     }
 }

@@ -1,6 +1,7 @@
 import { cborDecode, cborEncode, DateOnly } from "@owf/cose";
 import { DeviceResponse, VerificationError, Verifier } from "@owf/mdoc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { notesOf } from "../../../../../test/shared/session-notes.js";
 import { MalformedBase64UrlError } from "../../../../shared/utils/base64url.util.js";
 import { CertificatePathLimitExceeded } from "../../../../shared/utils/certificate-path.util.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
@@ -513,6 +514,45 @@ describe("MdocverifierService revocation mode", () => {
         expect(secondCallTrusted[0].status).toBeUndefined();
         expect(firstDisableStatusValidation).toBe(false);
         expect(secondDisableStatusValidation).toBe(true);
+    });
+
+    it("notes in the session log that the status was not checked", async () => {
+        vi.spyOn(Verifier, "verifyDeviceResponse")
+            .mockImplementationOnce(fetchStatusList)
+            .mockResolvedValueOnce(undefined as any);
+
+        expect(await notesOf(verifyBestEffort)).toContainEqual(
+            expect.stringMatching(
+                /^The credential's status could not be checked: .*; accepted in best-effort mode$/,
+            ),
+        );
+    });
+
+    it("notes in the session log that the status check is disabled", async () => {
+        vi.spyOn(Verifier, "verifyDeviceResponse").mockResolvedValue(
+            undefined as any,
+        );
+
+        const notes = await notesOf(() =>
+            service.verify(
+                "AA",
+                {
+                    protocol: "iso-18013-7",
+                    sessionTranscript: {} as any,
+                },
+                {
+                    trustListSource: { lotes: [] },
+                    policy: {
+                        requireX5c: true,
+                        revocation: { enabled: false, failClosed: false },
+                    },
+                } as any,
+            ),
+        );
+
+        expect(notes).toContain(
+            "The credential's status was not checked: the status check is disabled",
+        );
     });
 
     it("does not retry in strict mode when status list is unavailable", async () => {

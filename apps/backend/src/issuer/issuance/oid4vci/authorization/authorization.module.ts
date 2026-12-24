@@ -347,6 +347,7 @@ export const builtInAuthorizationServerProviders = [
             CLIENT_ATTESTATION_VERIFIER,
             DPOP_PROOF_REPLAY_REGISTRY,
             UNKNOWN_CREDENTIAL_CONFIGURATIONS,
+            EVENT_RECORDER,
         ],
         // The inject list above names the constructor's arguments in order.
         useFactory: (

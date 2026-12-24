@@ -12,6 +12,7 @@ import { decodeJwt, decodeProtectedHeader, JWK } from "jose";
 import { Span } from "nestjs-otel";
 import { CryptoService } from "../crypto/crypto.service.js";
 import { CryptoImplementationService } from "../crypto/key/crypto-implementation/crypto-implementation.service.js";
+import { noteForSession } from "../platform/observability/log-context.js";
 import { TrustListRef } from "../verifier/presentations/entities/presentation-config.entity.js";
 import { mdocContext } from "../verifier/presentations/mdoc-context.js";
 import { isAttestationChainRejection } from "./domain/attestation-certificate-validity.js";
@@ -642,6 +643,9 @@ export class WalletAttestationService {
             this.logger.debug(
                 `${label} status check disabled - skipping status check`,
             );
+            noteForSession(
+                `${label} status not checked: the status check is disabled`,
+            );
             // Malformed claims are accepted when the check is disabled.
             let statusList: StatusListReference | undefined;
             let identifierList: IdentifierListReference | undefined;
@@ -714,6 +718,9 @@ export class WalletAttestationService {
             }
             this.logger.debug(
                 `${label} does not contain status claim - skipping status check`,
+            );
+            noteForSession(
+                `${label} status not checked: it names no status entry; accepted in best-effort mode`,
             );
             return undefined;
         }
@@ -900,6 +907,9 @@ export class WalletAttestationService {
         if (!failClosed && err instanceof RevocationListUnavailableError) {
             this.logger.warn(
                 `${label} status list or identifier list unavailable, accepting (best_effort): ${reason}`,
+            );
+            noteForSession(
+                `${label} status could not be checked: ${reason}; accepted in best-effort mode`,
             );
             return;
         }
