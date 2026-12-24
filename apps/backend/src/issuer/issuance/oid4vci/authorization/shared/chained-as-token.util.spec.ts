@@ -1,9 +1,11 @@
 import { HttpStatus } from "@nestjs/common";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tokenErrorResponse } from "../../exceptions/token-error.exception.js";
 import {
     type ChainedAsSession,
     ChainedAsSessionStatus,
 } from "../domain/chained-as-session.js";
+import { OAuthError } from "../domain/oauth-error.js";
 import {
     hashAuthorizationCode,
     hashRefreshToken,
@@ -15,6 +17,7 @@ import {
     grantedTokenResponse,
     issueRefreshTokenIfEnabled,
     persistTokenRequestSession,
+    recordingTokenRejection,
     resolveSessionForTokenRequest,
     retainSessionForIssuedTokens,
 } from "./chained-as-token.util.js";
@@ -640,5 +643,51 @@ describe("grantedTokenResponse", () => {
 
     it("leaves out an unset scope, which is null in the database", () => {
         expect(grantedTokenResponse({ scope: null as never })).toEqual({});
+    });
+});
+
+describe("recordingTokenRejection", () => {
+    const refused = tokenErrorResponse(
+        new OAuthError("invalid_grant", "The code is unknown"),
+    );
+
+    async function run(error: unknown, issuanceSessionId?: string) {
+        const recordQuietly = vi.fn();
+        await expect(
+            recordingTokenRejection(
+                { recordQuietly } as any,
+                "tenant-1",
+                "presentation",
+                async (subject) => {
+                    subject.issuanceSessionId = issuanceSessionId;
+                    throw error;
+                },
+            ),
+        ).rejects.toBe(error);
+        return recordQuietly;
+    }
+
+    it("records the error the wallet receives", async () => {
+        expect(
+            await run(refused, "issuance-1"),
+        ).toHaveBeenCalledExactlyOnceWith({
+            tenantId: "tenant-1",
+            sessionId: "issuance-1",
+            type: "issuance.rejected",
+            outcome: "failure",
+            reason: "The code is unknown",
+            details: {
+                endpoint: "token",
+                error: "invalid_grant",
+                authorizationServer: "presentation",
+            },
+        });
+    });
+
+    it.each([
+        ["a request without a session", refused, undefined],
+        ["an error that is no OAuth answer", new Error("boom"), "issuance-1"],
+    ])("does not record %s", async (_case, error, sessionId) => {
+        expect(await run(error, sessionId)).not.toHaveBeenCalled();
     });
 });

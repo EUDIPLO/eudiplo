@@ -1,5 +1,5 @@
 import { HttpStatus, UnauthorizedException } from "@nestjs/common";
-import { calculateJwkThumbprint } from "jose";
+import { calculateJwkThumbprint, UnsecuredJWT } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { toOAuthHttpError } from "../../exceptions/token-error.exception.js";
 import {
@@ -93,11 +93,31 @@ describe("verifyClientAttestation", () => {
                     ),
                 ),
             "tenant t",
+            NO_REPLAY,
         ).catch((e) => e);
 
         expect(error.logDetail).toBe(
             `Client attestation validation failed for tenant t: Wallet provider trust lists could not be loaded: ${reason}`,
         );
+    });
+
+    it("names the issuer the refused attestation claims in the log only", async () => {
+        const error = await verifyClientAttestation(
+            "par",
+            rejected,
+            "tenant t",
+            {
+                ...NO_REPLAY,
+                attestation: {
+                    clientAttestationJwt: new UnsecuredJWT({
+                        iss: "https://claimed.example",
+                    }).encode(),
+                },
+            },
+        ).catch((e) => e);
+
+        expect(error.logDetail).toContain("https://claimed.example");
+        expect(error.description).not.toContain("claimed.example");
     });
 
     it("resolves when the attestation is accepted", async () => {
@@ -149,6 +169,18 @@ describe("clientAttestationLogDetail", () => {
                 new Error("Wallet provider certificate is not trusted"),
             ),
         ).toBe(`${prefix}Wallet provider certificate is not trusted`);
+    });
+
+    it("names the issuer the refused attestation claims", () => {
+        expect(
+            clientAttestationLogDetail(
+                "tenant t",
+                new Error("not trusted"),
+                new UnsecuredJWT({ iss: "https://claimed.example" }).encode(),
+            ),
+        ).toBe(
+            `${prefix}not trusted (the attestation names the issuer "https://claimed.example")`,
+        );
     });
 
     it("says Unknown error for a value that is not an Error", () => {

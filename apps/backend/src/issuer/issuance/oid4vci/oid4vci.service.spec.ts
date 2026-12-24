@@ -3,6 +3,7 @@ import {
     BadRequestException,
     ConflictException,
     HttpException,
+    NotFoundException,
 } from "@nestjs/common";
 import { Oauth2ServerErrorResponseError } from "@openid4vc/oauth2";
 import { errors as joseErrors } from "jose";
@@ -16,7 +17,9 @@ import {
     CredentialClaimsSourceFailed,
 } from "../../configuration/credentials/domain/credential-claims.js";
 import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
+import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
+import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import {
     CorrelateCredentialTokenSession,
     CredentialSessionAuthorizationDenied,
@@ -137,6 +140,7 @@ describe("Oid4vciService credential request error mapping", () => {
         statusEntries?: unknown;
         authorizationDetails?: unknown;
         updateForTenant?: ReturnType<typeof vi.fn>;
+        logFlowError?: ReturnType<typeof vi.fn>;
         executeFrom?: ReturnType<typeof vi.fn>;
         keyAttestationsRequired?: Record<string, string[]>;
         keyProofRequired?: boolean;
@@ -236,7 +240,7 @@ describe("Oid4vciService credential request error mapping", () => {
             },
             auditLogger: {
                 logFlowStart: vi.fn(),
-                logFlowError: vi.fn(),
+                logFlowError: overrides.logFlowError ?? vi.fn(),
                 logFlowComplete: vi.fn(),
                 logCredentialIssuance: vi.fn(),
             },
@@ -322,6 +326,60 @@ describe("Oid4vciService credential request error mapping", () => {
                 },
             }),
         );
+    });
+
+    it.each([
+        ["a bad proof", new InvalidCredentialProof("Bad proof"), true],
+        [
+            "a failed signature",
+            new CredentialSigningFailed(new Error("KMS down")),
+            false,
+        ],
+        [
+            "claims off their schema",
+            new InvalidClaimsException("claims"),
+            false,
+        ],
+        ["an unexpected error", new Error("database down"), false],
+        [
+            "a missing signing key",
+            new NotFoundException("Key chain not found"),
+            false,
+        ],
+        [
+            "an unmet request",
+            new CredentialRequestException("invalid_nonce"),
+            true,
+        ],
+        ["an ended validity", new CredentialLifetimeExhausted("source"), true],
+    ])("logs %s by who is at fault", async (_name, error, refused) => {
+        const logFlowError = vi.fn();
+        await rejection(
+            setup({
+                events: recorder(),
+                logFlowError,
+                issue: vi.fn().mockRejectedValue(error),
+            }).getCredential(request, "tenant"),
+        );
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused });
+    });
+
+    it("logs a failed claim source as a failure, not a refusal", async () => {
+        const logFlowError = vi.fn();
+        const session = { id: "session", tenantId: "tenant" };
+        await rejection(
+            setup({
+                events: recorder(),
+                logFlowError,
+                resolveSession: vi.fn(
+                    async (_t, _c, _p, onSession: (s: unknown) => void) => {
+                        onSession(session);
+                        throw new CredentialClaimsSourceFailed("HTTP 503");
+                    },
+                ) as never,
+            }).getCredential(request, "tenant"),
+        );
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: false });
     });
 
     describe("the session's last issuance error", () => {
@@ -1573,6 +1631,7 @@ describe("OID4VCI notification endpoint lookup", () => {
         expect(test.publish).not.toHaveBeenCalled();
         expect(test.changeState).not.toHaveBeenCalled();
         expect(test.logError).toHaveBeenCalledOnce();
+        expect(test.logError.mock.lastCall?.[4]).toEqual({ refused: false });
     });
 
     it("still completes when the configured endpoint no longer exists", async () => {
@@ -1682,6 +1741,7 @@ describe("OID4VCI notification endpoint session resolution", () => {
             sessions,
         );
         const changeState = vi.fn().mockResolvedValue(true);
+        const logError = vi.fn();
         const oid4vci = service({
             issuanceService: {
                 getIssuanceConfiguration: vi.fn().mockResolvedValue({}),
@@ -1694,7 +1754,7 @@ describe("OID4VCI notification endpoint session resolution", () => {
                 { publish: vi.fn() },
                 { executeFrom: changeState },
             ),
-            auditLogger: { logError: vi.fn() },
+            auditLogger: { logError },
         });
         const notify = (
             notificationId = "notification",
@@ -1715,7 +1775,7 @@ describe("OID4VCI notification endpoint session resolution", () => {
                 },
                 "tenant",
             );
-        return { notify, changeState, session };
+        return { notify, changeState, session, logError };
     }
 
     it("records the wallet's event_description with the event", async () => {
@@ -1789,6 +1849,7 @@ describe("OID4VCI notification endpoint session resolution", () => {
             { id: "notification", credentialConfigurationId: "pid" },
         ]);
         expect(test.changeState).not.toHaveBeenCalled();
+        expect(test.logError.mock.lastCall?.[4]).toEqual({ refused: true });
     });
 });
 

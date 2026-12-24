@@ -14,7 +14,19 @@ export interface RecordEventInput {
     reason?: string | null;
     /** JSON values only; identifiers, outcomes and digests (see `EVENT_TYPES`). */
     details?: Record<string, unknown> | null;
+    /**
+     * What the operator needs to understand a failure and the register does
+     * not keep, such as the trust list URL that did not load. Not recorded;
+     * only the listeners of {@link EVENT_RECORDED} get it.
+     */
+    diagnosis?: string;
 }
+
+/**
+ * Emitted with the {@link RecordEventInput} once the event is stored, so not
+ * for failures beyond the register's limit per session.
+ */
+export const EVENT_RECORDED = "event-register.recorded";
 
 /**
  * Appends events to a tenant's event register. `record` resolves once the

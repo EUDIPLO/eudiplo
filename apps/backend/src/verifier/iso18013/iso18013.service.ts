@@ -25,6 +25,7 @@ import { signingAlgForJwk } from "../../crypto/key/domain/signing-algs.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { WebhookEndpointEntity } from "../../issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
+import { noteForSession } from "../../platform/observability/log-context.js";
 import { ChangeSessionState } from "../../session/application/change-session-state.js";
 import { CreateSession } from "../../session/application/create-session.js";
 import { SessionStore } from "../../session/application/session-store.js";
@@ -38,7 +39,10 @@ import {
     assertSessionUsable,
     SessionNotUsable,
 } from "../../session/domain/session-usability.js";
-import { SessionAuditService } from "../../session/logging/session-audit.service.js";
+import {
+    type AuditLogContext,
+    SessionLoggerService,
+} from "../../session/logging/session-logger.service.js";
 import { parseX509Certificate } from "../../shared/utils/x509-certificate-cache.js";
 import {
     DEFAULT_VERIFIER_SKEW_SECONDS,
@@ -57,7 +61,10 @@ import { WebhookConfig } from "../../webhook/webhook.dto.js";
 import { CredentialVerifierFormatRegistry } from "../presentations/application/credential-verifier-format-registry.js";
 import { allowedExpectedOrigin } from "../presentations/configuration/allowed-expected-origin.js";
 import { PresentationConfigService } from "../presentations/configuration/presentation-config.service.js";
-import { verificationFailureDetails } from "../presentations/credential/verification-failure.js";
+import {
+    isPresentationFault,
+    verificationFailureDetails,
+} from "../presentations/credential/verification-failure.js";
 import { credentialTypeViolation } from "../presentations/domain/dcql-claim-policy.js";
 import { missingTrustedAuthorities } from "../presentations/domain/trusted-authority-requirement.js";
 import {
@@ -89,7 +96,7 @@ export class Iso18013Service {
         private readonly credentialVerifierFormats: CredentialVerifierFormatRegistry,
         @Inject(PRESENTATION_RESULT_PUBLISHER)
         private readonly presentationResultPublisher: PresentationResultPublisher,
-        private readonly auditLogService: SessionAuditService,
+        private readonly auditLogger: SessionLoggerService,
         private readonly configService: ConfigService,
         private readonly certService: CertService,
         private readonly keyChainService: KeyChainService,
@@ -160,13 +167,13 @@ export class Iso18013Service {
 
     /**
      * Sends the presentation result to the webhook. Best effort: a failed
-     * delivery never changes the session result.
+     * delivery never changes the session result; it resolves to `failed`.
      */
     private publishResult(
         webhook: WebhookConfig,
         session: SessionData,
         result: PresentationResultReport,
-    ): Promise<PresentationResult | undefined> {
+    ): Promise<PresentationResult | "failed" | undefined> {
         return this.presentationResultPublisher
             .publish({ webhook, session, ...result })
             .catch((err: any) => {
@@ -174,7 +181,10 @@ export class Iso18013Service {
                     { sessionId: session.id },
                     `Webhook delivery failed: ${err?.message ?? err}`,
                 );
-                return undefined;
+                this.auditLogger.logFlowError(isoLogContext(session), err, {
+                    action: "webhook_callback",
+                });
+                return "failed" as const;
             });
     }
 
@@ -197,6 +207,9 @@ export class Iso18013Service {
                     webhookEndpointId,
                 },
                 "Webhook endpoint configured on presentation config was not found",
+            );
+            noteForSession(
+                `Webhook endpoint ${webhookEndpointId} was not found; the result is not sent`,
             );
             return undefined;
         }
@@ -462,16 +475,14 @@ export class Iso18013Service {
             throw error;
         }
 
-        const logContext = {
-            sessionId: session.id,
-            tenantId: session.tenantId,
-            flowType: "ISO18013" as const,
-            stage: "response_processing",
+        const logContext = isoLogContext(session);
+        // The session stays open for another response, so its status does not
+        // show that this one was refused.
+        const refuse = (message: string) => {
+            const error = new BadRequestException(message);
+            this.auditLogger.logRefusedRequest(logContext, error);
+            return error;
         };
-
-        this.auditLogService.logFlowStart(logContext, {
-            action: "process_iso18013_response",
-        });
 
         const privJwk = await this.encryptionService.getEncryptionPrivateJwk(
             session.tenantId,
@@ -502,10 +513,11 @@ export class Iso18013Service {
             ({ enc: encKey, cipherText: ciphertext } =
                 parseEncryptedResponse(encryptedBytes));
         } catch (err: any) {
-            throw new BadRequestException(
-                `Invalid EncryptedResponse: ${err?.message ?? err}`,
-            );
+            throw refuse(`Invalid EncryptedResponse: ${err?.message ?? err}`);
         }
+        this.auditLogger.logFlowStart(logContext, {
+            action: "process_iso18013_response",
+        });
 
         let deviceResponseCbor: Buffer;
         try {
@@ -528,9 +540,12 @@ export class Iso18013Service {
                     message,
                 },
             });
-            this.auditLogService.logFlowError(logContext, err as Error, {
-                stage: "hpke_decryption",
-            });
+            this.auditLogger.logFlowError(
+                logContext,
+                err as Error,
+                { stage: "hpke_decryption" },
+                { refused: true },
+            );
             throw new BadRequestException("HPKE decryption failed");
         }
 
@@ -544,14 +559,14 @@ export class Iso18013Service {
             (c) => c.format === "mso_mdoc",
         );
         if (!mdocCred) {
-            throw new BadRequestException("No mso_mdoc credential in config");
+            throw refuse("No mso_mdoc credential in config");
         }
         const missingAuthorities = missingTrustedAuthorities(
             [mdocCred],
             config.allowUntrustedIssuers,
         );
         if (missingAuthorities) {
-            throw new BadRequestException(missingAuthorities);
+            throw refuse(missingAuthorities);
         }
 
         // Build VerifierOptions from the credential's trusted_authorities config,
@@ -599,15 +614,15 @@ export class Iso18013Service {
         ).catch((error: unknown) => {
             // Reported only when no entry verified, for the first entry.
             if (error instanceof InvalidTrustedAuthoritiesError) {
-                throw new BadRequestException(error.message);
+                throw refuse(error.message);
             }
             throw error;
         });
 
-        this.auditLogService.logCredentialVerification(
+        this.auditLogger.logCredentialVerification(
             logContext,
             verifyResult.verified,
-            { docType: verifyResult.docType },
+            { credentialIds: mdocCred.id, docType: verifyResult.docType },
         );
 
         if (!verifyResult.verified) {
@@ -639,10 +654,11 @@ export class Iso18013Service {
                     ],
                 },
             });
-            this.auditLogService.logFlowError(
+            this.auditLogger.logFlowError(
                 logContext,
                 new Error(verboseReason),
                 { stage: "mdoc_verification", errorCode },
+                { refused: isPresentationFault(errorCode) },
             );
             throw new BadRequestException({
                 error: errorCode,
@@ -669,13 +685,14 @@ export class Iso18013Service {
                     message: typeViolation.message,
                 },
             });
-            this.auditLogService.logFlowError(
+            this.auditLogger.logFlowError(
                 logContext,
                 new Error(typeViolation.message),
                 {
                     stage: "mdoc_verification",
                     errorCode: typeViolation.code,
                 },
+                { refused: true },
             );
             throw new BadRequestException({
                 error: typeViolation.code,
@@ -729,6 +746,7 @@ export class Iso18013Service {
         this.changeSessionState.announce(session, SessionStatus.Completed);
 
         const webhook = await this.resolveSessionWebhook(session);
+        let webhookSent = false;
         if (webhook) {
             const webhookResponse = await this.publishResult(webhook, session, {
                 status: SessionStatus.Completed,
@@ -736,14 +754,15 @@ export class Iso18013Service {
                 credentials,
             });
 
-            if (webhookResponse?.redirectUri) {
+            webhookSent = webhookResponse !== "failed";
+            if (webhookResponse !== "failed" && webhookResponse?.redirectUri) {
                 session.redirectUri = webhookResponse.redirectUri;
             }
         }
 
-        this.auditLogService.logFlowComplete(logContext, {
+        this.auditLogger.logFlowComplete(logContext, {
             credentialCount: credentials.length,
-            webhookSent: !!webhook,
+            webhookSent,
         });
 
         if (session.redirectUri) {
@@ -758,4 +777,13 @@ export class Iso18013Service {
 
         return {};
     }
+}
+
+function isoLogContext(session: SessionData): AuditLogContext {
+    return {
+        sessionId: session.id,
+        tenantId: session.tenantId,
+        flowType: "ISO18013",
+        stage: "response_processing",
+    };
 }

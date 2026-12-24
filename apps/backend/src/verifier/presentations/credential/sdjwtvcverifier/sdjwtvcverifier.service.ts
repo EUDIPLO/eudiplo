@@ -7,6 +7,7 @@ import { decodeJwt, decodeProtectedHeader, JWK } from "jose";
 import { Span } from "nestjs-otel";
 import { PinoLogger } from "nestjs-pino";
 import { CryptoImplementationService } from "../../../../crypto/key/crypto-implementation/crypto-implementation.service.js";
+import { noteForSession } from "../../../../platform/observability/log-context.js";
 import type { VerificationProvenance } from "../../../../session/domain/session-outcome.js";
 import {
     CREDENTIAL_ISSUER_METADATA_TYPE,
@@ -183,7 +184,11 @@ export class SdjwtvcverifierService {
             throw e;
         }
 
-        if (revocationPolicy.enabled) {
+        if (!revocationPolicy.enabled) {
+            noteForSession(
+                "The credential's status was not checked: the status check is disabled",
+            );
+        } else {
             await this.checkStatus(
                 result,
                 options,
@@ -289,6 +294,7 @@ export class SdjwtvcverifierService {
                 this.rejectStatus(reason);
             }
             this.logger.warn(`${reason}; accepting it in best-effort mode`);
+            noteForSession(`${reason}; accepted in best-effort mode`);
             return;
         }
 
@@ -309,6 +315,9 @@ export class SdjwtvcverifierService {
             this.logger.warn(
                 { error: error.message },
                 "Status list unavailable in best-effort mode, accepting the SD-JWT VC without status check",
+            );
+            noteForSession(
+                `The credential's status could not be checked: ${error.message}; accepted in best-effort mode`,
             );
         }
     }

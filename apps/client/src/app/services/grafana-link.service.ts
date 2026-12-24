@@ -78,6 +78,8 @@ export class GrafanaLinkService {
 
   /**
    * Build a Grafana Explore URL for viewing logs filtered by session ID in Loki.
+   * The backend sends the ID as a field of each log line, which Loki stores as
+   * structured metadata, not in the text of the line.
    */
   buildSessionLogsUrl(sessionId: string, from?: Date, to?: Date): string | null {
     if (!this.config?.url) return null;
@@ -91,7 +93,7 @@ export class GrafanaLinkService {
         queries: [
           {
             refId: 'A',
-            expr: `{service_name="eudiplo-backend"} |= "${sessionId}"`,
+            expr: `{service_name="eudiplo-backend"} | sessionId="${sessionId}"`,
           },
         ],
         range: { from: fromStr, to: toStr },

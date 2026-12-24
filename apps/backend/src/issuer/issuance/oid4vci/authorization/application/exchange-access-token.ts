@@ -98,6 +98,7 @@ import {
     assertSessionRefreshNotStopped,
     NO_REFRESH_GRANT_STATUSES,
 } from "./check-refresh-grant-status.js";
+import { refusedAttestation } from "./record-client-attestation.js";
 import { grantRequestedConfigurations } from "./requested-credential-configurations.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
@@ -349,6 +350,9 @@ export class ExchangeAccessToken {
             findBuiltInAuthorizationServer(issuanceConfig),
         );
 
+        // Not verifyRecordedClientAttestation: the session is known here, so the
+        // accepted attestation must be recorded before the grant is redeemed
+        // (`record`), and the wallet gets the reason of a refusal.
         const walletInstanceStatus = await this.clientAttestation
             .verify(
                 tenantId,
@@ -374,20 +378,14 @@ export class ExchangeAccessToken {
             .catch(async (err) => {
                 if (err instanceof ClientAttestationRegistryFailure)
                     throw err.cause;
+                const refusal = refusedAttestation(
+                    err,
+                    parsed.clientAttestation?.clientAttestationJwt,
+                );
                 await this.events.recordQuietly({
                     ...eventSubject,
-                    type: "wallet_attestation.checked",
-                    outcome: "failure",
-                    reason:
-                        err instanceof Error
-                            ? err.message
-                            : "Client attestation validation failed",
-                    details: {
-                        endpoint: "token",
-                        walletProvider: unverifiedJwtIssuer(
-                            parsed.clientAttestation?.clientAttestationJwt,
-                        ),
-                    },
+                    ...refusal,
+                    details: { endpoint: "token", ...refusal.details },
                 });
                 // The message may reach the wallet, see the port.
                 throw new OAuthError(
@@ -400,6 +398,7 @@ export class ExchangeAccessToken {
                         logDetail: clientAttestationLogDetail(
                             `the token endpoint of tenant ${tenantId}`,
                             err,
+                            parsed.clientAttestation?.clientAttestationJwt,
                         ),
                     },
                 );

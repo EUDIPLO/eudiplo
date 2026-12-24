@@ -1,6 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
 import { PinoLogger } from "nestjs-pino";
+import { noteForSession } from "../../../platform/observability/log-context.js";
 import { CertificateChainTooLong } from "../../../shared/utils/certificate-chain-length.util.js";
 import { CertificatePathLimitExceeded } from "../../../shared/utils/certificate-path.util.js";
 import {
@@ -403,6 +404,7 @@ export class CredentialChainValidationService {
         this.logger.warn(
             `${errorDetails}; accepting the credential in best-effort mode`,
         );
+        noteForSession(`${errorDetails}; accepted in best-effort mode`);
         return undefined;
     }
 
