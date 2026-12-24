@@ -571,28 +571,11 @@ export class Oid4vpService {
             keyId: presentationConfig.accessKeyChainId ?? undefined,
         });
 
-        let clientId: string;
-        if (values.clientIdScheme === ClientIdScheme.OPENID_FEDERATION) {
-            const entity = await this.federationIdentity.forTenant(tenantId);
-            if (!entity) {
-                throw new BadRequestException(
-                    "clientIdScheme openid_federation needs federation.entityId, at least one trust anchor and openid_credential_verifier in federation.entityTypes of the issuance configuration",
-                );
-            }
-            if (entity.entityIdProblem) {
-                throw new BadRequestException(
-                    `clientIdScheme openid_federation needs a valid federation.entityId in the issuance configuration: ${entity.entityIdProblem}`,
-                );
-            }
-            clientId = federationClientId(entity.entityId);
-        } else {
-            clientId = createClientId(
-                cert,
-                this.certService,
-                values.clientIdScheme,
-                this.settings.publicUrl,
-            );
-        }
+        const clientId = await this.requestClientId(
+            tenantId,
+            values.clientIdScheme,
+            cert,
+        );
 
         const params = {
             client_id: clientId,
@@ -702,6 +685,34 @@ export class Oid4vpService {
             crossDeviceUri: crossDeviceQueryString,
             session: values.session,
         };
+    }
+
+    /** The `client_id` a new request names the verifier with. */
+    private async requestClientId(
+        tenantId: string,
+        scheme: PresentationRequestOptions["clientIdScheme"],
+        cert: Awaited<ReturnType<CertService["find"]>>,
+    ): Promise<string> {
+        if (scheme !== ClientIdScheme.OPENID_FEDERATION) {
+            return createClientId(
+                cert,
+                this.certService,
+                scheme,
+                this.settings.publicUrl,
+            );
+        }
+        const entity = await this.federationIdentity.forTenant(tenantId);
+        if (!entity) {
+            throw new BadRequestException(
+                "clientIdScheme openid_federation needs federation.entityId, at least one trust anchor and openid_credential_verifier in federation.entityTypes of the issuance configuration",
+            );
+        }
+        if (entity.entityIdProblem) {
+            throw new BadRequestException(
+                `clientIdScheme openid_federation needs a valid federation.entityId in the issuance configuration: ${entity.entityIdProblem}`,
+            );
+        }
+        return federationClientId(entity.entityId);
     }
 
     /**

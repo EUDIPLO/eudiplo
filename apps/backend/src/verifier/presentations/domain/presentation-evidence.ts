@@ -137,8 +137,7 @@ export function describeRequestedClaims(
             claims: claims ? [] : null,
         };
         requestedClaims.push(entry);
-        for (const type of meta?.vct_values ??
-            (meta?.doctype_value ? [meta.doctype_value] : [])) {
+        for (const type of queriedTypes(meta)) {
             if (!fits(type)) return truncated;
             entry.types.push(type);
         }
@@ -149,6 +148,11 @@ export function describeRequestedClaims(
         }
     }
     return { requestedClaims };
+}
+
+function queriedTypes(meta: EvidenceCredentialQuery["meta"]): string[] {
+    if (meta?.vct_values) return meta.vct_values;
+    return meta?.doctype_value ? [meta.doctype_value] : [];
 }
 
 /** The path with dots, or undefined if it is longer than `maxLength`. */

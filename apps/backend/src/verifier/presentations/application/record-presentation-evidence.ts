@@ -13,7 +13,7 @@ import {
     requesterOf,
 } from "../domain/presentation-evidence.js";
 
-export type PresentationProtocol = "openid4vp" | "iso-18013-7";
+type PresentationProtocol = "openid4vp" | "iso-18013-7";
 
 interface PresentationEvidence {
     tenantId: string;
