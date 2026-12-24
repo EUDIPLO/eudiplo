@@ -81,7 +81,7 @@ export async function runEventsVerify(
     const checkpointKeys = readStringFlag(parsed.flags, "checkpoint-key");
     // The key in a checkpoint proves nothing by itself, and a key without
     // checkpoints would look like a check that did not take place.
-    if (!checkpointPath !== !checkpointKeys)
+    if (Boolean(checkpointPath) !== Boolean(checkpointKeys))
         throw new Error("--checkpoints and --checkpoint-key go together.");
     const options = {
         expectedPrevHash: readStringFlag(parsed.flags, "prev-hash"),
@@ -101,10 +101,11 @@ export async function runEventsVerify(
         checkpoints,
         options,
     );
-    for (const problem of result.checkpoints?.problems ?? [])
-        errors.push(
-            `${problem.problem}${problem.sequence === null ? "" : ` at sequence ${problem.sequence}`}: ${problem.message}`,
-        );
+    for (const problem of result.checkpoints?.problems ?? []) {
+        const place =
+            problem.sequence === null ? "" : ` at sequence ${problem.sequence}`;
+        errors.push(`${problem.problem}${place}: ${problem.message}`);
+    }
     for (const error of errors.slice(0, MAX_PROBLEMS))
         context.stderr.write(`Invalid: ${printable(error)}\n`);
     if (errors.length > MAX_PROBLEMS)
