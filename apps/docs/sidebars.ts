@@ -134,6 +134,7 @@ const sidebars: SidebarsConfig = {
         'operate/oidc-provider',
         'operate/database',
         'operate/data-retention',
+        'operate/event-checkpoints',
         'operate/encryption-keys',
         'operate/secret-references',
         'operate/secrets',

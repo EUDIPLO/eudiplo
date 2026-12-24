@@ -389,6 +389,21 @@ credentials it records as issued. Both need `tenant:admin`. The exit code is 1 w
 behind and `--apply-export` was not given. See
 [Database](database.md#back-up-and-restore).
 
+## Verify the event register
+
+```bash
+eudiplo events export --output acme.jsonl
+eudiplo events verify acme.jsonl --checkpoints checkpoints/ --checkpoint-key <thumbprint>
+```
+
+`events export` downloads the tenant's [event register](../concepts/event-register.md)
+(role `audit:read`) and checks it. `events verify` checks an export offline;
+`--prev-hash` names the hash its first event must link to. `--checkpoints`
+also compares it with the [signed checkpoints](event-checkpoints.md) in a file
+or in the `.jwt` files of a folder, all of the export's tenant, and needs the
+thumbprint of each trusted key as `--checkpoint-key` (repeatable). The exit
+code is 1 when a check fails.
+
 ## Environment variables
 
 | Variable                                     | Effect                                                                        |

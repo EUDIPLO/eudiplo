@@ -34,7 +34,7 @@ import ConfigTable from "@site/src/components/ConfigTable";
 
 ## Event register
 
-See [Event register: personal data](../concepts/event-register.md#personal-data).
+See [Event register: personal data](../concepts/event-register.md#personal-data) and [Event Register Checkpoints](../operate/event-checkpoints.md).
 
 <ConfigTable group="event-register" />
 

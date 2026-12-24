@@ -130,6 +130,7 @@ seconds. A second signal while it shuts down exits with 1 within half a second.
 | Database, migrations                          | [Database](database.md)                                       |
 | Session data retention, legal holds           | [Data Retention](data-retention.md)                           |
 | Encryption of data at rest                    | [Encryption keys](encryption-keys.md)                         |
+| Signed evidence of the event register         | [Event register checkpoints](event-checkpoints.md)            |
 | Files, images and logos                       | [Object storage](object-storage.md)                           |
 | Signing keys in Vault, AWS KMS, HSM           | [Key management (KMS)](kms.md)                                |
 | Logs, metrics, traces                         | [Logging](logging.md), [Monitoring](monitoring.md)            |

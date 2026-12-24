@@ -164,7 +164,7 @@ The **first line** is the manifest:
 
 Every **further line** is one event, in sequence order.
 
-An export verifies when its events form a chain (see [Hash](#hash)), the first one links to `firstPrevHash` (to 64 zeros when it is sequence 1) and the manifest's `count`, sequences and hashes match the events. On its own, an export only proves that it is consistent: whoever rewrites events can also rewrite the manifest. Anchor it in something kept apart, such as the `headHash` of the previous export (`--prev-hash`). To show that two exports belong to the same register, check that the later one's `firstPrevHash` is the earlier one's `headHash` when they are consecutive.
+An export verifies when its events form a chain (see [Hash](#hash)), the first one links to `firstPrevHash` (to 64 zeros when it is sequence 1) and the manifest's `count`, sequences and hashes match the events. On its own, an export only proves that it is consistent: whoever rewrites events can also rewrite the manifest. Anchor it in something kept apart, such as the `headHash` of the previous export (`--prev-hash`) or [signed checkpoints](#signed-checkpoints). To show that two exports belong to the same register, check that the later one's `firstPrevHash` is the earlier one's `headHash` when they are consecutive.
 
 `GET /api/events/verify?from=&to=` runs the same checks on the stored register, linking the first event of the range to the stored event before it. It returns `valid`, `count`, `firstSequence`, `lastSequence`, `firstPrevHash`, `headHash` and, when invalid, `error` with the first problem found: `sequence` (of the event that failed, or the one missing), `problem` (`hash_mismatch`, `prev_hash_mismatch`, `sequence_gap`, `tenant_mismatch` or `malformed`) and `message`. A missing event before the first stored one is a `sequence_gap`.
 
@@ -198,3 +198,98 @@ assert manifest["count"] == len(events)
 assert manifest["headHash"] == (events[-1]["hash"] if events else None)
 print("valid", len(events))
 ```
+
+## Signed checkpoints
+
+With a [checkpoint bucket](../operate/event-checkpoints.md), EUDIPLO stores the head of every tenant's register as `<prefix><tenant ID, percent-encoded>/<sequence>-<hash>.jwt`: the sequence with 16 digits and the whole `headHash`. The object is a compact JWS (`application/jose`). Its header:
+
+```json
+{
+  "alg": "Ed25519",
+  "typ": "eudiplo-event-checkpoint+jwt",
+  "kid": "pWlL63DY-qiro3u8I7EsHsOGnEIYwd6NtGs1gFBZ36M",
+  "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "Ftu80Dmx-A8AlutsTgw_CeT7yL7QBL9872VeI3eqIcg" }
+}
+```
+
+`kid` is the [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) thumbprint of `jwk`. The payload:
+
+```json
+{
+  "format": "eudiplo-event-checkpoint/1",
+  "tenantId": "acme",
+  "sequence": 11014,
+  "headHash": "a41b…",
+  "iat": 1798106400
+}
+```
+
+It says that at `iat` (seconds since the epoch), the last event of the tenant's register was `sequence`, with the hash `headHash`. The private key is the Ed25519 key whose 32-byte seed is derived with HKDF-SHA-256 (empty salt, info `eudiplo-event-register-checkpoint-key`) from the instance's encryption key.
+
+### Check an export against checkpoints
+
+```bash
+eudiplo events verify acme.jsonl --checkpoints checkpoints/ --checkpoint-key <thumbprint>
+```
+
+`--checkpoints` names one checkpoint or a folder, of which every `.jwt` file is read, subfolders included. `--checkpoint-key` is the thumbprint of a key you trust and can be repeated. After the checks of the export itself, the command fails when
+
+- a checkpoint has a wrong signature, is signed with another key or belongs to another tenant, or its file name is that of another checkpoint,
+- the event at its `sequence` has another hash (`hash_mismatch`). For the event right before the export, the hash is the manifest's `firstPrevHash`,
+- two checkpoints name different hashes for one `sequence` (`conflicting_checkpoints`), also when the export does not contain it,
+- the export lacks an event it has to contain (`missing_event`):
+    - without `from`, it does not begin with event 1,
+    - with `from`, a checkpoint signed at least a minute after `from` ends before the event right before the export. The event after that checkpoint was recorded after it was signed, so it belongs to the range,
+    - a checkpoint attests an event after its last one, although it was signed at least a minute before the export was generated and before its `to`,
+- no checkpoint attests an event of the export (`not_covered`). A checkpoint of the event right before it does not count, since it says nothing about the events that follow.
+
+Other checkpoints before or after the range of an export are counted, but do not make it invalid.
+
+The same in Python, with the [`cryptography`](https://pypi.org/project/cryptography/) package, for an export that the recipe above accepted. It takes the export, the thumbprint and the checkpoint files under their original names:
+
+```python
+import base64, hashlib, json, os, sys
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+def decode(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+export, trusted, files = sys.argv[1], sys.argv[2], sys.argv[3:]
+lines = [json.loads(line) for line in open(export, encoding="utf-8") if line.strip()]
+manifest, events = lines[0], lines[1:]
+hashes = {event["sequence"]: event["hash"] for event in events}
+first = events[0]["sequence"] if events else 0
+if events:
+    hashes[first - 1] = manifest["firstPrevHash"]
+
+attested, compared = {}, 0
+for file in files:
+    header, payload, signature = open(file).read().strip().split(".")
+    protected = json.loads(decode(header))
+    assert protected["typ"] == "eudiplo-event-checkpoint+jwt", file
+    assert protected["alg"] == "Ed25519" and "crit" not in protected, file
+    key = protected["jwk"]
+    jwk = json.dumps({"crv": "Ed25519", "kty": "OKP", "x": key["x"]}, separators=(",", ":"))
+    thumbprint = base64.urlsafe_b64encode(hashlib.sha256(jwk.encode()).digest()).rstrip(b"=").decode()
+    assert thumbprint == trusted, (file, "untrusted key")
+    # Raises InvalidSignature when the signature is wrong.
+    Ed25519PublicKey.from_public_bytes(decode(key["x"])).verify(
+        decode(signature), f"{header}.{payload}".encode()
+    )
+    checkpoint = json.loads(decode(payload))
+    sequence, head = checkpoint["sequence"], checkpoint["headHash"]
+    assert checkpoint["format"] == "eudiplo-event-checkpoint/1", file
+    assert checkpoint["tenantId"] == manifest["tenantId"], file
+    assert os.path.basename(file) == f"{sequence:016}-{head}.jwt", (file, "name of another checkpoint")
+    assert attested.setdefault(sequence, head) == head, (sequence, "conflicting checkpoints")
+    if sequence in hashes:
+        assert hashes[sequence] == head, (sequence, "register was rewritten")
+        compared += sequence >= first
+    else:
+        print("not in this export:", sequence, "signed at", checkpoint["iat"])
+assert compared > 0, "no checkpoint attests an event of the export"
+assert manifest["from"] or first == 1, "the first events are missing"
+print("valid", compared)
+```
+
+It prints the checkpoints outside the export instead of judging them, which the CLI does. Events are missing when a printed checkpoint attests an event after the last one and was signed at least a minute before the export was generated and before its `to`, or an event before the first one and was signed at least a minute after `from`.
