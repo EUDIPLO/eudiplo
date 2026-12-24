@@ -469,6 +469,20 @@ describe("MdocverifierService status list fetch", () => {
         );
     };
 
+    /** Levels the verifier logged a failed verification with. */
+    const failureLevels = (service: MdocverifierService) => {
+        const { logger } = service as unknown as {
+            logger: Record<"warn" | "error", ReturnType<typeof vi.fn>>;
+        };
+        return (["warn", "error"] as const).filter((level) =>
+            logger[level].mock.calls.some(([message]) =>
+                /^(mDOC verification|Certificate chain validation) failed/.test(
+                    message,
+                ),
+            ),
+        );
+    };
+
     it("does not fetch a status list on a private address", async () => {
         const result = await verify(
             verifier(policy({ OUTBOUND_URL_ALLOW_HTTP: true })),
@@ -541,6 +555,7 @@ describe("MdocverifierService status list fetch", () => {
             // A revocation, not an unavailable trust list.
             expect(result.failureType).toBe("credential_revoked");
         }
+        expect(failureLevels(service)).toEqual(["warn"]);
     });
 
     describe("issuer certificate revocation", () => {
@@ -615,6 +630,22 @@ describe("MdocverifierService status list fetch", () => {
                 failureType: "certificate_revoked",
                 failureReason: expect.stringContaining("Certificate revoked"),
             });
+            expect(failureLevels(service)).toEqual(["warn"]);
+        });
+
+        it("logs a trust list that cannot be loaded as an error", async () => {
+            const service = verifier(policy(), loopbackIp);
+            chainCheck(service).mockResolvedValue({
+                verified: false,
+                matchedEntity: null,
+                error: "trust_list_unavailable",
+                errorDetails: "No trust list could be loaded",
+            });
+
+            await expect(
+                verify(service, statusListAt(`${loopbackIp}/status/1`)),
+            ).resolves.toMatchObject({ failureType: "trust_list_unavailable" });
+            expect(failureLevels(service)).toEqual(["error"]);
         });
     });
 
@@ -1120,14 +1151,16 @@ describe("MdocverifierService status list fetch", () => {
         });
 
         it("rejects a status list signed under another issuer's revocation CA", async () => {
+            const service = verifier(policy(), loopbackIp, entries);
             const result = await verify(
-                verifier(policy(), loopbackIp, entries),
+                service,
                 statusListAt(`${loopbackIp}/status/other-issuer`),
                 true,
                 documentSigner,
             );
 
             expect(result.verified).toBe(false);
+            expect(failureLevels(service)).toEqual(["error"]);
             expect(result.failureReason).toContain("No trusted certificate");
             expect(requests).toEqual(["/status/other-issuer"]);
         });
@@ -1652,6 +1685,7 @@ describe("MdocverifierService status list fetch", () => {
                 verified: false,
                 failureType: "trust_list_unavailable",
             });
+            expect(failureLevels(blocked)).toEqual(["error"]);
 
             await expect(
                 verify(blocked, statusListAt(uri), false),
@@ -1675,8 +1709,9 @@ describe("MdocverifierService status list fetch", () => {
             // availability problem. The list was fetched, so neither mode
             // may treat it as unavailable.
             for (const failClosed of [true, false]) {
+                const service = verifier(policy(), loopbackIp);
                 const result = await verify(
-                    verifier(policy(), loopbackIp),
+                    service,
                     identifierListAt(
                         `${loopbackIp}${identifierListPath}`,
                         revokedId,
@@ -1688,6 +1723,7 @@ describe("MdocverifierService status list fetch", () => {
                 expect(result.failureReason).toContain(
                     "found in the revoked identifier list",
                 );
+                expect(failureLevels(service)).toEqual(["warn"]);
                 expect(result.failureType).toBe("credential_revoked");
             }
         });

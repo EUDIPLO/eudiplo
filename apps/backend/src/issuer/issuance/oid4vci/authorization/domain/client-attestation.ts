@@ -1,5 +1,5 @@
 import { calculateJwkThumbprint, decodeJwt, type JWK } from "jose";
-import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
+import { unverifiedJwtIssuer } from "../../../../../shared/utils/jwt-issuer.util.js";
 import { OAuthError } from "./oauth-error.js";
 
 /**
