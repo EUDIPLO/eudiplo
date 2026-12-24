@@ -169,6 +169,7 @@ export class WebhookWalletUnitRevocationNotifier
             );
         } catch (error) {
             this.logger.warn(
+                { sessionId: event.sessionId },
                 `Could not report credentials of session ${event.sessionId} revoked with their wallet unit to the webhook: ${error instanceof Error ? error.message : String(error)}`,
             );
         }
@@ -193,6 +194,7 @@ export class WebhookWalletUnitRevocationNotifier
             );
             if (endpoint) return storedWebhook("WebhookEndpoint", endpoint);
             this.logger.warn(
+                { sessionId: event.sessionId },
                 `Webhook endpoint ${endpointId} of tenant ${event.tenantId} does not exist; the credentials of session ${event.sessionId} revoked with their wallet unit are reported elsewhere or not at all`,
             );
         }

@@ -18,6 +18,8 @@ interface SessionLogStep {
      * go on after.
      */
     failureLevel?: SessionLogLevel;
+    /** The failure is a refusal, not a failure of the server or a service. */
+    refusal?: boolean;
     /** Events the session log has from elsewhere. */
     skip?: (event: RecordEventInput) => boolean;
 }
@@ -37,17 +39,20 @@ const SESSION_LOG_STEPS: Record<EventType, SessionLogStep | null> = {
         stage: "authorization",
         success: "Presentation for the authorization verified",
         failure: "Presentation for the authorization refused",
+        refusal: true,
     },
     "wallet_attestation.checked": {
         stage: "wallet_attestation",
         success: "Wallet attestation accepted",
         failure: "Wallet attestation refused",
+        refusal: true,
     },
     "token.issued": { stage: "token", success: "Access token issued" },
     "key_attestation.checked": {
         stage: "key_attestation",
         success: "Key attestation accepted",
         failure: "Key attestation refused",
+        refusal: true,
     },
     "claim_source.called": {
         stage: "claims",
@@ -84,6 +89,7 @@ const SESSION_LOG_STEPS: Record<EventType, SessionLogStep | null> = {
         stage: "deferred",
         success: "Deferred issuance rejected",
         failure: "Deferred issuance rejected",
+        refusal: true,
     },
     "deferred.delivered": {
         stage: "deferred",
@@ -97,6 +103,7 @@ const SESSION_LOG_STEPS: Record<EventType, SessionLogStep | null> = {
         stage: "token",
         success: "Token request refused",
         failure: "Token request refused",
+        refusal: true,
         // The credential endpoint logs its refusals with the internal reason.
         skip: (event) => event.details?.endpoint !== "token",
     },
@@ -141,6 +148,12 @@ export class RegisterEventSessionLog {
             step.stage,
             reason ? `${text}: ${reason}` : text,
             { ...event.details },
+            {
+                refused:
+                    failed &&
+                    step.refusal === true &&
+                    event.details?.error !== "server_error",
+            },
         );
     }
 }

@@ -1,4 +1,5 @@
 import { calculateJwkThumbprint, decodeJwt, type JWK } from "jose";
+import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
 import { OAuthError } from "./oauth-error.js";
 
 /**
@@ -76,7 +77,7 @@ export async function assertPopUnused(
  * server-side failure keeps its reason only as cause (see the
  * `ClientAttestationVerifier` port).
  */
-export function clientAttestationFailureReason(error: unknown): string {
+function clientAttestationFailureReason(error: unknown): string {
     if (!(error instanceof Error)) return "Unknown error";
     const cause =
         error.cause instanceof Error ? error.cause.message : undefined;
@@ -86,14 +87,31 @@ export function clientAttestationFailureReason(error: unknown): string {
 }
 
 /**
+ * {@link clientAttestationFailureReason} with the issuer the refused
+ * attestation claims, for the logs only: nobody has verified it.
+ */
+export function clientAttestationDiagnosis(
+    error: unknown,
+    attestationJwt: string | undefined,
+): string {
+    const reason = clientAttestationFailureReason(error);
+    const claimedIssuer = unverifiedJwtIssuer(attestationJwt);
+    return claimedIssuer
+        ? `${reason} (the attestation names the issuer ${JSON.stringify(claimedIssuer)})`
+        : reason;
+}
+
+/**
  * Log entry for a rejected wallet attestation, the same at every endpoint.
  * @param context Names the endpoint, tenant and server
+ * @param attestationJwt The refused attestation
  */
 export function clientAttestationLogDetail(
     context: string,
     error: unknown,
+    attestationJwt?: string,
 ): string {
-    return `Client attestation validation failed for ${context}: ${clientAttestationFailureReason(error)}`;
+    return `Client attestation validation failed for ${context}: ${clientAttestationDiagnosis(error, attestationJwt)}`;
 }
 
 /**
@@ -126,12 +144,13 @@ export async function verifyClientAttestation<T>(
     },
     refused?: (reason: unknown) => Promise<void>,
 ): Promise<T> {
+    const attestationJwt = replay.attestation?.clientAttestationJwt;
     let result: T;
     try {
         result = await verify();
     } catch (error) {
         await refused?.(error);
-        throw rejectedClient(endpoint, context, error);
+        throw rejectedClient(endpoint, context, error, attestationJwt);
     }
     // Only a verified proof is recorded. A registry that fails is a server
     // error, not a rejected client.
@@ -140,7 +159,7 @@ export async function verifyClientAttestation<T>(
     } catch (error) {
         if (!(error instanceof ClientAttestationPopReplayed)) throw error;
         await refused?.(error);
-        throw rejectedClient(endpoint, context, error);
+        throw rejectedClient(endpoint, context, error, attestationJwt);
     }
     return result;
 }
@@ -149,13 +168,18 @@ function rejectedClient(
     endpoint: "par" | "token",
     context: string,
     error: unknown,
+    attestationJwt: string | undefined,
 ): OAuthError {
     return new OAuthError(
         "invalid_client",
         "Client attestation validation failed",
         {
             clientAuthenticationFailed: endpoint === "token",
-            logDetail: clientAttestationLogDetail(context, error),
+            logDetail: clientAttestationLogDetail(
+                context,
+                error,
+                attestationJwt,
+            ),
         },
     );
 }

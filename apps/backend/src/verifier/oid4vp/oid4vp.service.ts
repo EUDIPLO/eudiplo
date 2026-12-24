@@ -53,7 +53,10 @@ import {
 import { allowedExpectedOrigin } from "../presentations/configuration/allowed-expected-origin.js";
 import { PresentationConfigService } from "../presentations/configuration/presentation-config.service.js";
 import { PresentationRegistrationCertificateService } from "../presentations/configuration/presentation-registration-certificate.service.js";
-import { verificationFailureDetails } from "../presentations/credential/verification-failure.js";
+import {
+    isPresentationFault,
+    verificationFailureDetails,
+} from "../presentations/credential/verification-failure.js";
 import type { AuthResponseData } from "../presentations/domain/auth-response.js";
 import { UnsupportedCredentialVerifierFormat } from "../presentations/domain/credential-verifier-format.js";
 import { UnknownClaimSetReferenceError } from "../presentations/domain/dcql-claim-policy.js";
@@ -707,6 +710,7 @@ export class Oid4vpService {
                 errorCode: walletError.error,
                 errorDescription: walletError.error_description,
             },
+            { refused: true },
         );
 
         // The wallet's OAuth error code (e.g. `access_denied`) is already a
@@ -1024,6 +1028,11 @@ export class Oid4vpService {
                     action: "process_presentation_response",
                     ...(code ? { errorCode: code } : {}),
                 },
+                {
+                    refused: structured
+                        ? isPresentationFault(structured.code)
+                        : isRefusal(error),
+                },
             );
 
             // An invalid presentation is not a successfully processed response,
@@ -1131,10 +1140,10 @@ function presentationVerificationException(error: unknown): unknown {
         );
     }
     if (error instanceof PresentationRequestNotFetchedError) {
-        return new BadRequestException(error.message);
+        return new BadRequestException(error.message, { cause: error });
     }
     if (error instanceof UnknownPresentedCredentialError) {
-        return new ConflictException(error.message);
+        return new ConflictException(error.message, { cause: error });
     }
     if (error instanceof UnsupportedCredentialVerifierFormat) {
         return new ConflictException(
@@ -1151,7 +1160,7 @@ function presentationVerificationException(error: unknown): unknown {
         error instanceof UnknownClaimSetReferenceError ||
         error instanceof TransactionDataBindingError
     ) {
-        return new BadRequestException(error.message);
+        return new BadRequestException(error.message, { cause: error });
     }
     return error;
 }
@@ -1187,6 +1196,28 @@ function classifyVerificationFailure(error: unknown) {
     };
     return { ...details, credential };
 }
+
+/**
+ * Whether the response itself is at fault. Anything else, such as an invalid
+ * presentation configuration, counts as a failure of the verifier, although
+ * the wallet gets a 4xx for it too.
+ */
+function isRefusal(error: unknown): boolean {
+    return (
+        error instanceof PresentationResponseValidationError ||
+        error instanceof IncompletePresentationException ||
+        (error instanceof Error &&
+            RESPONSE_FAULTS.some((type) => error.cause instanceof type))
+    );
+}
+
+/** Causes set by {@link presentationVerificationException}. */
+const RESPONSE_FAULTS = [
+    PresentationRequestNotFetchedError,
+    UnknownPresentedCredentialError,
+    MultiplePresentationsNotAllowedError,
+    TransactionDataBindingError,
+];
 
 /** OAuth 2.0 Authorization Error Response sent by the wallet (OID4VP 1.0 §8.5). */
 type WalletErrorResponse = Openid4vpAuthorizationErrorResponse;

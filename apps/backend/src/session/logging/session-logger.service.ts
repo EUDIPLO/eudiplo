@@ -18,6 +18,15 @@ export interface AuditLogContext {
     stage?: string;
 }
 
+/** Options of an error in a flow. */
+interface FlowErrorOptions {
+    /**
+     * The request was refused, the server did not fail: a `warn` in the server
+     * log. The session log keeps `error`.
+     */
+    refused?: boolean;
+}
+
 /** Entries of refused requests stored per session. */
 export const MAX_REFUSED_REQUEST_ENTRIES = 20;
 
@@ -39,6 +48,9 @@ export const MAX_NOTE_ENTRIES = 20;
  * What does not: how a result was reached (caches, fetches, parsing, key
  * lookups), which stays a debug line. Steps recorded in the event register
  * arrive through `RegisterEventSessionLog`; do not log them here again.
+ *
+ * A refusal is an `error` of the session, whose flow it ends or blocks, but a
+ * `warn` in the server log, where `error` means that the server failed.
  *
  * Never pass secrets, tokens, nonces or claim values: the entries are readable
  * through `GET /api/session/{id}/logs`.
@@ -68,7 +80,19 @@ export class SessionLoggerService {
     ): void {
         this.logStore
             .append(context.sessionId, level, message, stage, detail)
-            .catch(() => {});
+            .catch((error) => this.logStoreFailure(context, error));
+    }
+
+    /** The flow goes on without the entry, but its loss must be visible. */
+    private logStoreFailure(
+        { sessionId }: Pick<AuditLogContext, "sessionId">,
+        error: unknown,
+    ): void {
+        // Only the message: a database error also holds the query's parameters.
+        this.logger.warn(
+            { sessionId },
+            `Could not store an entry of the session log: ${error instanceof Error ? error.message : String(error)}`,
+        );
     }
 
     /**
@@ -81,10 +105,14 @@ export class SessionLoggerService {
         stage: string,
         message: string,
         detail?: Record<string, unknown>,
+        { refused = false }: FlowErrorOptions = {},
     ) {
         if (!this.shouldLog()) return;
 
-        this.logger[level]({ ...detail, ...context, stage }, message);
+        this.logger[level === "error" && refused ? "warn" : level](
+            { ...detail, ...context, stage },
+            message,
+        );
         this.persistLog(context, level, message, stage, detail);
     }
 
@@ -100,7 +128,7 @@ export class SessionLoggerService {
         if (!this.shouldLog()) return;
 
         const stage = "authorization_failed";
-        this.logger.error({ ...context, stage }, message);
+        this.logger.warn({ ...context, stage }, message);
         this.logStore
             .appendLimited(
                 MAX_FAILED_AUTHORIZATION_ENTRIES,
@@ -109,7 +137,7 @@ export class SessionLoggerService {
                 message,
                 stage,
             )
-            .catch(() => {});
+            .catch((error) => this.logStoreFailure(context, error));
     }
 
     /**
@@ -132,7 +160,7 @@ export class SessionLoggerService {
                 note,
                 "check",
             )
-            .catch(() => {});
+            .catch((error) => this.logStoreFailure(context, error));
     }
 
     /**
@@ -168,7 +196,7 @@ export class SessionLoggerService {
                     ...additionalData,
                 },
             )
-            .catch(() => {});
+            .catch((error) => this.logStoreFailure(context, error));
     }
 
     private shouldLog(): boolean {
@@ -224,12 +252,17 @@ export class SessionLoggerService {
     /**
      * Log session flow error (audit event - persisted to DB)
      */
-    logFlowError(context: AuditLogContext, error: Error, additionalData?: any) {
+    logFlowError(
+        context: AuditLogContext,
+        error: Error,
+        additionalData?: any,
+        { refused = false }: FlowErrorOptions = {},
+    ) {
         if (!this.shouldLog()) return;
 
         const message = `[${context.flowType}] Flow error for session ${context.sessionId}: ${error.message}`;
 
-        this.logger.error(
+        this.logger[refused ? "warn" : "error"](
             {
                 ...context,
                 event: "flow_error",
@@ -315,12 +348,13 @@ export class SessionLoggerService {
         error: Error,
         message: string,
         additionalData?: any,
+        { refused = false }: FlowErrorOptions = {},
     ) {
         if (!this.shouldLog()) return;
 
         const fullMessage = `[${context.flowType}] ${message}: ${error.message}`;
 
-        this.logger.error(
+        this.logger[refused ? "warn" : "error"](
             {
                 ...context,
                 error: {

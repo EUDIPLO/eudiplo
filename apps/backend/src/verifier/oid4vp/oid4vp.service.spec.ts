@@ -10,11 +10,13 @@ import { SessionNotUsable } from "../../session/domain/session-usability.js";
 import {
     CredentialVerificationFailedError,
     IncompletePresentationError,
+    UnknownPresentedCredentialError,
 } from "../presentations/application/verify-presentation-response.js";
 import {
     claimValueMismatchViolation,
     missingClaimsViolation,
 } from "../presentations/domain/dcql-claim-policy.js";
+import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
 import { CompletePresentationResponse } from "./application/complete-presentation-response.js";
 import { FailPresentationResponse } from "./application/fail-presentation-response.js";
 import { ParseAuthorizationResponse } from "./application/parse-authorization-response.js";
@@ -118,6 +120,7 @@ describe("OID4VP state mismatch handling", () => {
                 undefined,
             );
             expect(logFlowError).toHaveBeenCalledOnce();
+            expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: true });
             expect(complete).not.toHaveBeenCalled();
             expect(publish).not.toHaveBeenCalled();
             expect(error.getResponse()).toEqual(
@@ -440,6 +443,7 @@ describe("OID4VP wallet error response handling", () => {
             service.getResponse({ error: "access_denied" }, "expected"),
         ).resolves.toEqual({});
         expect(update).toHaveBeenCalledOnce();
+        expect(logFlowError.mock.calls[0][3]).toEqual({ refused: true });
         expect(logFlowError).toHaveBeenLastCalledWith(
             expect.anything(),
             expect.objectContaining({ message: "webhook down" }),
@@ -568,6 +572,7 @@ describe("OID4VP verification failure reporting", () => {
                 action: "process_presentation_response",
                 errorCode: "trust_chain_not_trusted",
             },
+            { refused: true },
         );
         expect(publish).toHaveBeenCalledExactlyOnceWith({
             webhook,
@@ -639,6 +644,7 @@ describe("OID4VP verification failure reporting", () => {
                 action: "process_presentation_response",
                 errorCode: "claim_value_mismatch",
             },
+            { refused: true },
         );
         expect(publish).toHaveBeenCalledExactlyOnceWith({
             webhook,
@@ -669,8 +675,38 @@ describe("OID4VP verification failure reporting", () => {
         });
     });
 
+    it.each([
+        [
+            "an unavailable trust list",
+            new CredentialVerificationFailedError(
+                "mdl",
+                { type: "trust_list_unavailable", reason: "x", message: "x" },
+                { format: "mso_mdoc" },
+            ),
+            false,
+        ],
+        [
+            "an invalid presentation configuration",
+            new InvalidTrustedAuthoritiesError("x"),
+            false,
+        ],
+        [
+            "a credential nobody asked for",
+            new UnknownPresentedCredentialError("x"),
+            true,
+        ],
+    ])("logs %s by who is at fault", async (_name, failure, refused) => {
+        const { service, logFlowError } = createService(failure);
+        await service
+            .getResponse({ response: "encrypted" }, "expected")
+            .catch(() => undefined);
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused });
+    });
+
     it("keeps unclassified errors without a failure code", async () => {
-        const { service, update } = createService(new Error("boom"));
+        const { service, update, logFlowError } = createService(
+            new Error("boom"),
+        );
 
         await service
             .getResponse({ response: "encrypted" }, "expected")
@@ -686,6 +722,7 @@ describe("OID4VP verification failure reporting", () => {
                 message: "Presentation validation failed: boom",
             },
         });
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: false });
     });
 
     it("uses a redirectUri returned by the failure webhook and keeps HTTP 400", async () => {

@@ -35,6 +35,9 @@ export class SessionLogStoreService {
         message: string,
         stage?: string,
         detail?: Record<string, unknown>,
+        // The database default has a resolution of one second on SQLite, too
+        // coarse to order the steps of one request.
+        timestamp = this.nextTimestamp(),
     ): Promise<void> {
         if (!sessionId) return;
         if (this.mode === "off") return;
@@ -47,9 +50,7 @@ export class SessionLogStoreService {
             message,
             stage,
             detail,
-            // The database default has a resolution of one second on SQLite,
-            // too coarse to order the steps of one request.
-            timestamp: this.nextTimestamp(),
+            timestamp,
         });
     }
 
@@ -72,11 +73,13 @@ export class SessionLogStoreService {
         detail?: Record<string, unknown>,
     ): Promise<void> {
         if (!sessionId || this.mode === "off") return;
+        // Before the count, during which later steps may be appended.
+        const timestamp = this.nextTimestamp();
         const stored = await this.logRepository.count({
             where: { sessionId, stage },
         });
         if (stored >= limit) return;
-        await this.append(sessionId, level, message, stage, detail);
+        await this.append(sessionId, level, message, stage, detail, timestamp);
     }
 
     /**

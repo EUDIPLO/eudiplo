@@ -89,6 +89,31 @@ describe("verifyRecordedClientAttestation", () => {
         );
     });
 
+    it("names the unverified issuer of a refusal in the diagnosis only", async () => {
+        const { events, check } = setup({
+            verify: refused,
+            attestationJwt: new UnsecuredJWT({
+                iss: "https://claimed.example",
+            }).encode(),
+        });
+
+        await expect(check()).rejects.toMatchObject({ code: "invalid_client" });
+        const [{ diagnosis, ...stored }] = events.recordQuietly.mock.calls[0];
+        expect(stored.details.walletProvider).toBeNull();
+        expect(JSON.stringify(stored)).not.toContain("claimed.example");
+        expect(diagnosis).toContain("https://claimed.example");
+    });
+
+    it("names the issuer of an accepted attestation", async () => {
+        const { events, check } = setup({
+            attestationJwt: new UnsecuredJWT({ iss: "https://wp" }).encode(),
+        });
+        await (await check())({ id: "session-1" });
+        expect(events.recordQuietly.mock.calls[0][0].details).toMatchObject({
+            walletProvider: "https://wp",
+        });
+    });
+
     it("records a proof of possession that was used before", async () => {
         const jwt = (claims: JWTPayload) => new UnsecuredJWT(claims).encode();
         const { events, check } = setup({

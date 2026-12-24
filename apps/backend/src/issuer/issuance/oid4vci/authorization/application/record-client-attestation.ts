@@ -1,8 +1,11 @@
 import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
-import type { EventRecorder } from "../../../../../event-register/ports/event-recorder.js";
+import type {
+    EventRecorder,
+    RecordEventInput,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import {
-    clientAttestationFailureReason,
+    clientAttestationDiagnosis,
     verifyClientAttestation,
 } from "../domain/client-attestation.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
@@ -11,6 +14,30 @@ import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 interface EventSubject {
     id: string;
     reference?: string | null;
+}
+
+/**
+ * How the event register records a refused attestation. Its `iss` is whatever
+ * the sender wrote, so the register, which is never pruned, does not name the
+ * wallet provider; only `diagnosis`, which the register leaves out, does. The
+ * `reason` is the check's own message and can quote other parts of the request.
+ */
+export function refusedAttestation(
+    error: unknown,
+    attestationJwt: string | undefined,
+): Pick<RecordEventInput, "type" | "outcome" | "reason" | "diagnosis"> & {
+    details: { walletProvider: null };
+} {
+    return {
+        type: "wallet_attestation.checked",
+        outcome: "failure",
+        reason:
+            error instanceof Error
+                ? error.message
+                : "Client attestation validation failed",
+        diagnosis: clientAttestationDiagnosis(error, attestationJwt),
+        details: { walletProvider: null },
+    };
 }
 
 interface RecordedAttestationCheck<T> {
@@ -56,7 +83,6 @@ export async function verifyRecordedClientAttestation<T>({
 > {
     const details = {
         endpoint,
-        walletProvider: unverifiedJwtIssuer(attestationJwt),
         ...(authorizationServer && { authorizationServer }),
     };
     const status = await verifyClientAttestation(
@@ -67,18 +93,13 @@ export async function verifyRecordedClientAttestation<T>({
         async (error) => {
             const subject = await findSubject().catch(() => undefined);
             if (!subject) return;
+            const refusal = refusedAttestation(error, attestationJwt);
             await events.recordQuietly({
                 tenantId,
                 sessionId: subject.id,
                 reference: subject.reference ?? null,
-                type: "wallet_attestation.checked",
-                outcome: "failure",
-                reason:
-                    error instanceof Error
-                        ? error.message
-                        : "Client attestation validation failed",
-                diagnosis: clientAttestationFailureReason(error),
-                details,
+                ...refusal,
+                details: { ...details, ...refusal.details },
             });
         },
     );
@@ -89,7 +110,11 @@ export async function verifyRecordedClientAttestation<T>({
             sessionId: subject.id,
             reference: subject.reference ?? null,
             type: "wallet_attestation.checked",
-            details: { ...details, walletInstanceStatus: Boolean(status) },
+            details: {
+                ...details,
+                walletProvider: unverifiedJwtIssuer(attestationJwt),
+                walletInstanceStatus: Boolean(status),
+            },
         });
     };
 }

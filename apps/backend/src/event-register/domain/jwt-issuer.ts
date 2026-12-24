@@ -1,7 +1,7 @@
 /**
  * The `iss` claim of a compact JWS, read without verifying it, or `null`.
- * For the event register only, to name the provider of an attestation the
- * caller has already checked (or is reporting as failed).
+ * To name the provider of an attestation the caller has already checked, or,
+ * outside the event register, the one a refused attestation claims.
  */
 export function unverifiedJwtIssuer(jwt: string | undefined): string | null {
     const payload = jwt?.split(".")[1];

@@ -61,7 +61,10 @@ import { WebhookConfig } from "../../webhook/webhook.dto.js";
 import { CredentialVerifierFormatRegistry } from "../presentations/application/credential-verifier-format-registry.js";
 import { allowedExpectedOrigin } from "../presentations/configuration/allowed-expected-origin.js";
 import { PresentationConfigService } from "../presentations/configuration/presentation-config.service.js";
-import { verificationFailureDetails } from "../presentations/credential/verification-failure.js";
+import {
+    isPresentationFault,
+    verificationFailureDetails,
+} from "../presentations/credential/verification-failure.js";
 import { credentialTypeViolation } from "../presentations/domain/dcql-claim-policy.js";
 import { missingTrustedAuthorities } from "../presentations/domain/trusted-authority-requirement.js";
 import {
@@ -537,9 +540,12 @@ export class Iso18013Service {
                     message,
                 },
             });
-            this.auditLogger.logFlowError(logContext, err as Error, {
-                stage: "hpke_decryption",
-            });
+            this.auditLogger.logFlowError(
+                logContext,
+                err as Error,
+                { stage: "hpke_decryption" },
+                { refused: true },
+            );
             throw new BadRequestException("HPKE decryption failed");
         }
 
@@ -652,6 +658,7 @@ export class Iso18013Service {
                 logContext,
                 new Error(verboseReason),
                 { stage: "mdoc_verification", errorCode },
+                { refused: isPresentationFault(errorCode) },
             );
             throw new BadRequestException({
                 error: errorCode,
@@ -685,6 +692,7 @@ export class Iso18013Service {
                     stage: "mdoc_verification",
                     errorCode: typeViolation.code,
                 },
+                { refused: true },
             );
             throw new BadRequestException({
                 error: typeViolation.code,

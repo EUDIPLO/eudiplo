@@ -52,20 +52,28 @@ function setup(storeMode: SessionStoreMode = "all", enabled = true) {
             settings,
         ),
     );
-    return { logger, pino, rows };
+    return { logger, pino, repository, rows };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("SessionLoggerService", () => {
-    it("stores a step and writes it to the server log at the same level", async () => {
+    it("stores a refusal as an error and writes it to the server log as a warning", async () => {
         const { logger, pino, rows } = setup();
-        logger.logStep(context, "error", "token", "Token request refused", {
-            error: "invalid_grant",
-        });
+        logger.logStep(
+            context,
+            "error",
+            "token",
+            "Token request refused",
+            {
+                error: "invalid_grant",
+            },
+            { refused: true },
+        );
         await settle();
 
-        expect(pino.error).toHaveBeenCalledOnce();
+        expect(pino.warn).toHaveBeenCalledOnce();
+        expect(pino.error).not.toHaveBeenCalled();
         expect(rows).toEqual([
             {
                 sessionId: "session-1",
@@ -101,13 +109,15 @@ describe("SessionLoggerService", () => {
     });
 
     it("stores a limited number of failed authorizations", async () => {
-        const { logger, rows } = setup();
+        const { logger, pino, rows } = setup();
         for (let i = 0; i < MAX_FAILED_AUTHORIZATION_ENTRIES + 5; i++) {
             logger.logFailedAuthorization(context, "Sign-in failed");
             await settle();
         }
 
         expect(rows).toHaveLength(MAX_FAILED_AUTHORIZATION_ENTRIES);
+        expect(pino.warn).toHaveBeenCalled();
+        expect(pino.error).not.toHaveBeenCalled();
     });
 
     it("stores a limited number of notes", async () => {
@@ -130,6 +140,69 @@ describe("SessionLoggerService", () => {
         expect(new Set(times).size).toBe(5);
         expect(times).toEqual([...times].sort((a, b) => a - b));
     });
+
+    it("keeps a note before the steps that follow it", async () => {
+        const { logger, repository, rows } = setup();
+        repository.count.mockImplementation(async () => {
+            await settle();
+            return 0;
+        });
+        logger.logNote(context, "status could not be checked");
+        logger.logFlowComplete(context);
+        await settle();
+        await settle();
+
+        const inOrder = rows.toSorted(
+            (a, b) => a.timestamp!.getTime() - b.timestamp!.getTime(),
+        );
+        expect(inOrder.map(({ stage }) => stage)).toEqual([
+            "check",
+            "completion",
+        ]);
+    });
+
+    it("reports an entry that could not be stored", async () => {
+        const { logger, pino, repository } = setup();
+        repository.save.mockRejectedValue(new Error("disk full"));
+        logger.logFlowComplete(context);
+        logger.logNote(context, "status not checked");
+        logger.logFailedAuthorization(context, "Sign-in failed");
+        logger.logRefusedRequest(context, new Error("cannot decrypt"));
+        await settle();
+
+        const lost = pino.warn.mock.calls.filter(([, message]) =>
+            String(message).startsWith("Could not store"),
+        );
+        expect(lost).toHaveLength(4);
+        expect(pino.warn).toHaveBeenCalledWith(
+            { sessionId: "session-1" },
+            "Could not store an entry of the session log: disk full",
+        );
+    });
+
+    it.each([
+        ["a refusal", true, "warn"],
+        ["a server failure", false, "error"],
+    ] as const)(
+        "logs %s at the level of who failed",
+        async (_name, refused, level) => {
+            const { logger, pino, rows } = setup();
+            logger.logFlowError(context, new Error("bad"), {}, { refused });
+            logger.logError(context, new Error("bad"), "x", {}, { refused });
+            logger.logStep(context, "error", "x", "bad", {}, { refused });
+            await settle();
+
+            expect(pino[level]).toHaveBeenCalledTimes(3);
+            expect(
+                pino.warn.mock.calls.length + pino.error.mock.calls.length,
+            ).toBe(3);
+            expect(rows).toMatchObject([
+                { level: "error" },
+                { level: "error" },
+                { level: "error" },
+            ]);
+        },
+    );
 
     it("stores nothing when session logging is disabled", async () => {
         const { logger, pino, rows } = setup("all", false);

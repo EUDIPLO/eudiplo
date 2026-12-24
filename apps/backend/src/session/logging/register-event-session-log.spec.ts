@@ -29,6 +29,7 @@ describe("RegisterEventSessionLog", () => {
                 "wallet_attestation",
                 "Wallet attestation accepted",
                 details,
+                { refused: false },
             ],
         ]);
     });
@@ -70,6 +71,33 @@ describe("RegisterEventSessionLog", () => {
         expect(rejected("token")).toHaveLength(1);
         expect(rejected("credential")).toHaveLength(0);
     });
+
+    it.each([
+        ["a refused token request", "issuance.rejected", "invalid_grant", true],
+        [
+            "a failed sign-in at a source",
+            "authentic_source.authorized",
+            undefined,
+            false,
+        ],
+        [
+            "a failing token endpoint",
+            "issuance.rejected",
+            "server_error",
+            false,
+        ],
+        ["a failed deferred issuance", "deferred.failed", undefined, false],
+    ] as const)(
+        "tells whether %s is a refusal",
+        (_name, type, error, refused) => {
+            const [[, , , , , options]] = logged({
+                type,
+                outcome: "failure",
+                details: { endpoint: "token", error },
+            });
+            expect(options).toEqual({ refused });
+        },
+    );
 
     it.each([
         ["evidence", { type: "credential.signed" as const }],

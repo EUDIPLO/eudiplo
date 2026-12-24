@@ -17,7 +17,7 @@ const EVENT_TYPES = {
     "presentation.verified":
         "A presentation that authorization required was checked. The verifier accepts a presentation only when every check passed. Details: `step`, `presentationSessionId`, `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success; `reason` on failure.",
     "wallet_attestation.checked":
-        "The wallet's client attestation was checked. Details: `endpoint` (`par`, `token`), `walletProvider` (the attestation's `iss`), `walletInstanceStatus` (whether it carries a status reference), `authorizationServer` for the chained and the presentation-based server.",
+        "The wallet's client attestation was checked. Details: `endpoint` (`par`, `token`), `walletProvider` (the `iss` of an accepted attestation, null for a refused one), `walletInstanceStatus` (whether it carries a status reference), `authorizationServer` for the chained and the presentation-based server.",
     "token.issued":
         "An access token was issued. Details: `grantType`, `dpopBound`, `refreshToken` (whether one was issued), `authorizationServer` for the chained and the presentation-based server.",
     "credential.requested":

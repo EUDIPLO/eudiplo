@@ -44,7 +44,6 @@ import {
 import {
     assertPopUnused,
     ClientAttestationPopReplayed,
-    clientAttestationFailureReason,
     clientAttestationLogDetail,
 } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
@@ -99,6 +98,7 @@ import {
     assertSessionRefreshNotStopped,
     NO_REFRESH_GRANT_STATUSES,
 } from "./check-refresh-grant-status.js";
+import { refusedAttestation } from "./record-client-attestation.js";
 import { grantRequestedConfigurations } from "./requested-credential-configurations.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
@@ -378,21 +378,14 @@ export class ExchangeAccessToken {
             .catch(async (err) => {
                 if (err instanceof ClientAttestationRegistryFailure)
                     throw err.cause;
+                const refusal = refusedAttestation(
+                    err,
+                    parsed.clientAttestation?.clientAttestationJwt,
+                );
                 await this.events.recordQuietly({
                     ...eventSubject,
-                    type: "wallet_attestation.checked",
-                    outcome: "failure",
-                    reason:
-                        err instanceof Error
-                            ? err.message
-                            : "Client attestation validation failed",
-                    diagnosis: clientAttestationFailureReason(err),
-                    details: {
-                        endpoint: "token",
-                        walletProvider: unverifiedJwtIssuer(
-                            parsed.clientAttestation?.clientAttestationJwt,
-                        ),
-                    },
+                    ...refusal,
+                    details: { endpoint: "token", ...refusal.details },
                 });
                 // The message may reach the wallet, see the port.
                 throw new OAuthError(
@@ -405,6 +398,7 @@ export class ExchangeAccessToken {
                         logDetail: clientAttestationLogDetail(
                             `the token endpoint of tenant ${tenantId}`,
                             err,
+                            parsed.clientAttestation?.clientAttestationJwt,
                         ),
                     },
                 );

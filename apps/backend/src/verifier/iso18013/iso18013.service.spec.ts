@@ -503,6 +503,21 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         });
     });
 
+    it.each([
+        ["trust_chain_not_trusted", true],
+        ["trust_list_unavailable", false],
+    ])("logs %s by who is at fault", async (type, refused) => {
+        verify.mockResolvedValue({
+            verified: false,
+            docType: "org.iso.18013.5.1.mDL",
+            failure: { type, reason: "verbose", message: "failed" },
+        });
+        await service
+            .processResponse("wallet-nonce", "encrypted")
+            .catch(() => undefined);
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused });
+    });
+
     it("reports a failed mDOC verification with status, outcome and no credentials", async () => {
         verify.mockResolvedValue({
             verified: false,
@@ -708,6 +723,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
                 message: "HPKE decryption failed",
             },
         });
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: true });
     });
 
     it("keeps the failure response when the webhook cannot be delivered", async () => {
@@ -777,6 +793,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
             expect.anything(),
             expect.any(Error),
             expect.objectContaining({ errorCode: "credential_type_mismatch" }),
+            { refused: true },
         );
     });
 
