@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { DoctorCheck } from "../types.js";
-import { readComposeUser } from "./compose-upgrade.js";
+import { needsUserSetup, readComposeUser } from "./compose-upgrade.js";
 
 const name = "config folder owner";
 const docs = "https://docs.eudiplo.dev/operate/docker-compose#non-root-user";
@@ -66,6 +66,40 @@ export async function checkConfigFolderOwner(
             ? `No files of root in ${configPath}; the backend runs as ${user}.`
             : `Checked the first ${maxEntries} entries of ${configPath}: none belongs to root.`,
     };
+}
+
+/**
+ * The message `up` prints about files of root in the config folder: when they
+ * stop the backend, it writes the cause only to its own log. Undefined when
+ * there are none, or when the env file sets another mount, a release before
+ * 11.0 or a backend that runs as root.
+ */
+export async function describeUnwritableConfig(
+    configPath: string,
+    envPath: string,
+    platform: NodeJS.Platform = process.platform,
+    /** The UID reported as root; tests set it to their own. */
+    rootUid = 0,
+): Promise<string | undefined> {
+    if (platform === "win32") {
+        return undefined;
+    }
+    const envContent = await readFile(envPath, "utf8").catch(() => "");
+    const user = readComposeUser(envContent) ?? "1000:1000";
+    const imageTag = /^EUDIPLO_IMAGE=.*:([^:\r\n]+)\r?$/m.exec(envContent)?.[1];
+    if (
+        !/^EUDIPLO_CONFIG_MOUNT=\.\/config:\/app\/config\r?$/m.test(
+            envContent,
+        ) ||
+        !needsUserSetup(imageTag ?? "latest") ||
+        user.split(":")[0] === "0"
+    ) {
+        return undefined;
+    }
+    const { owned } = await findRootOwned(configPath, rootUid);
+    return owned.length > 0
+        ? describeRootOwned(configPath, owned, user)
+        : undefined;
 }
 
 /**

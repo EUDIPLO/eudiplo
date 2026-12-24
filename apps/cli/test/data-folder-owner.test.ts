@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readComposeUser } from "../src/services/compose-upgrade.js";
-import { checkConfigFolderOwner } from "../src/services/data-folder-owner.js";
+import {
+    checkConfigFolderOwner,
+    describeUnwritableConfig,
+} from "../src/services/data-folder-owner.js";
 
 async function project(env?: string) {
     const cwd = await mkdtemp(join(tmpdir(), "eudiplo-owner-"));
@@ -82,4 +85,42 @@ describe("config folder owner check", () => {
                 .status,
         ).toBe("skip");
     });
+
+    it.skipIf(process.platform === "win32")(
+        "names files of root before up only when the backend writes the folder",
+        async () => {
+            const mount = "EUDIPLO_CONFIG_MOUNT=./config:/app/config";
+            const image = "EUDIPLO_IMAGE=ghcr.io/eudiplo/eudiplo";
+            const ownUid = process.getuid?.() ?? 0;
+            const describeProject = async (env: string, rootUid = ownUid) => {
+                const { config, envPath } = await project(env);
+                const message = await describeUnwritableConfig(
+                    config,
+                    envPath,
+                    "linux",
+                    rootUid,
+                );
+                return { config, message };
+            };
+
+            const { config, message } = await describeProject(
+                `${image}:latest\n${mount}\n`,
+            );
+            expect(message).toContain(`sudo chown -R 1000:1000 ${config}`);
+
+            const notOwned = await describeProject(
+                `${image}:latest\n${mount}\n`,
+                ownUid + 1,
+            );
+            expect(notOwned.message).toBeUndefined();
+
+            for (const env of [
+                `${image}:10.3.0\n${mount}\n`,
+                `${image}:latest\n${mount}:ro\n`,
+                `${image}:latest\n${mount}\nEUDIPLO_USER=0:0\n`,
+            ]) {
+                expect((await describeProject(env)).message).toBeUndefined();
+            }
+        },
+    );
 });

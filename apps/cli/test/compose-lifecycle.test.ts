@@ -38,6 +38,18 @@ vi.mock("node:child_process", () => ({
     }),
 }));
 
+const describeUnwritableConfig = vi.hoisted(() =>
+    vi.fn<
+        (configPath: string, envPath: string) => Promise<string | undefined>
+    >(),
+);
+
+// Files of root cannot be created here unless the tests run as root.
+vi.mock("../src/services/data-folder-owner.js", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    describeUnwritableConfig,
+}));
+
 const { drivers } = await import("../src/services/deployment-drivers.js");
 
 async function createOptions(
@@ -104,6 +116,25 @@ describe.each(["docker", "podman"] as const)(
         beforeEach(() => {
             spawnCalls.length = 0;
             servicesOutput = "eudiplo\neudiplo-client\n";
+        });
+
+        it("names files of root in the config folder and still runs up", async () => {
+            describeUnwritableConfig.mockResolvedValueOnce("sudo chown -R");
+            const { options, output } = await createOptions(
+                runtime,
+                {},
+                { envFile: ".eudiplo.env" },
+            );
+
+            expect(await drivers.compose.up?.(options)).toBe(0);
+
+            const cwd = options.context.cwd;
+            expect(describeUnwritableConfig).toHaveBeenLastCalledWith(
+                join(cwd, "config"),
+                join(cwd, ".eudiplo.env"),
+            );
+            expect(output.stderr).toBe("sudo chown -R\n");
+            expect(subcommand(spawnCalls[0])).toEqual(["up", "-d"]);
         });
 
         it("runs ps through the selected runtime", async () => {
