@@ -19,11 +19,10 @@ import {
  */
 function exportedTraceId(): string | undefined {
     const span = trace.getActiveSpan()?.spanContext();
-    return span &&
-        isSpanContextValid(span) &&
-        span.traceFlags & TraceFlags.SAMPLED
-        ? span.traceId
-        : undefined;
+    if (!span || !isSpanContextValid(span)) return undefined;
+    const sampled =
+        (span.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED;
+    return sampled ? span.traceId : undefined;
 }
 
 @Injectable()

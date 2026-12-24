@@ -793,13 +793,7 @@
 
         <!-- Session Logs Tab -->
         <mat-tab [label]="sessionLogs.length ? 'Logs (' + sessionLogs.length + ')' : 'Logs'">
-          <div
-            class="tab-content"
-            #sessionLogsContent
-            tabindex="-1"
-            role="region"
-            aria-label="Session logs"
-          >
+          <section class="tab-content" #sessionLogsContent tabindex="-1" aria-label="Session logs">
             @if (sessionLogsState === 'loading') {
               <div class="loading-state">
                 <mat-spinner diameter="32" aria-label="Loading the session logs" />
@@ -944,7 +938,7 @@
                 }
               </div>
             }
-          </div>
+          </section>
         </mat-tab>
       </mat-tab-group>
     </mat-card>
