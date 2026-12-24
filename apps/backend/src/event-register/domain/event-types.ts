@@ -7,7 +7,8 @@
  * `<subject>.<what happened>`; an existing type keeps its name and the
  * meaning of its details, so older registers stay readable. Details hold
  * identifiers, outcomes and digests only: never secrets, tokens, keys or
- * claim values (record those with `digestOf`).
+ * claim values. Record content with `digestOf`, or with
+ * `EventRecorder.keyedDigest` when it can be guessed, as claims can.
  */
 const EVENT_TYPES = {
     "offer.created":
@@ -15,7 +16,7 @@ const EVENT_TYPES = {
     "authorization.completed":
         "The wallet's authorization finished and an authorization code was issued. Details: `method` (`built_in`, `interactive`, `chained`, `presentation`), `authorizationServerId` for `presentation`.",
     "presentation.verified":
-        "A presentation that authorization required was checked. The verifier accepts a presentation only when every check passed. Details: `step`, `presentationSessionId`, `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success; `reason` on failure.",
+        "A presentation that authorization required was checked. The verifier accepts a presentation only when every check passed. Details: `step`, `presentationSessionId`, `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success.",
     "wallet_attestation.checked":
         "The wallet's client attestation was checked. Details: `endpoint` (`par`, `token`), `walletProvider` (the `iss` of an accepted attestation, null for a refused one), `walletInstanceStatus` (whether it carries a status reference), `authorizationServer` for the chained and the presentation-based server.",
     "token.issued":
@@ -31,9 +32,9 @@ const EVENT_TYPES = {
     "credential.delivered":
         "Credentials were returned to the wallet. Details: `credentialConfigurationId`, `notificationId`, `credentialDigests` (one per credential, as in `credential.signed`).",
     "claim_source.called":
-        "A claim source was called for a credential configuration: a source of its claim source rules, an attribute provider (`claims`) or an authentic source (ETSI TS 119 478 `retrieve` or `verify`), or, without rules, its single attribute provider or webhook (`claims`). Outcome `failure` when the call failed, with the error as `reason`; the source then counts as unavailable. Details: `credentialConfigurationId`, `sourceType` (`attributeProvider`, `etsi-119478`, `webhook`), `sourceId` (none for a webhook), `interface` (`claims`, `retrieve`, `verify`), `status` (`answered`, `deferred`, `failed`), `retrievedAt` (when the source retrieved the data), `claims` (dotted paths of the claims the source supplied or checked), `results` (per checked claim, the verification result URI) for `verify`, `attestedBy` (`provider`, `authenticSource`: the legal names an authentic source answer names), `answerDigest` (keyed digest of the answer). Claim values are not recorded.",
+        "A claim source was called for a credential configuration: a source of its claim source rules, an attribute provider (`claims`) or an authentic source (ETSI TS 119 478 `retrieve` or `verify`), or, without rules, its single attribute provider or webhook (`claims`). Outcome `failure` when the call failed; the source then counts as unavailable. Details: `credentialConfigurationId`, `sourceType` (`attributeProvider`, `etsi-119478`, `webhook`), `sourceId` (none for a webhook), `interface` (`claims`, `retrieve`, `verify`), `status` (`answered`, `deferred`, `failed`), `retrievedAt` (when the source retrieved the data), `claims` (dotted paths of the claims the source supplied or checked), `results` (per checked claim, the verification result URI) for `verify`, `attestedBy` (`provider`, `authenticSource`: the legal names an authentic source answer names), `answerDigest` (keyed digest of the answer). Claim values are not recorded.",
     "authentic_source.authorized":
-        "The person signed in at an authentic source (ETSI TS 119 478) in the authentic source authorization step, and EUDIPLO received a DPoP-bound access token for the session. Outcome `failure` when the step failed after the callback reached EUDIPLO (refused, wrong issuer, token request failed, ID token not verified), with the reason. Details: `authenticSourceId`. No token or claim is recorded.",
+        "The person signed in at an authentic source (ETSI TS 119 478) in the authentic source authorization step, and EUDIPLO received a DPoP-bound access token for the session. Outcome `failure` when the step failed after the callback reached EUDIPLO (refused, wrong issuer, token request failed, ID token not verified). Details: `authenticSourceId`. No token or claim is recorded.",
     "subject_binding.checked":
         "The subject-binding rule of the credential configuration compared the source claims with the presented credential. Outcome `success` for a match, `failure` otherwise, with the differing claim paths as `reason`. Details: `credentialConfigurationId`, `stage` (`credential_request`, `deferred_completion`, `authentic_source`: the holder binding of an authentic source, with `authenticSourceId`), `outcome` (`match`, `mismatch`, `incomplete`), `action` (`issue`, `defer`, `reject`), `credentialQueryId`, `fields` (`presented`, `source`, `result`, and `presentedDigest`, `sourceDigest`: keyed digests, the same as on the session).",
     "deferred.pending":
@@ -41,17 +42,17 @@ const EVENT_TYPES = {
     "deferred.completed":
         "The credential of a deferred transaction was issued, by the operator's completion or its last approval; it is ready for the wallet. Details: `transactionId`, `credentialConfigurationId`.",
     "deferred.failed":
-        "A deferred transaction failed: the operator marked it failed or its credential could no longer be issued. Details: `transactionId`, `credentialConfigurationId`; `reason` says why.",
+        "A deferred transaction failed: the operator marked it failed or its credential could no longer be issued. Details: `transactionId`, `credentialConfigurationId`.",
     "deferred.approved":
-        "A person with `issuance:approve` approved the dataset of a deferred transaction; the approval that completes the required number issues the credential (`deferred.completed`). Details: `transactionId`, `credentialConfigurationId`, `datasetDigest`, `approvalsGiven`, `approvalsRequired`. The approver is in the audit log.",
+        "A person with `issuance:approve` approved the dataset of a deferred transaction; the approval that completes the required number issues the credential (`deferred.completed`). Details: `transactionId`, `credentialConfigurationId`, `datasetDigest` (keyed digest of the transaction's dataset digest), `approvalsGiven`, `approvalsRequired`. The approver is in the audit log.",
     "deferred.rejected":
-        "A person with `issuance:approve` rejected a deferred transaction; the wallet receives `credential_request_denied`. Outcome `failure`. Details: `transactionId`, `credentialConfigurationId`, `datasetDigest` when the transaction held a dataset, `reason` (the rejection code). The approver and the free text are in the audit log.",
+        "A person with `issuance:approve` rejected a deferred transaction; the wallet receives `credential_request_denied`. Outcome `failure`. Details: `transactionId`, `credentialConfigurationId`, `datasetDigest` (keyed, as in `deferred.approved`) when the transaction held a dataset, `reason` (the rejection code). The approver and the free text are in the audit log.",
     "deferred.delivered":
         "The wallet fetched the credential of a deferred transaction. Details: `transactionId`, `credentialConfigurationId`, `credentialDigests`.",
     "notification.received":
         "The wallet sent an OID4VCI notification. Details: `notificationId`, `event` (`credential_accepted`, `credential_failure`, `credential_deleted`).",
     "issuance.rejected":
-        "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint, `authorizationServer` for the token endpoints of the chained and the presentation-based server; `reason` is the error description the wallet received.",
+        "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint, `authorizationServer` for the token endpoints of the chained and the presentation-based server.",
     "status_list.pushed":
         "Pushing a status list's tokens to the tenant's publication target failed for the first time since the last successful push (outcome `failure`, the error as `reason`), or succeeded after such a failure (outcome `success`). Pushes in between are retried with backoff and logged, not recorded. Details: `statusListId`, `target` (`type`, `endpoint`, `bucket`), `keys` (the object keys), `uri` and `cwtUri` (the URIs credentials reference), `jwtDigest` and `cwtDigest` (of the tokens pushed, the same digests as in the `status_list.published` event of those tokens), `attempts` (failed attempts so far). The publication itself is recorded by `status_list.published`.",
     "credential.status_changed":

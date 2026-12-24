@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { INestApplication } from "@nestjs/common";
+import { type INestApplication, Logger } from "@nestjs/common";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
 import {
@@ -20,7 +20,15 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource, type Repository } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    describe,
+    expect,
+    test,
+    vi,
+} from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.js";
 import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
@@ -599,6 +607,89 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 code_verifier: CODE_VERIFIER,
             })
             .expect(400);
+    });
+
+    test("keeps the error a callback names out of the event register", async () => {
+        const { uri, session } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+        const pushed = stubPar();
+        const cookie = await openInBrowser(step.request_uri);
+        const warn = vi.spyOn(Logger.prototype, "warn");
+        await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({
+                state: pushed.body?.get("state"),
+                error: "Erika Mustermann",
+                iss: ASIP,
+            })
+            .set("Cookie", cookie)
+            .expect(303);
+        // The operator still finds it in the server log.
+        const warnings = warn.mock.calls.map(([message]) => String(message));
+        warn.mockRestore();
+        expect(warnings).toContainEqual(
+            expect.stringMatching(
+                new RegExp(
+                    `Erika Mustermann.*sessionId=${session}, authenticSourceId=registry$`,
+                ),
+            ),
+        );
+        const events = await api()
+            .get(`/events?sessionId=${session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${ctx.authToken}`)
+            .expect(200);
+        expect(events.body).toContainEqual(
+            expect.objectContaining({
+                type: "authentic_source.authorized",
+                outcome: "failure",
+                reason: "The sign-in at the authentic source failed",
+            }),
+        );
+        expect(JSON.stringify(events.body)).not.toContain("Mustermann");
+    });
+
+    test("logs a callback of an unknown authorization without what it sent", async () => {
+        const warn = vi.spyOn(Logger.prototype, "warn");
+        await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({ state: "unknown-state", code: "unknown-code", iss: ASIP })
+            .expect(400);
+        const lines = warn.mock.calls
+            .map(([message]) => String(message))
+            .filter((message) => message.includes("authentic source failed"));
+        warn.mockRestore();
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).not.toMatch(/sessionId=|unknown-/);
+    });
+
+    test("names the cause of a failed token request in the server log only", async () => {
+        const { uri, session } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+        const pushed = stubPar();
+        const cookie = await openInBrowser(step.request_uri);
+        nock(ASIP).post("/token").replyWithError("connection refused");
+        const warn = vi.spyOn(Logger.prototype, "warn");
+        const response = await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({
+                state: pushed.body?.get("state"),
+                code: "secret-code",
+                iss: ASIP,
+            })
+            .set("Cookie", cookie)
+            .expect(303);
+        const warnings = warn.mock.calls.map(([message]) => String(message));
+        warn.mockRestore();
+        const cause = `Request to ${ASIP}/token failed`;
+        const line = warnings.find((message) => message.includes(cause));
+        expect(line).toContain(`sessionId=${session}`);
+        expect(JSON.stringify(warnings)).not.toContain("secret-code");
+        const back = new URL(response.headers.location);
+        expect(back.searchParams.get("error")).toBe("server_error");
+        expect(back.searchParams.get("error_description")).toBe(
+            "The sign-in at the authentic source did not complete",
+        );
     });
 
     test("shows the error page when the wallet's redirect_uri cannot be followed", async () => {

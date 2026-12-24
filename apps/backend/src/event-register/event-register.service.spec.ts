@@ -37,6 +37,26 @@ describe("EventRegisterService.recordQuietly", () => {
     });
 });
 
+describe("EventRegisterService.keyedDigest", () => {
+    test("reads the key again after a failure, and only then", async () => {
+        const getKey = vi
+            .fn()
+            .mockRejectedValueOnce(new Error("vault down"))
+            .mockResolvedValue(Buffer.alloc(32, 1));
+        const service = new EventRegisterService(
+            {} as never,
+            { getKey } as never,
+        );
+        await expect(service.keyedDigest("t1", "x")).rejects.toThrow(
+            "vault down",
+        );
+        const digest = await service.keyedDigest("t1", "x");
+        expect(digest).toMatch(/^hmac-sha-256:[0-9a-f]{64}$/);
+        expect(await service.keyedDigest("t1", "x")).toBe(digest);
+        expect(getKey).toHaveBeenCalledTimes(2);
+    });
+});
+
 describe("EventRegisterService listeners", () => {
     const setup = (insert: () => Promise<unknown>) => {
         const emitter = { emit: vi.fn() };

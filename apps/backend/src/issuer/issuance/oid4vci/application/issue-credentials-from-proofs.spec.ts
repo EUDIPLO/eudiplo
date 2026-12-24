@@ -241,6 +241,26 @@ describe("IssueCredentialsFromProofs", () => {
             );
         });
 
+        it("names the accepted values in the reason, not the attested ones", async () => {
+            const { result, events } = run(
+                [
+                    {
+                        holderKeys: [holderKey],
+                        keyAttestation: {
+                            attestedKeys: [holderKey],
+                            keyStorage: ["marker"],
+                        },
+                    },
+                ],
+                { key_storage: ["iso_18045_high"] },
+            );
+            await expect(result).rejects.toBeInstanceOf(InvalidCredentialProof);
+            const [[{ reason }]] = events.recordQuietly.mock
+                .calls as unknown as [[{ reason: string }]];
+            expect(reason).toContain("iso_18045_high");
+            expect(reason).not.toContain("marker");
+        });
+
         it("issues when the attestation meets the requirements", async () => {
             const { result, issue, events } = run(
                 [

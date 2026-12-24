@@ -123,47 +123,88 @@ describe("CompleteAuthenticSourceAuthorization", () => {
     });
 
     it.each([
-        ["another issuer", { iss: "https://attacker.example" }, {}],
-        ["no iss where it is required", {}, { requireIssParameter: true }],
-        ["an error", { error: "access_denied" }, {}],
-    ])("refuses and records a callback with %s", async (_, change, config) => {
-        const { complete, client, events } = setup(config);
-        await expect(
-            complete.execute({
-                tenantId: "t",
-                state: "state",
-                code: "code",
-                browserSecret: "browser",
-                ...change,
-            }),
-        ).rejects.toBeInstanceOf(AuthenticSourceAuthorizationFailed);
-        expect(client.exchangeCode).not.toHaveBeenCalled();
-        expect(events.recordQuietly).toHaveBeenCalledWith(
-            expect.objectContaining({
-                type: "authentic_source.authorized",
-                outcome: "failure",
-            }),
-        );
-    });
+        [
+            "another issuer",
+            { iss: "https://attacker.example" },
+            {},
+            "The callback does not name the issuer of the authentic source",
+        ],
+        [
+            "no iss where it is required",
+            {},
+            { requireIssParameter: true },
+            "The callback does not name the issuer of the authentic source",
+        ],
+        [
+            "an error",
+            { error: "access_denied" },
+            {},
+            "The authentic source refused the authorization: access_denied",
+        ],
+        [
+            "an error that is no OAuth error code",
+            { error: 'a"b' },
+            {},
+            "The authentic source refused the authorization: invalid error code",
+        ],
+    ])(
+        "refuses and records a callback with %s",
+        async (_, change, config, diagnosis) => {
+            const { complete, client, events } = setup(config);
+            await expect(
+                complete.execute({
+                    tenantId: "t",
+                    state: "state",
+                    code: "code",
+                    browserSecret: "browser",
+                    ...change,
+                }),
+            ).rejects.toBeInstanceOf(AuthenticSourceAuthorizationFailed);
+            expect(client.exchangeCode).not.toHaveBeenCalled();
+            expect(events.recordQuietly).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    type: "authentic_source.authorized",
+                    outcome: "failure",
+                    // The cause can hold what the callback sent.
+                    reason: "The sign-in at the authentic source failed",
+                    diagnosis,
+                }),
+            );
+        },
+    );
 
     it.each([
-        ["no code", { code: undefined }, {}, "access_denied"],
-        ["a failed token request", {}, { exchangeFails: true }, "server_error"],
+        [
+            "no code",
+            { code: undefined },
+            {},
+            "access_denied",
+            "The callback has no authorization code",
+        ],
+        [
+            "a failed token request",
+            {},
+            { exchangeFails: true },
+            "server_error",
+            "The token request to the authentic source failed",
+        ],
         [
             "an expired interactive authorization",
             {},
             { stepGone: true },
             "access_denied",
+            "The interactive authorization of the wallet expired",
         ],
         [
             "a source that is no longer configured",
             {},
             { sourceGone: true },
             "server_error",
+            'Authentic source "registry" is not configured',
         ],
     ])(
         "refuses and records a callback with %s",
-        async (_, change, fault, walletError) => {
+        async (_, change, fault, walletError, diagnosis) => {
             const { complete, client, steps, events } = setup();
             if (fault.exchangeFails) {
                 client.exchangeCode.mockRejectedValueOnce(new Error("timeout"));
@@ -191,7 +232,15 @@ describe("CompleteAuthenticSourceAuthorization", () => {
                 })
                 .catch((e) => e);
             expect(error).toBeInstanceOf(AuthenticSourceAuthorizationFailed);
-            expect(error.message).not.toContain("timeout");
+            expect(error.message).toBe(diagnosis);
+            // For the server log only.
+            expect(error.cause?.message).toBe(
+                fault.exchangeFails ? "timeout" : undefined,
+            );
+            expect(error.authorization).toEqual({
+                sessionId: "s",
+                sourceId: "registry",
+            });
             // The wallet is known: its browser goes back with the error.
             expect(error.walletError).toBe(walletError);
             expect(steps.walletReturn).toHaveBeenCalledWith("t", "auth-1");
@@ -204,6 +253,8 @@ describe("CompleteAuthenticSourceAuthorization", () => {
                 expect.objectContaining({
                     type: "authentic_source.authorized",
                     outcome: "failure",
+                    reason: "The sign-in at the authentic source failed",
+                    diagnosis,
                 }),
             );
             expect(events.record).not.toHaveBeenCalled();

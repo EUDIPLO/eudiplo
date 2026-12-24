@@ -114,7 +114,7 @@ export type RegisterEventResponseDto = {
     timestamp: string;
     sessionId: string | null;
     /**
-     * The caller's reference of the session (`reference` of the offer request), if any
+     * The caller's reference of the session (`reference` of the offer request), if any; always null in events recorded with `EVENT_REGISTER_REFERENCE=false`
      */
     reference: string | null;
     /**
@@ -122,6 +122,9 @@ export type RegisterEventResponseDto = {
      */
     type: string;
     outcome: 'success' | 'failure';
+    /**
+     * Why the step failed, as a general text that leaves out causes which can quote a request
+     */
     reason: string | null;
     /**
      * Identifiers, outcomes and digests of the event type

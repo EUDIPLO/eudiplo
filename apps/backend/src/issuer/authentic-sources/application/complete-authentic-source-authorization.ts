@@ -1,3 +1,4 @@
+import { EVENT_REASONS } from "../../../event-register/domain/event-reasons.js";
 import type { EventRecorder } from "../../../event-register/ports/event-recorder.js";
 import {
     AuthenticSourceAuthorizationFailed,
@@ -73,17 +74,25 @@ export class CompleteAuthenticSourceAuthorization {
         const fail = async (
             reason: string,
             walletError: WalletError = "access_denied",
+            cause?: unknown,
         ): Promise<never> => {
             await this.events.recordQuietly({
                 tenantId,
                 type: "authentic_source.authorized",
                 outcome: "failure",
                 sessionId: pending.sessionId,
-                reason,
+                // The reason can hold what the authentic source answered.
+                reason: EVENT_REASONS.authenticSourceFailed,
+                diagnosis: reason,
                 details: { authenticSourceId: pending.sourceId },
             });
             throw new AuthenticSourceAuthorizationFailed(reason, {
+                cause,
                 walletError,
+                authorization: {
+                    sessionId: pending.sessionId,
+                    sourceId: pending.sourceId,
+                },
                 walletReturn: await this.steps
                     .walletReturn(tenantId, pending.authSession)
                     .catch(() => undefined),
@@ -125,11 +134,14 @@ export class CompleteAuthenticSourceAuthorization {
                 nonce: pending.request.nonce,
             });
         } catch (error) {
+            if (error instanceof AuthenticSourceAuthorizationFailed)
+                return fail(error.message, "server_error");
+            // The cause (a key chain, an unreachable server) is for the
+            // operator; the browser gets a generic reason.
             return fail(
-                error instanceof AuthenticSourceAuthorizationFailed
-                    ? error.message
-                    : "The token request to the authentic source failed",
+                "The token request to the authentic source failed",
                 "server_error",
+                error,
             );
         }
         await this.authorizations.saveToken(

@@ -318,7 +318,8 @@ describe("Oid4vciService credential request error mapping", () => {
             expect.objectContaining({
                 type: "issuance.rejected",
                 outcome: "failure",
-                reason: "Proof signature invalid",
+                reason: "The key proof was refused",
+                diagnosis: "Proof signature invalid",
                 details: {
                     endpoint: "credential",
                     credentialConfigurationId: "pid",
@@ -362,6 +363,27 @@ describe("Oid4vciService credential request error mapping", () => {
             }).getCredential(request, "tenant"),
         );
         expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused });
+    });
+
+    it("logs the description of a refusal, which the register leaves out", async () => {
+        const logFlowError = vi.fn();
+        await rejection(
+            setup({
+                events: recorder(),
+                logFlowError,
+                validateAndConsume: vi
+                    .fn()
+                    .mockRejectedValue(
+                        new CredentialRequestException(
+                            "invalid_nonce",
+                            "The nonce has expired",
+                        ),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        expect(logFlowError.mock.lastCall?.[1].message).toBe(
+            "The nonce has expired",
+        );
     });
 
     it("logs a failed claim source as a failure, not a refusal", async () => {
@@ -436,7 +458,8 @@ describe("Oid4vciService credential request error mapping", () => {
                     type: "issuance.rejected",
                     sessionId: "session",
                     reference: "order-1",
-                    reason: failed.message,
+                    reason: "The credential request was refused",
+                    diagnosis: failed.message,
                 }),
             );
         });
@@ -467,7 +490,8 @@ describe("Oid4vciService credential request error mapping", () => {
             expect(events.recordQuietly).toHaveBeenCalledWith(
                 expect.objectContaining({
                     type: "issuance.rejected",
-                    reason: message,
+                    reason: "The credential request was refused",
+                    diagnosis: message,
                 }),
             );
         });
@@ -1289,7 +1313,9 @@ describe("Oid4vciService credential request error mapping", () => {
         expect(events.recordQuietly).toHaveBeenCalledWith(
             expect.objectContaining({
                 type: "issuance.rejected",
-                reason: "The credential could not be signed. Request a new nonce and send the request again.",
+                reason: "The issuer could not process the request",
+                diagnosis:
+                    "The credential could not be signed. Request a new nonce and send the request again.",
             }),
         );
         expect(JSON.stringify(events.recordQuietly.mock.calls)).not.toContain(

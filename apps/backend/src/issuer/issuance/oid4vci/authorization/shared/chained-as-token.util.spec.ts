@@ -667,7 +667,7 @@ describe("recordingTokenRejection", () => {
         return recordQuietly;
     }
 
-    it("records the error the wallet receives", async () => {
+    it("records the error code, and the description the wallet receives as diagnosis", async () => {
         expect(
             await run(refused, "issuance-1"),
         ).toHaveBeenCalledExactlyOnceWith({
@@ -675,7 +675,8 @@ describe("recordingTokenRejection", () => {
             sessionId: "issuance-1",
             type: "issuance.rejected",
             outcome: "failure",
-            reason: "The code is unknown",
+            reason: "The grant was refused",
+            diagnosis: "The code is unknown",
             details: {
                 endpoint: "token",
                 error: "invalid_grant",

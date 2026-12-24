@@ -7,6 +7,7 @@ import type { Jwk } from "@owf/jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { digestOf } from "../../../event-register/domain/digest.js";
+import type { EventReason } from "../../../event-register/domain/event-reasons.js";
 import {
     EVENT_RECORDER,
     type EventRecorder,
@@ -142,13 +143,13 @@ export class DeferredCredentialService {
     async abandonTransaction(
         tenantId: string,
         transactionId: string,
-        reason: string,
+        reason: EventReason,
     ): Promise<void> {
         await new FailDeferredCredential(
             this.transactions,
             this.events,
             this.transactionEvents,
-        ).execute({ tenantId, transactionId, errorMessage: reason });
+        ).execute({ tenantId, transactionId, reason });
     }
 
     /**

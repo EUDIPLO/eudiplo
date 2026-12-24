@@ -26,6 +26,7 @@ import {
 } from "../../auth/tenant/status-list-publication-target.js";
 import type { TokenPayload } from "../../auth/token.decorator.js";
 import { digestOf } from "../../event-register/domain/digest.js";
+import { configuredReason } from "../../event-register/domain/event-reasons.js";
 import {
     EVENT_RECORDER,
     type EventRecorder,
@@ -726,7 +727,8 @@ export class StatusListPublicationService {
                 tenantId: list.tenantId,
                 type: "status_list.pushed",
                 outcome,
-                reason: reason ?? null,
+                // An error of the publication target, which gets no personal data.
+                reason: reason ? configuredReason(reason) : null,
                 details,
             });
         } catch (error) {

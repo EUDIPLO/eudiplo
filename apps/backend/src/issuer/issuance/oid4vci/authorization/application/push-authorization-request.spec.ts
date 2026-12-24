@@ -501,7 +501,8 @@ describe("PushAuthorizationRequest wallet attestation", () => {
                 sessionId: "offer-session",
                 type: "wallet_attestation.checked",
                 outcome: "failure",
-                reason: "expired",
+                reason: "The wallet attestation was refused",
+                diagnosis: "expired",
                 details: expect.objectContaining({ endpoint: "par" }),
             }),
         );

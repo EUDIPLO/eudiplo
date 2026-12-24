@@ -1,3 +1,4 @@
+import { EVENT_REASONS } from "../../../../../event-register/domain/event-reasons.js";
 import type {
     EventRecorder,
     RecordEventInput,
@@ -18,9 +19,9 @@ interface EventSubject {
 
 /**
  * How the event register records a refused attestation. Its `iss` is whatever
- * the sender wrote, so the register, which is never pruned, does not name the
- * wallet provider; only `diagnosis`, which the register leaves out, does. The
- * `reason` is the check's own message and can quote other parts of the request.
+ * the sender wrote, and the check's own message can quote other parts of the
+ * request, so the register, which is never pruned, gets neither; only
+ * `diagnosis`, which the register leaves out, has them.
  */
 export function refusedAttestation(
     error: unknown,
@@ -31,10 +32,7 @@ export function refusedAttestation(
     return {
         type: "wallet_attestation.checked",
         outcome: "failure",
-        reason:
-            error instanceof Error
-                ? error.message
-                : "Client attestation validation failed",
+        reason: EVENT_REASONS.walletAttestationRefused,
         diagnosis: clientAttestationDiagnosis(error, attestationJwt),
         details: { walletProvider: null },
     };

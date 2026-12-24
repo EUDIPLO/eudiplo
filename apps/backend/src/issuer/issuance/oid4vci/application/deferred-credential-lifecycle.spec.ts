@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { EVENT_REASONS } from "../../../../event-register/domain/event-reasons.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -751,15 +752,44 @@ describe("deferred credential lifecycle in the event register", () => {
             expect.objectContaining({
                 type: "deferred.failed",
                 outcome: "failure",
-                reason: "Document check failed",
+                reason: "The transaction was marked as failed",
+                diagnosis: "Document check failed",
                 details,
             }),
+        );
+        // The transaction and the wallet's answer keep the operator's text.
+        expect(markFailed).toHaveBeenCalledWith(
+            "tenant-1",
+            "transaction-1",
+            "Document check failed",
         );
         await useCase.execute({
             tenantId: "tenant-1",
             transactionId: "transaction-1",
         });
         expect(events.recordQuietly).toHaveBeenCalledOnce();
+    });
+
+    it("records the reason when EUDIPLO itself fails the transaction", async () => {
+        const events = recorder();
+        const markFailed = vi.fn(async () => transaction);
+        await new FailDeferredCredential(
+            { find: vi.fn(async () => transaction), markFailed },
+            events,
+        ).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            reason: EVENT_REASONS.deferralNotEncrypted,
+        });
+        const text = "The deferral could not be encrypted for the wallet";
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ type: "deferred.failed", reason: text }),
+        );
+        expect(markFailed).toHaveBeenCalledWith(
+            "tenant-1",
+            "transaction-1",
+            text,
+        );
     });
 });
 

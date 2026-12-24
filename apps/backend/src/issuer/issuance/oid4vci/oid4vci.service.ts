@@ -27,6 +27,11 @@ import { v4 } from "uuid";
 import { EncryptionService } from "../../../crypto/encryption/encryption.service.js";
 import { digestOf } from "../../../event-register/domain/digest.js";
 import {
+    EVENT_REASONS,
+    type EventReason,
+    rejectionReason,
+} from "../../../event-register/domain/event-reasons.js";
+import {
     EVENT_RECORDER,
     type EventRecorder,
 } from "../../../event-register/ports/event-recorder.js";
@@ -310,7 +315,7 @@ export class Oid4vciService {
         mapped: unknown,
         original: unknown,
     ): Promise<void> {
-        const { reason, details } = rejectionOf(mapped, original);
+        const { reason, message, details } = rejectionOf(mapped, original);
         this.logger.warn(
             `[${session.tenantId}] OID4VCI credential request failed: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, error=${original instanceof Error ? original.message : "unknown"}`,
         );
@@ -332,6 +337,7 @@ export class Oid4vciService {
             type: "issuance.rejected",
             outcome: "failure",
             reason,
+            diagnosis: message,
             details: {
                 endpoint: "credential",
                 credentialConfigurationId,
@@ -341,7 +347,7 @@ export class Oid4vciService {
         await this.setIssuanceError(session, {
             credentialConfigurationId,
             error: details.error,
-            message: reason,
+            message,
             occurredAt: new Date().toISOString(),
         });
     }
@@ -1053,7 +1059,7 @@ export class Oid4vciService {
                                     await this.deferredCredentialService.abandonTransaction(
                                         tenantId,
                                         transactionId,
-                                        "The deferral could not be encrypted for the wallet",
+                                        EVENT_REASONS.deferralNotEncrypted,
                                     );
                                     const refused =
                                         new CredentialRequestException(
@@ -1570,23 +1576,28 @@ function walletError(error: unknown): unknown {
 }
 
 /**
- * The reason and error code of a rejected wallet request for the event
- * register: the error and description the wallet receives. The description
- * is kept only when the error is one the issuer raises on purpose (an
- * HTTP or OID4VCI error, or a domain error with a reviewed message); for
- * any other error, such as one from a database driver or SDK, it is
- * recorded as "Internal error", since its message may describe internals
- * the register keeps for years.
+ * A rejected wallet request for the event register (`reason`, a fixed text)
+ * and for the session (`message`, the description the wallet receives), with
+ * the error code of both. The description is kept only when the error is one
+ * the issuer raises on purpose (an HTTP or OID4VCI error, or a domain error
+ * with a reviewed message); any other error, such as one from a database
+ * driver or SDK, is recorded as "Internal error", since its message may
+ * describe internals.
  */
 function rejectionOf(
     mapped: unknown,
     original: unknown,
 ): {
-    reason: string;
+    reason: EventReason;
+    message: string;
     details: { error: string };
 } {
-    if (!(mapped instanceof HttpException))
-        return { reason: "Internal error", details: { error: "server_error" } };
+    const internal = (error: string) => ({
+        reason: EVENT_REASONS.internalError,
+        message: EVENT_REASONS.internalError,
+        details: { error },
+    });
+    if (!(mapped instanceof HttpException)) return internal("server_error");
     const response = mapped.getResponse();
     const body =
         typeof response === "object" && response !== null
@@ -1597,12 +1608,16 @@ function rejectionOf(
             ? body.error
             : `http_${mapped.getStatus()}`;
     if (!EXPECTED_ERRORS.some((type) => original instanceof type))
-        return { reason: "Internal error", details: { error } };
+        return internal(error);
     const description =
         typeof body.error_description === "string"
             ? body.error_description
             : undefined;
-    return { reason: description ?? error, details: { error } };
+    return {
+        reason: rejectionReason(error),
+        message: description ?? error,
+        details: { error },
+    };
 }
 
 /**

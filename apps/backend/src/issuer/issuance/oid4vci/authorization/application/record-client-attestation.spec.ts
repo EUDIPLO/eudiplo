@@ -74,7 +74,7 @@ describe("verifyRecordedClientAttestation", () => {
             }),
         );
 
-    it("records a refusal, with the internal cause as diagnosis only", async () => {
+    it("records a refusal, with the check's message and cause as diagnosis only", async () => {
         const { events, check } = setup({ verify: refused });
 
         await expect(check()).rejects.toMatchObject({ code: "invalid_client" });
@@ -82,7 +82,7 @@ describe("verifyRecordedClientAttestation", () => {
             expect.objectContaining({
                 sessionId: "session-1",
                 outcome: "failure",
-                reason: "Wallet attestation verification failed",
+                reason: "The wallet attestation was refused",
                 diagnosis:
                     "Wallet attestation verification failed: https://list did not load",
             }),
@@ -134,7 +134,9 @@ describe("verifyRecordedClientAttestation", () => {
         expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
                 outcome: "failure",
-                reason: "The client attestation proof of possession was already used",
+                reason: "The wallet attestation was refused",
+                diagnosis:
+                    "The client attestation proof of possession was already used",
             }),
         );
     });
