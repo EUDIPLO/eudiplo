@@ -3,9 +3,9 @@
     <div>
       <h1 #pageHeading tabindex="-1">Activity Logs</h1>
       <p>
-        Changes, presentations requested by users, reads of sessions and refused requests in this
-        tenant, newest first. Presentations requested by API clients are in the event register,
-        which the API serves at <code>/api/events</code>.
+        Changes, exports, presentations requested by users, refused requests and, if the operator
+        records them, reads in this tenant, newest first. Presentations requested by API clients are
+        in the event register, which the API serves at <code>/api/events</code>.
       </p>
       @if (retentionNote()) {
         <p class="retention-note">
@@ -40,8 +40,8 @@
       <span class="empty-icon"><mat-icon>history</mat-icon></span>
       <strong>No activity yet</strong>
       <p>
-        Changes, presentations requested by users, reads of sessions and refused requests in this
-        tenant appear here.
+        Changes, exports, presentations requested by users, refused requests and, if the operator
+        records them, reads in this tenant appear here.
       </p>
     </div>
   } @else {

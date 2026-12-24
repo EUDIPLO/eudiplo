@@ -4,11 +4,12 @@ import {
   DestroyRef,
   ElementRef,
   Injector,
+  LOCALE_ID,
   OnInit,
   ViewChild,
   inject,
 } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, formatDate } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   type AbstractControl,
@@ -223,6 +224,7 @@ export class AdminActivityLogsComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly snackBar = inject(MatSnackBar);
   private readonly injector = inject(Injector);
+  private readonly locale = inject(LOCALE_ID);
   private readonly destroyRef = inject(DestroyRef);
   private readonly reload$ = new Subject<void>();
   private retrying = false;
@@ -435,7 +437,7 @@ export class AdminActivityLogsComponent implements OnInit {
   }
 
   /**
-   * What a read, a refused request or a failed authentication was about, for the row:
+   * What a read, an export, a refused request or a failed authentication was about, for the row:
    * "403 GET /api/session/:id", with the identical attempts left out.
    */
   rowSummary(log: AuditLogResponseDto): string | undefined {
@@ -446,13 +448,26 @@ export class AdminActivityLogsComponent implements OnInit {
     if (log.actionType === 'cache_cleared') {
       return CACHE_NAMES[String(after['cache'])] ?? String(after['cache']);
     }
-    // Reads of sessions: which session, and whether the read succeeded.
+    if (log.actionType === 'event_register_exported') {
+      return this.exportedRange(after['from'], after['to']);
+    }
+    // Reads: which session, if it was about one, and whether the read succeeded.
     if (typeof after['outcome'] === 'string') {
       const outcome =
         after['outcome'] === 'allowed' ? '' : ` ${after['outcome']} (${after['status']})`;
-      const session =
-        typeof after['sessionId'] === 'string' ? `Session ${after['sessionId']}` : 'All sessions';
-      return `${session}${outcome}${similar}`;
+      if (typeof after['sessionId'] === 'string') {
+        return `Session ${after['sessionId']}${outcome}${similar}`;
+      }
+      if (log.actionType === 'session_listed') return `All sessions${outcome}${similar}`;
+      // "Event Register Verified" and a bare "failed" would read as a broken
+      // chain, but it was the request that failed.
+      if (outcome) return `Request${outcome}${similar}`;
+      if (log.actionType === 'event_register_verified') {
+        return `Check requested, result not recorded${similar}`;
+      }
+      return similar
+        ? `${suppressed} similar ${suppressed === 1 ? 'request' : 'requests'} left out`
+        : undefined;
     }
     if (log.actionType === 'access_denied') {
       return `${after['status']} ${after['method']} ${after['route']}${similar}`;
@@ -464,6 +479,16 @@ export class AdminActivityLogsComponent implements OnInit {
       return `${after['presentationConfigId']}, session ${after['sessionId']}`;
     }
     return undefined;
+  }
+
+  /** The time range of an event register export; an end that was not given is open. */
+  private exportedRange(from: unknown, to: unknown): string {
+    const time = (value: unknown) =>
+      typeof value === 'string' ? formatDate(value, 'medium', this.locale) : '';
+    const [start, end] = [time(from), time(to)];
+    if (start && end) return `${start} to ${end}`;
+    if (start) return `From ${start}`;
+    return end ? `Until ${end}` : 'Whole register';
   }
 
   /** The changed fields with their values; for a new object, its fields after the change. */
@@ -491,7 +516,10 @@ export class AdminActivityLogsComponent implements OnInit {
     return fields.map((field) => ({
       field,
       before: display(log.before?.[field]),
-      after: display(log.after?.[field]),
+      after:
+        log.actionType === 'event_register_exported' && log.after?.[field] === null
+          ? 'open'
+          : display(log.after?.[field]),
     }));
   }
 

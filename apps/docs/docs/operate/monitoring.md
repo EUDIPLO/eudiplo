@@ -33,7 +33,15 @@ OTEL_SERVICE_NAME=eudiplo-backend                        # default
 The exporter speaks OTLP over HTTP (protobuf) only; point it at the collector's
 port 4318, not the gRPC port 4317. Metrics are pushed every 30 seconds. Set
 `OTEL_SDK_DISABLED=true` to turn off all export, for example when no collector
-runs.
+runs. While it runs, the backend does not log failed exports unless you set
+`OTEL_LOG_LEVEL`, for example to `error`. It is a variable of the OpenTelemetry
+SDK for the SDK's own messages, which go to the console and do not follow
+`LOG_FORMAT`, and is unrelated to `LOG_OTEL_LEVEL` below.
+
+The container image logs only warnings and errors by default. To find the steps
+of a flow in Loki as well, set `LOG_OTEL_LEVEL=info` and
+`LOG_ENABLE_SESSION_LOGGER=true`; the console keeps the level of `LOG_LEVEL`
+([Logging](logging.md#log-level-and-destinations)).
 
 import ConfigTable from "@site/src/components/ConfigTable";
 
@@ -189,8 +197,8 @@ a contact point that forwards Grafana's alerts to Alertmanager, and the
 **EUDIPLO Overview** dashboard from `monitor/grafana/dashboards/`.
 
 **Checkpoint:** `http://localhost:9090/targets` shows the `otel-collector`
-target as up, and after a few requests Grafana's **Explore > Loki** returns logs
-for `{service_name="eudiplo-backend"}`.
+target as up, and with `LOG_OTEL_LEVEL=info` Grafana's **Explore > Loki** returns
+the logs of the backend's start for `{service_name="eudiplo-backend"}`.
 
 ## Run the stack on a server
 

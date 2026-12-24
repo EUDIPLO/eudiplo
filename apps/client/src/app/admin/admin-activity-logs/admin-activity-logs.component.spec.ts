@@ -1,3 +1,4 @@
+import { formatDate } from '@angular/common';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import type { AuditLogResponseDto } from '@eudiplo/sdk-core';
@@ -49,6 +50,7 @@ describe('describeAction', () => {
     for (const action of [
       'session_listed',
       'session_read',
+      'event_register_verified',
       'key_chain_rotated',
       'key_chain_retired_key_withdrawn',
       'key_chain_provider_moved',
@@ -272,6 +274,11 @@ describe('AdminActivityLogsComponent', () => {
           after: { sessionId: 's-1', outcome: 'not_found', status: 404 },
         })
       ).toBe('Session s-1 not_found (404)');
+      // Only the session list is a read of all sessions.
+      const read = { outcome: 'allowed', suppressed: 2 };
+      expect(component.rowSummary({ ...denied, actionType: 'session_listed', after: read })).toBe(
+        'All sessions (+2 similar)'
+      );
       expect(
         component.rowSummary({
           ...denied,
@@ -286,6 +293,60 @@ describe('AdminActivityLogsComponent', () => {
           after: { sessionId: 's-1', presentationConfigId: 'age-check' },
         })
       ).toBe('age-check, session s-1');
+    });
+
+    it('summarises reads of the event register and the audit log', async () => {
+      await render();
+      const summary = (
+        actionType: AuditLogResponseDto['actionType'],
+        after: AuditLogResponseDto['after']
+      ) => component.rowSummary({ ...logs[0], actionType, after });
+
+      expect(summary('event_register_read', { sessionId: 's-1', outcome: 'allowed' })).toBe(
+        'Session s-1'
+      );
+      // The label must not read as "the register is intact".
+      expect(summary('event_register_verified', { outcome: 'allowed', suppressed: 2 })).toBe(
+        'Check requested, result not recorded (+2 similar)'
+      );
+      expect(summary('event_register_verified', { outcome: 'failed', status: 400 })).toBe(
+        'Request failed (400)'
+      );
+      for (const action of ['event_register_read', 'audit_log_read'] as const) {
+        expect(summary(action, { outcome: 'allowed' }), action).toBeUndefined();
+        expect(summary(action, { outcome: 'allowed', suppressed: 1 }), action).toBe(
+          '1 similar request left out'
+        );
+        expect(summary(action, { outcome: 'allowed', suppressed: 2 }), action).toBe(
+          '2 similar requests left out'
+        );
+        expect(summary(action, { outcome: 'failed', status: 400, suppressed: 2 }), action).toBe(
+          'Request failed (400) (+2 similar)'
+        );
+      }
+    });
+
+    it('shows the range of an event register export, with open ends in words', async () => {
+      await render();
+      const from = '2026-11-01T00:00:00.000Z';
+      const to = '2026-11-18T12:30:00.000Z';
+      const exported = (after: AuditLogResponseDto['after']): AuditLogResponseDto => ({
+        ...logs[0],
+        actionType: 'event_register_exported',
+        changedFields: undefined,
+        before: undefined,
+        after,
+      });
+      const medium = (time: string) => formatDate(time, 'medium', 'en-US');
+
+      expect(component.rowSummary(exported({ from: null, to: null }))).toBe('Whole register');
+      expect(component.rowSummary(exported({ from, to: null }))).toBe(`From ${medium(from)}`);
+      expect(component.rowSummary(exported({ from: null, to }))).toBe(`Until ${medium(to)}`);
+      expect(component.rowSummary(exported({ from, to }))).toBe(`${medium(from)} to ${medium(to)}`);
+      expect(component.fieldChanges(exported({ from, to: null }))).toEqual([
+        { field: 'from', before: undefined, after: from },
+        { field: 'to', before: undefined, after: 'open' },
+      ]);
     });
 
     it('marks fields without a recorded value even when the body named the id', async () => {

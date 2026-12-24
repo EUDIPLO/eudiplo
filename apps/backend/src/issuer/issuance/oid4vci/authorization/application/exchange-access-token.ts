@@ -13,7 +13,6 @@ import {
 import { v4 } from "uuid";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
 import { rejectionReason } from "../../../../../event-register/domain/event-reasons.js";
-import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -29,6 +28,7 @@ import type {
     SessionData,
 } from "../../../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../../../session/domain/session-state.js";
+import { unverifiedJwtIssuer } from "../../../../../shared/utils/jwt-issuer.util.js";
 import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";

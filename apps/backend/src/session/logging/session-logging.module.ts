@@ -5,7 +5,10 @@ import { SessionLogEntry } from "../entities/session-log-entry.entity.js";
 import { RegisterEventSessionLog } from "./register-event-session-log.js";
 import { SessionLogStoreService } from "./session-log-store.service.js";
 import { SessionLoggerService } from "./session-logger.service.js";
-import { SESSION_LOGGING_SETTINGS } from "./session-logging-settings.js";
+import {
+    SESSION_LOGGING_SETTINGS,
+    type SessionLoggingSettings,
+} from "./session-logging-settings.js";
 
 /**
  * Owns session-scoped protocol logging.
@@ -21,16 +24,25 @@ import { SESSION_LOGGING_SETTINGS } from "./session-logging-settings.js";
         {
             provide: SESSION_LOGGING_SETTINGS,
             inject: [ConfigService],
-            useFactory: (config: ConfigService) => ({
-                enabled: config.getOrThrow<boolean>(
+            useFactory: (config: ConfigService): SessionLoggingSettings => {
+                const enabled = config.getOrThrow<boolean>(
                     "LOG_ENABLE_SESSION_LOGGER",
-                ),
-                storeMode: config.getOrThrow("LOG_SESSION_STORE"),
-            }),
+                );
+                return {
+                    enabled,
+                    storeMode: enabled
+                        ? config.getOrThrow("LOG_SESSION_STORE")
+                        : "off",
+                };
+            },
         },
         SessionLoggerService,
         RegisterEventSessionLog,
     ],
-    exports: [SessionLoggerService, SessionLogStoreService],
+    exports: [
+        SESSION_LOGGING_SETTINGS,
+        SessionLoggerService,
+        SessionLogStoreService,
+    ],
 })
 export class SessionLoggingModule {}

@@ -233,6 +233,16 @@ describe("Event register", () => {
         expect(JSON.stringify(events)).not.toContain("KÖLN");
     });
 
+    // Here because this suite turns session logs on.
+    test("the frontend configuration reports which session logs are stored", async () => {
+        const response = await request(app.getHttpServer())
+            .get("/frontend-config")
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+
+        expect(response.body.sessionLogStore).toBe("all");
+    });
+
     test("the session log shows each step once", async () => {
         expect(await logOf(completed)).toEqual([
             "info offer: Credential offer created",

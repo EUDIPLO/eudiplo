@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { AuthSettings } from "../../../auth/auth-settings.js";
+import type { SessionStoreMode } from "../../../session/logging/session-logging-settings.js";
 
 class GrafanaConfigDto {
     @ApiPropertyOptional({
@@ -46,4 +47,12 @@ export class FrontendConfigResponseDto {
         example: "builtin",
     })
     authMode!: AuthSettings["mode"];
+
+    @ApiProperty({
+        description:
+            "Which session log entries the backend stores: `off` none, `errors` warnings and errors, `all` every entry, `verbose` every entry with the stack traces of errors. `off` also when `LOG_ENABLE_SESSION_LOGGER` is not `true`.",
+        enum: ["off", "errors", "all", "verbose"],
+        example: "errors",
+    })
+    sessionLogStore!: SessionStoreMode;
 }

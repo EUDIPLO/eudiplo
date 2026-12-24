@@ -37,8 +37,7 @@
       "ignoreDependencies": [
         "tsconfig-paths",
         "source-map-support",
-        "pino-pretty",
-        "pino-opentelemetry-transport"
+        "pino-pretty"
       ]
     },
     "apps/docs": {

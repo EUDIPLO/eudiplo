@@ -98,13 +98,25 @@ export const FrontendConfigResponseDtoSchema = {
             type: 'string',
             description: 'How the management API authenticates: `builtin` issues its own tokens, `keycloak` accepts Keycloak tokens and manages clients and people there, `generic` accepts the tokens of another OpenID Connect provider, which manages clients and people itself.',
             example: 'builtin'
+        },
+        sessionLogStore: {
+            enum: [
+                'off',
+                'errors',
+                'all',
+                'verbose'
+            ],
+            type: 'string',
+            description: 'Which session log entries the backend stores: `off` none, `errors` warnings and errors, `all` every entry, `verbose` every entry with the stack traces of errors. `off` also when `LOG_ENABLE_SESSION_LOGGER` is not `true`.',
+            example: 'errors'
         }
     },
     required: [
         'grafana',
         'configImportMode',
         'publicUrl',
-        'authMode'
+        'authMode',
+        'sessionLogStore'
     ]
 } as const;
 
@@ -1442,6 +1454,10 @@ export const AuditLogResponseDtoSchema = {
                 'session_logs_read',
                 'session_events_read',
                 'session_credential_status_read',
+                'event_register_exported',
+                'event_register_read',
+                'event_register_verified',
+                'audit_log_read',
                 'access_denied',
                 'client_authentication_failed',
                 'key_chain_created',

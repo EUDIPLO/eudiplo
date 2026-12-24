@@ -36,6 +36,8 @@ import { ResolverService } from "../../../resolver/resolver.service.js";
 import { pidWithoutStatusProblem } from "../../domain/pid-status-requirement.js";
 import { CredentialChainValidationService } from "../credential-chain-validation.service.js";
 import {
+    type FailureLevel,
+    failureLogLevel,
     mapChainErrorToFailureType,
     shortVerificationMessage,
     statusFailureType,
@@ -172,7 +174,7 @@ export class SdjwtvcverifierService {
             // produces. The verbose reason stays in the log.
             if (failure) {
                 if (failure.reason) {
-                    this.logger.warn(
+                    this.logger[failureLogLevel(failure.failureType)](
                         `SD-JWT-VC verification failed (${failure.failureType}): ${failure.reason}`,
                     );
                 }
@@ -323,14 +325,16 @@ export class SdjwtvcverifierService {
     }
 
     /**
-     * Reject the credential for its status, or for a status it could not be
-     * checked by.
+     * Reject the credential for its status, or for a status list it could
+     * not be checked by: that is no fault of the credential, so the caller
+     * passes `error` as the level.
      */
     private rejectStatus(
         reason: string,
         failureType: VerificationFailureType = "verification_error",
+        level: FailureLevel = failureLogLevel(failureType),
     ): never {
-        this.logger.warn(
+        this.logger[level](
             `SD-JWT-VC verification failed (${failureType}): ${reason}`,
         );
         throw new SdJwtVerificationError(failureType, reason);
@@ -381,6 +385,8 @@ export class SdjwtvcverifierService {
             }
             this.rejectStatus(
                 `Status list at ${uri} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+                "verification_error",
+                "error",
             );
         }
 
@@ -407,6 +413,7 @@ export class SdjwtvcverifierService {
                 this.rejectStatus(
                     `Status List JWT verification failed: ${message}${reason} (${uri})`,
                     failure?.failureType,
+                    "error",
                 );
             });
 
@@ -423,7 +430,11 @@ export class SdjwtvcverifierService {
             if (!(error instanceof InvalidStatusListTokenError)) {
                 throw error;
             }
-            this.rejectStatus(`${error.message} (${uri})`);
+            this.rejectStatus(
+                `${error.message} (${uri})`,
+                "verification_error",
+                "error",
+            );
         }
         if (!read.isValid) {
             // Revoked or suspended: a statement about the credential, not a
@@ -494,15 +505,18 @@ export class SdjwtvcverifierService {
             );
 
             if (!chainResult.verified) {
+                const failureType = mapChainErrorToFailureType(
+                    chainResult.error,
+                );
                 if (chainResult.errorDetails) {
-                    this.logger.warn(
+                    this.logger[failureLogLevel(failureType)](
                         `Certificate chain validation failed: ${chainResult.errorDetails}`,
                     );
                 }
                 return {
                     verified: false,
                     matchedEntity: null,
-                    failureType: mapChainErrorToFailureType(chainResult.error),
+                    failureType,
                     failureReason:
                         chainResult.errorDetails ?? chainResult.error,
                 };

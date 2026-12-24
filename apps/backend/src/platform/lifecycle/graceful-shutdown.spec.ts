@@ -50,7 +50,7 @@ function setup({ close, ...overrides }: SetupOptions = {}) {
     };
     const shutdown = registerGracefulShutdown(options);
     if (closeApplication) shutdown.attach(closeApplication);
-    return { signals, steps, options, exitCode, closeApplication };
+    return { signals, steps, options, exitCode, closeApplication, shutdown };
 }
 
 describe("registerGracefulShutdown", () => {
@@ -141,6 +141,36 @@ describe("registerGracefulShutdown", () => {
 
         expect(await exitCode).toBe(0);
         expect(steps).toEqual(["close", "exit 0"]);
+    });
+
+    it("exports the logs of a failed start, then stops the logs and exits 1", async () => {
+        const steps: string[] = [];
+        const cause = new Error("listen EADDRINUSE");
+        const { shutdown, options, closeApplication } = setup({
+            error: vi.fn(() => void steps.push("log")),
+            flushTelemetry: async () => void steps.push("flush"),
+            stopLogging: async () => void steps.push("stop logs"),
+            exit: (code) => void steps.push(`exit ${code}`),
+        });
+
+        await shutdown.fail(cause);
+
+        expect(options.error).toHaveBeenCalledWith(
+            "The backend did not start",
+            cause,
+        );
+        expect(steps).toEqual(["log", "flush", "stop logs", "exit 1"]);
+        expect(closeApplication).not.toHaveBeenCalled();
+    });
+
+    it("leaves a shutdown by a signal alone when the start fails because of it", async () => {
+        const { signals, shutdown, options, exitCode } = setup();
+
+        signals.emit("SIGTERM");
+        await shutdown.fail(new Error("closed"));
+
+        expect(await exitCode).toBe(0);
+        expect(options.error).not.toHaveBeenCalled();
     });
 
     it("stops the log transport last, right before exiting", async () => {
