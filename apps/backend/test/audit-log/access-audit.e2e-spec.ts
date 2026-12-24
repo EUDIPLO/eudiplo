@@ -2,15 +2,16 @@ import { resolve } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { App } from "supertest/types";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
     AUDIT_LOG_SETTINGS,
     type AuditLogSettings,
 } from "../../src/audit-log/access-audit.service.js";
+import { AuditLogService } from "../../src/audit-log/audit-log.service.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
 import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
-import { setupIssuanceTestApp } from "../utils.js";
+import { clientToken, setupIssuanceTestApp } from "../utils.js";
 
 interface Entry {
     actionType: string;
@@ -292,6 +293,171 @@ describe("Audit log of reads, refused requests and management objects", () => {
                 after: { sessionId, outcome: "allowed" },
             }),
         ]);
+    });
+
+    test("records every event register export with its range, whatever AUDIT_LOG_READS", async () => {
+        const exportEvents = (query: string) =>
+            server()
+                .get(`/events/export${query}`)
+                .set("Authorization", `Bearer ${adminToken}`);
+        settings.reads = false;
+        try {
+            await exportEvents("").set("X-Request-Id", "export-1").expect(200);
+        } finally {
+            settings.reads = true;
+        }
+        const range =
+            "?from=2026-01-01T01:00:00%2B01:00&to=2099-01-01T00:00:00Z";
+        // Exports are never suppressed as repeats.
+        await exportEvents(range).expect(200);
+        await exportEvents(range).expect(200);
+        // Nothing left the register.
+        await exportEvents("?from=yesterday").expect(400);
+
+        const exported = await entries("actionType=event_register_exported");
+        expect(exported).toHaveLength(3);
+        expect(
+            exported.filter((entry) => entry.requestId === "export-1"),
+        ).toHaveLength(1);
+        for (const entry of exported)
+            expect(entry).toMatchObject({
+                actorType: "client",
+                actorId: adminClientId,
+            });
+        const ranged = {
+            from: "2026-01-01T00:00:00.000Z",
+            to: "2099-01-01T00:00:00.000Z",
+        };
+        // SQLite stores whole seconds: entries of one second come in any order.
+        expect(exported.map((entry) => entry.after)).toEqual(
+            expect.arrayContaining([{ from: null, to: null }, ranged, ranged]),
+        );
+    });
+
+    test("refuses an event register export it cannot record", async () => {
+        const record = vi
+            .spyOn(app.get(AuditLogService), "record")
+            .mockRejectedValueOnce(new Error("database down"));
+        try {
+            const refused = await server()
+                .get("/events/export")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .expect(500);
+            expect(refused.headers["content-type"]).toContain(
+                "application/json",
+            );
+            expect(refused.headers["content-disposition"]).toBeUndefined();
+            expect(refused.text).not.toContain("eudiplo-event-register");
+        } finally {
+            record.mockRestore();
+        }
+    });
+
+    test("records reads of the event register, naming only a session it found", async () => {
+        const read = (path: string, status = 200) =>
+            server()
+                .get(path)
+                .set("Authorization", `Bearer ${adminToken}`)
+                .expect(status);
+        const recorded = async () =>
+            (await entries("objectType=event_register"))
+                .filter((e) => e.actionType !== "event_register_exported")
+                .map((e) => [e.actionType, e.after]);
+        const issuance = (
+            await server()
+                .post("/issuer/offer")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({
+                    response_type: ResponseType.URI,
+                    credentialConfigurationIds: ["pid-no-key"],
+                    flow: "pre_authorized_code",
+                })
+                .expect(201)
+        ).body.session;
+
+        settings.reads = false;
+        try {
+            await read("/events");
+            await read("/events/verify");
+        } finally {
+            settings.reads = true;
+        }
+        expect(await recorded()).toEqual([]);
+
+        const allowed = { outcome: "allowed" };
+        await read("/events/verify");
+        expect(await recorded()).toEqual([
+            ["event_register_verified", allowed],
+        ]);
+        // The check a moment ago does not hide the read.
+        await read("/events?sessionId=typed-by-the-caller");
+        expect(await recorded()).toHaveLength(2);
+        // An unknown value names no session, so this is the same read again.
+        await read("/events");
+        expect(await recorded()).toHaveLength(2);
+        await read("/events?sessionId=typed-by-the-caller&limit=0", 400);
+        const events = await read(`/events?sessionId=${issuance}`);
+        expect(events.body.length).toBeGreaterThan(0);
+        await read(`/events?sessionId=${issuance}`);
+
+        const reads = await recorded();
+        expect(reads).toHaveLength(4);
+        expect(reads).toEqual(
+            expect.arrayContaining([
+                ["event_register_verified", allowed],
+                ["event_register_read", allowed],
+                ["event_register_read", { outcome: "failed", status: 400 }],
+                ["event_register_read", { ...allowed, sessionId: issuance }],
+            ]),
+        );
+        expect(JSON.stringify(await entries("limit=500"))).not.toContain(
+            "typed-by-the-caller",
+        );
+    });
+
+    test("records reads of the audit log once a minute, without the search text", async () => {
+        const token = await clientToken(app, adminToken, "audit-reader", [
+            Role.AuditRead,
+        ]);
+        const read = (path: string, status = 200) =>
+            server()
+                .get(`/admin/audit-logs${path}`)
+                .set("Authorization", `Bearer ${token}`)
+                .expect(status);
+        const recorded = async () =>
+            (
+                await entries("actionType=audit_log_read&actorId=audit-reader")
+            ).map((entry) => entry.after);
+
+        settings.reads = false;
+        try {
+            await read("/search");
+        } finally {
+            settings.reads = true;
+        }
+        await read("/retention");
+        expect(await recorded()).toEqual([]);
+
+        await read("?q=jane.doe%40example.com");
+        expect(await recorded()).toEqual([{ outcome: "allowed" }]);
+
+        await read("/search?q=jane.doe%40example.com");
+        await read("/search?q=another");
+        expect(await recorded()).toHaveLength(1);
+        // A refused query is a read of its own outcome.
+        await read("/search?page=0", 400);
+
+        const reads = await recorded();
+        expect(reads).toHaveLength(2);
+        expect(reads).toEqual(
+            expect.arrayContaining([
+                { outcome: "allowed" },
+                { outcome: "failed", status: 400 },
+            ]),
+        );
+        expect(JSON.stringify(await entries("limit=500"))).not.toContain(
+            "jane.doe",
+        );
     });
 
     test("records a 403 a handler answers, with its route and reason", async () => {

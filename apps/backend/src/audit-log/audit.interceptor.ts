@@ -28,8 +28,8 @@ import {
 /**
  * Writes the audit entries of management API handlers:
  *
- * - handlers marked with `@Audited`: a change once it succeeded, a read of a
- *   session or its evidence whatever its outcome;
+ * - handlers marked with `@Audited`: a change once it succeeded, a read
+ *   (`kind: "read"`) whatever its outcome;
  * - a 401 or 403 a handler of an authenticated caller throws, such as a
  *   session of a configuration outside the client's limits, as
  *   `access_denied`. `RolesGuard` records the 403 of a missing role, which

@@ -31,12 +31,15 @@ export const resultField =
 
 export interface AuditedOptions {
     /**
-     * `read`: a read of a session or its evidence, recorded with
-     * `AUDIT_LOG_READS` whatever its outcome. `change` (default): recorded
-     * when the handler succeeds.
+     * `read`: a read of a session, its evidence, the event register or the
+     * audit log, recorded with `AUDIT_LOG_READS` whatever its outcome.
+     * `change` (default): recorded when the handler succeeds.
      */
     kind?: "read" | "change";
-    /** The ID of the object; by default the `id` path parameter. */
+    /**
+     * The ID of the object; by default the `id` path parameter. For a read,
+     * the session it was about, recorded as `after.sessionId`.
+     */
     objectId?: (call: AuditedCall) => string | undefined;
     /** More of the object's identity, recorded in `after` next to `id`. */
     details?: (call: AuditedCall) => Record<string, unknown>;

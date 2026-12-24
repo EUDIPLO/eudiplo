@@ -2,7 +2,10 @@
   <header class="page-header">
     <div>
       <h1 #pageHeading tabindex="-1">Activity Logs</h1>
-      <p>Changes, reads of sessions and refused requests in this tenant, newest first.</p>
+      <p>
+        Changes, exports, refused requests and, if the operator records them, reads in this tenant,
+        newest first.
+      </p>
       @if (retentionNote()) {
         <p class="retention-note">
           <mat-icon aria-hidden="true">schedule</mat-icon>
@@ -35,7 +38,10 @@
     <div class="empty-state">
       <span class="empty-icon"><mat-icon>history</mat-icon></span>
       <strong>No activity yet</strong>
-      <p>Changes, reads of sessions and refused requests in this tenant appear here.</p>
+      <p>
+        Changes, exports, refused requests and, if the operator records them, reads in this tenant
+        appear here.
+      </p>
     </div>
   } @else {
     <mat-card appearance="outlined" class="feed-card">
