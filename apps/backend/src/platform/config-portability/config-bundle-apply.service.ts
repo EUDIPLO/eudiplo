@@ -772,9 +772,14 @@ export class ConfigBundleApplyService {
                     this.kmsTenantConfigService.saveTenantConfig(
                         tenantId,
                         spec as any,
-                        // A folder's kms.json is the operator's: it may hold
-                        // placeholders, but no host-bound setting.
-                        { operator: !fromRequest },
+                        // A bundle of a request is sent with `tenant:admin`
+                        // (ConfigPortabilityController), which includes
+                        // `secrets:manage`. A folder's kms.json is the
+                        // operator's: it may hold placeholders, but no
+                        // host-bound setting.
+                        fromRequest
+                            ? { managesSecrets: true }
+                            : { operator: true },
                     ),
                 );
                 return;

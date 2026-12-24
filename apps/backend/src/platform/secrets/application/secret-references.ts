@@ -68,6 +68,15 @@ export class SecretReferences {
     }
 
     /**
+     * Whether `value` is a reference to one of `tenantId`'s own variables
+     * or Vault secrets, which the tenant names without a grant. Says nothing
+     * about whether a field may name it ({@link assertAllowed}).
+     */
+    isTenantsOwn(value: string, tenantId: string): boolean {
+        return this.resolver?.isTenantsOwn(value, tenantId) ?? false;
+    }
+
+    /**
      * Checks a value before it is stored, without reading it. A literal
      * passes.
      *

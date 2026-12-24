@@ -147,6 +147,33 @@ describe("SecretPolicy with the CLI's source rules", () => {
         ).toBeUndefined();
     });
 
+    it("tells a tenant's own references from every other", () => {
+        for (const own of [
+            "${env:EUDIPLO_ACME__SHOP_TOKEN}",
+            // Also the part kept to private keys, which no other field names.
+            "${env:EUDIPLO_ACME__KEY_ROOT}",
+            "${vault:kv/eudiplo/acme/shop#key}",
+            "${vault:old/eudiplo/acme/a/b#key}",
+        ])
+            expect(policy.isTenantsOwn(reference(own), "acme")).toBe(true);
+        for (const other of [
+            "${env:EUDIPLO_BETA__SHOP_TOKEN}",
+            "${env:EUDIPLO_ACME_SHOP_TOKEN}",
+            "${env:SHOP_TOKEN}",
+            "${vault:kv/eudiplo/beta/shop#key}",
+            "${vault:kv/eudiplo/acme2/shop#key}",
+            "${vault:kv/operator/kms#token}",
+        ])
+            expect(policy.isTenantsOwn(reference(other), "acme")).toBe(false);
+        // A tenant whose ID is no path segment has no Vault secrets.
+        expect(
+            policy.isTenantsOwn(
+                reference("${vault:kv/eudiplo/a/b/shop#key}"),
+                "a/b",
+            ),
+        ).toBe(false);
+    });
+
     it("refuses another tenant's Vault path and other paths with the hint", () => {
         const hint =
             "no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own";

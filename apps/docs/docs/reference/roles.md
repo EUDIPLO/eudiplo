@@ -72,6 +72,10 @@ Only `tenant:admin` and `tenants:manage` include it.
 It includes no other role, and only `tenant:admin` and `tenants:manage`
 include it: whoever holds it writes the tenant's secrets and decides which
 fields may use them and which origins they may be sent to.
+`PUT /api/key-chain/providers/config` needs `keys:export` and also checks for
+`secrets:manage` when a credential brings in a new secret reference of the
+tenant's own
+([secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)).
 
 Changing key chains needs `keys:manage`: `issuance:manage` and
 `presentation:manage` read key chains and select them in their configurations,

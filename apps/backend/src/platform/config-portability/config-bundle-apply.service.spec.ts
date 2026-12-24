@@ -832,7 +832,8 @@ describe("key chain replacement", () => {
             expect(kms.saveTenantConfig).toHaveBeenCalledWith(
                 "tenant",
                 { providers: [] },
-                { operator: false },
+                // Sent with tenant:admin, which manages the secrets.
+                { managesSecrets: true },
             );
             expect(kms.deleteTenantConfig).toHaveBeenCalledWith("tenant");
         });

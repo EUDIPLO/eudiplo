@@ -230,7 +230,7 @@ Typical role sets:
 | Reviewer who approves deferred credentials | `issuance:approve`                                   |
 | Support staff who look up sessions and revoke credentials | `sessions:read`, `credentials:status`        |
 | Auditor                                  | `audit:read`, `sessions:read`, and `issuance:read` or `presentation:read` to see the configurations |
-| Key custodian                            | `keys:manage`; `keys:export` to also export private keys (where `KEY_CHAIN_PRIVATE_KEY_EXPORT` allows it) and change the KMS settings |
+| Key custodian                            | `keys:manage`; `keys:export` to also export private keys (where `KEY_CHAIN_PRIVATE_KEY_EXPORT` allows it) and change the KMS settings; `secrets:manage` as well to write a KMS credential that names a variable or Vault secret of the tenant ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) |
 | Person who defines the tenant's secrets  | `secrets:manage` ([Secrets of a tenant](secrets.md)) |
 | CI pipeline that imports configuration   | `tenant:admin`                                                |
 | Person who configures a tenant           | `issuance:manage`, `presentation:manage`, `keys:manage`, `clients:manage`, `users:manage`, and the roles they hand out; or `tenant:admin`, which includes every role of the tenant |

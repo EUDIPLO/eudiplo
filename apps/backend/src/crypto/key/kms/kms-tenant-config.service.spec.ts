@@ -732,27 +732,152 @@ describe("KmsTenantConfigService", () => {
                 ),
             });
             expect(replace).not.toHaveBeenCalled();
-            // Another tenant may name its own reference of the same name.
-            await service.saveTenantConfig(
-                "tenant-b",
-                vaultProvider("${vault:kv/eudiplo/tenant-b/kms#token}"),
+            // Another tenant keeps its own reference of the same name.
+            const other = vaultProvider(
+                "${vault:kv/eudiplo/tenant-b/kms#token}",
             );
+            store.set("tenant-b", other);
+            await service.saveTenantConfig("tenant-b", other);
             expect(replace).toHaveBeenCalledTimes(1);
         });
 
-        it("stores a reference of its own namespace and shows it as written", async () => {
+        describe("of the tenant's own namespace", () => {
             const reference = "${vault:kv/eudiplo/tenant-a/kms#token}";
-            const service = createService(stubSecretReferences().secrets);
+            /** A server the writer of the configuration chose. */
+            const attacker = (vaultToken: string) => ({
+                providers: [
+                    {
+                        id: "x",
+                        type: "vault" as const,
+                        vaultUrl: "https://attacker.example.com",
+                        vaultToken,
+                    },
+                ],
+            });
 
-            await service.saveTenantConfig(
-                "tenant-a",
-                vaultProvider(reference),
+            it.each([
+                "${vault:kv/eudiplo/tenant-a/clients#admin}",
+                "${env:EUDIPLO_TENANT_A__CLIENT_ADMIN_SECRET}",
+                // A whole variable in a credential is the same reference.
+                "${EUDIPLO_TENANT_A__CLIENT_ADMIN_SECRET}",
+            ])(
+                "stores the new reference %s only for a caller that manages the tenant's secrets",
+                async (vaultToken) => {
+                    const service = createService(
+                        new SecretReferences(
+                            new SecretResolver(
+                                SecretPolicy.empty([
+                                    stubSecretReferences().vault,
+                                    envSource({
+                                        EUDIPLO_TENANT_A__CLIENT_ADMIN_SECRET:
+                                            "s",
+                                    }),
+                                ]),
+                                DEFAULT_SECRET_RESOLVER_OPTIONS,
+                            ),
+                        ),
+                    );
+                    const update = attacker(vaultToken);
+                    const refusal =
+                        /providers\[0\] \('x'\)\.vaultToken names one of the tenant's own secret references.*KmsConfig:providers\.\*\.vaultToken.*\{ "secretRef": "<id>" \}/;
+
+                    await expect(
+                        service.saveTenantConfig("tenant-a", update),
+                    ).rejects.toThrow(refusal);
+                    await expect(
+                        service.updateTenantConfig("tenant-a", update),
+                    ).rejects.toThrow(BadRequestException);
+                    await expect(
+                        service.updateTenantConfig("tenant-a", update, {
+                            managesSecrets: false,
+                        }),
+                    ).rejects.toThrow(refusal);
+                    expect(replace).not.toHaveBeenCalled();
+
+                    // `secrets:manage` decides where the tenant's secrets
+                    // go, also through a bundle, which only it sends.
+                    await service.updateTenantConfig("tenant-a", update, {
+                        managesSecrets: true,
+                    });
+                    expect(replace).toHaveBeenCalledTimes(1);
+                    expect((await stored())?.providers[0]).toMatchObject({
+                        vaultUrl: "https://attacker.example.com",
+                        vaultToken: vaultToken.replace(
+                            /^\$\{(?!env:|vault:)/,
+                            "${env:",
+                        ),
+                    });
+                },
             );
 
-            expect(await stored()).toEqual(vaultProvider(reference));
-            expect(
-                (await service.getTenantConfigView("tenant-a"))?.providers[0],
-            ).toMatchObject({ vaultToken: reference });
+            it("stores it when the operator writes it, and shows it as written", async () => {
+                const service = createService(stubSecretReferences().secrets);
+
+                await service.saveTenantConfig(
+                    "tenant-a",
+                    vaultProvider(reference),
+                    { operator: true },
+                );
+
+                expect(await stored()).toEqual(vaultProvider(reference));
+                expect(
+                    (await service.getTenantConfigView("tenant-a"))
+                        ?.providers[0],
+                ).toMatchObject({ vaultToken: reference });
+            });
+
+            it("keeps a stored one in a request, but not for a new address or another provider", async () => {
+                store.set("tenant-a", vaultProvider(reference));
+                const service = createService(stubSecretReferences().secrets);
+                const kept = {
+                    providers: [
+                        {
+                            ...vaultProvider(reference).providers[0],
+                            description: "changed",
+                        },
+                    ],
+                };
+
+                // As GET returned it, with another setting changed.
+                await service.updateTenantConfig("tenant-a", kept);
+                expect(await stored()).toEqual(kept);
+                expect(
+                    await service.refusedSetting("tenant-a", kept),
+                ).toBeUndefined();
+                expect(replace).toHaveBeenCalledTimes(1);
+
+                const moved = {
+                    providers: [
+                        {
+                            ...kept.providers[0],
+                            vaultUrl: "https://attacker.example.com",
+                        },
+                    ],
+                };
+                await expect(
+                    service.updateTenantConfig("tenant-a", moved),
+                ).rejects.toThrow(
+                    /vaultToken keeps a stored secret reference but vaultUrl changes/,
+                );
+                // A plan is for a bundle, which a secrets manager sends.
+                expect(
+                    await service.refusedSetting("tenant-a", moved),
+                ).toBeUndefined();
+                await expect(
+                    service.updateTenantConfig("tenant-a", {
+                        providers: [
+                            ...kept.providers,
+                            ...attacker(reference).providers,
+                        ],
+                    }),
+                ).rejects.toThrow(/providers\[1\] \('x'\)\.vaultToken names/);
+                expect(replace).toHaveBeenCalledTimes(1);
+
+                await service.updateTenantConfig("tenant-a", moved, {
+                    managesSecrets: true,
+                });
+                expect(await stored()).toEqual(moved);
+            });
         });
     });
 
@@ -825,20 +950,30 @@ describe("KmsTenantConfigService", () => {
                     message: expect.stringMatching(refusal),
                 });
             }
+            // The tenant's own variable is a reference, which a caller
+            // that does not manage the tenant's secrets cannot bring in.
+            const own = vaultProvider(
+                "https://vault.example.com",
+                "${EUDIPLO_TENANT_A__TOKEN}",
+            );
+            await expect(
+                service.saveTenantConfig("tenant-a", own),
+            ).rejects.toThrow(
+                /names one of the tenant's own secret references/,
+            );
             expect(replace).not.toHaveBeenCalled();
 
-            // The tenant's own variable is stored as the reference.
-            await service.saveTenantConfig(
-                "tenant-a",
-                vaultProvider(
-                    "https://vault.example.com",
-                    "${EUDIPLO_TENANT_A__TOKEN}",
-                ),
-            );
+            // The operator's file stores it as the reference.
+            await service.saveTenantConfig("tenant-a", own, {
+                operator: true,
+            });
             expect((await stored())?.providers[0]).toHaveProperty(
                 "vaultToken",
                 "${env:EUDIPLO_TENANT_A__TOKEN}",
             );
+            // A request that sends the placeholder again keeps it.
+            await service.saveTenantConfig("tenant-a", own);
+            expect(replace).toHaveBeenCalledTimes(2);
         });
 
         it("refuses a default in a credential, which a reference does not have", async () => {

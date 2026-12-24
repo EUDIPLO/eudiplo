@@ -25,7 +25,10 @@ A credential is the exception: a whole `${VAR}` there is the
 `${env:VAR}`, read when the provider is used, so an unset variable fails the
 key operation instead. In a tenant file it names one of the tenant's own
 variables, such as `${EUDIPLO_ACME__VAULT_TOKEN}`, unless a bound grant of
-the secret policy allows another.
+the secret policy allows another. `PUT /api/key-chain/providers/config`
+accepts a new reference to one of the tenant's own variables or Vault
+secrets only from a caller with `secrets:manage`
+([secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)).
 A credential of a tenant's provider can also name a secret of the tenant,
 `{ "secretRef": "<id>" }`, whose `uses` and `destinations` must allow it
 ([credentials that name a secret](../operate/kms.md#credentials-that-name-a-secret));
