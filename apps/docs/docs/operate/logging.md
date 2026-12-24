@@ -16,18 +16,37 @@ import ConfigTable from "@site/src/components/ConfigTable";
 
 `LOG_LEVEL` accepts `trace`, `debug`, `info`, `warn`, `error` and `fatal`. Its
 default is `debug`, but `warn` when `NODE_ENV=production`, which the container
-image sets. Set `LOG_LEVEL=info` to see startup and flow messages in a container.
+image sets. Set `LOG_LEVEL=info` to see startup messages in a container.
 
-The backend writes logs to up to three destinations at the same level:
+The backend writes logs to up to three destinations:
 
-| Destination            | Format                         | Enabled by                                           |
-| ---------------------- | ------------------------------ | ---------------------------------------------------- |
-| Console (stdout)       | Human-readable (pino-pretty)   | always                                               |
-| File                   | JSON, one object per line      | `LOG_TO_FILE=true`, path `LOG_FILE_PATH`             |
-| OpenTelemetry (Loki)   | OTLP log records with trace IDs | always, unless `OTEL_SDK_DISABLED=true` ([Monitoring](monitoring.md)) |
+| Destination            | Format                         | Level | Enabled by                                           |
+| ---------------------- | ------------------------------ | ----- | ---------------------------------------------------- |
+| Console (stdout)       | Human-readable (pino-pretty), or JSON with `LOG_FORMAT=json` | `LOG_LEVEL` | always |
+| File                   | JSON, one object per line      | `LOG_LEVEL` | `LOG_TO_FILE=true`, path `LOG_FILE_PATH`             |
+| OpenTelemetry (Loki)   | OTLP log records with trace IDs | `LOG_OTEL_LEVEL` | always, unless `OTEL_SDK_DISABLED=true` ([Monitoring](monitoring.md)) |
 
-For structured logs in a log platform, use the OpenTelemetry export or the JSON
-file. The file is not rotated; use `logrotate` or similar.
+`LOG_OTEL_LEVEL` is the value of `LOG_LEVEL` unless you set it. For example,
+`LOG_LEVEL=warn` with `LOG_OTEL_LEVEL=info` keeps the console quiet and sends
+informational messages to Loki. The steps of a flow are among them with
+`LOG_ENABLE_SESSION_LOGGER=true` ([Session logs](#session-logs)).
+
+For structured logs in a log platform, use the OpenTelemetry export, the JSON
+file, or `LOG_FORMAT=json` if the platform collects the output of the container.
+With `LOG_FORMAT=json`, one `info` line with port, TLS and sign-in mode replaces
+the start banner, which the default format prints at every level. Some output
+stays plain text: messages of database migrations and of the container's
+entrypoint, the error of a start that fails before the logger is set up,
+such as an invalid variable, and the OpenTelemetry SDK's own messages
+(`OTEL_LOG_LEVEL`). The file is not rotated; use `logrotate` or similar.
+
+Of an error, the logs contain its type, message, stack trace, code and HTTP
+status, with the causes and the errors of an `AggregateError`. Other properties
+are left out, because an error of a failed HTTP request also holds the request's
+`Authorization` header and body. In Loki they are the fields `exception_type`
+(the code, if the error has one), `exception_message` and `exception_stacktrace`,
+without the HTTP status and the errors of an `AggregateError`. Session logs
+instead write name, message and stack trace of an error in the field `error`.
 
 ## HTTP request logs
 
@@ -48,14 +67,15 @@ personal data; enable it only while debugging.
 
 To inspect decrypted wallet responses during local debugging, set both
 `LOG_LEVEL=trace` and `LOG_OID4VP_DECRYPTED_RESPONSE=true`. These logs contain
-personal data; never enable this in shared or production environments.
+personal data; never enable this in shared or production environments. They go
+to every destination whose level is `trace`; `LOG_OTEL_LEVEL=info` keeps them out
+of Loki.
 
 ## Session logs
 
 Session logs record the protocol steps of one issuance or presentation
-session, for example authorization, token exchange, credential issuance or
-presentation verification, with errors. Enable them and choose what is stored
-in the database:
+session, each with its result, and the reason of every refusal. Enable them and
+choose what is stored in the database:
 
 ```env
 LOG_ENABLE_SESSION_LOGGER=true
@@ -70,6 +90,41 @@ LOG_SESSION_STORE=errors
 | `verbose`           | All events, and the stack trace of each error                           |
 
 `LOG_SESSION_STORE` has no effect without `LOG_ENABLE_SESSION_LOGGER=true`.
+
+| `level` | Entries |
+| --- | --- |
+| `info` | Offer created, wallet attestation accepted, authorization completed, token issued, key attestation accepted, claim source called, credential issued, issuance deferred or completed, wallet notification received, credential status changed, session cancelled; presentation request created, response received, credentials verified, result sent |
+| `warn` | A check that was skipped or whose failure was tolerated, for example a disabled status check, or a status list that could not be fetched with `best_effort`; a claim source that failed; claims that do not match the presented person; a result that has no webhook endpoint to go to; a failed credential verification |
+| `error` | Every refusal with its reason: wallet or key attestation, token request, credential request, authorization or upstream sign-in, presentation response (also one that does not decrypt); a presentation request that could not be created, also one for the authorization; failed or rejected deferred issuance; a failed webhook delivery |
+
+The level is that of the session. In the log destinations, the session log writes a
+refusal as `warn`. `error` stays for failures of EUDIPLO, its configuration or a
+service it depends on: a failed webhook delivery, a presentation request that could
+not be created, claims that could not be fetched or do not match the credential
+configuration, a failed signature, a failed deferred issuance, a failed sign-in at an
+authentic source, a trust, status or revocation list that could not be loaded to
+check a presentation, and any unexpected error.
+
+`AllExceptionsFilter` writes an answer with a `4xx` status as `warn`, with its stack
+trace at `debug`, and a `5xx` as `error`. Other components, such as the credential
+verifiers, can still log the cause of a refusal as `error`.
+
+If an entry cannot be stored, the flow goes on and the backend logs
+`Could not store an entry of the session log` as a `warn` with the `sessionId`.
+
+How a result was reached (caches, fetched lists, parsed certificates, HTTP
+requests) is not part of the session log; it goes to the log destinations with
+`LOG_LEVEL=debug`, with the `sessionId` ([Correlate logs with sessions](#correlate-logs-with-sessions)).
+A wallet attestation refused at a PAR endpoint appears only when the request
+names the offer with `issuer_state`: without it, there is no session yet. An
+accepted one appears at the token endpoint. Requests refused because the offer is
+already redeemed or expired, and repeated responses to a presentation that has ended, are
+not stored.
+
+A wallet can repeat a request at will, so a session keeps at most 20 undecryptable
+or malformed presentation responses, 20 failed upstream sign-ins or presentation
+requests, 20 skipped or tolerated checks, and 20 failures of those recorded in the [event register](../concepts/event-register.md).
+
 Read the entries with `GET /api/session/:id/logs` (role `issuance:offer` for
 issuance sessions, `presentation:request` for presentation sessions,
 `sessions:read` for both) or in the **Logs** tab of a session in the web client.
@@ -82,6 +137,14 @@ stack trace collapsed under **Stack trace**.
 ## Correlate logs with sessions
 
 Once a request has resolved its session (by offer ID, `walletNonce`, `issuer_state`, code or access token), every following log line of that request, including the HTTP request log, carries `sessionId` and `tenantId`. This works with or without OpenTelemetry; with it, the request span and the span handling the session also get `session.id`.
+
+In Loki, `sessionId` is structured metadata, not part of the text of a line. This query finds the lines that carry the ID of a session:
+
+```logql
+{service_name="eudiplo-backend"} | sessionId="<session ID>"
+```
+
+The **Logs** button of a session in the web client opens it. The button needs `GRAFANA_URL` ([Monitoring](monitoring.md)) and always uses the default service name; with another `OTEL_SERVICE_NAME`, replace `eudiplo-backend` in the query. The query needs logs sent over OTLP; for JSON log lines collected from a file, filter the text instead: `|= "<session ID>"`.
 
 - Wallet-facing paths carry the session's `walletNonce`, with which anyone can fetch the credential offer or answer the presentation request. Logged URLs and the `url.path` span attribute replace it with `[redacted]` in `/issuers/{tenant}/vci/credential-offers/{walletNonce}`, `/presentations/{walletNonce}/oid4vp/...` and `/presentations/{walletNonce}/iso-18013-7`, and the `auth_session` in `/issuers/{tenant}/authorize/interactive/complete-web-auth/{auth_session}`. Since 10.0; 9.x logged the nonce in the URL and as `req.walletNonce`.
 - The values of the query parameters `q` (session and audit log search; a session search can contain a pre-authorized code), `issuer_state`, `request_uri`, `code` and `response_code` are always replaced by `[redacted]` in logged URLs and in the `url.query` span attribute.
@@ -162,7 +225,7 @@ have their own budget under `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` (see below). Requ
 go to a tenant's audit log: a missing, expired or invalid access token, a token
 without a tenant, an unknown client ID or the root client. Their `401` or `403`
 is written to the application log (`AllExceptionsFilter`) with method, path and
-reason.
+reason, as a `warn`: `LOG_LEVEL=error` leaves it out.
 
 ### Reads of sessions and evidence
 

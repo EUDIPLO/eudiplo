@@ -4,12 +4,15 @@ import { Params } from "nestjs-pino";
 import {
     DestinationStream,
     Level,
+    levels,
     SerializedRequest,
     SerializedResponse,
     TransportTargetOptions,
 } from "pino";
 import { logContextMixin } from "./log-context.js";
-import { LogTargets, logDestinationOnce } from "./log-transport.js";
+import { keepErrorArgument, serializeError } from "./log-errors.js";
+import { logDestinationOnce } from "./log-transport.js";
+import { setOtelLogLevel } from "./otel-log-level.js";
 import { redactUrl } from "./redact-url.js";
 
 /**
@@ -169,21 +172,23 @@ function pathIdentifiers(url: string | undefined): Record<string, string> {
  * Factory function for configuring the logger module
  *
  * Logging targets:
- * - Console: pino-pretty for human-readable output
+ * - Console: pino-pretty for human-readable output, or JSON (LOG_FORMAT)
  * - File: JSON logs (optional, via LOG_TO_FILE)
- * - OpenTelemetry: pino-opentelemetry-transport sends logs to OTel Collector
+ * - OpenTelemetry: not a target here. @opentelemetry/instrumentation-pino adds
+ *   its own stream to the logger, which hands each line to the SDK of
+ *   `tracing.ts`; a second sender would store every line twice.
  *
  * Trace correlation:
  * - @opentelemetry/instrumentation-pino automatically injects trace_id/span_id
- * - pino-opentelemetry-transport forwards context to OTel logs pipeline
  *
  * Session correlation (with or without OTel):
  * - once a request resolved its session, every following log line of that
  *   request carries `sessionId` and `tenantId` (see `log-context.ts`)
  *
- * Console and file run in one worker transport, OpenTelemetry in another, so
- * that a shutdown waits until console and file wrote everything without
- * waiting for the collector (see `stopLogTransport`).
+ * Console and file run in a worker transport; a shutdown waits until they
+ * wrote everything (see `stopLogTransport`).
+ *
+ * Also sets the level of the logs `tracing.ts` exports (`setOtelLogLevel`).
  *
  * @param configService The config service instance
  * @param createDestination Builds the logger's destination from the targets
@@ -192,7 +197,7 @@ function pathIdentifiers(url: string | undefined): Record<string, string> {
 export const createLoggerOptions = (
     configService: ConfigService,
     createDestination: (
-        targets: LogTargets,
+        targets: TransportTargetOptions[],
     ) => DestinationStream = logDestinationOnce,
 ) => {
     // Disable pino-http's autoLogging - we handle HTTP logging explicitly
@@ -223,21 +228,31 @@ export const createLoggerOptions = (
     // Check if OTel is disabled
     const otelDisabled = configService.getOrThrow<boolean>("OTEL_SDK_DISABLED");
     const logLevel = configService.getOrThrow<Level>("LOG_LEVEL");
+    const otelLogLevel = otelDisabled
+        ? logLevel
+        : configService.getOrThrow<Level>("LOG_OTEL_LEVEL");
+    setOtelLogLevel(otelLogLevel);
 
     // Console and file targets
     const targets: TransportTargetOptions[] = [
-        // Console pretty logging (always enabled)
-        {
-            target: "pino-pretty",
-            level: logLevel,
-            options: {
-                colorize: true,
-                singleLine: false,
-                translateTime: "yyyy-mm-dd HH:MM:ss",
-                ignore: "pid,hostname,req,res,responseTime,context",
-                messageFormat: "{if context}[{context}] {end}{msg}",
-            },
-        },
+        // Console (always enabled)
+        configService.getOrThrow<string>("LOG_FORMAT") === "json"
+            ? {
+                  target: "pino/file",
+                  level: logLevel,
+                  options: { destination: 1 }, // stdout
+              }
+            : {
+                  target: "pino-pretty",
+                  level: logLevel,
+                  options: {
+                      colorize: true,
+                      singleLine: false,
+                      translateTime: "yyyy-mm-dd HH:MM:ss",
+                      ignore: "pid,hostname,req,res,responseTime,context",
+                      messageFormat: "{if context}[{context}] {end}{msg}",
+                  },
+              },
     ];
 
     // Optional: File logging
@@ -249,27 +264,6 @@ export const createLoggerOptions = (
                 destination: logFilePath,
                 mkdir: true,
                 sync: true, // Use synchronous writes to ensure message order
-            },
-        });
-    }
-
-    // Optional: OpenTelemetry transport (sends logs to OTel Collector → Loki)
-    // This is how pino logs get trace correlation and appear in Grafana/Loki
-    const remoteTargets: TransportTargetOptions[] = [];
-    if (!otelDisabled) {
-        remoteTargets.push({
-            target: "pino-opentelemetry-transport",
-            level: logLevel,
-            options: {
-                // Resource attributes must be explicitly passed to the transport
-                // (it doesn't inherit from the OTel SDK automatically)
-                resourceAttributes: {
-                    "service.name":
-                        configService.get("OTEL_SERVICE_NAME") ||
-                        "eudiplo-backend",
-                    "service.version":
-                        configService.get("VERSION") || "unknown",
-                },
             },
         });
     }
@@ -297,7 +291,13 @@ export const createLoggerOptions = (
 
     const options: Params = {
         pinoHttp: {
-            level: logLevel,
+            // The lower one: console, file and OpenTelemetry each filter by
+            // their own level.
+            level:
+                levels.values[otelLogLevel] < levels.values[logLevel]
+                    ? otelLogLevel
+                    : logLevel,
+            hooks: { logMethod: keepErrorArgument },
             autoLogging: {
                 ignore: (req: IncomingMessage) => {
                     if (!enableHttpLogger) {
@@ -350,6 +350,7 @@ export const createLoggerOptions = (
                 return {};
             },
             serializers: {
+                err: serializeError,
                 req: (req: SerializedRequest) => ({
                     method: req.method,
                     // Bound to every log line of the request, errors included.
@@ -376,13 +377,6 @@ export const createLoggerOptions = (
     };
     return {
         ...options,
-        pinoHttp: [
-            options.pinoHttp,
-            createDestination({
-                local: targets,
-                remote: remoteTargets,
-                level: logLevel,
-            }),
-        ],
+        pinoHttp: [options.pinoHttp, createDestination(targets)],
     } as Params;
 };

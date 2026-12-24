@@ -1,6 +1,5 @@
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import { SessionAuditService } from "./session-audit.service.js";
 import type {
     SessionLogStoreService,
     SessionStoreMode,
@@ -25,7 +24,6 @@ function setup(storeMode: SessionStoreMode) {
     } as unknown as PinoLogger;
     return {
         append,
-        audit: new SessionAuditService(settings, store),
         logger: new SessionLoggerService(pino, settings, store),
     };
 }
@@ -40,16 +38,6 @@ describe("stored error detail", () => {
     const error = new Error("Status is not valid");
 
     describe.each([
-        [
-            "SessionAuditService.logFlowError",
-            (s: ReturnType<typeof setup>) =>
-                s.audit.logFlowError(context, error),
-        ],
-        [
-            "SessionAuditService.logError",
-            (s: ReturnType<typeof setup>) =>
-                s.audit.logError(context, error, "Verification failed"),
-        ],
         [
             "SessionLoggerService.logFlowError",
             (s: ReturnType<typeof setup>) =>

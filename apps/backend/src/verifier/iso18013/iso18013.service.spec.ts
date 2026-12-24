@@ -265,6 +265,8 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
     let mdlQuery: Record<string, unknown>;
     let resolveRefs: ReturnType<typeof vi.fn>;
     let logFlowError: ReturnType<typeof vi.fn>;
+    let logFlowComplete: ReturnType<typeof vi.fn>;
+    let logRefusedRequest: ReturnType<typeof vi.fn>;
     let service: Iso18013Service;
 
     beforeEach(() => {
@@ -298,6 +300,8 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         verify = vi.fn();
         resolveRefs = vi.fn().mockResolvedValue([]);
         logFlowError = vi.fn();
+        logFlowComplete = vi.fn();
+        logRefusedRequest = vi.fn();
         mdlQuery = {
             id: "mdl",
             format: "mso_mdoc",
@@ -325,7 +329,8 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
             {
                 logFlowStart: vi.fn(),
                 logFlowError,
-                logFlowComplete: vi.fn(),
+                logFlowComplete,
+                logRefusedRequest,
                 logCredentialVerification: vi.fn(),
             } as any,
             {
@@ -498,6 +503,21 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         });
     });
 
+    it.each([
+        ["trust_chain_not_trusted", true],
+        ["trust_list_unavailable", false],
+    ])("logs %s by who is at fault", async (type, refused) => {
+        verify.mockResolvedValue({
+            verified: false,
+            docType: "org.iso.18013.5.1.mDL",
+            failure: { type, reason: "verbose", message: "failed" },
+        });
+        await service
+            .processResponse("wallet-nonce", "encrypted")
+            .catch(() => undefined);
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused });
+    });
+
     it("reports a failed mDOC verification with status, outcome and no credentials", async () => {
         verify.mockResolvedValue({
             verified: false,
@@ -564,6 +584,10 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         expect(error.message).toContain(
             "Credential queries without trusted_authorities: mdl.",
         );
+        expect(logRefusedRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: session.id }),
+            error,
+        );
         expect(verify).not.toHaveBeenCalled();
     });
 
@@ -610,6 +634,51 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         expect(sessionStore.updateIfUnconsumed).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["sent", async () => ({}), true],
+        ["not sent", () => Promise.reject(new Error("HTTP 500")), false],
+    ])("logs a result that was %s", async (_case, deliver, webhookSent) => {
+        verify.mockResolvedValue({
+            verified: true,
+            docType: "org.iso.18013.5.1.mDL",
+            claims: {},
+            missingClaims: [],
+            mismatchedClaims: [],
+        });
+        publish.mockImplementation(deliver);
+
+        await service.processResponse("wallet-nonce", "encrypted");
+
+        expect(logFlowComplete).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            { credentialCount: 1, webhookSent },
+        );
+        expect(
+            logFlowError.mock.calls.map(([, error, data]) => [
+                error.message,
+                data,
+            ]),
+        ).toEqual(
+            webhookSent ? [] : [["HTTP 500", { action: "webhook_callback" }]],
+        );
+    });
+
+    it("logs a response that cannot be parsed", async () => {
+        vi.mocked(parseEncryptedResponse).mockImplementation(() => {
+            throw new Error("no CBOR");
+        });
+
+        await expect(
+            service.processResponse("wallet-nonce", "encrypted"),
+        ).rejects.toThrow("Invalid EncryptedResponse: no CBOR");
+        expect(logRefusedRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            expect.objectContaining({
+                message: "Invalid EncryptedResponse: no CBOR",
+            }),
+        );
+    });
+
     it("lets a string of the maximum length through to the session", async () => {
         verify.mockResolvedValue({ verified: true, claims: {} });
 
@@ -654,6 +723,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
                 message: "HPKE decryption failed",
             },
         });
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: true });
     });
 
     it("keeps the failure response when the webhook cannot be delivered", async () => {
@@ -723,6 +793,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
             expect.anything(),
             expect.any(Error),
             expect.objectContaining({ errorCode: "credential_type_mismatch" }),
+            { refused: true },
         );
     });
 

@@ -8,7 +8,6 @@ export class CredentialNonceValidationError extends Error {
     constructor(
         readonly code: CredentialNonceValidationErrorCode,
         message: string,
-        readonly shouldAudit: boolean,
     ) {
         super(message);
         this.name = "CredentialNonceValidationError";
@@ -32,7 +31,6 @@ export class ValidateAndConsumeCredentialNonces {
                 throw new CredentialNonceValidationError(
                     "invalid_proof",
                     `All ${proofType} key proofs must contain a nonce when the nonce endpoint is offered`,
-                    false,
                 );
             }
             uniqueNonces.add(nonce);
@@ -44,7 +42,6 @@ export class ValidateAndConsumeCredentialNonces {
                 throw new CredentialNonceValidationError(
                     "invalid_nonce",
                     "The nonce in the key proof is invalid or has already been used",
-                    true,
                 );
             }
 
@@ -53,7 +50,6 @@ export class ValidateAndConsumeCredentialNonces {
                 throw new CredentialNonceValidationError(
                     "invalid_nonce",
                     "The nonce in the key proof has expired",
-                    true,
                 );
             }
 
@@ -64,7 +60,6 @@ export class ValidateAndConsumeCredentialNonces {
                 throw new CredentialNonceValidationError(
                     "invalid_nonce",
                     "The nonce in the key proof is invalid or has already been used",
-                    true,
                 );
             }
         }
