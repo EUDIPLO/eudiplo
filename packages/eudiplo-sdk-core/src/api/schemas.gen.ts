@@ -98,13 +98,25 @@ export const FrontendConfigResponseDtoSchema = {
             type: 'string',
             description: 'How the management API authenticates: `builtin` issues its own tokens, `keycloak` accepts Keycloak tokens and manages clients and people there, `generic` accepts the tokens of another OpenID Connect provider, which manages clients and people itself.',
             example: 'builtin'
+        },
+        sessionLogStore: {
+            enum: [
+                'off',
+                'errors',
+                'all',
+                'verbose'
+            ],
+            type: 'string',
+            description: 'Which session log entries the backend stores: `off` none, `errors` warnings and errors, `all` every entry, `verbose` every entry with the stack traces of errors. `off` also when `LOG_ENABLE_SESSION_LOGGER` is not `true`.',
+            example: 'errors'
         }
     },
     required: [
         'grafana',
         'configImportMode',
         'publicUrl',
-        'authMode'
+        'authMode',
+        'sessionLogStore'
     ]
 } as const;
 
@@ -244,7 +256,7 @@ export const RegisterEventResponseDtoSchema = {
                 'string',
                 'null'
             ],
-            description: 'The caller\'s reference of the session (`reference` of the offer request), if any'
+            description: 'The caller\'s reference of the session (`reference` of the offer request), if any; always null in events recorded with `EVENT_REGISTER_REFERENCE=false`'
         },
         type: {
             type: 'string',
@@ -261,7 +273,8 @@ export const RegisterEventResponseDtoSchema = {
             type: [
                 'string',
                 'null'
-            ]
+            ],
+            description: 'Why the step failed, as a general text that leaves out causes which can quote a request'
         },
         details: {
             type: [
@@ -1430,6 +1443,7 @@ export const AuditLogResponseDtoSchema = {
                 'config_resource_reattached',
                 'config_resource_exported',
                 'session_cancelled',
+                'presentation_requested',
                 'deferred_transaction_approved',
                 'deferred_transaction_rejected',
                 'legal_hold_set',
@@ -1440,6 +1454,10 @@ export const AuditLogResponseDtoSchema = {
                 'session_logs_read',
                 'session_events_read',
                 'session_credential_status_read',
+                'event_register_exported',
+                'event_register_read',
+                'event_register_verified',
+                'audit_log_read',
                 'access_denied',
                 'client_authentication_failed',
                 'key_chain_created',
@@ -13198,7 +13216,7 @@ export const SessionSchema = {
                 'string',
                 'null'
             ],
-            description: 'Who created the credential offer: `user:<subject>` or\n`client:<client ID>`. The four-eyes rule of deferred issuance with\napproval keeps this person from giving the second approval.'
+            description: 'Who created the credential offer: `user:<subject>` or\n`client:<client ID>`. The four-eyes rule of deferred issuance with\napproval keeps this person from giving the second approval. On a\npresentation session, who requested the presentation:\n`client:<client ID>`, `oidc_client:<client ID>` for an OpenID Connect\nsign-in, `user_via:<client ID>` for a user (named in the audit log\nonly), or `user` or `system` when no client is known.'
         },
         clientId: {
             type: 'string',

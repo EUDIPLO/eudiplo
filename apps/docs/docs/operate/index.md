@@ -111,8 +111,8 @@ gives 30. A telemetry export that fails, for example without a reachable
 collector, is logged as a warning.
 
 Console and file logs are written completely before the backend exits, up to
-its last shutdown line. The backend does not wait for the collector to accept
-the last batch of logs, so that batch may be lost.
+its last shutdown line. Logs for the collector are part of the telemetry export:
+the last batch is lost if the export fails or takes longer than its 1.5 seconds.
 
 The backend exits with 0, or with 1 when closing failed or took longer than 7
 seconds. A second signal while it shuts down exits with 1 within half a second.

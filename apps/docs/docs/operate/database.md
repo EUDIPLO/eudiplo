@@ -117,6 +117,9 @@ from the same backup**. Keep it apart:
    eudiplo events export --output before-restore-<tenant>.jsonl
    ```
 
+   The export is recorded in the audit log, so it needs a database that can be
+   written to. If it fails, step 3 still saves the register.
+
 2. Stop every backend instance, so nothing is issued or revoked against the
    restored lists before they are reconciled.
 3. Save the current register table:

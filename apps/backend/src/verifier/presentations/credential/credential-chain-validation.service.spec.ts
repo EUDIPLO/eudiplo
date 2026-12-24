@@ -8,6 +8,10 @@ import {
     sameSubjectCertificates,
 } from "../../../../test/trust/certificate-chain.fixture.js";
 import { CrlValidationService } from "../../../crypto/key/cert/crl-validation.service.js";
+import {
+    bindSessionToLogContext,
+    runWithLogContext,
+} from "../../../platform/observability/log-context.js";
 import { CertificatePathBuilder } from "../../../shared/utils/certificate-path.util.js";
 import { CrlCertificatePathRevocation } from "../../../trust/adapters/crl-certificate-path-revocation.js";
 import { CollectTrustedEntities } from "../../../trust/application/collect-trusted-entities.js";
@@ -2558,9 +2562,20 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             });
 
             const { service, warn } = serviceListing(root, unavailable);
-            await expect(
-                service.validateChain([b64(signer)], LOTE_SOURCE, bestEffort),
-            ).resolves.toMatchObject({ verified: true });
+            const note = vi.fn();
+            await runWithLogContext(async () => {
+                bindSessionToLogContext({ id: "s1", tenantId: "t1" }, note);
+                await expect(
+                    service.validateChain(
+                        [b64(signer)],
+                        LOTE_SOURCE,
+                        bestEffort,
+                    ),
+                ).resolves.toMatchObject({ verified: true });
+            });
+            expect(note).toHaveBeenCalledExactlyOnceWith(
+                expect.stringContaining("accepted in best-effort mode"),
+            );
             expect(warn).toHaveBeenCalledWith(
                 expect.stringContaining(
                     "accepting the credential in best-effort",

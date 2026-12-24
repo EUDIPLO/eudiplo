@@ -1,4 +1,5 @@
 import type { Jwk } from "@owf/jose";
+import { configuredReason } from "../../../../event-register/domain/event-reasons.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -142,7 +143,8 @@ export class IssueCredentialsFromProofs {
             await this.events.recordQuietly({
                 ...event,
                 outcome: "failure",
-                reason: (error as Error).message,
+                // Names the accepted values of the configuration only.
+                reason: configuredReason((error as Error).message),
                 details,
             });
             throw error;

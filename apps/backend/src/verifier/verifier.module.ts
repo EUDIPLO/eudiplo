@@ -1,5 +1,6 @@
 import { HttpModule } from "@nestjs/axios";
 import { Module } from "@nestjs/common";
+import { AuditLogModule } from "../audit-log/audit-log.module.js";
 import { CryptoModule } from "../crypto/crypto.module.js";
 import { SecretsModule } from "../platform/secrets/secrets.module.js";
 import { SessionModule } from "../session/session.module.js";
@@ -11,6 +12,7 @@ import { VerifierOfferController } from "./verifier-offer/verifier-offer.control
 
 @Module({
     imports: [
+        AuditLogModule,
         SecretsModule,
         CryptoModule,
         SessionModule,

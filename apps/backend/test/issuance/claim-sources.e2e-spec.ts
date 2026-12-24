@@ -1,4 +1,4 @@
-import { INestApplication } from "@nestjs/common";
+import { type INestApplication, Logger } from "@nestjs/common";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
 import {
@@ -14,7 +14,15 @@ import request from "supertest";
 import { App } from "supertest/types";
 import type { Repository } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    describe,
+    expect,
+    test,
+    vi,
+} from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import type { ClaimSources } from "../../src/issuer/configuration/credentials/dto/claim-sources.dto.js";
 import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
@@ -193,6 +201,7 @@ describe("Issuance - claim source rules", () => {
                 retrieved_at: new Date().toISOString(),
                 citizen: { town: "Turin", other: "ignored" },
             });
+        const warn = vi.spyOn(Logger.prototype, "warn");
 
         const response = await requestCredential(uri);
         const credential = (response.credentialResponse.credentials?.[0] as any)
@@ -202,11 +211,24 @@ describe("Issuance - claim source rules", () => {
         expect(claims.other).toBeUndefined();
         expect(cases.isDone() && mirror.isDone()).toBe(true);
 
+        // The register leaves the cause out; the operator finds it in the log.
+        const warnings = warn.mock.calls.map(([message]) => String(message));
+        warn.mockRestore();
+        expect(
+            warnings.filter((message) => message.includes("Claim source")),
+        ).toEqual([
+            expect.stringMatching(
+                new RegExp(
+                    `'cases' .*sessionId=${session}, .*error=".*500.*"$`,
+                ),
+            ),
+        ]);
+
         const events = await sourceEvents(session);
         expect(events).toEqual([
             expect.objectContaining({
                 outcome: "failure",
-                reason: expect.any(String),
+                reason: "The claim source call failed",
                 details: expect.objectContaining({
                     sourceType: "attributeProvider",
                     sourceId: "cases",

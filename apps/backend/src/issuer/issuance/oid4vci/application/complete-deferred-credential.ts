@@ -2,6 +2,7 @@ import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
+import { configuredReason } from "../../../../event-register/domain/event-reasons.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -203,7 +204,8 @@ export class CompleteDeferredCredential {
             reference,
             type: "deferred.failed",
             outcome: "failure",
-            reason,
+            // The code and message of a subject-binding result.
+            reason: configuredReason(reason),
             details: {
                 transactionId: transaction.transactionId,
                 credentialConfigurationId:

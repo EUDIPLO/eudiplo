@@ -1,5 +1,6 @@
 import { ES256 } from "@owf/crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { notesOf } from "../../../../../test/shared/session-notes.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
 import {
     SdJwtVerificationError,
@@ -94,6 +95,22 @@ describe("SdjwtvcverifierService revocation mode", () => {
         expect(logger.warn).toHaveBeenCalledOnce();
     });
 
+    it("notes in the session log that the status was not checked", async () => {
+        verifyMock.mockResolvedValue({
+            payload: { sub: "abc", status: { status_list: statusList } },
+        });
+        statusListVerifier.getStatusListJwt.mockRejectedValue(
+            new RevocationListUnavailableError("timed out"),
+        );
+
+        expect(await notesOf(() => verifyInMode(true, false))).toEqual([
+            "The credential's status could not be checked: timed out; accepted in best-effort mode",
+        ]);
+        expect(await notesOf(() => verifyInMode(false, false))).toEqual([
+            "The credential's status was not checked: the status check is disabled",
+        ]);
+    });
+
     it("rejects it in best-effort mode for any other status list error", async () => {
         // The message reads like an unavailable list, the error class does not.
         verifyMock.mockResolvedValue({
@@ -109,10 +126,12 @@ describe("SdjwtvcverifierService revocation mode", () => {
             failureType: "verification_error",
             verboseReason: expect.stringContaining("returned CWT"),
         });
-        // Rejected, not accepted with a best-effort warning.
-        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        // Rejected, not accepted with a best-effort warning. The list is at
+        // fault, not the credential.
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
             expect.stringContaining("(verification_error)"),
         );
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("fails closed in strict mode when status list is unavailable", async () => {
@@ -132,9 +151,11 @@ describe("SdjwtvcverifierService revocation mode", () => {
         });
 
         expect(verifyMock).toHaveBeenCalledOnce();
-        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        // An outage, not a refusal of the credential.
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
             "SD-JWT-VC verification failed (trust_list_unavailable): Status list unavailable",
         );
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("skips the status check entirely when revocation is disabled", async () => {
@@ -186,7 +207,12 @@ describe("SdjwtvcverifierService revocation mode", () => {
             const payload = { status: { unknown_mechanism: {} } };
             verifyMock.mockResolvedValue({ payload });
 
-            await expect(verifyWith(false)).resolves.toEqual({ payload });
+            const notes = await notesOf(() =>
+                expect(verifyWith(false)).resolves.toEqual({ payload }),
+            );
+            expect(notes).toEqual([
+                expect.stringContaining("accepted in best-effort mode"),
+            ]);
             expect(logger.warn).toHaveBeenCalledOnce();
         });
 

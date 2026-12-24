@@ -7,14 +7,17 @@ import { CryptoImplementationService } from "../../crypto/key/crypto-implementat
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { SessionStatus } from "../../session/domain/session-state.js";
 import { SessionNotUsable } from "../../session/domain/session-usability.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import {
     CredentialVerificationFailedError,
     IncompletePresentationError,
+    UnknownPresentedCredentialError,
 } from "../presentations/application/verify-presentation-response.js";
 import {
     claimValueMismatchViolation,
     missingClaimsViolation,
 } from "../presentations/domain/dcql-claim-policy.js";
+import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
 import { CompletePresentationResponse } from "./application/complete-presentation-response.js";
 import { FailPresentationResponse } from "./application/fail-presentation-response.js";
 import { ParseAuthorizationResponse } from "./application/parse-authorization-response.js";
@@ -118,6 +121,7 @@ describe("OID4VP state mismatch handling", () => {
                 undefined,
             );
             expect(logFlowError).toHaveBeenCalledOnce();
+            expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: true });
             expect(complete).not.toHaveBeenCalled();
             expect(publish).not.toHaveBeenCalled();
             expect(error.getResponse()).toEqual(
@@ -253,7 +257,7 @@ describe("OID4VP wallet error response handling", () => {
                 traceService: { getSpan: () => undefined },
                 encryptionService: { decryptJweWithPrivateJwk: decrypt },
                 parseAuthorizationResponse: new ParseAuthorizationResponse(),
-                auditLogger: { logFlowError },
+                auditLogger: { logFlowError, logRefusedRequest: vi.fn() },
                 presentationConfigService: { getPresentationConfig },
                 resolveWebhookFromEndpoint,
                 failPresentationResponse: new FailPresentationResponse(
@@ -440,6 +444,7 @@ describe("OID4VP wallet error response handling", () => {
             service.getResponse({ error: "access_denied" }, "expected"),
         ).resolves.toEqual({});
         expect(update).toHaveBeenCalledOnce();
+        expect(logFlowError.mock.calls[0][3]).toEqual({ refused: true });
         expect(logFlowError).toHaveBeenLastCalledWith(
             expect.anything(),
             expect.objectContaining({ message: "webhook down" }),
@@ -568,6 +573,7 @@ describe("OID4VP verification failure reporting", () => {
                 action: "process_presentation_response",
                 errorCode: "trust_chain_not_trusted",
             },
+            { refused: true },
         );
         expect(publish).toHaveBeenCalledExactlyOnceWith({
             webhook,
@@ -639,6 +645,7 @@ describe("OID4VP verification failure reporting", () => {
                 action: "process_presentation_response",
                 errorCode: "claim_value_mismatch",
             },
+            { refused: true },
         );
         expect(publish).toHaveBeenCalledExactlyOnceWith({
             webhook,
@@ -669,8 +676,38 @@ describe("OID4VP verification failure reporting", () => {
         });
     });
 
+    it.each([
+        [
+            "an unavailable trust list",
+            new CredentialVerificationFailedError(
+                "mdl",
+                { type: "trust_list_unavailable", reason: "x", message: "x" },
+                { format: "mso_mdoc" },
+            ),
+            false,
+        ],
+        [
+            "an invalid presentation configuration",
+            new InvalidTrustedAuthoritiesError("x"),
+            false,
+        ],
+        [
+            "a credential nobody asked for",
+            new UnknownPresentedCredentialError("x"),
+            true,
+        ],
+    ])("logs %s by who is at fault", async (_name, failure, refused) => {
+        const { service, logFlowError } = createService(failure);
+        await service
+            .getResponse({ response: "encrypted" }, "expected")
+            .catch(() => undefined);
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused });
+    });
+
     it("keeps unclassified errors without a failure code", async () => {
-        const { service, update } = createService(new Error("boom"));
+        const { service, update, logFlowError } = createService(
+            new Error("boom"),
+        );
 
         await service
             .getResponse({ response: "encrypted" }, "expected")
@@ -686,6 +723,7 @@ describe("OID4VP verification failure reporting", () => {
                 message: "Presentation validation failed: boom",
             },
         });
+        expect(logFlowError.mock.lastCall?.[3]).toEqual({ refused: false });
     });
 
     it("uses a redirectUri returned by the failure webhook and keeps HTTP 400", async () => {
@@ -805,8 +843,72 @@ describe("OID4VP expired or finished requests", () => {
     });
 });
 
+describe("OID4VP result of a verified presentation in the session log", () => {
+    it.each([
+        ["sent", {}, true],
+        [
+            "not sent",
+            {
+                publicationFailed: true,
+                publicationError: new Error("webhook down"),
+            },
+            false,
+        ],
+    ])("shows that it was %s", async (_case, processed, webhookSent) => {
+        const auditLogger = {
+            logFlowStart: vi.fn(),
+            logFlowComplete: vi.fn(),
+            logFlowError: vi.fn(),
+            logCredentialVerification: vi.fn(),
+        };
+        const service = Object.assign(
+            Object.create(Oid4vpService.prototype) as Oid4vpService,
+            {
+                resolveSessionByNonce: vi.fn().mockResolvedValue({
+                    id: "session",
+                    tenantId: "tenant",
+                    requestId: "presentation",
+                    consumed: false,
+                    status: SessionStatus.Active,
+                    parsedWebhook: { url: "https://rp.example/result" },
+                }),
+                logger: { debug: vi.fn(), warn: vi.fn() },
+                settings: {},
+                traceService: { getSpan: () => undefined },
+                encryptionService: {
+                    decryptJweWithPrivateJwk: vi
+                        .fn()
+                        .mockResolvedValue({ vp_token: {} }),
+                },
+                parseAuthorizationResponse: { execute: () => ({}) },
+                presentationConfigService: {
+                    getPresentationConfig: vi.fn().mockResolvedValue({}),
+                },
+                verifyPresentation: vi
+                    .fn()
+                    .mockResolvedValue([{ id: "pid", values: [] }]),
+                processVerifiedPresentation: {
+                    execute: vi.fn().mockResolvedValue(processed),
+                },
+                auditLogger,
+            },
+        );
+
+        await service.getResponse({ response: "encrypted" }, "nonce");
+
+        expect(auditLogger.logFlowComplete).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            { credentialCount: 1, webhookSent },
+        );
+        expect(auditLogger.logFlowError).toHaveBeenCalledTimes(
+            webhookSent ? 0 : 1,
+        );
+    });
+});
+
 describe("OID4VP encrypted response rejection", () => {
     function createService(decryptError: unknown) {
+        const logRefusedRequest = vi.fn();
         const service = Object.assign(
             Object.create(Oid4vpService.prototype) as Oid4vpService,
             {
@@ -824,9 +926,10 @@ describe("OID4VP encrypted response rejection", () => {
                         .fn()
                         .mockRejectedValue(decryptError),
                 },
+                auditLogger: { logRefusedRequest },
             },
         );
-        return { service };
+        return { service, logRefusedRequest };
     }
 
     it("answers a rejected JWE with HTTP 400", async () => {
@@ -838,7 +941,7 @@ describe("OID4VP encrypted response rejection", () => {
                 "check_failed",
             ),
         );
-        const { service } = createService(rejected);
+        const { service, logRefusedRequest } = createService(rejected);
 
         const error = await service
             .getResponse({ response: "encrypted" }, "nonce")
@@ -847,6 +950,40 @@ describe("OID4VP encrypted response rejection", () => {
         expect(error.getStatus()).toBe(400);
         expect(error.message).toBe(
             'Could not decrypt the authorization response: "nbf" claim timestamp check failed',
+        );
+        // The session stays open, so only its log shows the refusal.
+        expect(logRefusedRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            error,
+        );
+    });
+
+    it.each([
+        [
+            "without response",
+            {},
+            undefined,
+            "Missing response field in authorization response",
+        ],
+        ["that is malformed", { response: "encrypted" }, {}, undefined],
+    ])("logs a response %s", async (_case, body, decrypted, message) => {
+        const { service, logRefusedRequest } = createService(undefined);
+        Object.assign(service as any, {
+            encryptionService: {
+                decryptJweWithPrivateJwk: vi.fn().mockResolvedValue(decrypted),
+            },
+            parseAuthorizationResponse: new ParseAuthorizationResponse(),
+        });
+
+        const error = await service
+            .getResponse(body as any, "nonce")
+            .catch((error) => error);
+
+        expect(error.getStatus()).toBe(400);
+        if (message) expect(error.message).toBe(message);
+        expect(logRefusedRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ sessionId: "session" }),
+            error,
         );
     });
 
@@ -885,6 +1022,7 @@ describe("OID4VP encrypted response rejection", () => {
                     logger: { debug: vi.fn() },
                     traceService: { getSpan: () => undefined },
                     encryptionService,
+                    auditLogger: { logRefusedRequest: vi.fn() },
                     parseAuthorizationResponse: {
                         execute: vi.fn().mockReturnValue({
                             vp_token: {},
@@ -935,19 +1073,31 @@ describe("OID4VP encrypted response rejection", () => {
 });
 
 describe("OID4VP request creation", () => {
+    const requester = { type: "client", clientId: "shop" } as const;
+    let events: Record<
+        "record" | "recordQuietly" | "keyedDigest",
+        ReturnType<typeof vi.fn>
+    >;
+
     function createService(
         updateForTenant: ReturnType<typeof vi.fn>,
         presentationConfig: Record<string, unknown> = {
             allowedOrigins: ["https://rp"],
         },
     ) {
+        events = {
+            record: vi.fn().mockResolvedValue(undefined),
+            recordQuietly: vi.fn(),
+            keyedDigest: vi.fn().mockResolvedValue("hmac-sha-256:config"),
+        };
         return Object.assign(
             Object.create(Oid4vpService.prototype) as Oid4vpService,
             {
                 presentationConfigService: {
-                    getPresentationConfig: vi
-                        .fn()
-                        .mockResolvedValue(presentationConfig),
+                    getPresentationConfig: vi.fn().mockResolvedValue({
+                        dcql_query: { credentials: [] },
+                        ...presentationConfig,
+                    }),
                 },
                 certService: {
                     find: vi.fn().mockResolvedValue({ keyId: "access-a" }),
@@ -970,9 +1120,72 @@ describe("OID4VP request creation", () => {
                         includeTrustChain: false,
                     }),
                 },
+                evidence: new RecordPresentationEvidence(events),
             },
         );
     }
+
+    it("records the request once its request object is stored, before the offer is returned", async () => {
+        const writes: string[] = [];
+        const service = createService(
+            vi.fn(async () => {
+                writes.push("stored");
+            }),
+        );
+        events.record.mockImplementation(async () => {
+            writes.push("recorded");
+        });
+        const request = () =>
+            service.createRequest(
+                "presentation",
+                { reference: "case-42" },
+                "tenant",
+                false,
+                undefined,
+                requester,
+            );
+
+        const offer = await request();
+
+        expect(writes).toEqual(["stored", "recorded"]);
+        expect(
+            (service as any).createSession.execute.mock.calls[0][0].createdBy,
+        ).toBe("client:shop");
+        const [event] = events.record.mock.calls[0];
+        expect(event).toMatchObject({
+            type: "presentation.requested",
+            sessionId: offer.session,
+            details: {
+                protocol: "openid4vp",
+                requestedBy: { type: "client", clientId: "shop" },
+            },
+        });
+        // No evidence, no request.
+        events.record.mockRejectedValue(new Error("register down"));
+        await expect(request()).rejects.toThrow("register down");
+    });
+
+    it("leaves the evidence of an existing session to the authorization that created it", async () => {
+        const service = createService(vi.fn().mockResolvedValue(undefined));
+
+        await service.createRequest(
+            "presentation",
+            { session: "existing" },
+            "tenant",
+            false,
+        );
+
+        expect(events.record).not.toHaveBeenCalled();
+    });
+
+    it("creates no session without its requester, which would leave no evidence", async () => {
+        const service = createService(vi.fn());
+
+        await expect(
+            service.createRequest("presentation", {}, "tenant", false),
+        ).rejects.toThrow("needs its requester");
+        expect((service as any).createSession.execute).not.toHaveBeenCalled();
+    });
 
     it("reads a configured endpoint as a stored webhook of its tenant", async () => {
         const findOneBy = vi.fn().mockResolvedValue({
@@ -1012,7 +1225,14 @@ describe("OID4VP request creation", () => {
             webhookEndpointId: "results",
         });
 
-        await service.createRequest("presentation", {}, "tenant", false);
+        await service.createRequest(
+            "presentation",
+            {},
+            "tenant",
+            false,
+            undefined,
+            requester,
+        );
 
         const execute = (
             service as unknown as {
@@ -1032,6 +1252,8 @@ describe("OID4VP request creation", () => {
             { clientIdScheme: "openid_federation" },
             "tenant",
             false,
+            undefined,
+            requester,
         );
 
         expect(new URLSearchParams(offer.uri).get("client_id")).toBe(
@@ -1057,6 +1279,8 @@ describe("OID4VP request creation", () => {
                 { clientIdScheme: "openid_federation" },
                 "tenant",
                 false,
+                undefined,
+                requester,
             )
             .catch((error) => error);
 
@@ -1080,6 +1304,8 @@ describe("OID4VP request creation", () => {
                 { clientIdScheme: "openid_federation" },
                 "tenant",
                 false,
+                undefined,
+                requester,
             )
             .catch((error) => error);
 
@@ -1109,6 +1335,8 @@ describe("OID4VP request creation", () => {
                     { transaction_data: [entry(["pid", "card"])] },
                     "tenant",
                     false,
+                    undefined,
+                    requester,
                 )
                 .catch((error) => error);
 
@@ -1125,7 +1353,14 @@ describe("OID4VP request creation", () => {
             });
 
             const error = await service
-                .createRequest("presentation", {}, "tenant", false)
+                .createRequest(
+                    "presentation",
+                    {},
+                    "tenant",
+                    false,
+                    undefined,
+                    requester,
+                )
                 .catch((error) => error);
 
             expect(error.getStatus()).toBe(400);
@@ -1153,6 +1388,8 @@ describe("OID4VP request creation", () => {
                 { transaction_data: [entry(["pid"])] },
                 "tenant",
                 false,
+                undefined,
+                requester,
             );
 
             expect(createSession).toHaveBeenCalledWith(
@@ -1175,7 +1412,14 @@ describe("OID4VP request creation", () => {
 
         let settled = false;
         const offer = service
-            .createRequest("presentation", {}, "tenant", true, "https://rp")
+            .createRequest(
+                "presentation",
+                {},
+                "tenant",
+                true,
+                "https://rp",
+                requester,
+            )
             .finally(() => {
                 settled = true;
             });
@@ -1207,6 +1451,7 @@ describe("OID4VP request creation", () => {
                 "tenant",
                 true,
                 "https://rp",
+                requester,
             ),
         ).rejects.toThrow("database unavailable");
         expect(updateForTenant).toHaveBeenCalledExactlyOnceWith(
@@ -1227,6 +1472,7 @@ describe("OID4VP request creation", () => {
             "tenant",
             true,
             "https://rp/checkout",
+            requester,
         );
 
         expect(
@@ -1266,7 +1512,14 @@ describe("OID4VP request creation", () => {
             const service = createService(updateForTenant, presentationConfig);
 
             const error = await service
-                .createRequest("presentation", {}, "tenant", true, origin)
+                .createRequest(
+                    "presentation",
+                    {},
+                    "tenant",
+                    true,
+                    origin,
+                    requester,
+                )
                 .catch((error) => error);
 
             expect(error.getStatus()).toBe(400);
@@ -1309,6 +1562,7 @@ describe("OID4VP request creation", () => {
             "tenant",
             true,
             "https://shop.example",
+            requester,
         );
 
         expect(
@@ -1328,6 +1582,7 @@ describe("OID4VP request creation", () => {
             "tenant",
             false,
             "https://evil.example",
+            requester,
         );
 
         expect(
@@ -1344,7 +1599,14 @@ describe("OID4VP request creation", () => {
     it("stores the access key chain of the client_id on a new session", async () => {
         const service = createService(vi.fn().mockResolvedValue(undefined));
 
-        await service.createRequest("presentation", {}, "tenant", false);
+        await service.createRequest(
+            "presentation",
+            {},
+            "tenant",
+            false,
+            undefined,
+            requester,
+        );
 
         expect(
             (service as unknown as { createSession: { execute: unknown } })

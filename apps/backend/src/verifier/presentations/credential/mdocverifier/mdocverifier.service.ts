@@ -17,6 +17,7 @@ import {
 import * as x509 from "@peculiar/x509";
 import { Span } from "nestjs-otel";
 import { PinoLogger } from "nestjs-pino";
+import { noteForSession } from "../../../../platform/observability/log-context.js";
 import { VerificationProvenance } from "../../../../session/domain/session-outcome.js";
 import {
     decodeBase64UrlStrict,
@@ -26,6 +27,7 @@ import { MalformedCborError } from "../../../../shared/utils/cbor-map-keys.js";
 import {
     assertCertificateChainLength,
     CERTIFICATE_CHAIN_LENGTH_FAILURE,
+    CertificateChainTooLong,
 } from "../../../../shared/utils/certificate-chain-length.util.js";
 import { CERTIFICATE_PATH_LIMIT_FAILURE } from "../../../../shared/utils/certificate-path.util.js";
 import { MalformedStatusReferenceError } from "../../../../trust/domain/status-list-reference.js";
@@ -50,6 +52,8 @@ import {
     CredentialChainValidationService,
 } from "../credential-chain-validation.service.js";
 import {
+    type FailureLevel,
+    failureLogLevel,
     mapChainErrorToFailureType,
     statusFailureType,
     type VerificationFailureType,
@@ -173,14 +177,16 @@ export class MdocverifierService {
             // 1) Decode the device response. Buffer.from would skip
             // characters outside the base64url alphabet (RFC 4648 Section 3.3).
             const uint8Array = decodeBase64UrlStrict(vp, PRESENTATION);
-            const deviceResponse = DeviceResponse.decode(uint8Array);
+            const deviceResponse = decodeDeviceResponse(uint8Array);
             // The decoder keeps the last entry of a map that repeats a key,
             // so a repeated COSE header label is checked on the bytes.
             assertUniqueDeviceResponseMapKeys(uint8Array, deviceResponse);
             const mdocDocument = deviceResponse.documents?.[0];
 
             if (!mdocDocument) {
-                throw new Error("mDOC document not found in device response");
+                throw new MalformedDeviceResponseError(
+                    "mDOC document not found in device response",
+                );
             }
 
             // 2) Extract claims from the issuer signed data
@@ -301,6 +307,7 @@ export class MdocverifierService {
             // The library wraps these errors in one that reads like an
             // unavailable status list, so they are recorded here too.
             let refusedListReason: string | undefined;
+            let refusedListLevel: FailureLevel = "error";
             const verificationContext = withFetch(async (input, init) => {
                 try {
                     return await this.statusListVerifier.mdocFetch(
@@ -318,6 +325,11 @@ export class MdocverifierService {
                         error instanceof InvalidStatusListTokenError
                     ) {
                         refusedListReason = error.message;
+                        // A malformed uri is the credential's fault.
+                        refusedListLevel =
+                            error instanceof MalformedStatusReferenceError
+                                ? "warn"
+                                : "error";
                     }
                     throw error;
                 }
@@ -330,6 +342,9 @@ export class MdocverifierService {
             if (!revocationPolicy.enabled) {
                 this.logger.debug(
                     "Revocation policy is disabled, but status anchors are still attached for mDOC library compatibility",
+                );
+                noteForSession(
+                    "The credential's status was not checked: the status check is disabled",
                 );
             }
 
@@ -368,7 +383,7 @@ export class MdocverifierService {
                 );
             } catch (error) {
                 if (refusedListReason) {
-                    this.logger.warn(
+                    this.logger[refusedListLevel](
                         `mDOC verification failed: ${refusedListReason}`,
                     );
                     return {
@@ -396,6 +411,9 @@ export class MdocverifierService {
                                 : String(error),
                     },
                     "Status list or identifier list unavailable in best-effort mode, retrying mDOC verification without status check",
+                );
+                noteForSession(
+                    `The credential's status could not be checked: ${error instanceof Error ? error.message : String(error)}; accepted in best-effort mode`,
                 );
 
                 trustedCertificates = buildTrustedCertificates(false);
@@ -464,15 +482,15 @@ export class MdocverifierService {
             );
 
             if (!chainResult.verified) {
+                const failureType = this.mapChainErrorToFailureType(
+                    chainResult.error,
+                );
                 if (chainResult.errorDetails) {
-                    this.logger.warn(
+                    this.logger[failureLogLevel(failureType)](
                         `Certificate chain validation failed: ${chainResult.errorDetails}`,
                     );
                 }
 
-                const failureType = this.mapChainErrorToFailureType(
-                    chainResult.error,
-                );
                 const failureReason =
                     chainResult.errorDetails ||
                     chainResult.error ||
@@ -569,6 +587,7 @@ export class MdocverifierService {
             return reason;
         }
         this.logger.warn(`${reason}; accepting it in best-effort mode`);
+        noteForSession(`${reason}; accepted in best-effort mode`);
         return undefined;
     }
 
@@ -659,9 +678,11 @@ export class MdocverifierService {
             `Trusted certs: ${details.trustedCertsSummary}`,
         ].join(" | ");
 
-        this.logger.error(`mDOC verification failed: ${errorDetails}`);
-
         let failureType = this.classifyVerificationError(error);
+        this.logger[isRefusal(error) ? "warn" : "error"](
+            `mDOC verification failed: ${errorDetails}`,
+        );
+
         let failureReason = error?.message ?? String(error);
 
         // In some failing cases the mDOC library throws a signature-related error first,
@@ -1056,6 +1077,42 @@ export class MdocverifierService {
 /** A date as epoch seconds. */
 function epochSeconds(date: Date): number {
     return Math.floor(date.getTime() / 1000);
+}
+
+/** The wallet sent something that is no device response with a document. */
+class MalformedDeviceResponseError extends Error {}
+
+function decodeDeviceResponse(bytes: Uint8Array): DeviceResponse {
+    try {
+        return DeviceResponse.decode(bytes);
+    } catch (error) {
+        throw new MalformedDeviceResponseError(
+            error instanceof Error ? error.message : String(error),
+            { cause: error },
+        );
+    }
+}
+
+/**
+ * Whether a check found the mDOC at fault. Anything else is worth an error in
+ * the log: a status list or identifier list that could not be fetched or
+ * verified, and errors nobody expected. The failure type does not tell them
+ * apart: a list with a broken signature is `signature_invalid` as well.
+ */
+function isRefusal(error: unknown): boolean {
+    if (
+        error instanceof MalformedCborError ||
+        error instanceof MalformedBase64UrlError ||
+        error instanceof MalformedDeviceResponseError ||
+        error instanceof CertificateChainTooLong ||
+        revocationFailureType(error)
+    ) {
+        return true;
+    }
+    return (
+        error instanceof VerificationError &&
+        error.assessment.check !== "Status information must be valid"
+    );
 }
 
 /**

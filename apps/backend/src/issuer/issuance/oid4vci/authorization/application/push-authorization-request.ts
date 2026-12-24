@@ -4,6 +4,10 @@ import {
     type RequestLike,
 } from "@openid4vc/oauth2";
 import { v4 } from "uuid";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { CreateSession } from "../../../../../session/application/create-session.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
@@ -11,7 +15,6 @@ import type { SessionAuthorization } from "../../../../../session/domain/session
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
-import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import {
     assertOfferRedeemable,
@@ -36,6 +39,10 @@ import type {
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
+import {
+    offerOfPushedRequest,
+    verifyRecordedClientAttestation,
+} from "./record-client-attestation.js";
 import { NOTHING_PRESENTED, updateRedeemableIssuance } from "./redeem-offer.js";
 import {
     assertNoInteractiveSteps,
@@ -78,6 +85,7 @@ export class PushAuthorizationRequest {
         private readonly clientAttestation: ClientAttestationVerifier,
         private readonly dpopProofs: DpopProofReplayRegistry,
         private readonly unknownConfigurations: UnknownCredentialConfigurations,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     async execute({
@@ -104,9 +112,14 @@ export class PushAuthorizationRequest {
             builtInServer,
         );
 
-        await verifyClientAttestation(
-            "par",
-            () =>
+        // An accepted attestation is recorded at the token endpoint only:
+        // a wallet can push requests for an offer without limit.
+        await verifyRecordedClientAttestation({
+            events: this.events,
+            tenantId,
+            endpoint: "par",
+            attestationJwt: clientAttestation?.clientAttestationJwt,
+            verify: () =>
                 this.clientAttestation.verify(
                     tenantId,
                     clientAttestation,
@@ -115,9 +128,18 @@ export class PushAuthorizationRequest {
                     walletAttestationPolicy.walletProviderTrustLists,
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
-            `tenant ${tenantId}`,
-            { registry: this.dpopProofs, attestation: clientAttestation },
-        );
+            findSubject: () =>
+                offerOfPushedRequest(
+                    this.sessions,
+                    tenantId,
+                    body?.issuer_state,
+                ),
+            context: `tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
+        });
 
         assertValidPushedAuthorizationRequest(body);
 

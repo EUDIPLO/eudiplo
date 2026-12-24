@@ -398,6 +398,8 @@ describe("AuthorizationServersService OID4VP callback", () => {
                 scopes: vi.fn().mockResolvedValue([]),
             },
         );
+        const recordQuietly = vi.fn();
+        (authorizationServers as any).events = { recordQuietly };
         const call = (
             responseCode?: string,
             error?: string,
@@ -411,7 +413,7 @@ describe("AuthorizationServersService OID4VP callback", () => {
                 error,
                 errorDescription,
             );
-        return { call, session, sessionRepository };
+        return { call, session, sessionRepository, recordQuietly };
     }
 
     it.each([
@@ -465,7 +467,8 @@ describe("AuthorizationServersService OID4VP callback", () => {
     it.each(["expired", "cancelled"])(
         "ends the authorization with invalid_request once the presentation is %s",
         async (status) => {
-            const { call, session, sessionRepository } = callback({ status });
+            const { call, session, sessionRepository, recordQuietly } =
+                callback({ status });
 
             const location = new URL(await call());
 
@@ -474,6 +477,12 @@ describe("AuthorizationServersService OID4VP callback", () => {
                 "OID4VP verification did not complete successfully",
             );
             expect(session.status).toBe(ChainedAsSessionStatus.EXPIRED);
+            expect(recordQuietly).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    outcome: "failure",
+                    reason: `The presentation session is ${status}`,
+                }),
+            );
             // Ended only while the presentation was still awaited.
             expect(sessionRepository.expireIfStatus).toHaveBeenCalledWith(
                 "tenant-1",
@@ -483,6 +492,29 @@ describe("AuthorizationServersService OID4VP callback", () => {
             expect(sessionRepository.save).not.toHaveBeenCalled();
         },
     );
+
+    it("records a failed presentation without text the wallet or the caller chose", async () => {
+        const { call, recordQuietly } = callback({
+            status: "failed",
+            errorReason: "Wallet error: access_denied: Jane Doe said no",
+        });
+
+        await call(undefined, "access_denied", "free text");
+
+        expect(recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                sessionId: "issuer-state",
+                type: "presentation.verified",
+                outcome: "failure",
+                reason: "The presentation could not be verified",
+                // Session log only.
+                diagnosis: "Wallet error: access_denied: Jane Doe said no",
+            }),
+        );
+        expect(JSON.stringify(recordQuietly.mock.calls)).not.toContain(
+            "free text",
+        );
+    });
 
     it("issues the code for the verifier session's response_code", async () => {
         const { call, session } = callback({
@@ -683,5 +715,59 @@ describe("AuthorizationServersService refresh token rotation", () => {
         expect(stored.refreshToken).toBe(
             hashRefreshToken(fulfilled[0].value.refresh_token!),
         );
+    });
+});
+
+describe("AuthorizationServersService refused token requests", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ now: NOW });
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    async function refused(
+        offer: Record<string, unknown>,
+        codeVerifier = CODE_VERIFIER,
+    ) {
+        const { authorizationServers } = service(
+            undefined,
+            authorizedSession(),
+        );
+        const recordQuietly = vi.fn();
+        Object.assign(authorizationServers as any, {
+            events: { recordQuietly },
+            sessionStore: {
+                getForTenant: vi.fn().mockResolvedValue({
+                    credentialConfigurationIds: ["pid"],
+                    ...offer,
+                }),
+            },
+        });
+        await expect(
+            authorizationServers.handleToken("tenant-1", "pid-auth", {
+                ...codeRequest,
+                code_verifier: codeVerifier,
+            } as ChainedAsTokenRequestDto),
+        ).rejects.toMatchObject({ response: { error: "invalid_grant" } });
+        return recordQuietly;
+    }
+
+    it("are recorded for the issuance session", async () => {
+        expect(
+            await refused({}, "w".repeat(43)),
+        ).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                sessionId: "issuer-state",
+                type: "issuance.rejected",
+                details: expect.objectContaining({
+                    authorizationServer: "presentation",
+                }),
+            }),
+        );
+    });
+
+    it("are not recorded once the offer is redeemed", async () => {
+        expect(await refused({ consumed: true })).not.toHaveBeenCalled();
     });
 });

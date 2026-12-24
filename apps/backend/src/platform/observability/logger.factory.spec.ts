@@ -1,35 +1,36 @@
-import type { ConfigService } from "@nestjs/config";
-import type { SerializedRequest } from "pino";
-import { describe, expect, it } from "vitest";
-import type { LogTargets } from "./log-transport.js";
+import { Logger as NestPinoLogger, type PinoLogger } from "nestjs-pino";
+import { type SerializedRequest, type TransportTargetOptions } from "pino";
+import { pinoHttp } from "pino-http";
+import { describe, expect, it, vi } from "vitest";
+import { logConfig } from "../../../test/shared/log-config.js";
 import { createLoggerOptions } from "./logger.factory.js";
+import { OtelLogLevelProcessor } from "./otel-log-level.js";
+
+/** The options and log targets the backend builds from these variables. */
+function configured(variables: Record<string, unknown>) {
+    const config = logConfig(variables);
+    const lines: string[] = [];
+    let targets: TransportTargetOptions[] = [];
+    const [options, stream] = createLoggerOptions(config, (given) => {
+        targets = given;
+        return { write: (line: string) => void lines.push(line) };
+    }).pinoHttp as [
+        Parameters<typeof pinoHttp>[0] & { level: string },
+        Parameters<typeof pinoHttp>[1],
+    ];
+    return { options, stream, targets, lines };
+}
 
 /** The HTTP logger as configured with LOG_ENABLE_HTTP_LOGGER=true. */
 function httpLogger() {
-    const values: Record<string, unknown> = {
+    return configured({
         LOG_ENABLE_HTTP_LOGGER: true,
-        LOG_HTTP_RESPONSE_BODY: false,
-        LOG_TO_FILE: false,
-        LOG_FILE_PATH: "",
-        LOG_HTTP_RESPONSE_BODY_MAX_LENGTH: 0,
-        LOG_REDACT_SENSITIVE_DATA: true,
         OTEL_SDK_DISABLED: true,
-        LOG_LEVEL: "info",
+    }).options as unknown as {
+        autoLogging: { ignore: (req: unknown) => boolean };
+        serializers: { req: (req: SerializedRequest) => unknown };
+        customReceivedMessage: (req: unknown) => string;
     };
-    const config = {
-        get: (key: string) => values[key],
-        getOrThrow: (key: string) => values[key],
-    } as unknown as ConfigService;
-    const [options] = createLoggerOptions(config, () => ({
-        write: () => undefined,
-    })).pinoHttp as [
-        {
-            autoLogging: { ignore: (req: unknown) => boolean };
-            serializers: { req: (req: SerializedRequest) => unknown };
-            customReceivedMessage: (req: unknown) => string;
-        },
-    ];
-    return options;
 }
 
 describe("HTTP logger", () => {
@@ -64,67 +65,134 @@ describe("HTTP logger", () => {
 });
 
 describe("log targets", () => {
-    it("puts console and file in the local transport and OpenTelemetry in the remote one", () => {
-        const values: Record<string, unknown> = {
-            LOG_ENABLE_HTTP_LOGGER: true,
-            LOG_HTTP_RESPONSE_BODY: false,
-            LOG_TO_FILE: true,
-            LOG_FILE_PATH: "/tmp/eudiplo.log",
-            LOG_HTTP_RESPONSE_BODY_MAX_LENGTH: 0,
-            LOG_REDACT_SENSITIVE_DATA: true,
-            OTEL_SDK_DISABLED: false,
+    it("writes to console and file, and leaves OpenTelemetry to the instrumentation", () => {
+        const { options, targets } = configured({
             LOG_LEVEL: "warn",
-        };
-        const config = {
-            get: (key: string) => values[key],
-            getOrThrow: (key: string) => values[key],
-        } as unknown as ConfigService;
-        const destination = { write: () => undefined };
-        let targets: LogTargets | undefined;
+            LOG_TO_FILE: true,
+        });
 
-        const [options, stream] = createLoggerOptions(config, (given) => {
-            targets = given;
-            return destination;
-        }).pinoHttp as [Record<string, unknown>, unknown];
-
-        expect(targets?.local.map((target) => target.target)).toEqual([
-            "pino-pretty",
-            "pino/file",
+        // A target that also sends to the collector would store every line
+        // twice.
+        expect(targets.map(({ target, level }) => [target, level])).toEqual([
+            ["pino-pretty", "warn"],
+            ["pino/file", "warn"],
         ]);
-        expect(targets?.remote.map((target) => target.target)).toEqual([
-            "pino-opentelemetry-transport",
-        ]);
-        expect(targets?.level).toBe("warn");
-        expect(stream).toBe(destination);
-        // A transport option would start a third worker that no stop knows.
+        // A transport option would start a second worker that no stop knows.
         expect(options).not.toHaveProperty("transport");
     });
 
-    it("has no remote targets with OpenTelemetry disabled", () => {
-        const values: Record<string, unknown> = {
-            LOG_ENABLE_HTTP_LOGGER: true,
-            LOG_HTTP_RESPONSE_BODY: false,
-            LOG_TO_FILE: false,
-            LOG_FILE_PATH: "",
-            LOG_HTTP_RESPONSE_BODY_MAX_LENGTH: 0,
-            LOG_REDACT_SENSITIVE_DATA: true,
-            OTEL_SDK_DISABLED: true,
-            LOG_LEVEL: "info",
-        };
-        const config = {
-            get: (key: string) => values[key],
-            getOrThrow: (key: string) => values[key],
-        } as unknown as ConfigService;
-        let targets: LogTargets | undefined;
-
-        createLoggerOptions(config, (given) => {
-            targets = given;
-            return { write: () => undefined };
+    it("writes JSON lines to stdout with LOG_FORMAT=json", () => {
+        const { targets } = configured({
+            LOG_LEVEL: "warn",
+            LOG_FORMAT: "json",
         });
 
-        expect(targets?.local.map((target) => target.target)).toEqual([
-            "pino-pretty",
+        expect(targets).toEqual([
+            {
+                target: "pino/file",
+                level: "warn",
+                options: { destination: 1 },
+            },
         ]);
-        expect(targets?.remote).toEqual([]);
+    });
+
+    it.each([
+        ["warn", "info", false, "info", 1],
+        ["info", "warn", false, "info", 0],
+        ["warn", "warn", false, "warn", 0],
+        ["warn", "info", true, "warn", 0],
+    ])(
+        "LOG_LEVEL=%s, LOG_OTEL_LEVEL=%s, OTEL_SDK_DISABLED=%s: the logger runs at %s and the console at LOG_LEVEL",
+        (LOG_LEVEL, LOG_OTEL_LEVEL, OTEL_SDK_DISABLED, expected, exported) => {
+            const { options, targets } = configured({
+                LOG_LEVEL,
+                LOG_OTEL_LEVEL,
+                OTEL_SDK_DISABLED,
+            });
+
+            expect(options.level).toBe(expected);
+            expect(targets[0].level).toBe(LOG_LEVEL);
+
+            // An info record is exported only when LOG_OTEL_LEVEL says so.
+            const onEmit = vi.fn();
+            new OtelLogLevelProcessor({ onEmit } as never).onEmit({
+                severityNumber: 9,
+            } as never);
+            expect(onEmit).toHaveBeenCalledTimes(exported);
+        },
+    );
+});
+
+describe("logged errors", () => {
+    /** A Nest logger on the options of the backend, as nestjs-pino wires it. */
+    function nestLogger() {
+        const { options, stream, lines } = configured({});
+        const { logger } = pinoHttp(options, stream);
+        const nest = new NestPinoLogger(logger as unknown as PinoLogger, {});
+        return { nest, lines };
+    }
+
+    it("logs the error of logger.error(message, error) without the request's secrets", () => {
+        const { nest, lines } = nestLogger();
+        const error = Object.assign(
+            new Error("Request failed with status code 401", {
+                cause: new Error("the cause"),
+            }),
+            {
+                code: "ERR_BAD_REQUEST",
+                config: {
+                    headers: { Authorization: "Basic c2VjcmV0" },
+                    data: "client_secret=hunter2",
+                },
+                response: { status: 401, data: { id_token: "personal" } },
+                toJSON: () => ({ config: "client_secret=hunter2" }),
+            },
+        );
+
+        // Nest appends the context of `new Logger("ChainedAsService")`.
+        nest.error("Failed to exchange code", error, "ChainedAsService");
+
+        const line = JSON.parse(lines[0]);
+        expect(line).toMatchObject({
+            msg: "Failed to exchange code",
+            context: "ChainedAsService",
+            err: {
+                type: "Error",
+                message: "Request failed with status code 401: the cause",
+                code: "ERR_BAD_REQUEST",
+                status: 401,
+            },
+        });
+        expect(line.err.stack).toContain("caused by: Error: the cause");
+        expect(lines[0]).not.toMatch(/c2VjcmV0|hunter2|personal/);
+    });
+
+    it("logs the errors of an AggregateError, whose own message is empty", () => {
+        const { nest, lines } = nestLogger();
+        const refused = Object.assign(new Error("connect ECONNREFUSED ::1"), {
+            code: "ECONNREFUSED",
+            secret: "hunter2",
+        });
+
+        nest.error("Unreachable", new AggregateError([refused]), "Fetcher");
+
+        expect(JSON.parse(lines[0]).err.aggregateErrors).toEqual([
+            expect.objectContaining({
+                message: "connect ECONNREFUSED ::1",
+                code: "ECONNREFUSED",
+            }),
+        ]);
+        expect(lines[0]).not.toContain("hunter2");
+    });
+
+    it("still logs a stack passed as text, as Nest's own exception handler does", () => {
+        const { nest, lines } = nestLogger();
+
+        nest.error("Broken", "Error: Broken\n    at a.js:1:1", "Handler");
+
+        expect(JSON.parse(lines[0]).err).toMatchObject({
+            message: "Broken",
+            stack: "Error: Broken\n    at a.js:1:1",
+        });
     });
 });

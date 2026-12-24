@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { WebhookWalletUnitRevocationNotifier } from "./wallet-unit-revocation.adapters.js";
 
@@ -106,10 +107,16 @@ describe("WebhookWalletUnitRevocationNotifier", () => {
             configurationEndpoint: "lifecycle",
             deliveryError: new Error("HTTP 500"),
         });
+        const logged = vi.spyOn(Logger.prototype, "warn").mockReturnValue();
 
         await expect(
             notifier.credentialsRevoked(event),
         ).resolves.toBeUndefined();
+        expect(logged).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: "session-1" },
+            expect.stringContaining("HTTP 500"),
+        );
+        logged.mockRestore();
     });
 
     it("falls back to the offer's endpoint when the configuration's no longer exists", async () => {

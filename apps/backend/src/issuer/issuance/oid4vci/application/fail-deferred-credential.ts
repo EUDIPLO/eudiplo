@@ -3,6 +3,10 @@ import {
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
 import {
+    EVENT_REASONS,
+    type EventReason,
+} from "../../../../event-register/domain/event-reasons.js";
+import {
     type EventRecorder,
     NO_EVENTS,
 } from "../../../../event-register/ports/event-recorder.js";
@@ -19,6 +23,8 @@ export interface FailDeferredCredentialInput {
     tenantId: string;
     transactionId: string;
     errorMessage?: string;
+    /** Why EUDIPLO itself fails the transaction; takes the place of `errorMessage`. */
+    reason?: EventReason;
     /**
      * The credential configurations the caller is limited to
      * (`allowedIssuanceConfigs`): a transaction of another one is treated as
@@ -53,7 +59,10 @@ export class FailDeferredCredential {
         )
             return null;
 
-        const reason = input.errorMessage ?? "Transaction marked as failed";
+        const reason =
+            input.reason ??
+            input.errorMessage ??
+            "Transaction marked as failed";
         const failed = await this.transactions.markFailed(
             input.tenantId,
             input.transactionId,
@@ -65,7 +74,9 @@ export class FailDeferredCredential {
             sessionId: transaction.sessionId,
             type: "deferred.failed",
             outcome: "failure",
-            reason,
+            // The caller's text stays with the transaction, which is deleted.
+            reason: input.reason ?? EVENT_REASONS.deferredMarkedFailed,
+            diagnosis: input.reason ? undefined : reason,
             details: {
                 transactionId: input.transactionId,
                 credentialConfigurationId:

@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import type { AuditLogService } from "../../../../audit-log/audit-log.service.js";
 import {
     type EventRecorder,
@@ -16,16 +17,19 @@ import {
  * Records approvals and rejections of deferred transactions in the tenant's
  * audit log (who decided, when, the dataset digest, the reason and its
  * text) and in its event register (`deferred.approved`,
- * `deferred.rejected`: identifiers, the digest and the reason code only).
+ * `deferred.rejected`: identifiers, a keyed digest of the dataset digest and
+ * the reason code only).
  * Each decision is also reported to the webhooks. Claim values are never
  * recorded.
  */
 export class DeferredDecisionRecorder implements DeferredDecisionLog {
+    private readonly logger = new Logger(DeferredDecisionRecorder.name);
+
     constructor(
         private readonly auditLog: Pick<AuditLogService, "record">,
         private readonly events: Pick<
             EventRecorder,
-            "recordQuietly"
+            "recordQuietly" | "keyedDigest"
         > = NO_EVENTS,
         private readonly transactionEvents: DeferredTransactionEvents = NO_DEFERRED_TRANSACTION_EVENTS,
     ) {}
@@ -75,7 +79,7 @@ export class DeferredDecisionRecorder implements DeferredDecisionLog {
             details: {
                 transactionId: decision.transactionId,
                 credentialConfigurationId: decision.credentialConfigurationId,
-                ...digest,
+                ...(await this.keyedDatasetDigest(decision)),
                 ...approvals,
                 ...(decision.reason ? { reason: decision.reason } : {}),
             },
@@ -91,5 +95,30 @@ export class DeferredDecisionRecorder implements DeferredDecisionLog {
             ...(decision.approvals ? { approvals: decision.approvals } : {}),
             ...(decision.status ? { status: decision.status } : {}),
         });
+    }
+
+    /**
+     * The dataset digest as the register keeps it: an unkeyed hash of claims
+     * could be tested against guesses for as long as the register exists.
+     */
+    private async keyedDatasetDigest({
+        tenantId,
+        transactionId,
+        datasetDigest,
+    }: DeferredDecision): Promise<{ datasetDigest?: string }> {
+        if (!datasetDigest) return {};
+        try {
+            return {
+                datasetDigest: await this.events.keyedDigest(
+                    tenantId,
+                    datasetDigest,
+                ),
+            };
+        } catch (error) {
+            this.logger.error(
+                `[${tenantId}] Recording the decision on deferred transaction ${transactionId} without its dataset digest: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return {};
+        }
     }
 }

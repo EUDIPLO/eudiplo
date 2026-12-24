@@ -28,7 +28,7 @@ export class RegisterEventResponseDto {
         type: String,
         nullable: true,
         description:
-            "The caller's reference of the session (`reference` of the offer request), if any",
+            "The caller's reference of the session (`reference` of the offer request), if any; always null in events recorded with `EVENT_REGISTER_REFERENCE=false`",
     })
     reference!: string | null;
 
@@ -38,7 +38,12 @@ export class RegisterEventResponseDto {
     @ApiProperty({ enum: EVENT_OUTCOMES })
     outcome!: "success" | "failure";
 
-    @ApiProperty({ type: String, nullable: true })
+    @ApiProperty({
+        type: String,
+        nullable: true,
+        description:
+            "Why the step failed, as a general text that leaves out causes which can quote a request",
+    })
     reason!: string | null;
 
     @ApiProperty({

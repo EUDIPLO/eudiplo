@@ -85,6 +85,24 @@ export function mapChainErrorToFailureType(
 }
 
 /**
+ * Whether the presentation was at fault, not the verifier, which could not
+ * load a trust list, status list or certificate revocation list.
+ */
+export function isPresentationFault(type: VerificationFailureType): boolean {
+    return type !== "trust_list_unavailable";
+}
+
+/**
+ * Log level of a verification failure: a refusal is a warning, a list that
+ * could not be loaded an error.
+ */
+export function failureLogLevel(type: VerificationFailureType): FailureLevel {
+    return isPresentationFault(type) ? "warn" : "error";
+}
+
+export type FailureLevel = "warn" | "error";
+
+/**
  * Short, user-facing message for a failure type. Intended for the DC API /
  * `direct_post` response and `session.errorReason` — safe to show in a UI. The
  * verbose reason (certificate subjects, thumbprints, configured lists) stays in

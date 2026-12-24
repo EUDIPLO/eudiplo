@@ -10,6 +10,10 @@ import { TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
+import {
+    EVENT_REASONS,
+    type EventReason,
+} from "../../../../../event-register/domain/event-reasons.js";
 import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
 import {
     EVENT_RECORDER,
@@ -55,6 +59,10 @@ import {
 import { assertNoDisabledGrant } from "../application/assert-no-disabled-grant.js";
 import { HostedSealedRefresh } from "../application/hosted-sealed-refresh.js";
 import {
+    offerOfPushedRequest,
+    verifyRecordedClientAttestation,
+} from "../application/record-client-attestation.js";
+import {
     presentedCredentials,
     redeemableIssuance,
     updateRedeemableIssuance,
@@ -70,7 +78,6 @@ import {
     startWalletInitiatedIssuance,
 } from "../application/wallet-initiated-issuance.js";
 import { heldByAuthorizationServer } from "../domain/chained-as-session.js";
-import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import { oid4vpServer } from "../domain/sealed-refresh-grant.js";
 import {
@@ -101,12 +108,21 @@ import {
     grantedTokenResponse,
     issueRefreshTokenIfEnabled,
     persistTokenRequestSession,
+    recordingTokenRejection,
     resolveSessionForTokenRequest,
     resolveTokenBinding,
     resolveWalletAttestationPolicy,
     retainSessionForIssuedTokens,
+    type TokenRequestSubject,
     verifyChainedAsDpopProof,
 } from "../shared/index.js";
+
+/** Why a presentation that ended without a result does not count. */
+const ENDED_PRESENTATION_REASONS: Partial<Record<SessionStatus, EventReason>> =
+    {
+        [SessionStatus.Expired]: EVENT_REASONS.presentationExpired,
+        [SessionStatus.Cancelled]: EVENT_REASONS.presentationCancelled,
+    };
 
 type Oid4VpManagedAuthorizationServerConfig =
     ManagedAuthorizationServerConfig & {
@@ -349,9 +365,15 @@ export class AuthorizationServersService {
             config,
         );
 
-        await verifyClientAttestation(
-            "par",
-            () =>
+        // An accepted attestation is recorded at the token endpoint only:
+        // a wallet can push requests for an offer without limit.
+        await verifyRecordedClientAttestation({
+            events: this.events,
+            tenantId,
+            endpoint: "par",
+            authorizationServer: "presentation",
+            attestationJwt: clientAttestation?.clientAttestationJwt,
+            verify: () =>
                 this.walletAttestationService.verifyWalletAttestation(
                     tenantId,
                     clientAttestation,
@@ -363,9 +385,18 @@ export class AuthorizationServersService {
                     walletAttestationPolicy.walletProviderTrustLists,
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
-            `PAR at authorization server ${authorizationServerId} of tenant ${tenantId}`,
-            { registry: this.dpopProofs, attestation: clientAttestation },
-        ).catch((error) => {
+            findSubject: () =>
+                offerOfPushedRequest(
+                    this.sessionStore,
+                    tenantId,
+                    request.issuer_state,
+                ),
+            context: `PAR at authorization server ${authorizationServerId} of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
+        }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
 
@@ -580,11 +611,28 @@ export class AuthorizationServersService {
             verifierSession.status !== SessionStatus.Completed &&
             isTerminalStatus(verifierSession.status);
         if (endedWithoutSuccess) {
-            await this.sessionRepository.expireIfStatus(
+            const ended = await this.sessionRepository.expireIfStatus(
                 session.tenantId,
                 session.id,
                 session.status,
             );
+            // The register keeps no text the wallet chose, and the error of the
+            // query is ignored altogether: anyone can call this URL.
+            if (ended)
+                await this.events.recordQuietly({
+                    tenantId,
+                    sessionId: session.issuerState ?? null,
+                    type: "presentation.verified",
+                    outcome: "failure",
+                    reason:
+                        ENDED_PRESENTATION_REASONS[verifierSession.status] ??
+                        EVENT_REASONS.presentationNotVerified,
+                    diagnosis: verifierSession.errorReason ?? undefined,
+                    details: {
+                        step: "openid4vp_authorization_server",
+                        presentationSessionId: verifierSession.id,
+                    },
+                });
             return buildAuthorizationErrorRedirect(
                 session.redirectUri,
                 error ?? "invalid_request",
@@ -624,7 +672,6 @@ export class AuthorizationServersService {
             details: {
                 step: "openid4vp_authorization_server",
                 presentationSessionId: verifierSession.id,
-                // The verifier completes a session only when every check passed.
                 checks: ALL_PRESENTATION_CHECKS_PASSED,
             },
         });
@@ -653,6 +700,36 @@ export class AuthorizationServersService {
             clientAttestationPopJwt: string;
         },
     ): Promise<ChainedAsTokenResponseDto> {
+        return recordingTokenRejection(
+            this.events,
+            tenantId,
+            "presentation",
+            (found) =>
+                this.exchangeToken(
+                    found,
+                    tenantId,
+                    authorizationServerId,
+                    request,
+                    dpopJwt,
+                    clientAttestation,
+                ),
+        );
+    }
+
+    /** @param found Gets the issuance session once the grant names it */
+    private async exchangeToken(
+        found: TokenRequestSubject,
+        tenantId: string,
+        authorizationServerId: string,
+        request: ChainedAsTokenRequestDto,
+        dpopJwt: string | undefined,
+        clientAttestation:
+            | {
+                  clientAttestationJwt: string;
+                  clientAttestationPopJwt: string;
+              }
+            | undefined,
+    ): Promise<ChainedAsTokenResponseDto> {
         const config = await this.getAuthorizationServerConfig(
             tenantId,
             authorizationServerId,
@@ -676,9 +753,13 @@ export class AuthorizationServersService {
             issuanceConfig,
             config,
         );
-        await verifyClientAttestation(
-            "token",
-            () =>
+        const recordAttestation = await verifyRecordedClientAttestation({
+            events: this.events,
+            tenantId,
+            endpoint: "token",
+            authorizationServer: "presentation",
+            attestationJwt: clientAttestation?.clientAttestationJwt,
+            verify: () =>
                 this.walletAttestationService.verifyWalletAttestation(
                     tenantId,
                     clientAttestation,
@@ -690,9 +771,20 @@ export class AuthorizationServersService {
                     walletAttestationPolicy.walletProviderTrustLists,
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 ),
-            `token request at authorization server ${authorizationServerId} of tenant ${tenantId}`,
-            { registry: this.dpopProofs, attestation: clientAttestation },
-        ).catch((error) => {
+            findSubject: () =>
+                resolveSessionForTokenRequest(
+                    this.sessionRepository,
+                    tenantId,
+                    oid4vpServer(authorizationServerId),
+                    request,
+                    refreshTokenPolicy(config.token),
+                ).then(({ issuerState }) => ({ id: issuerState })),
+            context: `token request at authorization server ${authorizationServerId} of tenant ${tenantId}`,
+            replay: {
+                registry: this.dpopProofs,
+                attestation: clientAttestation,
+            },
+        }).catch((error) => {
             throw toOAuthHttpError(error, this.logger);
         });
 
@@ -704,6 +796,7 @@ export class AuthorizationServersService {
             request,
             refreshTokenPolicy(config.token),
         );
+        found.issuanceSessionId = session.issuerState;
         await assertTokenRequestSessionValid(
             this.sessionRepository,
             session,
@@ -722,7 +815,12 @@ export class AuthorizationServersService {
                     tenantId,
                     session.issuerState,
                     "invalid_grant",
-                );
+                ).catch((error) => {
+                    // A redeemed or expired offer can be requested without
+                    // limit and has nothing left to record.
+                    found.issuanceSessionId = undefined;
+                    throw error;
+                });
                 redemption.credentials = await presentedCredentials(
                     this.sessionStore,
                     tenantId,
@@ -874,6 +972,7 @@ export class AuthorizationServersService {
             session,
             request,
         );
+        await recordAttestation({ id: session.issuerState });
         await this.events.recordQuietly({
             tenantId,
             sessionId: session.issuerState ?? null,

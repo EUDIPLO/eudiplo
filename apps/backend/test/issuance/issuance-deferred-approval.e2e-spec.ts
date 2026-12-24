@@ -324,10 +324,12 @@ describe("Issuance - deferred issuance with approval", () => {
         expect(approvedEvent.details).toEqual({
             transactionId: deferred.transactionId,
             credentialConfigurationId: single,
-            datasetDigest: listed.datasetDigest,
+            // Keyed, unlike the one of the approval API.
+            datasetDigest: expect.stringMatching(/^hmac-sha-256:[0-9a-f]{64}$/),
             approvalsGiven: 1,
             approvalsRequired: 1,
         });
+        expect(JSON.stringify(events.body)).not.toContain(listed.datasetDigest);
         expect(
             events.body.map((event: { type: string }) => event.type),
         ).toContain("deferred.completed");

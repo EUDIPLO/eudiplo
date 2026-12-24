@@ -14,6 +14,14 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
+import {
+    type AuditLogRequestMeta,
+    AuditLogService,
+} from "../../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    resolveAuditActor,
+} from "../../audit-log/audit-log-context.util.js";
 import { configAllowListAllows } from "../../auth/client/domain/config-allow-list.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
@@ -42,6 +50,7 @@ export class VerifierOfferController {
         private readonly iso18013Service: Iso18013Service,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        private readonly auditLog: AuditLogService,
     ) {}
 
     /**
@@ -96,6 +105,7 @@ export class VerifierOfferController {
         @Res() res: Response,
         @Body() body: PresentationRequest,
         @Token() user: TokenPayload,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ) {
         // The client's allow-list, when it has one, limits the configurations;
         // an empty list allows none.
@@ -117,17 +127,36 @@ export class VerifierOfferController {
         // page. allowedOrigins of the configuration may limit it further.
         const expectedOrigin = body.expected_origin;
 
+        const actor = resolveAuditActor(user);
+        // `display` is the client ID, also for a user.
+        const requester = { type: actor.type, clientId: actor.display };
+        // The event register does not name a user, so the audit log does,
+        // which can be pruned. Here, not with @Audited: with @Res() the
+        // interceptor does not see the answer.
+        const auditRequest = async (sessionId: string) => {
+            if (actor.type !== "user") return;
+            await this.auditLog.recordSafely({
+                tenantId: user.entity!.id,
+                actionType: "presentation_requested",
+                actor,
+                after: { sessionId, presentationConfigId: body.requestId },
+                requestMeta,
+            });
+        };
+
         // ISO 18013-7 Annex C: org.iso.mdoc via DC API
         if (body.response_type === ResponseType.ISO_18013_7) {
             const offer = await this.iso18013Service.createOffer(
                 body.requestId,
                 user.entity!.id,
                 expectedOrigin,
+                requester,
                 body.skewSeconds,
                 body.webhook,
                 body.reference,
                 body.transaction_data,
             );
+            await auditRequest(offer.session);
             return res.status(201).json(offer);
         }
 
@@ -144,7 +173,9 @@ export class VerifierOfferController {
             user.entity!.id,
             body.response_type === ResponseType.DC_API,
             expectedOrigin,
+            requester,
         );
+        await auditRequest(values.session);
         values.uri = `openid4vp://?${values.uri}`;
         values.crossDeviceUri = `openid4vp://?${values.crossDeviceUri}`;
         res.status(201).json(values);

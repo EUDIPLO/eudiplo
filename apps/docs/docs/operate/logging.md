@@ -16,18 +16,37 @@ import ConfigTable from "@site/src/components/ConfigTable";
 
 `LOG_LEVEL` accepts `trace`, `debug`, `info`, `warn`, `error` and `fatal`. Its
 default is `debug`, but `warn` when `NODE_ENV=production`, which the container
-image sets. Set `LOG_LEVEL=info` to see startup and flow messages in a container.
+image sets. Set `LOG_LEVEL=info` to see startup messages in a container.
 
-The backend writes logs to up to three destinations at the same level:
+The backend writes logs to up to three destinations:
 
-| Destination            | Format                         | Enabled by                                           |
-| ---------------------- | ------------------------------ | ---------------------------------------------------- |
-| Console (stdout)       | Human-readable (pino-pretty)   | always                                               |
-| File                   | JSON, one object per line      | `LOG_TO_FILE=true`, path `LOG_FILE_PATH`             |
-| OpenTelemetry (Loki)   | OTLP log records with trace IDs | always, unless `OTEL_SDK_DISABLED=true` ([Monitoring](monitoring.md)) |
+| Destination            | Format                         | Level | Enabled by                                           |
+| ---------------------- | ------------------------------ | ----- | ---------------------------------------------------- |
+| Console (stdout)       | Human-readable (pino-pretty), or JSON with `LOG_FORMAT=json` | `LOG_LEVEL` | always |
+| File                   | JSON, one object per line      | `LOG_LEVEL` | `LOG_TO_FILE=true`, path `LOG_FILE_PATH`             |
+| OpenTelemetry (Loki)   | OTLP log records with trace IDs | `LOG_OTEL_LEVEL` | always, unless `OTEL_SDK_DISABLED=true` ([Monitoring](monitoring.md)) |
 
-For structured logs in a log platform, use the OpenTelemetry export or the JSON
-file. The file is not rotated; use `logrotate` or similar.
+`LOG_OTEL_LEVEL` is the value of `LOG_LEVEL` unless you set it. For example,
+`LOG_LEVEL=warn` with `LOG_OTEL_LEVEL=info` keeps the console quiet and sends
+informational messages to Loki. The steps of a flow are among them with
+`LOG_ENABLE_SESSION_LOGGER=true` ([Session logs](#session-logs)).
+
+For structured logs in a log platform, use the OpenTelemetry export, the JSON
+file, or `LOG_FORMAT=json` if the platform collects the output of the container.
+With `LOG_FORMAT=json`, one `info` line with port, TLS and sign-in mode replaces
+the start banner, which the default format prints at every level. Some output
+stays plain text: messages of database migrations and of the container's
+entrypoint, the error of a start that fails before the logger is set up,
+such as an invalid variable, and the OpenTelemetry SDK's own messages
+(`OTEL_LOG_LEVEL`). The file is not rotated; use `logrotate` or similar.
+
+Of an error, the logs contain its type, message, stack trace, code and HTTP
+status, with the causes and the errors of an `AggregateError`. Other properties
+are left out, because an error of a failed HTTP request also holds the request's
+`Authorization` header and body. In Loki they are the fields `exception_type`
+(the code, if the error has one), `exception_message` and `exception_stacktrace`,
+without the HTTP status and the errors of an `AggregateError`. Session logs
+instead write name, message and stack trace of an error in the field `error`.
 
 ## HTTP request logs
 
@@ -48,14 +67,15 @@ personal data; enable it only while debugging.
 
 To inspect decrypted wallet responses during local debugging, set both
 `LOG_LEVEL=trace` and `LOG_OID4VP_DECRYPTED_RESPONSE=true`. These logs contain
-personal data; never enable this in shared or production environments.
+personal data; never enable this in shared or production environments. They go
+to every destination whose level is `trace`; `LOG_OTEL_LEVEL=info` keeps them out
+of Loki.
 
 ## Session logs
 
 Session logs record the protocol steps of one issuance or presentation
-session, for example authorization, token exchange, credential issuance or
-presentation verification, with errors. Enable them and choose what is stored
-in the database:
+session, each with its result, and the reason of every refusal. Enable them and
+choose what is stored in the database:
 
 ```env
 LOG_ENABLE_SESSION_LOGGER=true
@@ -69,7 +89,47 @@ LOG_SESSION_STORE=errors
 | `all`               | All events                                                              |
 | `verbose`           | All events, and the stack trace of each error                           |
 
-`LOG_SESSION_STORE` has no effect without `LOG_ENABLE_SESSION_LOGGER=true`.
+`LOG_SESSION_STORE` has no effect without `LOG_ENABLE_SESSION_LOGGER=true`. While
+nothing is stored, the **Logs** tab of a session without entries says so in the
+web client.
+
+| `level` | Entries |
+| --- | --- |
+| `info` | Offer created, wallet attestation accepted, authorization completed, token issued, key attestation accepted, claim source called, credential issued, issuance deferred or completed, wallet notification received, credential status changed, session cancelled; presentation request created, response received, credentials verified, result sent |
+| `warn` | A check that was skipped or whose failure was tolerated, for example a disabled status check, or a status list that could not be fetched with `best_effort`; a claim source that failed; claims that do not match the presented person; a result that has no webhook endpoint to go to; a failed credential verification |
+| `error` | Every refusal with its reason: wallet or key attestation, token request, credential request, authorization or upstream sign-in, presentation response (also one that does not decrypt); a presentation request that could not be created, also one for the authorization; failed or rejected deferred issuance; a failed webhook delivery |
+
+The level is that of the session. In the log destinations, the session log writes a
+refusal as `warn`. `error` stays for failures of EUDIPLO, its configuration or a
+service it depends on: a failed webhook delivery, a presentation request that could
+not be created, claims that could not be fetched or do not match the credential
+configuration, a failed signature, a failed deferred issuance, a failed sign-in at an
+authentic source, a trust, status or revocation list that could not be loaded to
+check a presentation, and any unexpected error.
+
+`AllExceptionsFilter` writes an answer with a `4xx` status as `warn`, with its stack
+trace at `debug`, and a `5xx` as `error`. The credential verifiers write a credential
+they refuse, such as a revoked one, as `warn`. A credential rejected because a trust,
+status or revocation list could not be loaded, or because its status list failed its own
+checks, is an `error`, as is an unexpected failure. With `statusCheckMode: best_effort`,
+a status list that cannot be fetched is a `warn`, since the credential is accepted.
+
+If an entry cannot be stored, the flow goes on and the backend logs
+`Could not store an entry of the session log` as a `warn` with the `sessionId`.
+
+How a result was reached (caches, fetched lists, parsed certificates, HTTP
+requests) is not part of the session log; it goes to the log destinations with
+`LOG_LEVEL=debug`, with the `sessionId` ([Correlate logs with sessions](#correlate-logs-with-sessions)).
+A wallet attestation refused at a PAR endpoint appears only when the request
+names the offer with `issuer_state`: without it, there is no session yet. An
+accepted one appears at the token endpoint. Requests refused because the offer is
+already redeemed or expired, and repeated responses to a presentation that has ended, are
+not stored.
+
+A wallet can repeat a request at will, so a session keeps at most 20 undecryptable
+or malformed presentation responses, 20 failed upstream sign-ins or presentation
+requests, 20 skipped or tolerated checks, and 20 failures of those recorded in the [event register](../concepts/event-register.md).
+
 Read the entries with `GET /api/session/:id/logs` (role `issuance:offer` for
 issuance sessions, `presentation:request` for presentation sessions,
 `sessions:read` for both) or in the **Logs** tab of a session in the web client.
@@ -79,9 +139,21 @@ seconds; entries of sessions under legal hold are kept ([Data Retention](data-re
 the session logs; use it for debugging only. The web client shows a stored
 stack trace collapsed under **Stack trace**.
 
+With [OpenTelemetry](monitoring.md), an entry's `detail` also holds the `traceId`
+of the request that logged it, if the trace was sampled. With `GRAFANA_URL`, the
+web client links the entry to its trace; without it, it shows the ID.
+
 ## Correlate logs with sessions
 
 Once a request has resolved its session (by offer ID, `walletNonce`, `issuer_state`, code or access token), every following log line of that request, including the HTTP request log, carries `sessionId` and `tenantId`. This works with or without OpenTelemetry; with it, the request span and the span handling the session also get `session.id`.
+
+In Loki, `sessionId` is structured metadata, not part of the text of a line. This query finds the lines that carry the ID of a session:
+
+```logql
+{service_name="eudiplo-backend"} | sessionId="<session ID>"
+```
+
+The **Logs** button of a session in the web client opens it. The button needs `GRAFANA_URL` ([Monitoring](monitoring.md)) and always uses the default service name; with another `OTEL_SERVICE_NAME`, replace `eudiplo-backend` in the query. The query needs logs sent over OTLP; for JSON log lines collected from a file, filter the text instead: `|= "<session ID>"`.
 
 - Wallet-facing paths carry the session's `walletNonce`, with which anyone can fetch the credential offer or answer the presentation request. Logged URLs and the `url.path` span attribute replace it with `[redacted]` in `/issuers/{tenant}/vci/credential-offers/{walletNonce}`, `/presentations/{walletNonce}/oid4vp/...` and `/presentations/{walletNonce}/iso-18013-7`, and the `auth_session` in `/issuers/{tenant}/authorize/interactive/complete-web-auth/{auth_session}`. Since 10.0; 9.x logged the nonce in the URL and as `req.walletNonce`.
 - The values of the query parameters `q` (session and audit log search; a session search can contain a pre-authorized code), `issuer_state`, `request_uri`, `code` and `response_code` are always replaced by `[redacted]` in logged URLs and in the `url.query` span attribute.
@@ -90,7 +162,7 @@ To go from a log line or a pasted offer link to the session, search the session 
 
 ## Audit log
 
-The audit log covers management actions. The steps of each issuance are recorded in the tenant's hash-chained [event register](../concepts/event-register.md), which survives session deletion.
+The audit log covers management actions. The steps of each issuance and presentation are recorded in the tenant's hash-chained [event register](../concepts/event-register.md), which survives session deletion.
 
 Changes to a tenant and to its credential, issuance, presentation and
 status-list configurations, webhook endpoints, attribute providers,
@@ -98,7 +170,7 @@ federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
 and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
-reason), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), [tenant exports](../reference/tenant-export.md) of either variant (`tenant_exported`, with the variant, before the archive is sent), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
+reason), presentations a user requested (`presentation_requested`, with `after.sessionId` and `after.presentationConfigId`; those of API clients are only in the [event register](../concepts/event-register.md#presentations)), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), [tenant exports](../reference/tenant-export.md) of either variant (`tenant_exported`, with the variant, before the archive is sent), exports of the [event register](../concepts/event-register.md#verify-and-export) (`event_register_exported`, with the requested range as `after.from` and `after.to`, `null` where it is open), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
 resumed webhook endpoints and redelivered webhook events. Every change of an issued credential's status, requested or automatic,
 is recorded as `credential_status_changed` and every bulk revocation as
 `bulk_revocation_created` ([Reasons and requester](../issuance/revocation.md#reasons-and-requester)). Secrets are not recorded: the API keys of webhook endpoints and
@@ -162,7 +234,7 @@ have their own budget under `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` (see below). Requ
 go to a tenant's audit log: a missing, expired or invalid access token, a token
 without a tenant, an unknown client ID or the root client. Their `401` or `403`
 is written to the application log (`AllExceptionsFilter`) with method, path and
-reason.
+reason, as a `warn`: `LOG_LEVEL=error` leaves it out.
 
 ### Reads of sessions and evidence
 
@@ -178,20 +250,33 @@ it did not succeed):
 | `session_logs_read` | `GET /api/session/{id}/logs` |
 | `session_events_read` | `GET /api/session/{id}/events` (once per stream) |
 | `session_credential_status_read` | `GET /api/session/{id}/credential-status` |
+| `event_register_read` | `GET /api/events` (with `after.sessionId` when it was filtered by a session and found its events) |
+| `event_register_verified` | `GET /api/events/verify`; `after.outcome` says whether the request succeeded, not whether the hash chain is intact |
+| `audit_log_read` | `GET /api/admin/audit-logs` and `GET /api/admin/audit-logs/search`, without the filters or the search text |
 
 A read refused with `403` is recorded as `access_denied` instead. A session the
 client may not see (of another type than its roles cover, or of a configuration
 outside its limits) answers `404` and is recorded as a read with outcome
-`not_found`, so only with `AUDIT_LOG_READS=true`. Repeated identical reads (same
-actor, session, request and outcome) are recorded once a minute per instance,
-like denials, with `after.suppressed`: an open session page in the Web Client
-polls the session every few seconds. Reads are off
+`not_found`, so only with `AUDIT_LOG_READS=true`. Repeated reads with the same
+actor, action, outcome and status, and for allowed reads the same `after.sessionId`, are
+recorded once a minute per instance, like denials, with `after.suppressed`: an
+open session page in the Web Client polls the session every few seconds. Filters
+do not make a read a different one, and the two audit log requests share an
+action, so they count as the same read. Reads are off
 by default because the Web Client reads a session each time it is opened, which
 can add many entries; switch them on where access to evidence must be
 traceable, and size `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` for the volume.
 
+An export of the event register (`GET /api/events/export`) is recorded as
+`event_register_exported` whatever `AUDIT_LOG_READS` says, once per export and
+before the file is sent. If the entry cannot be written, the export is refused.
+
+The [publication history](../issuance/revocation.md#publication-history) of a
+status list (`GET /api/status-lists/{listId}/publications`) also comes from the
+event register, but reading it is not recorded: it names no session and no person.
+
 ```env
-AUDIT_LOG_READS=true      # record reads of sessions and evidence (default false)
+AUDIT_LOG_READS=true      # record reads of sessions, evidence, the event register and the audit log (default false)
 AUDIT_LOG_DENIALS=true    # record refused requests and failed client authentication (default true)
 ```
 
@@ -234,11 +319,12 @@ AUDIT_LOG_RETENTION_DAYS=365          # delete entries older than this, 0 = keep
 AUDIT_LOG_MAX_ENTRIES_PER_TENANT=10000  # keep only the newest N per tenant, 0 = all
 ```
 
-`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies twice: to the access entries (reads,
-`access_denied`, `client_authentication_failed`) and, apart from them, to all
-other entries. A client that causes many refused requests or reads therefore
-cannot push the record of a change out of the log; a tenant keeps up to twice N
-entries.
+`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies to three groups, each on its own:
+access entries (reads, `access_denied`, `client_authentication_failed`,
+`presentation_requested`), exports (`event_register_exported`,
+`tenant_exported`) and all other entries. A caller that causes many refused
+requests, reads, presentation requests or exports therefore cannot push the
+record of a change out of the log; a tenant keeps up to three times N entries.
 
 Each run writes one `audit_log_pruned` entry from the `system` actor for each
 tenant whose entries it deleted. `after.deletedEntries` is the number of deleted
@@ -251,7 +337,11 @@ activity does not get a new entry every night.
 
 To keep the audit log outside EUDIPLO, for example in a SIEM, poll
 `GET /api/admin/audit-logs/search` with `from` set to the time of the last
-entry you read; entries are never changed after they are written.
+entry you read; entries are never changed after they are written. With
+`AUDIT_LOG_READS=true` the polling is recorded too, as at most one successful
+`audit_log_read` a minute per instance. These entries count towards
+`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` like all access entries, so a frequent poller
+shortens how long other reads and denials are kept.
 
 Use session logs to answer "what happened in this flow?" and the audit log for
 "who changed the configuration or read a session, and when?".

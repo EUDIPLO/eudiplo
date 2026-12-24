@@ -162,7 +162,11 @@ describe("AuthorizationModule wiring", () => {
             AuthorizePushedRequest,
         );
         // The use cases that record evidence get the event register.
-        for (const useCase of [ExchangeAccessToken, AuthorizePushedRequest])
+        for (const useCase of [
+            ExchangeAccessToken,
+            AuthorizePushedRequest,
+            PushAuthorizationRequest,
+        ])
             expect(moduleRef.get(useCase)).toHaveProperty("events", events);
         await expect(
             moduleRef

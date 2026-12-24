@@ -45,6 +45,12 @@ function interactiveAuthorization(
         updateIfUnconsumed: vi.fn().mockResolvedValue(true),
         ...ports.sessionStore,
     };
+    const sessionLog = { logFailedAuthorization: vi.fn() };
+    const events = {
+        record: vi.fn().mockResolvedValue(undefined),
+        recordQuietly: vi.fn().mockResolvedValue(undefined),
+        keyedDigest: vi.fn(),
+    };
     const service = new InteractiveAuthorizationService(
         { publicUrl: "https://issuer.example" } as any,
         {} as any,
@@ -62,6 +68,8 @@ function interactiveAuthorization(
             unknownAmong: async () => [],
             scopes: async () => [],
         }) as any,
+        sessionLog as any,
+        events,
     );
     const handle = (body: InteractiveAuthorizationRequestDto) =>
         service.handleRequest(
@@ -70,7 +78,14 @@ function interactiveAuthorization(
             "tenant-1",
             "https://issuer.example",
         );
-    return { handle, service, authSessionRepository, sessionStore };
+    return {
+        handle,
+        service,
+        authSessionRepository,
+        sessionStore,
+        sessionLog,
+        events,
+    };
 }
 
 const initialRequest = {
@@ -344,6 +359,40 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
         );
     });
 
+    it("shows a presentation request that failed in the log of the issuance session", async () => {
+        const { handle, sessionLog, authSessionRepository } =
+            interactiveAuthorization(presentationStep, {
+                createSession: { execute: vi.fn() },
+                oid4vpService: {
+                    createRequest: vi
+                        .fn()
+                        .mockRejectedValue(new Error("no access key chain")),
+                },
+                presentationConfigService: {
+                    getPresentationConfigs: vi
+                        .fn()
+                        .mockResolvedValue([{ id: "pid" }]),
+                },
+            });
+
+        await expect(
+            handle({
+                ...initialRequest,
+                interaction_types_supported: "openid4vp_presentation",
+                code_challenge: CODE_CHALLENGE,
+                code_challenge_method: "S256",
+            } as InteractiveAuthorizationRequestDto),
+        ).resolves.toMatchObject({ error: "server_error" });
+
+        expect(authSessionRepository.findForTenant).toHaveBeenCalled();
+        expect(
+            sessionLog.logFailedAuthorization,
+        ).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: "offer-1", tenantId: "tenant-1" },
+            "The presentation for the authorization could not be requested: no access key chain",
+        );
+    });
+
     it("creates no presentation request for an auth session that is gone", async () => {
         const execute = vi.fn();
         const createRequest = vi.fn();
@@ -513,7 +562,7 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
         const getResponse = vi
             .fn()
             .mockRejectedValue(new Error("Invalid nonce"));
-        const { handle, authSessionRepository, sessionStore } =
+        const { handle, authSessionRepository, sessionStore, events } =
             interactiveAuthorization(presentationStep, {
                 sessionStore: {
                     getForTenant: presentation(
@@ -536,6 +585,41 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
         );
         expect(authSessionRepository.update).not.toHaveBeenCalled();
         expect(sessionStore.updateIfUnconsumed).not.toHaveBeenCalled();
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                type: "presentation.verified",
+                outcome: "failure",
+                reason: "The presentation could not be verified",
+                diagnosis: "Invalid nonce",
+            }),
+        );
+    });
+
+    it("takes the diagnosis of a wallet's error response from the presentation session", async () => {
+        const { handle, events } = interactiveAuthorization(presentationStep, {
+            sessionStore: {
+                getForTenant: presentation(
+                    { status: "fetched" },
+                    {
+                        status: "failed",
+                        errorReason: "access_denied: declined",
+                    },
+                ),
+            },
+            oid4vpService: { getResponse: vi.fn().mockResolvedValue({}) },
+        });
+
+        await expect(
+            handle(presentationResponse('{"error":"access_denied"}')),
+        ).resolves.toMatchObject({ error: "access_denied" });
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                type: "presentation.verified",
+                outcome: "failure",
+                reason: "The presentation could not be verified",
+                diagnosis: "access_denied: declined",
+            }),
+        );
     });
 
     it("completes the step with a verified presentation and forwards its credentials", async () => {

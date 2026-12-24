@@ -20,7 +20,6 @@ describe("ValidateAndConsumeCredentialNonces", () => {
             useCase.execute([proof({ sub: "holder" })], "jwt", "tenant-1"),
         ).rejects.toMatchObject({
             code: "invalid_proof",
-            shouldAudit: false,
         });
         expect(find).not.toHaveBeenCalled();
     });
@@ -64,11 +63,10 @@ describe("ValidateAndConsumeCredentialNonces", () => {
             code: "invalid_nonce",
             message:
                 "The nonce in the key proof is invalid or has already been used",
-            shouldAudit: true,
         });
     });
 
-    it("deletes expired nonces before returning an auditable protocol error", async () => {
+    it("deletes expired nonces before returning a protocol error", async () => {
         const remove = vi.fn().mockResolvedValue(true);
         const useCase = new ValidateAndConsumeCredentialNonces({
             find: vi.fn().mockResolvedValue({
@@ -86,13 +84,12 @@ describe("ValidateAndConsumeCredentialNonces", () => {
             ),
         ).rejects.toMatchObject({
             code: "invalid_nonce",
-            shouldAudit: true,
             message: "The nonce in the key proof has expired",
         });
         expect(remove).toHaveBeenCalledExactlyOnceWith("tenant-1", "expired");
     });
 
-    it("maps unknown nonces to the auditable invalid_nonce error", async () => {
+    it("maps unknown nonces to the invalid_nonce error", async () => {
         const useCase = new ValidateAndConsumeCredentialNonces({
             find: vi.fn().mockResolvedValue(null),
         } as never);
@@ -102,6 +99,6 @@ describe("ValidateAndConsumeCredentialNonces", () => {
         ).rejects.toBeInstanceOf(CredentialNonceValidationError);
         await expect(
             useCase.execute([proof({ nonce: "missing" })], "jwt", "tenant-1"),
-        ).rejects.toMatchObject({ code: "invalid_nonce", shouldAudit: true });
+        ).rejects.toMatchObject({ code: "invalid_nonce" });
     });
 });

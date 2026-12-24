@@ -35,7 +35,11 @@ export type CredentialRequestErrorCode =
  *   The Wallet SHOULD treat this error as unrecoverable.
  */
 export class CredentialRequestException extends HttpException {
-    constructor(error: CredentialRequestErrorCode, errorDescription?: string) {
+    constructor(
+        error: CredentialRequestErrorCode,
+        errorDescription?: string,
+        options?: ErrorOptions,
+    ) {
         const response: {
             error: CredentialRequestErrorCode;
             error_description?: string;
@@ -45,7 +49,9 @@ export class CredentialRequestException extends HttpException {
         if (errorDescription) {
             response.error_description = errorDescription;
         }
-        super(response, HttpStatus.BAD_REQUEST);
+        super(response, HttpStatus.BAD_REQUEST, options);
+        // Nest would name the class instead, and the logs with it.
+        if (errorDescription) this.message = errorDescription;
     }
 }
 

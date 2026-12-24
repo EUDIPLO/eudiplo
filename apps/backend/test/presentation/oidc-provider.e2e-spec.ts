@@ -14,8 +14,9 @@ import {
     TestContainers,
     Wait,
 } from "testcontainers";
-import { DataSource } from "typeorm";
+import { DataSource, Like } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { RegisterEventEntity } from "../../src/event-register/entities/register-event.entity.js";
 import type { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import { OidcSubjectKeyBackfill } from "../../src/verifier/oidc-provider/adapters/oidc-subject-key-backfill.js";
 import { describeWithContainers } from "../container-runtime.js";
@@ -351,6 +352,23 @@ describe("OpenID Provider", () => {
 
         const replay = await redeem(code, verifier).expect(400);
         expect(replay.body.error).toBe("invalid_grant");
+
+        // Anyone can start a sign-in, so only its accepted presentation is
+        // recorded.
+        const events = await app
+            .get(DataSource)
+            .getRepository(RegisterEventEntity)
+            .find({
+                where: { tenantId: TENANT, type: Like("presentation.%") },
+            });
+        expect(events).toEqual([
+            expect.objectContaining({
+                type: "presentation.accepted",
+                details: expect.objectContaining({
+                    requestedBy: { type: "oidc_client", clientId },
+                }),
+            }),
+        ]);
     });
 
     test("cross device: the starting browser finishes after the wallet presented", async () => {

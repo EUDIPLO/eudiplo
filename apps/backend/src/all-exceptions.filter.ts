@@ -79,11 +79,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const logMessage =
             message ?? responseBody?.error_description ?? responseBody?.error;
 
-        // Log the error with stack trace if available using NestJS Logger
-        this.logger.error(
-            `[${request.method}] ${redactUrlPath(requestPath)} ${status} - ${JSON.stringify(logMessage)}`,
-            exception instanceof Error ? exception.stack : undefined,
-        );
+        const line = `[${request.method}] ${redactUrlPath(requestPath)} ${status} - ${JSON.stringify(logMessage)}`;
+        const stack = exception instanceof Error ? exception.stack : undefined;
+        if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+            this.logger.error(line, stack);
+        } else {
+            // A refused request is no failure of the server.
+            this.logger.warn(line);
+            if (stack) this.logger.debug(stack);
+        }
 
         // `code` is the older name of `errorCode`, sent as well until 12.0.
         const errorCode = errorCodeOf(exception, responseBody);

@@ -3,6 +3,7 @@ import { AUTH_VALIDATION_SCHEMA } from "../../auth/auth-validation.schema.js";
 import { CRYPTO_VALIDATION_SCHEMA } from "../../crypto/key/crypto-implementation/crypto-validation.schema.js";
 import { DB_VALIDATION_SCHEMA } from "../../database/database-validation.schema.js";
 import { EVENT_CHECKPOINT_VALIDATION_SCHEMA } from "../../event-register/event-checkpoint-validation.schema.js";
+import { EVENT_REGISTER_VALIDATION_SCHEMA } from "../../event-register/event-register-validation.schema.js";
 import { ISSUER_VALIDATION_SCHEMA } from "../../issuer/issuer-validation.schema.js";
 import { STATUS_LIST_VALIDATION_SCHEMA } from "../../issuer/status-list/status-list-validation.schema.js";
 import { EUDI_HUB_VALIDATION_SCHEMA } from "../../registrar/eudi-hub/eudi-hub-validation.schema.js";
@@ -36,6 +37,7 @@ export const VALIDATION_SCHEMA = BASE_VALIDATION_SCHEMA.concat(
     .concat(STORAGE_VALIDATION_SCHEMA)
     .concat(STATUS_LIST_VALIDATION_SCHEMA)
     .concat(AUDIT_LOG_VALIDATION_SCHEMA)
+    .concat(EVENT_REGISTER_VALIDATION_SCHEMA)
     .concat(EVENT_CHECKPOINT_VALIDATION_SCHEMA)
     .concat(ENCRYPTION_VALIDATION_SCHEMA)
     .concat(VERIFIER_VALIDATION_SCHEMA)

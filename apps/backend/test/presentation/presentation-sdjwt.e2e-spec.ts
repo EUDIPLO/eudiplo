@@ -28,6 +28,7 @@ import {
     FIXTURE_TRUSTED_AUTHORITIES,
     PresentationTestContext,
     preparePresentation,
+    registerEvents,
     setupPresentationTestApp,
     walletNonceOf,
 } from "../utils.js";
@@ -678,6 +679,43 @@ describe("Presentation - SD-JWT Credential", () => {
             error: "access_denied",
             description: "User cancelled the presentation request",
         });
+
+        // A repeated error of the wallet adds no other event.
+        await request(app.getHttpServer())
+            .post(`/presentations/${walletNonceOf(res.body.uri)}/oid4vp`)
+            .trustLocalhost()
+            .send({
+                error: "Jane Doe",
+                error_description: "said no",
+                state: walletNonceOf(res.body.uri),
+            });
+        const events = await registerEvents(app, sessionId);
+        expect(events.map((event) => event.type)).toEqual([
+            "presentation.requested",
+            "presentation.rejected",
+        ]);
+    });
+
+    test("an unregistered wallet error code does not enter the event register", async () => {
+        const res = await createPresentationRequest(app, authToken, {
+            response_type: ResponseType.URI,
+            requestId: "pid-no-hook",
+        });
+        await request(app.getHttpServer())
+            .post(`/presentations/${walletNonceOf(res.body.uri)}/oid4vp`)
+            .trustLocalhost()
+            .send({
+                error: "jane_doe",
+                state: walletNonceOf(res.body.uri),
+            })
+            .expect(200);
+
+        const events = await registerEvents(app, res.body.session);
+        expect(events.at(-1)?.details).toMatchObject({
+            source: "wallet",
+            error: "wallet_other",
+        });
+        expect(JSON.stringify(events)).not.toContain("jane_doe");
     });
 
     test("should reject credential signed by untrusted issuer (not in trust list)", async () => {

@@ -12,7 +12,7 @@ import {
 } from "@openid4vc/oauth2";
 import { v4 } from "uuid";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
-import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
+import { rejectionReason } from "../../../../../event-register/domain/event-reasons.js";
 import {
     type EventRecorder,
     NO_EVENTS,
@@ -28,6 +28,7 @@ import type {
     SessionData,
 } from "../../../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../../../session/domain/session-state.js";
+import { unverifiedJwtIssuer } from "../../../../../shared/utils/jwt-issuer.util.js";
 import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
@@ -98,6 +99,7 @@ import {
     assertSessionRefreshNotStopped,
     NO_REFRESH_GRANT_STATUSES,
 } from "./check-refresh-grant-status.js";
+import { refusedAttestation } from "./record-client-attestation.js";
 import { grantRequestedConfigurations } from "./requested-credential-configurations.js";
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
@@ -267,7 +269,8 @@ export class ExchangeAccessToken {
                     reference: found.session.reference ?? null,
                     type: "issuance.rejected",
                     outcome: "failure",
-                    reason: error.description ?? error.code,
+                    reason: rejectionReason(error.code),
+                    diagnosis: error.description ?? error.code,
                     details: { endpoint: "token", error: error.code },
                 });
             }
@@ -349,6 +352,9 @@ export class ExchangeAccessToken {
             findBuiltInAuthorizationServer(issuanceConfig),
         );
 
+        // Not verifyRecordedClientAttestation: the session is known here, so the
+        // accepted attestation must be recorded before the grant is redeemed
+        // (`record`), and the wallet gets the reason of a refusal.
         const walletInstanceStatus = await this.clientAttestation
             .verify(
                 tenantId,
@@ -374,20 +380,14 @@ export class ExchangeAccessToken {
             .catch(async (err) => {
                 if (err instanceof ClientAttestationRegistryFailure)
                     throw err.cause;
+                const refusal = refusedAttestation(
+                    err,
+                    parsed.clientAttestation?.clientAttestationJwt,
+                );
                 await this.events.recordQuietly({
                     ...eventSubject,
-                    type: "wallet_attestation.checked",
-                    outcome: "failure",
-                    reason:
-                        err instanceof Error
-                            ? err.message
-                            : "Client attestation validation failed",
-                    details: {
-                        endpoint: "token",
-                        walletProvider: unverifiedJwtIssuer(
-                            parsed.clientAttestation?.clientAttestationJwt,
-                        ),
-                    },
+                    ...refusal,
+                    details: { endpoint: "token", ...refusal.details },
                 });
                 // The message may reach the wallet, see the port.
                 throw new OAuthError(
@@ -400,6 +400,7 @@ export class ExchangeAccessToken {
                         logDetail: clientAttestationLogDetail(
                             `the token endpoint of tenant ${tenantId}`,
                             err,
+                            parsed.clientAttestation?.clientAttestationJwt,
                         ),
                     },
                 );

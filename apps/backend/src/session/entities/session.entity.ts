@@ -368,7 +368,11 @@ export class Session {
     /**
      * Who created the credential offer: `user:<subject>` or
      * `client:<client ID>`. The four-eyes rule of deferred issuance with
-     * approval keeps this person from giving the second approval.
+     * approval keeps this person from giving the second approval. On a
+     * presentation session, who requested the presentation:
+     * `client:<client ID>`, `oidc_client:<client ID>` for an OpenID Connect
+     * sign-in, `user_via:<client ID>` for a user (named in the audit log
+     * only), or `user` or `system` when no client is known.
      */
     @Column("varchar", { nullable: true })
     createdBy?: string | null;
