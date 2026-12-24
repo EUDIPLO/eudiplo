@@ -59,5 +59,6 @@ describe("Home", () => {
         // The E2E environment keeps the PUBLIC_URL default.
         expect(response.body.publicUrl).toBe("http://localhost:3000");
         expect(response.body.authMode).toBe("builtin");
+        expect(response.body.sessionLogStore).toBe("off");
     });
 });

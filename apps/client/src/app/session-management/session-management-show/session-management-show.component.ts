@@ -37,6 +37,10 @@ import {
   type SessionLogEntry,
 } from '../session-management.service';
 import { sessionLogView, type SessionLogView } from './session-log-view';
+import {
+  FrontendConfigService,
+  type SessionLogStore,
+} from '../../services/frontend-config.service';
 import { GrafanaLinkService } from '../../services/grafana-link.service';
 import { ISSUANCE_READ_ROLES } from '../../services/resource-roles';
 import { JwtService } from '../../services/jwt.service';
@@ -71,6 +75,10 @@ import {
 import { presentedCredentials, type PresentedCredential } from '../presented-claims';
 import { deletionProtectionLabel } from '../session-delete-question';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
+import { DOCS_PAGES, docsUrl } from '../../docs/docs-pages';
+
+/** Added on both sides of the time range of a Grafana link. */
+const GRAFANA_MARGIN_MS = 10 * 60_000;
 
 @Component({
   selector: 'app-session-management-show',
@@ -98,6 +106,13 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
   loadError = '';
   /** Stored log entries, each with the display form of its detail. */
   sessionLogs: { log: SessionLogEntry; view: SessionLogView }[] = [];
+  readonly sessionLogsDocs = docsUrl(DOCS_PAGES.sessionLogs);
+  /** Only when `loaded`, an empty list says that the session has no entries. */
+  sessionLogsState: 'loading' | 'loaded' | 'failed' = 'loading';
+  /** Why the logs could not be loaded, while the state is `failed`. */
+  sessionLogsError = '';
+  /** Which entries the backend stores; undefined when it does not report it. */
+  sessionLogStore?: SessionLogStore;
   grafanaEnabled = false;
 
   // QR Code functionality
@@ -181,7 +196,8 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     public grafanaLinkService: GrafanaLinkService,
     private dialog: MatDialog,
     private jwtService: JwtService,
-    private readonly injector: Injector
+    private readonly injector: Injector,
+    private readonly frontendConfigService: FrontendConfigService
   ) {}
 
   /** Credential status is issuer data, like on the backend. */
@@ -207,6 +223,9 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
   cancelling = false;
   /** Takes the focus when Cancel goes away with the session it cancelled. */
   @ViewChild('pageHeading') private readonly pageHeading?: ElementRef<HTMLElement>;
+  /** Takes the focus when Retry goes away with the error it was in. */
+  @ViewChild('sessionLogsContent')
+  private readonly sessionLogsContent?: ElementRef<HTMLElement>;
 
   /** Only offers and requests a wallet has neither redeemed nor finished can be cancelled. */
   canCancel(): boolean {
@@ -780,13 +799,38 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     return this.offerUri;
   }
 
-  async loadSessionLogs(sessionId: string): Promise<void> {
+  /** Returns whether the logs were loaded. */
+  async loadSessionLogs(sessionId: string): Promise<boolean> {
     try {
       const logs = await this.sessionManagementService.getSessionLogs(sessionId);
+      if (logs.length === 0) {
+        // Says why there are none.
+        this.sessionLogStore = (await this.frontendConfigService.getConfig())?.sessionLogStore;
+      }
+      const content = this.sessionLogsContent?.nativeElement;
+      if (this.sessionLogsState === 'failed' && content?.contains(document.activeElement)) {
+        // An update brought the logs while the focus was on Retry, which goes away.
+        focusAfterRenderIfLost(this.injector, () => content);
+      }
       this.sessionLogs = logs.map((log) => ({ log, view: sessionLogView(log) }));
-    } catch {
-      // Logs may not be available if LOG_SESSION_STORE is off
-      this.sessionLogs = [];
+      this.sessionLogsState = 'loaded';
+      return true;
+    } catch (error) {
+      console.error('Error loading session logs:', error);
+      // A failed refresh keeps the entries on the page; the next one tries again.
+      if (this.sessionLogsState !== 'loaded') {
+        this.sessionLogsError = getApiErrorMessage(error, 'Failed to load the session logs');
+        this.sessionLogsState = 'failed';
+      }
+      return false;
+    }
+  }
+
+  /** Loads the logs again after a failure, then continues from the tab's content. */
+  async retrySessionLogs(sessionId: string): Promise<void> {
+    this.sessionLogsState = 'loading';
+    if (await this.loadSessionLogs(sessionId)) {
+      focusAfterRenderIfLost(this.injector, () => this.sessionLogsContent?.nativeElement);
     }
   }
 
@@ -803,26 +847,46 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
 
   openGrafanaLogs(): void {
     if (!this.session) return;
-    const from = this.session.createdAt ? new Date(this.session.createdAt) : undefined;
-    const url = this.grafanaLinkService.buildSessionLogsUrl(this.session.id, from);
+    const url = this.grafanaLinkService.buildSessionLogsUrl(this.session.id, this.sessionStart());
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   openGrafanaTraces(): void {
     if (!this.session) return;
-    const url = this.grafanaLinkService.buildSessionTracesUrl(this.session.id);
+    const url = this.grafanaLinkService.buildSessionTracesUrl(
+      this.session.id,
+      this.sessionStart(),
+      this.sessionEnd()
+    );
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  openGrafanaTrace(traceId: string): void {
-    const url = this.grafanaLinkService.buildTraceUrl(traceId);
+  openGrafanaTrace(traceId: string, loggedAt: string): void {
+    const time = new Date(loggedAt).getTime();
+    const url = this.grafanaLinkService.buildTraceUrl(
+      traceId,
+      new Date(time - GRAFANA_MARGIN_MS),
+      new Date(time + GRAFANA_MARGIN_MS)
+    );
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  getTraceIdFromDetail(detail: Record<string, unknown> | undefined): string | null {
-    if (!detail) return null;
-    const traceId = detail['traceId'] ?? detail['trace_id'];
-    return typeof traceId === 'string' ? traceId : null;
+  /** The request that created the session started before `createdAt`. */
+  private sessionStart(): Date | undefined {
+    return this.session?.createdAt
+      ? new Date(new Date(this.session.createdAt).getTime() - GRAFANA_MARGIN_MS)
+      : undefined;
+  }
+
+  /**
+   * Undefined while the session can still change. Tempo refuses to search long time ranges, so
+   * the range of a finished session must not grow until today.
+   */
+  private sessionEnd(): Date | undefined {
+    if (!this.session?.updatedAt || !isFinishedSession(this.getSessionStatusValue(this.session))) {
+      return undefined;
+    }
+    return new Date(new Date(this.session.updatedAt).getTime() + GRAFANA_MARGIN_MS);
   }
 }
 

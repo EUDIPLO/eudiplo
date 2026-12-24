@@ -6,12 +6,17 @@ export type ConfigImportMode = 'disabled' | 'create' | 'upsert' | 'replace';
 /** How the management API authenticates; with `generic` the identity provider manages clients and people. */
 export type AuthMode = 'builtin' | 'keycloak' | 'generic';
 
+/** Which session log entries the backend stores. */
+export type SessionLogStore = FrontendConfigResponseDto['sessionLogStore'];
+
 export interface FrontendConfig {
   configImportMode: ConfigImportMode;
   /** The backend's `PUBLIC_URL`; missing when the backend does not report it. */
   publicUrl?: string;
   /** Missing when the backend does not report it. */
   authMode?: AuthMode;
+  /** Missing when the backend does not report it. */
+  sessionLogStore?: SessionLogStore;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -35,6 +40,7 @@ export class FrontendConfigService {
               configImportMode: data.configImportMode,
               publicUrl: data.publicUrl || undefined,
               authMode: data.authMode,
+              sessionLogStore: data.sessionLogStore,
             }
           : null;
         this.configBaseUrl = baseUrl;

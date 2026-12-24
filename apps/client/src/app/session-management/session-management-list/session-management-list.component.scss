@@ -182,13 +182,6 @@ table {
   overflow-wrap: anywhere;
 }
 
-.empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
 .date-text {
   font: var(--mat-sys-body-small);
   color: var(--mat-sys-on-surface-variant);

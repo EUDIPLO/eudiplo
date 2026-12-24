@@ -58,6 +58,10 @@ export type FrontendConfigResponseDto = {
      * How the management API authenticates: `builtin` issues its own tokens, `keycloak` accepts Keycloak tokens and manages clients and people there, `generic` accepts the tokens of another OpenID Connect provider, which manages clients and people itself.
      */
     authMode: 'builtin' | 'keycloak' | 'generic';
+    /**
+     * Which session log entries the backend stores: `off` none, `errors` warnings and errors, `all` every entry, `verbose` every entry with the stack traces of errors. `off` also when `LOG_ENABLE_SESSION_LOGGER` is not `true`.
+     */
+    sessionLogStore: 'off' | 'errors' | 'all' | 'verbose';
 };
 
 export type TerminusHealthIndicatorResult = {

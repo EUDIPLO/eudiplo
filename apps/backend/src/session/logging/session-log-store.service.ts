@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
+import { isSpanContextValid, TraceFlags, trace } from "@opentelemetry/api";
 import { Repository } from "typeorm";
 import {
     SessionLogEntry,
@@ -8,9 +9,21 @@ import {
 import {
     SESSION_LOGGING_SETTINGS,
     type SessionLoggingSettings,
+    type SessionStoreMode,
 } from "./session-logging-settings.js";
 
-export type SessionStoreMode = "off" | "errors" | "all" | "verbose";
+/**
+ * ID of the trace the current request belongs to, for the link from an entry
+ * to its trace. None without OpenTelemetry or when the trace is not sampled:
+ * the link would lead nowhere.
+ */
+function exportedTraceId(): string | undefined {
+    const span = trace.getActiveSpan()?.spanContext();
+    if (!span || !isSpanContextValid(span)) return undefined;
+    const sampled =
+        (span.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED;
+    return sampled ? span.traceId : undefined;
+}
 
 @Injectable()
 export class SessionLogStoreService {
@@ -44,12 +57,13 @@ export class SessionLogStoreService {
         if (this.mode === "errors" && level === "info") return;
         // "all" and "verbose" store everything; with "verbose" the loggers add errorStack to error entries
 
+        const traceId = exportedTraceId();
         await this.logRepository.save({
             sessionId,
             level,
             message,
             stage,
-            detail,
+            detail: traceId ? { ...detail, traceId } : detail,
             timestamp,
         });
     }
