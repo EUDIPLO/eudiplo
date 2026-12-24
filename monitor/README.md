@@ -141,7 +141,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
 - Cross-signal correlation enabled:
   - **Traces → Logs**: Jump from a span to its correlated log lines in Loki
   - **Traces → Metrics**: Link from traces to related Prometheus metrics
-  - **Logs → Traces**: Extract `trace_id` from Pino log fields and link to Tempo
+  - **Logs → Traces**: Link a log line to its trace in Tempo by the label `trace_id`
 
 ## Metrics and Alerts
 
@@ -241,6 +241,7 @@ curl http://localhost:3001/api/health
 2. **No logs in Loki**
    - Loki 3.x uses native OTLP ingestion — check collector config exports to `/otlp`
    - Check Loki logs: `docker compose logs loki`
+   - The backend image exports only warnings and errors by default: set `LOG_OTEL_LEVEL=info` and `LOG_ENABLE_SESSION_LOGGER=true` for the backend to see the steps of a flow
 
 3. **No data in Grafana**
    - Check Prometheus targets are UP at http://localhost:9090/targets
@@ -248,7 +249,7 @@ curl http://localhost:3001/api/health
 
 4. **Trace-to-log correlation not working**
    - Ensure the backend uses `nestjs-pino` — trace context is auto-injected
-   - Check the Loki datasource has `derivedFields` configured for `trace_id`
+   - Check the Loki datasource has `derivedFields` configured for the label `trace_id`
 
 ## Production Considerations
 

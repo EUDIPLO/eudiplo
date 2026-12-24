@@ -10,6 +10,7 @@ import {
     ATTR_SERVICE_NAME,
     ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
+import { OtelLogLevelProcessor } from "./platform/observability/otel-log-level.js";
 import {
     REDACTED_QUERY_PARAMETERS,
     redactSpanUrlPath,
@@ -33,7 +34,9 @@ const DEFAULT_REDACTED_QUERY_PARAMETERS = [
  * OpenTelemetry SDK bootstrap — must be started BEFORE NestJS initializes.
  *
  * All three signals (metrics, traces, logs) are exported via OTLP to an
- * OpenTelemetry Collector. Configure the collector endpoint via:
+ * OpenTelemetry Collector. @opentelemetry/instrumentation-pino hands every log
+ * line to this SDK, which exports the last ones on shutdown. Configure the
+ * collector endpoint via:
  *
  *   OTEL_EXPORTER_OTLP_ENDPOINT  (default: http://localhost:4318)
  *
@@ -54,14 +57,19 @@ const otelSDK = new NodeSDK({
         }),
     ],
     logRecordProcessors: [
-        new BatchLogRecordProcessor({
-            exporter: new OTLPLogExporter(),
-        }),
+        new OtelLogLevelProcessor(
+            new BatchLogRecordProcessor({
+                exporter: new OTLPLogExporter(),
+            }),
+        ),
     ],
     instrumentations: [
         getNodeAutoInstrumentations({
             // fs instrumentation is very noisy and adds little value
             "@opentelemetry/instrumentation-fs": { enabled: false },
+            // The only sender of logs, so OTEL_NODE_DISABLED_INSTRUMENTATIONS
+            // and OTEL_NODE_ENABLED_INSTRUMENTATIONS must not turn it off.
+            "@opentelemetry/instrumentation-pino": { enabled: true },
             // Enable HTTP metrics (server request duration, etc.)
             "@opentelemetry/instrumentation-http": {
                 enabled: true,

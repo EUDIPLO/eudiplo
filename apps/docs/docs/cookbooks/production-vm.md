@@ -243,11 +243,15 @@ networks:
         external: true
 ```
 
-Then start the stack and point the backend at the collector:
+Then start the stack, point the backend at the collector and send it the steps of each flow, not only warnings and errors:
 
 ```bash
 docker compose up -d
-echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318' >> ~/eudiplo/.eudiplo.env
+cat >> ~/eudiplo/.eudiplo.env <<'EOF'
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+LOG_OTEL_LEVEL=info
+LOG_ENABLE_SESSION_LOGGER=true
+EOF
 cd ~/eudiplo && eudiplo up
 ```
 
