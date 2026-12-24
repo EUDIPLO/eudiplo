@@ -22,6 +22,9 @@ describe("FailPresentationResponse", () => {
         const announce = vi.fn().mockImplementation(() => {
             writes.push("announce");
         });
+        const rejected = vi.fn().mockImplementation(async () => {
+            writes.push("record");
+        });
         const publish = vi.fn().mockImplementation(async () => {
             writes.push("publish");
             return {};
@@ -30,11 +33,13 @@ describe("FailPresentationResponse", () => {
             { updateIfUnconsumed },
             { announce },
             { publish },
+            { rejected },
         );
         return {
             useCase,
             updateIfUnconsumed,
             announce,
+            rejected,
             publish,
             writes,
         };
@@ -142,7 +147,7 @@ describe("FailPresentationResponse", () => {
             status: "failed",
             outcome,
         });
-        expect(f.writes).toEqual(["update", "announce", "publish"]);
+        expect(f.writes).toEqual(["update", "announce", "record", "publish"]);
     });
 
     it("keeps the final state of a finished or expired session", async () => {
@@ -160,7 +165,30 @@ describe("FailPresentationResponse", () => {
         ).resolves.toEqual({ failed: false, publicationFailed: false });
         expect(f.updateIfUnconsumed).toHaveBeenCalledOnce();
         expect(f.announce).not.toHaveBeenCalled();
+        expect(f.rejected).not.toHaveBeenCalled();
         expect(f.publish).not.toHaveBeenCalled();
+    });
+
+    it("records the failure without the texts of the wallet", async () => {
+        const f = fixture();
+        await f.useCase.execute({
+            tenantId: "tenant",
+            sessionId: "session",
+            requestId: "presentation",
+            createdBy: "client:shop",
+            message: "Wallet error: access_denied: Jane declined",
+            description: "Jane declined",
+            code: "access_denied",
+            source: "wallet",
+        });
+        expect(f.rejected).toHaveBeenCalledExactlyOnceWith({
+            tenantId: "tenant",
+            sessionId: "session",
+            createdBy: "client:shop",
+            presentationConfigId: "presentation",
+            source: "wallet",
+            code: "access_denied",
+        });
     });
 
     it("returns the webhook's redirect override", async () => {

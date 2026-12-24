@@ -15,8 +15,16 @@ const EVENT_TYPES = {
         "A credential offer was created. Details: `credentialConfigurationIds`, `flow`, `txCode` (whether a transaction code is required), `authorizationServer`, `credentialConfigVersions` (`credentialConfigurationId`, `version`), `issuancePolicies` (`credentialConfigurationId`, `policyId`, `version`) for configurations under an issuance policy, and `credentialLifetimeSeconds` (seconds per credential configuration) when the offer shortens the credential lifetime.",
     "authorization.completed":
         "The wallet's authorization finished and an authorization code was issued. Details: `method` (`built_in`, `interactive`, `chained`, `presentation`), `authorizationServerId` for `presentation`.",
+    "presentation.requested":
+        "A presentation was requested with `POST /verifier/offer`, recorded before the request is returned. Details: `presentationConfigId`, `configurationDigest` (keyed digest of the presentation configuration), `protocol` (`openid4vp`, `iso-18013-7`), `requestedBy` (`type`: `client`, `user` or `system`, and `clientId`, for a user the client they used, null when none is known; the user is in the audit log), `requestedClaims` (per credential query `id`, `format`, `types` and `claims`: the dotted claim paths, null when the query names none; cut at about 16 KB, then with `requestedClaimsTruncated`: true). Values a claim must have and transaction data are not recorded.",
     "presentation.verified":
-        "A presentation that authorization required was checked. The verifier accepts a presentation only when every check passed. Details: `step`, `presentationSessionId`, `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success.",
+        "A presentation that authorization required was checked. Details: `step`, `presentationSessionId`, `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success, always `passed`, also where the configuration lifts the trust or the status check.",
+    "presentation.accepted":
+        "The verifier accepted a presentation requested with `POST /verifier/offer` or by an OpenID Connect sign-in. Details: `presentationConfigId`, `configurationDigest` (null if it could not be computed), `protocol`, `requestedBy` (`type` also `oidc_client`) and `requestedClaims` as in `presentation.requested`, from the configuration the presentation was checked against; `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`: `passed`; `trust` also `not_checked`, `status` also `best_effort` or `not_checked`, as the configuration allows). What the wallet disclosed is not recorded.",
+    "presentation.rejected":
+        "A presentation requested with `POST /verifier/offer` failed: the wallet answered with an error or the verifier refused the presentation. Outcome `failure`, once per session. Details: `presentationConfigId`, `source` (`wallet`, `verifier`), `error` (a verification failure code, or the registered error code of the wallet, `wallet_other` for any other).",
+    "presentation.result_delivered":
+        "The webhook accepted the `presentation.result` event of an accepted presentation, which carries the presented claims. Outcome `failure` when the event was given up. Redelivering the event or resuming its paused endpoint adds a further one with the same `webhookEventId`; one `success` among them means that the webhook accepted the result. Details: `presentationConfigId`, `webhookEventId`, `target` (`endpoint`, or `inline` for the webhook of the request, whose URL is not recorded), `webhookEndpointId` for an endpoint, `attempts` on success.",
     "wallet_attestation.checked":
         "The wallet's client attestation was checked. Details: `endpoint` (`par`, `token`), `walletProvider` (the `iss` of an accepted attestation, null for a refused one), `walletInstanceStatus` (whether it carries a status reference), `authorizationServer` for the chained and the presentation-based server.",
     "token.issued":
@@ -68,8 +76,9 @@ export type EventType = keyof typeof EVENT_TYPES;
 export const EVENT_TYPE_NAMES = Object.keys(EVENT_TYPES) as EventType[];
 
 /**
- * The `checks` of a `presentation.verified` success: the verifier completes
- * a presentation session only when all of them passed.
+ * The `checks` of every `presentation.verified` success. Fixed, although the
+ * configuration can lift the trust and the status check, which then count as
+ * passed here; `presentation.accepted` tells them apart.
  */
 export const ALL_PRESENTATION_CHECKS_PASSED = {
     signature: "passed",

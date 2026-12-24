@@ -853,7 +853,6 @@ export class InteractiveAuthorizationService {
                 error_description: "The presentation could not be verified",
             };
         }
-        // The verifier accepts a presentation only when every check passed.
         await this.events.recordQuietly({
             ...presentationEvent,
             details: {

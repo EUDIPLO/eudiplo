@@ -657,7 +657,8 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                             }),
                         },
                         {
-                            failed: () => undefined,
+                            delivered: async () => undefined,
+                            failed: async () => undefined,
                             unexpected: () => undefined,
                         },
                         {

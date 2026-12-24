@@ -83,6 +83,7 @@ export class StartSignIn {
                 tenantId,
                 signIn.presentationConfigId,
                 `${issuer}/sign-in/${signIn.id}/callback`,
+                client.id,
             );
         } catch (cause) {
             await this.signIns.transition(

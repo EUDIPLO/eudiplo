@@ -30,6 +30,12 @@ export interface EventReader {
         filter: EventDetailFilter,
         limit: number,
     ): Promise<RegisterEvent[]>;
+    /** Events of the tenant in sequence order, at most `limit`. */
+    list(
+        tenantId: string,
+        filter: { sessionId?: string; type?: EventType[] },
+        limit: number,
+    ): Promise<RegisterEvent[]>;
 }
 
 export const EVENT_READER = Symbol("EVENT_READER");

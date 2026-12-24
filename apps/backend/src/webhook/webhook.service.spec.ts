@@ -32,7 +32,11 @@ function setup() {
         store,
         transport,
         { findForTenant: async () => null },
-        { failed: vi.fn(), unexpected: vi.fn() },
+        {
+            delivered: async () => undefined,
+            failed: async () => undefined,
+            unexpected: vi.fn(),
+        },
         { retryWindowMs: 60_000, retentionMs: 60_000, leaseMs: 60_000 },
     );
     return {

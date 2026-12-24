@@ -40,6 +40,7 @@ import {
     storedWebhook,
     type WebhookConfiguration,
 } from "../../webhook/domain/webhook-configuration.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import {
     CredentialVerificationFailedError,
     IncompletePresentationError,
@@ -61,6 +62,10 @@ import type { AuthResponseData } from "../presentations/domain/auth-response.js"
 import { UnsupportedCredentialVerifierFormat } from "../presentations/domain/credential-verifier-format.js";
 import { UnknownClaimSetReferenceError } from "../presentations/domain/dcql-claim-policy.js";
 import { resolveDcqlTenantUrl } from "../presentations/domain/dcql-tenant-url.js";
+import {
+    type PresentationRequester,
+    requesterKey,
+} from "../presentations/domain/presentation-evidence.js";
 import { TransactionDataBindingError } from "../presentations/domain/transaction-data-binding.js";
 import { uncheckableTransactionData } from "../presentations/domain/transaction-data-references.js";
 import { IncompletePresentationException } from "../presentations/exceptions/incomplete-presentation.exception.js";
@@ -126,6 +131,7 @@ export class Oid4vpService {
         private readonly verifierMetadata: VerifierMetadataService,
         @Inject(VERIFIER_FEDERATION_IDENTITY)
         private readonly federationIdentity: VerifierFederationIdentity,
+        private readonly evidence: RecordPresentationEvidence,
     ) {}
 
     private async resolveWebhookFromEndpoint(
@@ -511,6 +517,10 @@ export class Oid4vpService {
      * @param requestId
      * @param values
      * @param tenantId
+     * @param requester who asked for the presentation, for the event
+     * register; required unless `values.session` names a session: the
+     * authorization of an issuance creates its own and records the
+     * presentation itself
      * @returns
      */
     async createRequest(
@@ -519,7 +529,13 @@ export class Oid4vpService {
         tenantId: string,
         useDcApi: boolean,
         expectedOrigin?: string,
+        requester?: PresentationRequester,
     ): Promise<OfferResponse> {
+        const fresh = values.session === undefined;
+        if (fresh && !requester) {
+            // Without it, the presentation would leave no evidence.
+            throw new Error("A new presentation session needs its requester");
+        }
         const presentationConfig =
             await this.presentationConfigService.getPresentationConfig(
                 requestId,
@@ -540,7 +556,6 @@ export class Oid4vpService {
                   presentationConfig.allowedOrigins,
               )
             : undefined;
-        const fresh = values.session === undefined;
         values.session = values.session || v4();
 
         // Per OID4VP spec Section 13.3: generate a separate walletNonce for
@@ -616,6 +631,7 @@ export class Oid4vpService {
             // Use transaction_data from options if provided, otherwise fall back to config
             const transaction_data =
                 values.transaction_data ?? presentationConfig.transaction_data;
+            const createdBy = requester && requesterKey(requester);
             const session = await this.createSession.execute({
                 id: values.session,
                 walletNonce,
@@ -632,6 +648,7 @@ export class Oid4vpService {
                 tenantId,
                 requestId,
                 reference: values.reference,
+                createdBy,
                 requestUrl: `openid4vp://?${queryString}`,
                 expiresAt,
                 useDcApi,
@@ -661,6 +678,13 @@ export class Oid4vpService {
                     },
                 );
             }
+            await this.evidence.requested({
+                tenantId,
+                sessionId: session.id,
+                createdBy,
+                protocol: "openid4vp",
+                config: presentationConfig,
+            });
         } else {
             await this.sessionStore.updateForTenant(tenantId, values.session, {
                 walletNonce,
@@ -724,6 +748,7 @@ export class Oid4vpService {
             sessionId: session.id,
             requestId: session.requestId,
             createdAt: session.createdAt,
+            createdBy: session.createdBy,
             message: reason,
             code: walletError.error,
             source: "wallet",
@@ -949,6 +974,7 @@ export class Oid4vpService {
             const processed = await this.processVerifiedPresentation.execute({
                 response: res,
                 session,
+                presentationConfig,
                 credentials,
                 trust,
                 responseCode,
@@ -1050,6 +1076,7 @@ export class Oid4vpService {
                 sessionId: session.id,
                 requestId: session.requestId,
                 createdAt: session.createdAt,
+                createdBy: session.createdBy,
                 message: errorMessage,
                 code,
                 source: "verifier",

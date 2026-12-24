@@ -27,7 +27,7 @@ from the time of each entry):
 | Webhook events | Bodies of [webhook events](../reference/webhooks.md#delivery), presented credentials included | `WEBHOOK_EVENT_RETENTION` (7 days); events of a session under legal hold are kept | none |
 | Credential status changes | Who changed the status of an issued credential, when and why ([Revocation](../issuance/revocation.md#reasons-and-requester)) | kept without limit | none |
 | Deferred transactions | The claims waiting for [approval](../issuance/deferred-issuance.md#recorded-decisions) (encrypted, removed once the transaction is decided), the approvers and the rejection text; the session's `createdBy` (who created the offer) stays with the session | deleted 24 hours after the transaction was created | none |
-| Event register | The hash-chained [event register](../concepts/event-register.md#retention) of issuance steps | kept without limit: deleting events would break the hash chain. With `EVENT_REGISTER_REFERENCE=false`, new events leave out the session's `reference` ([personal data](../concepts/event-register.md#personal-data)) | none |
+| Event register | The hash-chained [event register](../concepts/event-register.md#retention) of issuance steps and [presentations](../concepts/event-register.md#presentations), without claim values | kept without limit: deleting events would break the hash chain. With `EVENT_REGISTER_REFERENCE=false`, new events leave out the session's `reference` ([personal data](../concepts/event-register.md#personal-data)) | none |
 
 The chained server clears the upstream claims of an authorization whose issuance session was already deleted once its own authorization session is older than the claim period. No credential request reaches them in the meantime: it fails without a session.
 
@@ -45,7 +45,9 @@ session itself:
   evidence period ends.
 - `anonymize`: no session is deleted. Claims and evidence are cleared when
   their period has passed. Status, timestamps, protocol metadata, `outcome`,
-  the plaintext `reference`, `cancelReason`, `credentialConfigurationIds`,
+  the plaintext `reference`, `createdBy` (the user or client that created the
+  offer; for a presentation the client that requested it, never the user),
+  `cancelReason`, `credentialConfigurationIds`,
   `requestedConfigurationIds`,
   `credentialConfigVersions` (the [version](../issuance/credential-configuration.md#versions)
   of each credential configuration), `issuancePolicies` (the [issuance policy](../issuance/issuance-policies.md)

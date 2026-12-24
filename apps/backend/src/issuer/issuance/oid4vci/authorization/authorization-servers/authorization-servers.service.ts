@@ -672,7 +672,6 @@ export class AuthorizationServersService {
             details: {
                 step: "openid4vp_authorization_server",
                 presentationSessionId: verifierSession.id,
-                // The verifier completes a session only when every check passed.
                 checks: ALL_PRESENTATION_CHECKS_PASSED,
             },
         });

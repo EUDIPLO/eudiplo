@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
 
 // Isolate createOffer's config→session logic from the real CBOR/crypto builders.
@@ -29,17 +30,22 @@ const OVERRIDE_WEBHOOK = {
     },
 } as any;
 
+const requester = { type: "client", clientId: "shop" } as const;
+
 describe("Iso18013Service.createOffer per-request webhook override", () => {
     let sessionCreate: ReturnType<typeof vi.fn>;
+    let record: ReturnType<typeof vi.fn>;
     let service: Iso18013Service;
 
     beforeEach(() => {
+        record = vi.fn().mockResolvedValue(undefined);
         sessionCreate = vi.fn().mockResolvedValue(undefined);
         const presentationConfigService = {
             getPresentationConfig: vi.fn().mockResolvedValue({
                 dcql_query: {
                     credentials: [
                         {
+                            id: "age",
                             format: "mso_mdoc",
                             meta: { doctype_value: "eu.europa.ec.av.1" },
                             claims: [],
@@ -80,7 +86,73 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
             {} as any, // logger
             {} as any, // trustedAuthoritiesService
             {} as any, // changeSessionState
+            new RecordPresentationEvidence({
+                record,
+                recordQuietly: vi.fn(),
+                keyedDigest: async () => "hmac-sha-256:config",
+            }),
         );
+    });
+
+    it("records the one query it sends before it returns the offer", async () => {
+        const query = (id: string, element: string) => ({
+            id,
+            format: "mso_mdoc",
+            meta: { doctype_value: "eu.europa.ec.av.1" },
+            claims: [
+                { path: ["eu.europa.ec.av.1", element], values: ["secret"] },
+            ],
+        });
+        (
+            service as any
+        ).presentationConfigService.getPresentationConfig.mockResolvedValue({
+            id: "req",
+            dcql_query: {
+                credentials: [
+                    query("age", "age_over_18"),
+                    query("name", "family_name"),
+                ],
+            },
+            allowedOrigins: ["https://origin.example"],
+        });
+        const offer = () =>
+            service.createOffer(
+                "req",
+                "tenant",
+                "https://origin.example",
+                { type: "user", clientId: "web" },
+                undefined,
+                undefined,
+                "case-42",
+            );
+
+        const { session } = await offer();
+
+        expect(sessionCreate).toHaveBeenCalledWith(
+            expect.objectContaining({ createdBy: "user_via:web" }),
+        );
+        expect(record).toHaveBeenCalledExactlyOnceWith({
+            tenantId: "tenant",
+            type: "presentation.requested",
+            sessionId: session,
+            details: {
+                presentationConfigId: "req",
+                configurationDigest: "hmac-sha-256:config",
+                protocol: "iso-18013-7",
+                requestedBy: { type: "user", clientId: "web" },
+                requestedClaims: [
+                    {
+                        id: "age",
+                        format: "mso_mdoc",
+                        types: ["eu.europa.ec.av.1"],
+                        claims: ["eu.europa.ec.av.1.age_over_18"],
+                    },
+                ],
+            },
+        });
+
+        record.mockRejectedValue(new Error("register down"));
+        await expect(offer()).rejects.toThrow("register down");
     });
 
     describe("transaction data", () => {
@@ -101,6 +173,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
                     dcql_query: {
                         credentials: [
                             {
+                                id: "age",
                                 format: "mso_mdoc",
                                 meta: { doctype_value: "eu.europa.ec.av.1" },
                                 claims: [],
@@ -118,6 +191,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
                     "req",
                     "tenant",
                     "https://origin.example",
+                    requester,
                     undefined,
                     undefined,
                     undefined,
@@ -136,7 +210,12 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
             withConfiguredEntry();
 
             await expect(
-                service.createOffer("req", "tenant", "https://origin.example"),
+                service.createOffer(
+                    "req",
+                    "tenant",
+                    "https://origin.example",
+                    requester,
+                ),
             ).rejects.toThrow(
                 "ISO 18013-7 requests cannot carry transaction data",
             );
@@ -150,6 +229,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
                 "req",
                 "tenant",
                 "https://origin.example",
+                requester,
                 undefined,
                 undefined,
                 undefined,
@@ -165,6 +245,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
             "req",
             "tenant",
             "https://origin.example",
+            requester,
             undefined,
             OVERRIDE_WEBHOOK,
         );
@@ -179,6 +260,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
             "req",
             "tenant",
             "https://origin.example",
+            requester,
         );
 
         const { id, walletNonce } = sessionCreate.mock.calls[0][0];
@@ -191,7 +273,12 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
     });
 
     it("keeps only the endpoint ID of a configured webhook with the session", async () => {
-        await service.createOffer("req", "tenant", "https://origin.example");
+        await service.createOffer(
+            "req",
+            "tenant",
+            "https://origin.example",
+            requester,
+        );
 
         const [values] = sessionCreate.mock.calls[0];
         expect(values.parsedWebhook).toBeUndefined();
@@ -203,6 +290,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
             "req",
             "tenant",
             "https://origin.example/checkout",
+            requester,
         );
 
         expect(sessionCreate).toHaveBeenCalledWith(
@@ -213,7 +301,7 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
     });
 
     it("uses the only allowed origin when none is requested", async () => {
-        await service.createOffer("req", "tenant", undefined);
+        await service.createOffer("req", "tenant", undefined, requester);
 
         expect(sessionCreate).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -237,14 +325,19 @@ describe("Iso18013Service.createOffer per-request webhook override", () => {
         );
 
         await expect(
-            service.createOffer("req", "tenant", undefined),
+            service.createOffer("req", "tenant", undefined, requester),
         ).rejects.toThrow('Presentation config "req" needs expected_origin');
         expect(sessionCreate).not.toHaveBeenCalled();
     });
 
     it("refuses an origin the configuration does not allow", async () => {
         await expect(
-            service.createOffer("req", "tenant", "https://evil.example"),
+            service.createOffer(
+                "req",
+                "tenant",
+                "https://evil.example",
+                requester,
+            ),
         ).rejects.toThrow(
             'Presentation config "req" does not allow the origin https://evil.example',
         );
@@ -267,6 +360,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
     let logFlowError: ReturnType<typeof vi.fn>;
     let logFlowComplete: ReturnType<typeof vi.fn>;
     let logRefusedRequest: ReturnType<typeof vi.fn>;
+    let recordQuietly: ReturnType<typeof vi.fn>;
     let service: Iso18013Service;
 
     beforeEach(() => {
@@ -280,6 +374,7 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         } as any);
         vi.mocked(hpkeOpen).mockReturnValue(Buffer.from("device-response"));
 
+        recordQuietly = vi.fn().mockResolvedValue(undefined);
         session = {
             id: "session",
             tenantId: "tenant",
@@ -343,7 +438,108 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
             { warn: vi.fn() } as any,
             { resolveTrustListRefsForTenant: resolveRefs } as any,
             { announce } as any,
+            new RecordPresentationEvidence({
+                record: vi.fn(),
+                recordQuietly,
+                keyedDigest: async () => "hmac-sha-256:config",
+            }),
         );
+    });
+
+    describe("event register", () => {
+        beforeEach(() => {
+            session.createdBy = "client:shop";
+        });
+
+        it("records an accepted presentation before its result is sent, without claim values", async () => {
+            verify.mockResolvedValue({
+                verified: true,
+                docType: "org.iso.18013.5.1.mDL",
+                claims: { family_name: "Mustermann" },
+                missingClaims: [],
+                mismatchedClaims: [],
+            });
+            publish.mockImplementation(async () => {
+                expect(recordQuietly).toHaveBeenCalledOnce();
+                return {};
+            });
+
+            await service.processResponse("wallet-nonce", "encrypted");
+
+            expect(publish).toHaveBeenCalledOnce();
+            expect(recordQuietly).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    type: "presentation.accepted",
+                    sessionId: "session",
+                    details: expect.objectContaining({
+                        protocol: "iso-18013-7",
+                        requestedBy: { type: "client", clientId: "shop" },
+                    }),
+                }),
+            );
+            expect(JSON.stringify(recordQuietly.mock.calls)).not.toContain(
+                "Mustermann",
+            );
+        });
+
+        it("records a refused presentation once, with a code instead of the error", async () => {
+            vi.mocked(hpkeOpen).mockImplementation(() => {
+                throw new Error("bad tag");
+            });
+
+            await service
+                .processResponse("wallet-nonce", "encrypted")
+                .catch(() => undefined);
+
+            expect(recordQuietly).toHaveBeenCalledExactlyOnceWith({
+                tenantId: "tenant",
+                type: "presentation.rejected",
+                outcome: "failure",
+                sessionId: "session",
+                reason: "The presentation could not be verified",
+                details: {
+                    presentationConfigId: "req",
+                    source: "verifier",
+                    error: "verification_error",
+                },
+            });
+        });
+
+        it("records the code of a failed verification", async () => {
+            verify.mockResolvedValue({
+                verified: false,
+                failure: { type: "signature_invalid", message: "failed" },
+            });
+
+            await service
+                .processResponse("wallet-nonce", "encrypted")
+                .catch(() => undefined);
+
+            expect(recordQuietly).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    type: "presentation.rejected",
+                    details: {
+                        presentationConfigId: "req",
+                        source: "verifier",
+                        error: "signature_invalid",
+                    },
+                }),
+            );
+        });
+
+        it("records nothing when another response ended the session", async () => {
+            sessionStore.updateIfUnconsumed.mockResolvedValue(false);
+            verify.mockResolvedValue({
+                verified: false,
+                failure: { type: "signature_invalid", message: "failed" },
+            });
+
+            await service
+                .processResponse("wallet-nonce", "encrypted")
+                .catch(() => undefined);
+
+            expect(recordQuietly).not.toHaveBeenCalled();
+        });
     });
 
     it("reads the configured endpoint of a session without a request webhook as a stored webhook", async () => {

@@ -4,16 +4,18 @@ import type { WebhookDeliveryReporter } from "../ports/webhook-transport.js";
 
 /** Logs failed attempts of the outbox; the transport logs their details. */
 @Injectable()
-export class PinoWebhookDeliveryReporter implements WebhookDeliveryReporter {
+export class PinoWebhookDeliveryReporter
+    implements Pick<WebhookDeliveryReporter, "failed" | "unexpected">
+{
     constructor(private readonly logger: PinoLogger) {
         this.logger.setContext("WebhookOutbox");
     }
 
-    failed(
+    async failed(
         event: { id: string; tenantId: string; type: string },
         error: string,
         final: boolean,
-    ): void {
+    ): Promise<void> {
         const fields = {
             eventId: event.id,
             tenantId: event.tenantId,
@@ -37,7 +39,7 @@ export class PinoWebhookDeliveryReporter implements WebhookDeliveryReporter {
     unexpected(error: unknown): void {
         this.logger.error(
             { error: error instanceof Error ? error.message : error },
-            "Webhook delivery stopped",
+            "Unexpected error in the webhook outbox",
         );
     }
 }

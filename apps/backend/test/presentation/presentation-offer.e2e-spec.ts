@@ -9,6 +9,7 @@ import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request
 import {
     FIXTURE_TRUSTED_AUTHORITIES,
     PresentationTestContext,
+    registerEvents,
     setupPresentationTestApp,
 } from "../utils.js";
 
@@ -68,7 +69,35 @@ describe("Presentation - Offer Creation", () => {
             .expect(200)
             .expect((res) => {
                 expect(res.body.id).toBe(session);
+                expect(res.body.createdBy).toMatch(/^client:/);
             });
+    });
+
+    test("records a request without what the caller sends", async () => {
+        const res = await request(app.getHttpServer())
+            .post("/verifier/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                response_type: ResponseType.URI,
+                requestId: "pid-no-hook",
+                reference: "caller-reference",
+                redirectUri: "https://caller.example/done",
+                webhook: {
+                    url: "https://caller.example/hook",
+                    auth: { type: "none" },
+                },
+            })
+            .expect(201);
+
+        const events = await registerEvents(app, res.body.session);
+        expect(events).toEqual([
+            expect.objectContaining({
+                type: "presentation.requested",
+                reference: null,
+            }),
+        ]);
+        expect(JSON.stringify(events)).not.toContain("caller");
     });
 
     test("ask for an invalid oid4vp offer", async () => {
@@ -429,6 +458,21 @@ describe("Presentation - Offer Creation", () => {
 
             const session = await sessionOf(res.body.session);
             expect(session.browserOrigin).toBe(allowedOrigin);
+            // The request asks for the first mdoc query only.
+            expect(await registerEvents(app, res.body.session)).toEqual([
+                expect.objectContaining({
+                    type: "presentation.requested",
+                    details: expect.objectContaining({
+                        protocol: "iso-18013-7",
+                        requestedClaims: [
+                            expect.objectContaining({
+                                id: "pid-mso-mdoc",
+                                format: "mso_mdoc",
+                            }),
+                        ],
+                    }),
+                }),
+            ]);
         });
 
         test("refuses a dc-api offer whose expected_origin is not allowed", async () => {

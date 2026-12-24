@@ -1,4 +1,5 @@
 import type { WebhookConfiguration } from "../domain/webhook-configuration.js";
+import type { WebhookEventRecord } from "../domain/webhook-event.js";
 
 export const WEBHOOK_TRANSPORT = Symbol("WEBHOOK_TRANSPORT");
 
@@ -17,13 +18,20 @@ export interface WebhookTransport {
     ): Promise<unknown>;
 }
 
-/** Reports what happened to deliveries the caller does not wait for. */
+/**
+ * Reports what happened to deliveries the caller does not wait for. The
+ * outbox awaits a report before the next event of the target; an error in it
+ * does not change what happened to the event.
+ */
 export interface WebhookDeliveryReporter {
+    /** The receiver answered with 2xx after `attempts` attempts. */
+    delivered(event: WebhookEventRecord, attempts: number): Promise<void>;
+    /** An attempt failed; with `final`, the event is given up. */
     failed(
-        event: { id: string; tenantId: string; type: string },
+        event: WebhookEventRecord,
         error: string,
         final: boolean,
-    ): void;
+    ): Promise<void>;
     unexpected(error: unknown): void;
 }
 

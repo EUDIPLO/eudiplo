@@ -59,6 +59,7 @@ import {
 } from "../../webhook/ports/presentation-result-publisher.js";
 import { WebhookConfig } from "../../webhook/webhook.dto.js";
 import { CredentialVerifierFormatRegistry } from "../presentations/application/credential-verifier-format-registry.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import { allowedExpectedOrigin } from "../presentations/configuration/allowed-expected-origin.js";
 import { PresentationConfigService } from "../presentations/configuration/presentation-config.service.js";
 import {
@@ -66,6 +67,10 @@ import {
     verificationFailureDetails,
 } from "../presentations/credential/verification-failure.js";
 import { credentialTypeViolation } from "../presentations/domain/dcql-claim-policy.js";
+import {
+    type PresentationRequester,
+    requesterKey,
+} from "../presentations/domain/presentation-evidence.js";
 import { missingTrustedAuthorities } from "../presentations/domain/trusted-authority-requirement.js";
 import {
     trustListAlternatives,
@@ -106,6 +111,7 @@ export class Iso18013Service {
         private readonly logger: PinoLogger,
         private readonly trustedAuthoritiesService: TrustedAuthoritiesService,
         private readonly changeSessionState: ChangeSessionState,
+        private readonly evidence: RecordPresentationEvidence,
     ) {}
 
     /**
@@ -132,6 +138,14 @@ export class Iso18013Service {
             SessionStatus.Failed,
             update.failureCode ?? undefined,
         );
+        await this.evidence.rejected({
+            tenantId: session.tenantId,
+            sessionId: session.id,
+            createdBy: session.createdBy,
+            presentationConfigId: session.requestId,
+            source: "verifier",
+            code: update.failureCode ?? undefined,
+        });
 
         // Failures are answered without a redirect, so a redirectUri the
         // webhook returns is not used here.
@@ -230,6 +244,7 @@ export class Iso18013Service {
         requestId: string,
         tenantId: string,
         expectedOrigin: string | undefined,
+        requester: PresentationRequester,
         skewSeconds?: number,
         webhook?: WebhookConfig,
         reference?: string,
@@ -331,11 +346,13 @@ export class Iso18013Service {
         const expiresAt = new Date(
             Date.now() + (config.lifeTime ?? 300) * 1000,
         );
+        const createdBy = requesterKey(requester);
         await this.createSession.execute({
             id: sessionId,
             tenantId,
             requestId,
             reference,
+            createdBy,
             walletNonce,
             useDcApi: true,
             dcApiProtocol: "iso-18013-7",
@@ -352,6 +369,15 @@ export class Iso18013Service {
                 DEFAULT_VERIFIER_SKEW_SECONDS,
             expiresAt,
             status: SessionStatus.Active,
+        });
+        await this.evidence.requested({
+            tenantId,
+            sessionId,
+            createdBy,
+            protocol: "iso-18013-7",
+            config,
+            // The DeviceRequest asks for this one only.
+            queries: [mdocCred],
         });
 
         return {
@@ -744,6 +770,14 @@ export class Iso18013Service {
             );
         }
         this.changeSessionState.announce(session, SessionStatus.Completed);
+        await this.evidence.accepted({
+            tenantId: session.tenantId,
+            sessionId: session.id,
+            createdBy: session.createdBy,
+            protocol: "iso-18013-7",
+            config,
+            queries: [mdocCred],
+        });
 
         const webhook = await this.resolveSessionWebhook(session);
         let webhookSent = false;

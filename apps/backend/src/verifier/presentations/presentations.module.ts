@@ -1,9 +1,13 @@
 import { HttpModule } from "@nestjs/axios";
-import { Module, type Provider } from "@nestjs/common";
+import { Logger, Module, type Provider } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuditLogModule } from "../../audit-log/audit-log.module.js";
 import { provideKeyChainReferenceSource } from "../../crypto/key/key-chain-reference-source.provider.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../event-register/ports/event-recorder.js";
 import { provideTrustListReferenceSource } from "../../issuer/trust-list/trust-list-reference-source.provider.js";
 import { TrustListModule } from "../../issuer/trust-list/trustlist.module.js";
 import { provideFederationTrustAnchorReferenceSource } from "../../trust/federation-trust-anchor/adapters/federation-trust-anchor-reference-source.provider.js";
@@ -17,6 +21,7 @@ import { TypeOrmPresentationConfigFederationTrustAnchorReferences } from "./adap
 import { TypeOrmPresentationConfigKeyChainReferences } from "./adapters/typeorm-presentation-config-key-chain-references.js";
 import { TypeOrmPresentationConfigTrustListReferences } from "./adapters/typeorm-presentation-config-trust-list-references.js";
 import { CredentialVerifierFormatRegistry } from "./application/credential-verifier-format-registry.js";
+import { RecordPresentationEvidence } from "./application/record-presentation-evidence.js";
 import { VerifyPresentationResponse } from "./application/verify-presentation-response.js";
 import { MetadataFetchService } from "./configuration/metadata-fetch.service.js";
 import { MetadataImportService } from "./configuration/metadata-import.service.js";
@@ -99,11 +104,22 @@ export const verifyPresentationResponseProvider: Provider = {
             ) => new CredentialVerifierFormatRegistry([mdoc, sdJwt]),
         },
         verifyPresentationResponseProvider,
+        {
+            provide: RecordPresentationEvidence,
+            inject: [EVENT_RECORDER],
+            useFactory: (events: EventRecorder) => {
+                const logger = new Logger(RecordPresentationEvidence.name);
+                return new RecordPresentationEvidence(events, (message) =>
+                    logger.warn(message),
+                );
+            },
+        },
         CredentialChainValidationService,
         MetadataFetchService,
     ],
     exports: [
         VerifyPresentationResponse,
+        RecordPresentationEvidence,
         CredentialVerifierFormatRegistry,
         PresentationConfigService,
         PresentationRegistrationCertificateService,

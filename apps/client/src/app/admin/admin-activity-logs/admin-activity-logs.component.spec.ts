@@ -56,6 +56,7 @@ describe('describeAction', () => {
       'access_denied',
       'cache_cleared',
       'file_uploaded',
+      'presentation_requested',
     ]) {
       expect(describeAction(action).icon, action).not.toBe('history');
     }
@@ -278,6 +279,13 @@ describe('AdminActivityLogsComponent', () => {
           after: { cache: 'trust_list_sequence_numbers' },
         })
       ).toBe('Trust list sequence numbers (replay protection reset)');
+      expect(
+        component.rowSummary({
+          ...denied,
+          actionType: 'presentation_requested',
+          after: { sessionId: 's-1', presentationConfigId: 'age-check' },
+        })
+      ).toBe('age-check, session s-1');
     });
 
     it('marks fields without a recorded value even when the body named the id', async () => {

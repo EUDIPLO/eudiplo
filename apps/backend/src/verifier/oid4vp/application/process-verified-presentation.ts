@@ -3,7 +3,9 @@ import type { VerificationProvenance } from "../../../session/domain/session-out
 import { SessionStatus } from "../../../session/domain/session-state.js";
 import type { WebhookConfiguration } from "../../../webhook/domain/webhook-configuration.js";
 import type { PresentationResultPublisher } from "../../../webhook/ports/presentation-result-publisher.js";
+import { RecordPresentationEvidence } from "../../presentations/application/record-presentation-evidence.js";
 import type { AuthResponseData } from "../../presentations/domain/auth-response.js";
+import type { EvidenceConfig } from "../../presentations/domain/presentation-evidence.js";
 import { presentationRequestState } from "../domain/presentation-request-state.js";
 import type { CompletePresentationResponse } from "./complete-presentation-response.js";
 import type { ParseAuthorizationResponse } from "./parse-authorization-response.js";
@@ -20,10 +22,16 @@ export class ProcessVerifiedPresentation {
             "execute"
         >,
         private readonly publisher: PresentationResultPublisher,
+        private readonly evidence: Pick<
+            RecordPresentationEvidence,
+            "accepted"
+        > = new RecordPresentationEvidence(),
     ) {}
     async execute(input: {
         response: AuthResponseData;
         session: SessionData;
+        /** The configuration the response was verified against. */
+        presentationConfig: EvidenceConfig;
         credentials?: unknown[];
         /** Trusted issuer per credential query, for the session outcome. */
         trust?: Record<string, VerificationProvenance>;
@@ -48,6 +56,13 @@ export class ProcessVerifiedPresentation {
             credentials: input.credentials ?? [],
             trust: input.trust,
             responseCode: input.responseCode,
+        });
+        await this.evidence.accepted({
+            tenantId: session.tenantId,
+            sessionId: session.id,
+            createdBy: session.createdBy,
+            protocol: "openid4vp",
+            config: input.presentationConfig,
         });
         if (input.webhook) {
             try {
