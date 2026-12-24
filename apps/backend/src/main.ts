@@ -36,6 +36,12 @@ const shutdown = registerGracefulShutdown({
 });
 
 const { bootstrap } = await import("./bootstrap.js");
-await bootstrap({
-    onApplicationCreated: (app) => shutdown.attach(() => app.close()),
-});
+try {
+    await bootstrap({
+        onApplicationCreated: (app) => shutdown.attach(() => app.close()),
+    });
+} catch (cause) {
+    // Nest holds logs back until the application has its logger.
+    Logger.flush();
+    await shutdown.fail(cause);
+}

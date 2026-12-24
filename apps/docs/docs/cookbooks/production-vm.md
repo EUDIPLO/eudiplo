@@ -243,11 +243,15 @@ networks:
         external: true
 ```
 
-Then start the stack and point the backend at the collector:
+Then start the stack, point the backend at the collector and send it the steps of each flow, not only warnings and errors:
 
 ```bash
 docker compose up -d
-echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318' >> ~/eudiplo/.eudiplo.env
+cat >> ~/eudiplo/.eudiplo.env <<'EOF'
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+LOG_OTEL_LEVEL=info
+LOG_ENABLE_SESSION_LOGGER=true
+EOF
 cd ~/eudiplo && eudiplo up
 ```
 
@@ -293,7 +297,7 @@ Create an offer in the tenant (**Credential Issuance → New Issuance**, as in [
 | Vault: `kmsProvider` in the event is `db`         | The credential configuration still names the earlier key chain     | Select the Vault key chain in **Signing Key Chain** and send a new offer.                                   |
 | Grafana: `docker compose up` stops with "Set GRAFANA_ADMIN_PASSWORD" | `.env` has no password                                  | Set `GRAFANA_ADMIN_PASSWORD` in `~/eudiplo-monitor/monitor/.env`.                                           |
 | Grafana: `docker compose up` reports the network as not found | The network name in the override file is wrong, or EUDIPLO is not running | Start EUDIPLO first and copy the name from `docker network ls`.                                  |
-| Grafana: Prometheus has no EUDIPLO metrics        | `OTEL_EXPORTER_OTLP_ENDPOINT` is not set in the backend, or the collector is not on its network | Check `.eudiplo.env`, run `eudiplo up`, and look for export errors in `eudiplo logs --service eudiplo --tail 100`. |
+| Grafana: Prometheus has no EUDIPLO metrics        | `OTEL_EXPORTER_OTLP_ENDPOINT` is not set in the backend, or the collector is not on its network | Check `.eudiplo.env` and add `OTEL_LOG_LEVEL=error`, without which the running backend does not log failed exports. Run `eudiplo up`, wait a minute and look for the error in `eudiplo logs --service eudiplo --tail 100`: `ECONNREFUSED` or `AggregateError` points to a missing endpoint, `ENOTFOUND` or `EAI_AGAIN` to a collector that is stopped or not on the network. |
 | Grafana rejects the password from `.env`         | Grafana applies it only on its first start; it was changed afterwards | Run `docker compose exec grafana grafana cli admin reset-admin-password '<new>'` in the `monitor` folder.   |
 
 More symptoms are listed in [Troubleshooting](../troubleshooting.md).

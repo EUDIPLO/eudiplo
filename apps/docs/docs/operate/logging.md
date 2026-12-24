@@ -16,18 +16,37 @@ import ConfigTable from "@site/src/components/ConfigTable";
 
 `LOG_LEVEL` accepts `trace`, `debug`, `info`, `warn`, `error` and `fatal`. Its
 default is `debug`, but `warn` when `NODE_ENV=production`, which the container
-image sets. Set `LOG_LEVEL=info` to see startup and flow messages in a container.
+image sets. Set `LOG_LEVEL=info` to see startup messages in a container.
 
-The backend writes logs to up to three destinations at the same level:
+The backend writes logs to up to three destinations:
 
-| Destination            | Format                         | Enabled by                                           |
-| ---------------------- | ------------------------------ | ---------------------------------------------------- |
-| Console (stdout)       | Human-readable (pino-pretty)   | always                                               |
-| File                   | JSON, one object per line      | `LOG_TO_FILE=true`, path `LOG_FILE_PATH`             |
-| OpenTelemetry (Loki)   | OTLP log records with trace IDs | always, unless `OTEL_SDK_DISABLED=true` ([Monitoring](monitoring.md)) |
+| Destination            | Format                         | Level | Enabled by                                           |
+| ---------------------- | ------------------------------ | ----- | ---------------------------------------------------- |
+| Console (stdout)       | Human-readable (pino-pretty), or JSON with `LOG_FORMAT=json` | `LOG_LEVEL` | always |
+| File                   | JSON, one object per line      | `LOG_LEVEL` | `LOG_TO_FILE=true`, path `LOG_FILE_PATH`             |
+| OpenTelemetry (Loki)   | OTLP log records with trace IDs | `LOG_OTEL_LEVEL` | always, unless `OTEL_SDK_DISABLED=true` ([Monitoring](monitoring.md)) |
 
-For structured logs in a log platform, use the OpenTelemetry export or the JSON
-file. The file is not rotated; use `logrotate` or similar.
+`LOG_OTEL_LEVEL` is the value of `LOG_LEVEL` unless you set it. For example,
+`LOG_LEVEL=warn` with `LOG_OTEL_LEVEL=info` keeps the console quiet and sends
+informational messages to Loki. The steps of a flow are among them with
+`LOG_ENABLE_SESSION_LOGGER=true` ([Session logs](#session-logs)).
+
+For structured logs in a log platform, use the OpenTelemetry export, the JSON
+file, or `LOG_FORMAT=json` if the platform collects the output of the container.
+With `LOG_FORMAT=json`, one `info` line with port, TLS and sign-in mode replaces
+the start banner, which the default format prints at every level. Some output
+stays plain text: messages of database migrations and of the container's
+entrypoint, the error of a start that fails before the logger is set up,
+such as an invalid variable, and the OpenTelemetry SDK's own messages
+(`OTEL_LOG_LEVEL`). The file is not rotated; use `logrotate` or similar.
+
+Of an error, the logs contain its type, message, stack trace, code and HTTP
+status, with the causes and the errors of an `AggregateError`. Other properties
+are left out, because an error of a failed HTTP request also holds the request's
+`Authorization` header and body. In Loki they are the fields `exception_type`
+(the code, if the error has one), `exception_message` and `exception_stacktrace`,
+without the HTTP status and the errors of an `AggregateError`. Session logs
+instead write name, message and stack trace of an error in the field `error`.
 
 ## HTTP request logs
 
@@ -48,7 +67,9 @@ personal data; enable it only while debugging.
 
 To inspect decrypted wallet responses during local debugging, set both
 `LOG_LEVEL=trace` and `LOG_OID4VP_DECRYPTED_RESPONSE=true`. These logs contain
-personal data; never enable this in shared or production environments.
+personal data; never enable this in shared or production environments. They go
+to every destination whose level is `trace`; `LOG_OTEL_LEVEL=info` keeps them out
+of Loki.
 
 ## Session logs
 
