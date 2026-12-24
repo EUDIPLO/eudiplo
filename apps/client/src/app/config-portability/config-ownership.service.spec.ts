@@ -66,6 +66,19 @@ describe('ConfigOwnershipService', () => {
     expect(requests).toEqual(['/api/config-bundles/resources/CredentialConfig']);
   });
 
+  // kms:manage changes the tenant's KMS providers; keys:export includes it, keys:manage does not.
+  it.each<[Role, boolean]>([
+    ['kms:manage', true],
+    ['keys:export', true],
+    ['keys:manage', false],
+  ])('asks for the ownership of the KMS configuration with %s: %s', async (role, asked) => {
+    roles = [role];
+
+    await service.get('KmsConfig', 'kms');
+
+    expect(requests).toEqual(asked ? ['/api/config-bundles/resources/KmsConfig'] : []);
+  });
+
   it('reads one kind with a single request for the lookups of a screen', async () => {
     const [notice, edit, other] = await Promise.all([
       service.get('PresentationConfig', 'pid'),

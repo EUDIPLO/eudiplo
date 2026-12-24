@@ -168,8 +168,8 @@
           <p class="load-error-reason">{{ providerLoadError }}</p>
           @if (!canManageTenantConfig && providerLoadRefused) {
             <p>
-              If the tenant KMS configuration is refused, someone with the keys:export role can
-              correct it on this page.
+              If the tenant KMS configuration is refused, someone with the kms:manage role, which
+              keys:export and tenant:admin include, can correct it on this page.
             </p>
           }
         }

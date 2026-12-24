@@ -53,7 +53,8 @@ A role includes narrower roles, so a caller with it passes their checks too:
 | `issuance:approve` | `issuance:read` |
 | `presentation:manage` | `presentation:request` |
 | `presentation:request` | `presentation:read` |
-| `keys:export` | `keys:manage` |
+| `keys:export` | `kms:manage` |
+| `kms:manage` | `keys:manage` |
 
 For example, `issuance:manage` changes credential configurations, creates
 offers and reads issuance configurations, and `tenant:admin` calls every
@@ -72,7 +73,13 @@ Only `tenant:admin` and `tenants:manage` include it.
 It includes no other role, and only `tenant:admin` and `tenants:manage`
 include it: whoever holds it writes the tenant's secrets and decides which
 fields may use them and which origins they may be sent to.
-`PUT /api/key-chain/providers/config` needs `keys:export` and also checks for
+
+`kms:manage` reads and changes the tenant's own KMS provider settings
+(`/api/key-chain/providers/config`). The settings decide where the tenant's
+keys are held and what signs with them, so the role includes `keys:manage`;
+it does not export a key chain. `keys:export` and `tenant:admin` include it;
+`keys:export` guarded these settings before `kms:manage` existed, so accounts
+that hold it keep the right. `PUT /api/key-chain/providers/config` also checks for
 `secrets:manage` when a credential brings in a new secret reference of the
 tenant's own
 ([secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)).

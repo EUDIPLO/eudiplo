@@ -86,7 +86,7 @@ describe('ConfigDocumentService', () => {
       fetch: async () =>
         new Response(
           JSON.stringify({
-            $schema: 'https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json',
+            $schema: 'https://eudiplo.dev/schemas/v5/ClientConfigFile.schema.json',
             spec: {
               clientId: 'shop',
               // Stored text in its escaped form: no placeholder to set.
@@ -418,6 +418,8 @@ describe('ConfigDocumentService', () => {
     ['Client', 'issuance:manage', false],
     ['KmsConfig', 'issuance:manage', false],
     ['KmsConfig', 'keys:manage', false],
+    ['KmsConfig', 'kms:manage', true],
+    // keys:export includes kms:manage.
     ['KmsConfig', 'keys:export', true],
     ['KmsConfig', 'tenant:admin', true],
     ['Secret', 'secrets:manage', true],

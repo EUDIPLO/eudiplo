@@ -22,6 +22,20 @@ describe("KeyChainController role checks", () => {
     });
 
     it.each([
+        "getProviders",
+        "getProvidersHealth",
+        "getAll",
+        "getById",
+    ] as const)(
+        "%s accepts kms:manage, which includes keys:manage",
+        (handler) => {
+            expect(rolesAllow(KeyChainController, handler, [Role.Kms])).toBe(
+                true,
+            );
+        },
+    );
+
+    it.each([
         "create",
         "import",
         "update",
@@ -34,21 +48,35 @@ describe("KeyChainController role checks", () => {
         expect(allows([Role.Keys])).toBe(true);
         expect(allows([Role.KeysExport])).toBe(true);
         expect(allows([Role.TenantAdmin])).toBe(true);
+        // Whoever sets the KMS providers decides where keys are held.
+        expect(allows([Role.Kms])).toBe(true);
         expect(allows([Role.Issuances])).toBe(false);
         expect(allows([Role.Presentations])).toBe(false);
         expect(allows([Role.IssuanceRead])).toBe(false);
     });
 
+    it("export needs keys:export, not keys:manage or kms:manage", () => {
+        const allows = (roles: Role[]) =>
+            rolesAllow(KeyChainController, "export", roles);
+        expect(allows([Role.Keys])).toBe(false);
+        expect(allows([Role.Kms])).toBe(false);
+        expect(allows([Role.Issuances, Role.Presentations])).toBe(false);
+        expect(allows([Role.KeysExport])).toBe(true);
+        expect(allows([Role.TenantAdmin])).toBe(true);
+        expect(allows([Role.Tenants])).toBe(true);
+    });
+
     it.each([
-        "export",
         "getTenantKmsConfig",
         "updateTenantKmsConfig",
         "deleteTenantKmsConfig",
-    ] as const)("%s needs keys:export, not keys:manage", (handler) => {
+    ] as const)("%s needs kms:manage, not keys:manage", (handler) => {
         const allows = (roles: Role[]) =>
             rolesAllow(KeyChainController, handler, roles);
         expect(allows([Role.Keys])).toBe(false);
         expect(allows([Role.Issuances, Role.Presentations])).toBe(false);
+        expect(allows([Role.Kms])).toBe(true);
+        // keys:export guarded these routes before kms:manage existed.
         expect(allows([Role.KeysExport])).toBe(true);
         expect(allows([Role.TenantAdmin])).toBe(true);
         expect(allows([Role.Tenants])).toBe(true);

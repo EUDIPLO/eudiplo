@@ -463,13 +463,13 @@ describe('SecretShowComponent', () => {
     expect(link(plain.page)).toBeNull();
     TestBed.resetTestingModule();
 
-    // keys:manage opens KMS Providers, but only keys:export shows the credentials there.
+    // keys:manage opens KMS Providers, but only kms:manage shows the credentials there.
     grantRoles(['secrets:manage', 'keys:manage']);
     const keys = await render({ getById: getById() });
     expect(link(keys.page)).toBeNull();
     TestBed.resetTestingModule();
 
-    grantRoles(['secrets:manage', 'keys:export']);
+    grantRoles(['secrets:manage', 'kms:manage']);
     const exporter = await render({ getById: getById() });
     expect(link(exporter.page)).toBe('/kms');
   });

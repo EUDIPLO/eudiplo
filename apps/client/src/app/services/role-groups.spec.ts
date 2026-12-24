@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { roles } from './role-grants';
 import { groupRoles, uniqueRoles } from './role-groups';
 
 describe('groupRoles', () => {
@@ -20,6 +21,10 @@ describe('groupRoles', () => {
       ['Administration', ['clients:manage']],
       ['Other', ['future:role']],
     ]);
+  });
+
+  it('has an area for every role', () => {
+    expect(groupRoles(roles).map((group) => group.title)).not.toContain('Other');
   });
 });
 

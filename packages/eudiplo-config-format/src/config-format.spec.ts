@@ -1762,6 +1762,17 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(at(3).length).toBeGreaterThan(0);
     });
 
+    it("accepts kms:manage only from Client v5 on", () => {
+        const at = (version: number) =>
+            validateConfigDocument({
+                $schema: schemaUrl("Client", version),
+                metadata: { generation: 1 },
+                spec: { clientId: "kms", roles: ["kms:manage"] },
+            });
+        expect(at(5)).toEqual([]);
+        expect(at(4).length).toBeGreaterThan(0);
+    });
+
     it("upgrades a v1 client to v2 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("Client", 1),
@@ -1774,8 +1785,9 @@ describe("CredentialConfig v11 claim sources", () => {
             "client-v2-read-and-status-roles",
             "client-v3-role-model",
             "client-v4-issuance-approve",
+            "client-v5-kms-manage",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Client", 4));
+        expect(result.document.$schema).toBe(schemaUrl("Client", 5));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 3 });
         expect(
@@ -1798,6 +1810,7 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.migrations).toEqual([
                 "client-v3-role-model",
                 "client-v4-issuance-approve",
+                "client-v5-kms-manage",
             ]);
             expect(result.document.spec.roles).toEqual([
                 "clients:manage",
@@ -1832,10 +1845,11 @@ describe("CredentialConfig v11 claim sources", () => {
         });
 
         it("names the v2 specs it turns into a v3 spec", () => {
-            const [v4, v3, v2Step] = earlierSpecs("Client", {
+            const [v5, v4, v3, v2Step] = earlierSpecs("Client", {
                 clientId: "admin",
                 roles: ["clients:manage", "presentation:manage", "audit:read", "keys:manage"],
             });
+            expect(v5.version).toBe(5);
             expect(v4.version).toBe(4);
             expect(v3.version).toBe(3);
             expect(v2Step.version).toBe(2);
@@ -1874,6 +1888,7 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.migrations).toEqual([
                 "client-v3-role-model",
                 "client-v4-issuance-approve",
+                "client-v5-kms-manage",
             ]);
             expect(result.document.spec).toEqual({
                 clientId: "shop",
@@ -1939,7 +1954,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 $schema: schemaUrl("Client", 3),
             };
             const result = migrateDocument(v3, validateConfigDocument);
-            expect(result.migrations).toEqual(["client-v4-issuance-approve"]);
+            expect(result.migrations).toEqual([
+                "client-v4-issuance-approve",
+                "client-v5-kms-manage",
+            ]);
             expect(result.document.spec.allowedIssuanceConfigs).toEqual([]);
         });
 
@@ -1960,7 +1978,7 @@ describe("CredentialConfig v11 claim sources", () => {
                     v2,
                     validateConfigDocument,
                 );
-                const [, , v2Step] = earlierSpecs("Client", document.spec);
+                const [, , , v2Step] = earlierSpecs("Client", document.spec);
                 expect(v2Step.specs.map((spec) => JSON.stringify(spec))).toContain(
                     JSON.stringify(v2.spec),
                 );

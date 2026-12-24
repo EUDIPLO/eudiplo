@@ -391,9 +391,10 @@ load: the tenant's key operations and
 startup logs the tenant. Set the variable, or replace the providers with `PUT`
 or remove them with `DELETE`.
 
-Manage them through the API (role `keys:export`, which `tenant:admin` and
-`tenants:manage` include, because the configuration contains provider
-credentials):
+Manage them through the API. The configuration contains provider
+credentials and decides where the tenant's keys are held, so it has a role of
+its own, `kms:manage`, which includes `keys:manage` and which `keys:export`,
+`tenant:admin` and `tenants:manage` include:
 
 | Request                                  | Effect                                                                     |
 | ---------------------------------------- | -------------------------------------------------------------------------- |
@@ -479,7 +480,7 @@ A credential of a tenant's own provider can name a
   not `<redacted>`. A `PUT` sends it as it is, and may change the address it
   is sent to: the secret's `destinations` decide, not the rule above for
   stored credentials.
-- Naming a secret needs `keys:export`, as every change of the tenant's
+- Naming a secret needs `kms:manage`, as every change of the tenant's
   providers does; `secrets:manage` decides which secrets may be used where,
   but cannot change which provider names one. A secret that a provider names
   cannot be deleted (`409`), and `GET /api/secrets/{id}` lists the provider
@@ -552,7 +553,7 @@ what it may name:
   to any server the outbound URL policy allows, which a client with
   `secrets:manage` decides (next item). Other fields of the tenant
   cannot name a secret that the `kms.json` names, so a client without
-  `keys:export` cannot have a credential sent to its own server
+  `kms:manage` cannot have a credential sent to its own server
   ([Grants](secret-references.md#grants)). A secret of the instance or of
   another tenant is outside its namespace and is refused with `400` (plan issue
   `KMS_SETTING_REFUSED`). An operator secret it may use only for one server is
@@ -564,7 +565,7 @@ what it may name:
 - Only a caller with `secrets:manage`, which `tenant:admin` includes, brings
   a reference of the tenant's own namespace into a credential through
   `PUT /api/key-chain/providers/config`. The namespace also holds secrets
-  that `keys:export` alone must not get, such as the variable a client
+  that `kms:manage` alone must not get, such as the variable a client
   secret is read from when a tenant folder or bundle is applied, and the
   request chooses the server the value is sent to. A caller without
   `secrets:manage` is answered with `400` for a new reference. It keeps a

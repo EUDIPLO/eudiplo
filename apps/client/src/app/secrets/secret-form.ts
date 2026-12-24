@@ -223,9 +223,9 @@ export function secretUsePage(use: SecretUse): { link: string[]; roles: Role[] }
     case 'IssuanceConfig':
       return { link: ['/issuance-config'], roles: ISSUANCE_READ_ROLES };
     case 'KmsConfig':
-      // The KMS Providers page shows which credential names a secret only with keys:export,
+      // The KMS Providers page shows which credential names a secret only with kms:manage,
       // which includes keys:manage, one of the roles its route needs.
-      return { link: ['/kms'], roles: ['keys:export'] };
+      return { link: ['/kms'], roles: ['kms:manage'] };
     case 'Client':
       return { link: ['/clients', use.id], roles: ['clients:manage'] };
     case 'Tenant':

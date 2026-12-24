@@ -82,7 +82,18 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     expect(snackBar.open).not.toHaveBeenCalled();
   });
 
-  it.each(['tenant:admin', 'tenants:manage'])(
+  it('does not load the tenant configuration with keys:manage alone', async () => {
+    roles = ['keys:manage'];
+    const component = create();
+
+    await component.refresh();
+
+    expect(component.canManageTenantConfig).toBe(false);
+    expect(keyChainService['getTenantKmsConfig']).not.toHaveBeenCalled();
+  });
+
+  // keys:export guarded the settings before kms:manage existed and still includes it.
+  it.each(['kms:manage', 'keys:export', 'tenant:admin', 'tenants:manage'])(
     'loads the tenant configuration with %s',
     async (role) => {
       roles = [role];
@@ -128,7 +139,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
     expect(await create().saveTenantConfig({ providers: [] } as never)).toBe(false);
 
-    expect(snackBar.open.mock.lastCall?.[0]).toContain('keys:export');
+    expect(snackBar.open.mock.lastCall?.[0]).toContain('kms:manage');
   });
 
   it('saves from the editor and keeps the edit there when the save fails', async () => {
@@ -337,8 +348,8 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
   }
 
   it.each([
-    [['keys:export', 'secrets:manage'], '/secrets/vault-token'],
-    [['keys:export'], null],
+    [['kms:manage', 'secrets:manage'], '/secrets/vault-token'],
+    [['kms:manage'], null],
   ])(
     'shows a credential that names a secret as "Secret: <id>", linked for %j',
     async (granted, href) => {
@@ -561,12 +572,12 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     const empty = (fixture.nativeElement as HTMLElement).querySelector('.list-state.empty');
 
     expect(empty?.textContent).toContain('offline');
-    // A caller with keys:export has the card above; the hint is for the others.
-    expect(empty?.textContent).not.toContain('keys:export');
+    // A caller with kms:manage has the card above; the hint is for the others.
+    expect(empty?.textContent).not.toContain('kms:manage');
     expect(empty?.textContent).not.toContain('listed once its KMS configuration loads again');
   });
 
-  it('tells a caller without keys:export who can correct a refused configuration', async () => {
+  it('tells a caller without kms:manage who can correct a refused configuration', async () => {
     roles = ['issuance:manage'];
     const reason = "tenant 'kms-e2e' kms.json: names MASTER_SECRET";
     keyChainService['getProviders'].mockRejectedValue({ statusCode: 400, message: reason });
@@ -600,7 +611,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     expect(page.querySelector('.tenant-config')).toBeNull();
     expect(empty?.textContent).toContain(reason);
     expect(empty?.textContent).toContain(
-      'someone with the keys:export role can correct it on this page'
+      'someone with the kms:manage role, which keys:export and tenant:admin include, can correct it on this page'
     );
 
     // Another failure is no refused configuration: no one can help on this page.
@@ -608,7 +619,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     await fixture.componentInstance.refresh();
     fixture.detectChanges();
     expect(page.querySelector('.list-state.empty')?.textContent).toContain('offline');
-    expect(page.querySelector('.list-state.empty')?.textContent).not.toContain('keys:export');
+    expect(page.querySelector('.list-state.empty')?.textContent).not.toContain('kms:manage');
   });
 
   it('opens the tenant configuration also when the provider list fails', async () => {

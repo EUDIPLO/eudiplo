@@ -951,7 +951,8 @@ describe("KeyChainController authorization", () => {
             }),
         }) as unknown as ExecutionContext;
 
-    // Endpoints returning private keys or KMS provider credentials.
+    // Endpoints returning private keys (keys:export) or KMS provider
+    // credentials (kms:manage, which keys:export includes).
     const privileged = {
         export: KeyChainController.prototype.export,
         getTenantKmsConfig: KeyChainController.prototype.getTenantKmsConfig,
@@ -967,9 +968,12 @@ describe("KeyChainController authorization", () => {
             [Role.Presentations],
             [Role.Keys],
             [Role.Issuances, Role.Presentations, Role.Clients, Role.Keys],
-        ])("rejects callers without keys:export (%s)", (...roles) => {
-            expect(guard.canActivate(context(handler, roles))).toBe(false);
-        });
+        ])(
+            "rejects callers without keys:export or kms:manage (%s)",
+            (...roles) => {
+                expect(guard.canActivate(context(handler, roles))).toBe(false);
+            },
+        );
 
         it.each([Role.KeysExport, Role.TenantAdmin, Role.Tenants])(
             "allows callers with %s",

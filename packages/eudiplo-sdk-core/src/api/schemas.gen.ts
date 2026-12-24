@@ -402,6 +402,7 @@ export const RoleDtoSchema = {
                 'credentials:status',
                 'keys:manage',
                 'keys:export',
+                'kms:manage',
                 'secrets:manage'
             ],
             type: 'string',
@@ -870,6 +871,7 @@ export const ClientEntitySchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             },
@@ -1030,6 +1032,7 @@ export const CreateTenantDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             }
@@ -1622,6 +1625,7 @@ export const UpdateClientDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             }
@@ -1721,6 +1725,7 @@ export const CreateClientDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             },
@@ -1807,6 +1812,7 @@ export const CreatedClientResponseDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             },
@@ -2413,6 +2419,7 @@ export const ManagedUserDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             }
@@ -2469,6 +2476,7 @@ export const CreateUserDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             }
@@ -2518,6 +2526,7 @@ export const UpdateUserDtoSchema = {
                     'credentials:status',
                     'keys:manage',
                     'keys:export',
+                    'kms:manage',
                     'secrets:manage'
                 ]
             }

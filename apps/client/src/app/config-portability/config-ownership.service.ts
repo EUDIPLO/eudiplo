@@ -25,7 +25,7 @@ const LOOKUP_TIMEOUT_MS = 10_000;
 const OWNERSHIP_READ_ROLES: Record<ConfigResourceKind, Role[]> = {
   Tenant: ['tenant:admin', 'issuance:manage', 'presentation:manage'],
   Client: ['tenant:admin', 'clients:manage'],
-  KmsConfig: ['tenant:admin', 'keys:export'],
+  KmsConfig: ['tenant:admin', 'kms:manage'],
   KeyChain: ['tenant:admin', 'keys:manage'],
   KeyChainDefaults: ['tenant:admin', 'keys:manage'],
   IssuanceConfig: ['tenant:admin', 'issuance:manage'],

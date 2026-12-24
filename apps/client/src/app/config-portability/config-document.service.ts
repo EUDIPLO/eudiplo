@@ -23,7 +23,7 @@ import type { ConfigResourceKind } from './config-ownership.service';
 const CONFIG_DOCUMENT_ROLES: Record<ConfigResourceKind, Role[]> = {
   Tenant: [...TENANT_ADMIN_ROLES, 'issuance:manage', 'presentation:manage'],
   Client: [...TENANT_ADMIN_ROLES, 'clients:manage'],
-  KmsConfig: ['keys:export'],
+  KmsConfig: ['kms:manage'],
   KeyChain: ['keys:export'],
   KeyChainDefaults: ['keys:manage'],
   IssuanceConfig: [...TENANT_ADMIN_ROLES, 'issuance:manage'],

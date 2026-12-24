@@ -281,7 +281,7 @@ exceptions are built in, and they hold for every secret field. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
 other field can name them. A secret that the tenant's KMS configuration
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
-credentials, which only `keys:export` may set. Writing a webhook endpoint,
+credentials, which only `kms:manage` may set. Writing a webhook endpoint,
 attribute provider or other field that names it from the tenant's own
 namespace is refused with `400`. A webhook endpoint or attribute provider
 stored before the KMS configuration named it fails when it is sent and sends

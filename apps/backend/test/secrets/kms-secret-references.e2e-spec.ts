@@ -23,7 +23,7 @@ import { getToken } from "../utils.js";
  * EUDIPLO_KMSREFS__, so it cannot send a secret of the instance or of
  * another tenant to a server of its choice. Within the tenant, only a client
  * that manages its secrets (`secrets:manage`) brings such a reference in:
- * the namespace also holds secrets that `keys:export` alone must not get,
+ * the namespace also holds secrets that `kms:manage` alone must not get,
  * such as the variable a client's secret is read from.
  */
 describe("Secret references in a tenant kms.json", () => {
@@ -151,7 +151,7 @@ describe("Secret references in a tenant kms.json", () => {
 
     it("keeps the reference to KMS credentials: a webhook endpoint may not name it", async () => {
         // A client that may only manage presentations must not get the
-        // KMS credential, which only keys:export may set, by sending it to
+        // KMS credential, which only kms:manage may set, by sending it to
         // a server of its own as a webhook's API key.
         await putConfig("${env:EUDIPLO_KMSREFS__KMS_TOKEN}").expect(200);
         const config = app.get(ConfigService);
@@ -204,7 +204,7 @@ describe("Secret references in a tenant kms.json", () => {
         }
     });
 
-    it("does not let keys:export without secrets:manage send a secret of the tenant's namespace to a server of its choice", async () => {
+    it("does not let kms:manage without secrets:manage send a secret of the tenant's namespace to a server of its choice", async () => {
         // The variable a client's secret is read from lies in the tenant's
         // namespace, and the client chooses the provider's server (here the
         // mock KMS): without the refusal, the provider's health check would
@@ -214,18 +214,21 @@ describe("Secret references in a tenant kms.json", () => {
         const refusal =
             "providers[1] ('own-kms').auth.token names one of the tenant's own secret references, which only a caller with the secrets:manage role brings into a KMS provider credential";
         try {
-            // getToken's roles hold neither secrets:manage nor tenant:admin.
-            authorization = await tokenWith([Role.KeysExport]);
-            mockKms.lastAuthorization = undefined;
-            for (const reference of [
-                "${env:EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET}",
-                "${EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET}",
-            ]) {
-                const response = await putConfig(reference).expect(400);
-                expect(response.body.message).toContain(refusal);
-                expect(response.body.message).toContain(
-                    "lists KmsConfig:providers.*.auth.token in its uses",
-                );
+            // Neither role holds secrets:manage or tenant:admin. keys:export
+            // includes kms:manage, with which the test goes on.
+            for (const role of [Role.KeysExport, Role.Kms]) {
+                authorization = await tokenWith([role]);
+                mockKms.lastAuthorization = undefined;
+                for (const reference of [
+                    "${env:EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET}",
+                    "${EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET}",
+                ]) {
+                    const response = await putConfig(reference).expect(400);
+                    expect(response.body.message).toContain(refusal);
+                    expect(response.body.message).toContain(
+                        "lists KmsConfig:providers.*.auth.token in its uses",
+                    );
+                }
             }
             // Nor through a bundle, which only tenant:admin sends: the
             // import relies on it and does not check for secrets:manage.
@@ -270,7 +273,7 @@ describe("Secret references in a tenant kms.json", () => {
             });
 
             // secrets:manage decides where the tenant's secrets go.
-            authorization = await tokenWith([Role.KeysExport, Role.Secrets]);
+            authorization = await tokenWith([Role.Kms, Role.Secrets]);
             const second = "${env:EUDIPLO_KMSREFS__SECOND_TOKEN}";
             const changed = await putConfig(second).expect(200);
             expect(changed.body.tenantConfig.providers[1].auth.token).toBe(

@@ -101,9 +101,14 @@ describe("mayReadConfigOwnership", () => {
         expect(mayReadConfigOwnership([Role.Issuances], "KeyChain")).toBe(
             false,
         );
+        expect(mayReadConfigOwnership([Role.Kms], "KmsConfig")).toBe(true);
+        // keys:export includes kms:manage.
         expect(mayReadConfigOwnership([Role.KeysExport], "KmsConfig")).toBe(
             true,
         );
+        expect(mayReadConfigOwnership([Role.Keys], "KmsConfig")).toBe(false);
+        // kms:manage includes keys:manage.
+        expect(mayReadConfigOwnership([Role.Kms], "KeyChain")).toBe(true);
         expect(mayReadConfigOwnership(undefined, "Tenant")).toBe(false);
     });
 
@@ -171,9 +176,15 @@ describe("mayReadConfigOwnership", () => {
 
 describe("mayExportConfigDocument", () => {
     it("needs keys:export for a key chain, which carries private keys", () => {
-        for (const role of [Role.Keys, Role.Issuances, Role.Presentations]) {
+        for (const role of [
+            Role.Keys,
+            Role.Kms,
+            Role.Issuances,
+            Role.Presentations,
+        ]) {
             expect(mayExportConfigDocument([role], "KeyChain")).toBe(false);
         }
+        expect(mayExportConfigDocument([Role.Kms], "KmsConfig")).toBe(true);
         expect(mayExportConfigDocument([Role.KeysExport], "KeyChain")).toBe(
             true,
         );

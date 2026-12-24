@@ -18,7 +18,7 @@ import { KMS_CONFIG_KIND } from "./kms-credential-references.js";
 
 /**
  * Keeps the secrets of a tenant's own KMS configuration to KMS provider
- * credentials. Only `keys:export` may read or write that configuration, so a
+ * credentials. Only `kms:manage` may read or write that configuration, so a
  * client with fewer roles must not get those values by naming the same
  * secret in a field it may write, such as the API key of a webhook endpoint
  * that points at its own server. A credential names its secret as a

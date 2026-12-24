@@ -23,6 +23,7 @@ const roleSet: Record<Role, true> = {
   'issuance:read': true,
   'keys:export': true,
   'keys:manage': true,
+  'kms:manage': true,
   'presentation:manage': true,
   'presentation:read': true,
   'presentation:request': true,

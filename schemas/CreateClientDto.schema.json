@@ -60,6 +60,7 @@
           "credentials:status",
           "keys:manage",
           "keys:export",
+          "kms:manage",
           "secrets:manage"
         ]
       },
