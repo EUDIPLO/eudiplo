@@ -19,6 +19,7 @@ import {
     isManagementApiPath,
     ROUTE_CONFLICT_POLICY,
     securityHeadersOptions,
+    startupMessage,
     withConnectSources,
 } from "./main.helpers.js";
 import { oid4vciBodyParseErrorHandler } from "./oid4vci-body-parse-error.middleware.js";
@@ -461,6 +462,36 @@ describe("docsConnectUrls", () => {
                 "https://idp.example.com/realms/eudiplo",
                 "http://keycloak:8080/realms/eudiplo",
             ]);
+        },
+    );
+});
+
+describe("startupMessage", () => {
+    it.each([
+        [
+            true,
+            "keycloak",
+            "TLS: Enabled, Mode: External OIDC (keycloak)",
+        ] as const,
+        [
+            false,
+            "builtin",
+            "TLS: Disabled, Mode: Integrated OAuth2 (Client Credentials)",
+        ] as const,
+    ])(
+        "names version, address, TLS (%s) and sign-in mode (%s) in one line",
+        (tlsEnabled, authMode, expected) => {
+            expect(
+                startupMessage({
+                    version: "11.4.0",
+                    port: 3000,
+                    baseUrl: "https://eudiplo.example",
+                    tlsEnabled,
+                    authMode,
+                }),
+            ).toBe(
+                `EUDIPLO 11.4.0 started on port 3000 (https://eudiplo.example), ${expected}`,
+            );
         },
     );
 });

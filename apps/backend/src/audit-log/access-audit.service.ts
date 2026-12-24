@@ -6,14 +6,14 @@ import {
     AuditLogService,
 } from "./audit-log.service.js";
 
-/** How a read of a session or its evidence ended. */
+/** How a recorded read ended. */
 type ReadOutcome = "allowed" | "not_found" | "failed";
 
 export interface RecordReadInput {
     tenantId: string;
     actionType: AuditActionType;
     actor: AuditLogActor;
-    /** The session read, absent for the session list. */
+    /** The session read, absent for a read that is not about one session. */
     sessionId?: string;
     outcome: ReadOutcome;
     /** The HTTP status of a read that did not succeed. */
@@ -59,9 +59,10 @@ const MAX_ID_LENGTH = 100;
 const MAX_REASON_LENGTH = 200;
 
 /**
- * Records security events in the tenant audit log: reads of sessions and their
- * evidence (with `AUDIT_LOG_READS`), refused management API requests and
- * failed client authentication (unless `AUDIT_LOG_DENIALS` is false).
+ * Records security events in the tenant audit log: reads of sessions, their
+ * evidence, the event register and the audit log (with `AUDIT_LOG_READS`),
+ * refused management API requests and failed client authentication (unless
+ * `AUDIT_LOG_DENIALS` is false).
  *
  * Recording never fails the request: an error is written to the application
  * log instead. Identical denials of one tenant within a minute are recorded
