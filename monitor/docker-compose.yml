@@ -3,7 +3,7 @@ services:
   # Central hub for all telemetry signals (metrics, traces, logs).
   # The backend exports OTLP to this collector, which fans out to backends.
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.166.0
+    image: otel/opentelemetry-collector-contrib:0.167.0
     restart: always
     container_name: otel-collector
     # The collector's memory_limiter refuses data from 60 % of this limit and
@@ -31,7 +31,7 @@ services:
 
   # ── Tempo (Traces) ────────────────────────────────────────────────
   tempo:
-    image: grafana/tempo:3.1.1
+    image: grafana/tempo:3.1.2
     restart: always
     container_name: tempo
     mem_limit: ${TEMPO_MEM_LIMIT:-2g}
@@ -65,7 +65,7 @@ services:
 
   # ── Prometheus (Metrics) ──────────────────────────────────────────
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     restart: always
     container_name: prometheus
     mem_limit: ${PROMETHEUS_MEM_LIMIT:-2g}
