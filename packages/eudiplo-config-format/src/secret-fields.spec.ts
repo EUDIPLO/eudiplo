@@ -4,6 +4,8 @@ import {
     kmsCredentialField,
     kmsCredentials,
     kmsCredentialUse,
+    KMS_CREDENTIAL_DESTINATIONS,
+    KMS_CREDENTIAL_TOKEN_SETTINGS,
     kmsNamedSecrets,
     kmsReservedFor,
     kmsSecretRefCredentials,
@@ -466,6 +468,20 @@ describe("the field of a KMS credential", () => {
         expect(
             kmsCredentialUse(tenant, { type: "http" }, ["auth", "token"]).field,
         ).toBe(kmsCredentialField(["auth", "token"]));
+    });
+});
+
+describe("KMS_CREDENTIAL_TOKEN_SETTINGS", () => {
+    it("binds every credential sent to a token endpoint to baseUrl", () => {
+        for (const [type, fields] of Object.entries(
+            KMS_CREDENTIAL_DESTINATIONS,
+        ))
+            for (const [path, destinations] of Object.entries(fields))
+                if (destinations.some((field) => field.endsWith("tokenUrl")))
+                    expect(
+                        KMS_CREDENTIAL_TOKEN_SETTINGS[type]?.[path],
+                        `${type} ${path}`,
+                    ).toContain("baseUrl");
     });
 });
 

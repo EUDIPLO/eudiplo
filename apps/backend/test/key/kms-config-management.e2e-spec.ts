@@ -204,6 +204,12 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         const recorded = JSON.stringify(entry);
         expect(recorded).not.toContain(TENANT_SECRET);
         expect(recorded).not.toContain("vaultToken");
+        // And the servers of the providers.
+        expect(entry.after).toEqual({
+            servers: [
+                { provider: "vault", vaultUrl: "https://vault.example.com" },
+            ],
+        });
     });
 
     test("never returns credentials of the tenant or the global configuration", async () => {
@@ -268,6 +274,113 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             vaultUrl: storedUrl,
             vaultToken: TENANT_SECRET,
         });
+    });
+
+    // The access token obtained with a client secret goes to baseUrl.
+    test("keeps an OAuth client secret only for its baseUrl and scope", async () => {
+        const before = await storedTenantConfig();
+        const put = (providers: unknown[]) =>
+            request(app.getHttpServer())
+                .put("/key-chain/providers/config")
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ providers });
+        const http = (change: object = {}, auth: object = {}) => ({
+            id: "remote-oauth",
+            type: "http",
+            baseUrl: "https://kms.example.com",
+            auth: {
+                type: "oauth2-client-credentials",
+                tokenUrl: "https://idp.example.com/token",
+                clientId: "eudiplo",
+                clientSecret: "<redacted>",
+                scope: "kms:sign",
+                ...auth,
+            },
+            ...change,
+        });
+        const csc = (change: object = {}) => ({
+            id: "csc-oauth",
+            type: "csc",
+            baseUrl: "https://csc.example.com",
+            tokenUrl: "https://idp.example.com/token",
+            clientId: "eudiplo",
+            clientSecret: "<redacted>",
+            scope: "service",
+            ...change,
+        });
+        try {
+            await put([
+                http({}, { clientSecret: "http-secret" }),
+                csc({ clientSecret: "csc-secret" }),
+            ]).expect(200);
+
+            for (const [providers, message] of [
+                [
+                    [http({ baseUrl: "https://attacker.example.com" }), csc()],
+                    "auth.clientSecret is '<redacted>' but baseUrl changes",
+                ],
+                [
+                    [http({}, { scope: "kms:admin" }), csc()],
+                    "auth.clientSecret is '<redacted>' but auth.scope changes",
+                ],
+                [
+                    [http(), csc({ baseUrl: "https://attacker.example.com" })],
+                    "clientSecret is '<redacted>' but baseUrl changes",
+                ],
+                [
+                    [http(), csc({ scope: "credential" })],
+                    "clientSecret is '<redacted>' but scope changes",
+                ],
+            ] as const) {
+                const refused = await put([...providers]).expect(400);
+                expect(refused.body.message).toContain(message);
+            }
+
+            await put([
+                http({ description: "renamed" }),
+                csc({ userId: "eudiplo" }),
+            ]).expect(200);
+            expect((await storedTenantConfig()).providers).toMatchObject([
+                {
+                    description: "renamed",
+                    auth: { clientSecret: "http-secret" },
+                },
+                { userId: "eudiplo", clientSecret: "csc-secret" },
+            ]);
+
+            // With the secret sent again, and the new server recorded.
+            await put([
+                http(
+                    { baseUrl: "https://kms-2.example.com/v1" },
+                    { clientSecret: "http-secret-2" },
+                ),
+                csc(),
+            ]).expect(200);
+            // Entries of the same second have no order on SQLite.
+            const entries = await app
+                .get(AuditLogService)
+                .listByTenant(
+                    TENANT_ID,
+                    { actionType: ["kms_config_updated"] },
+                    50,
+                );
+            expect(entries.map(({ after }) => after)).toContainEqual({
+                servers: [
+                    {
+                        provider: "remote-oauth",
+                        baseUrl: "https://kms-2.example.com/v1",
+                        "auth.tokenUrl": "https://idp.example.com/token",
+                    },
+                    {
+                        provider: "csc-oauth",
+                        baseUrl: "https://csc.example.com",
+                        tokenUrl: "https://idp.example.com/token",
+                    },
+                ],
+            });
+        } finally {
+            await storeRaw(before);
+        }
     });
 
     test("replaces a stored credential that is sent with a new value", async () => {
