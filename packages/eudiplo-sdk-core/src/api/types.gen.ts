@@ -6137,13 +6137,6 @@ export type Session = {
      */
     requestObject?: string;
     /**
-     * Per-authorization-request private encryption key used to decrypt
-     * wallet responses. Encrypted at rest.
-     */
-    responseEncryptionPrivateJwk?: {
-        [key: string]: unknown;
-    } | null;
-    /**
      * Verified credentials from the presentation process.
      * Encrypted at rest - contains personal information.
      */

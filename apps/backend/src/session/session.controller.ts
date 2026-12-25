@@ -43,11 +43,12 @@ import {
 } from "./application/cancel-session.js";
 import { SessionDeletionRefused } from "./application/session-errors.js";
 import { SessionStore } from "./application/session-store.js";
-import type { SessionData } from "./domain/session-data.js";
 import { typeOfSession } from "./domain/session-list.js";
 import {
     BEARER_FIELDS,
     readOnlySessionView,
+    type SessionView,
+    sessionView,
 } from "./domain/session-read-view.js";
 import { CancelSessionDto } from "./dto/cancel-session.dto.js";
 import { PaginatedSessionResponseDto } from "./dto/paginated-session-response.dto.js";
@@ -175,7 +176,7 @@ export class SessionController {
     async getSession(
         @Param("id") id: string,
         @Token() token: TokenPayload,
-    ): Promise<SessionData> {
+    ): Promise<SessionView> {
         const tenantId = token.entity!.id;
         const found = await this.sessions.getForReader(
             tenantId,
@@ -191,7 +192,7 @@ export class SessionController {
         );
         // API keys of the webhooks the session calls are write-only.
         const redacted = redactSecrets(
-            session,
+            sessionView(session),
             "parsedWebhook.auth.config.value",
             "credentialPayload.credentialClaims.*.webhook.auth.config.value",
         );

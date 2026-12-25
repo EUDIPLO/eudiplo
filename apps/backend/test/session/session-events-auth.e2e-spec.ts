@@ -225,4 +225,20 @@ describe("Session events authorization", () => {
 
         expect(result.status).toBe(403);
     });
+
+    test("returns the private response key of an open request to no client", async () => {
+        for (const token of [ctx.authToken, verifierToken]) {
+            const session = await request(ctx.app.getHttpServer())
+                .get(`/session/${presentationSession}`)
+                .set("Authorization", `Bearer ${token}`)
+                .expect(200);
+
+            expect(session.body.status).toBe("active");
+            // Shown to clients that may answer the request, unlike the key.
+            expect(session.body.requestUrl).toBeTruthy();
+            expect(session.body).not.toHaveProperty(
+                "responseEncryptionPrivateJwk",
+            );
+        }
+    });
 });
