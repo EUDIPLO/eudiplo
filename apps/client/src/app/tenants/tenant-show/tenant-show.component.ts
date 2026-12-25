@@ -126,7 +126,7 @@ export class TenantShowComponent implements OnInit {
   async deleteTenant(): Promise<void> {
     const tenant = this.tenant;
     if (!tenant || this.deleting) return;
-    if (!confirmTenantDelete(this.snackBar, tenant)) return;
+    if (!confirmTenantDelete(this.snackBar, tenant, this.frontendConfig.authMode)) return;
     this.deleting = true;
     try {
       await tenantControllerDeleteTenant({ path: { id: tenant.id } });

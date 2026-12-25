@@ -1,12 +1,27 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { Logger } from "@nestjs/common";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ConfigMigrationService } from "../../platform/config-portability/config-migration.service.js";
 import { ConfigResourceRegistry } from "../../platform/config-portability/config-resource.registry.js";
 import { TenantVariableNamespaceRegistry } from "../../platform/secrets/application/tenant-variable-namespaces.js";
-import { TenantVariablePrefixTaken } from "./domain/tenant-data.js";
+import {
+    TENANT_DELETING,
+    TenantIdentitiesRemain,
+    TenantVariablePrefixTaken,
+} from "./domain/tenant-data.js";
 import { TenantEntity } from "./entities/tenant.entity.js";
 import { TenantService } from "./tenant.service.js";
+
+/** Clients and users where the identity provider holds none of a tenant. */
+const noAccounts = {
+    countTenantClients: async () => 0,
+    countTenantUsers: async () => 0,
+    removeTenantClients: async () => 0,
+    removeTenantUsers: async () => 0,
+};
 
 describe("TenantService updates", () => {
     let storedTenant: TenantEntity;
@@ -60,6 +75,7 @@ describe("TenantService updates", () => {
             {} as never,
             {} as never,
             new TenantVariableNamespaceRegistry(),
+            noAccounts as never,
         );
     });
 
@@ -200,6 +216,8 @@ describe("TenantService variable prefixes", () => {
         list: ReturnType<typeof vi.fn>;
         save: ReturnType<typeof vi.fn>;
         findById: ReturnType<typeof vi.fn>;
+        getForToken: ReturnType<typeof vi.fn>;
+        update: ReturnType<typeof vi.fn>;
         delete: ReturnType<typeof vi.fn>;
     };
     let service: TenantService;
@@ -219,12 +237,14 @@ describe("TenantService variable prefixes", () => {
                 return tenant;
             }),
             findById: vi.fn(async (id: string) => stored.get(id) ?? null),
+            getForToken: vi.fn(async () => ({ tokensValidAfter: null })),
+            update: vi.fn(async () => undefined),
             delete: vi.fn(async (id: string) => {
                 stored.delete(id);
             }),
         };
         service = new TenantService(
-            {} as never,
+            noAccounts as never,
             {} as never,
             {} as never,
             repository as never,
@@ -233,7 +253,7 @@ describe("TenantService variable prefixes", () => {
             } as never,
             { deleteByTenant: vi.fn(async () => undefined) } as never,
             { registerTenantSetup: vi.fn() } as never,
-            {} as never,
+            { hasEntries: vi.fn(async () => false) } as never,
             {} as never,
             {} as never,
             {} as never,
@@ -241,6 +261,7 @@ describe("TenantService variable prefixes", () => {
             {} as never,
             {} as never,
             namespaces,
+            noAccounts as never,
         );
         vi.spyOn(
             service as unknown as { setUpTenant: () => Promise<void> },
@@ -440,5 +461,360 @@ describe("TenantService info.json secret fields", () => {
         expect(message).toBe(
             "spec.statusListPublication.secretAccessKey: ${EUDIPLO_ACME__S3} in a secret field is read when it is used and has no default; set EUDIPLO_ACME__S3 instead of a default, or write the value",
         );
+    });
+});
+
+describe("TenantService and a deleted tenant's ID", () => {
+    const operator = { client: { clientId: "root" } } as never;
+    const NOW = new Date("2026-03-01T10:15:30.250Z");
+    let stored: Set<string>;
+    let calls: string[];
+    let clients: Record<string, ReturnType<typeof vi.fn>>;
+    let users: Record<string, ReturnType<typeof vi.fn>>;
+    let auditLog: Record<string, ReturnType<typeof vi.fn>>;
+    let repository: Record<string, ReturnType<typeof vi.fn>>;
+    let service: TenantService;
+
+    beforeEach(() => {
+        vi.useFakeTimers({ now: NOW });
+        stored = new Set();
+        calls = [];
+        const step = <T>(name: string, result: T) =>
+            vi.fn(async () => {
+                calls.push(name);
+                return result;
+            });
+        clients = {
+            assertCanCreateClients: vi.fn(),
+            getClientById: vi.fn(async () => null),
+            addClient: vi.fn(async () => ({
+                clientId: "acme-admin",
+                clientSecret: "new",
+            })),
+            countTenantClients: vi.fn(async () => 0),
+            removeTenantClients: step("clients", 2),
+        };
+        users = {
+            countTenantUsers: vi.fn(async () => 0),
+            removeTenantUsers: step("users", 3),
+        };
+        auditLog = {
+            hasEntries: vi.fn(async () => false),
+            setAsideFormerTenant: step("set aside", undefined),
+            record: vi.fn(async () => undefined),
+        };
+        repository = {
+            list: vi.fn(async () => [...stored].map((id) => ({ id }))),
+            findById: vi.fn(async (id: string) =>
+                stored.has(id) ? { id } : null,
+            ),
+            save: vi.fn(async (tenant: { id: string }) => {
+                calls.push("save");
+                stored.add(tenant.id);
+                return { id: tenant.id };
+            }),
+            update: vi.fn(async () => undefined),
+            delete: vi.fn(async (id: string) => {
+                calls.push("delete");
+                stored.delete(id);
+            }),
+            getForToken: vi.fn(async (id: string) => ({
+                tenant: { id },
+                tokensValidAfter: null,
+            })),
+        };
+        service = new TenantService(
+            clients as never,
+            {} as never,
+            { onTenantInit: vi.fn(async () => undefined) } as never,
+            repository as never,
+            {
+                getUpDownCounter: vi.fn(() => ({ add: vi.fn() })),
+            } as never,
+            { deleteByTenant: step("files", undefined) } as never,
+            { registerTenantSetup: vi.fn() } as never,
+            auditLog as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            new TenantVariableNamespaceRegistry(),
+            users as never,
+        );
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    test("removes the accounts before the tenant and records how many", async () => {
+        stored.add("acme");
+
+        await service.deleteTenant("acme", operator);
+
+        expect(calls).toEqual(["clients", "users", "files", "delete"]);
+        expect(auditLog.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                actionType: "tenant_deleted",
+                after: { removedUsers: 3, removedClients: 2 },
+            }),
+        );
+    });
+
+    test.each(["removeTenantClients", "removeTenantUsers"])(
+        "keeps the tenant and its files when %s fails, and can be repeated",
+        async (method) => {
+            stored.add("acme");
+            const provider = method === "removeTenantUsers" ? users : clients;
+            provider[method].mockRejectedValueOnce(new Error("Keycloak down"));
+
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toThrow("Keycloak down");
+            expect(stored.has("acme")).toBe(true);
+            expect(calls).not.toContain("files");
+            expect(auditLog.record).not.toHaveBeenCalled();
+
+            await service.deleteTenant("acme", operator);
+            expect(stored.has("acme")).toBe(false);
+        },
+    );
+
+    test.each([
+        ["gives access back", null, null],
+        ["keeps an earlier limit on tokens", new Date(5), new Date(5)],
+        ["refuses older tokens after a crashed delete", TENANT_DELETING, NOW],
+    ])(
+        "refuses the tenant's tokens while its accounts are removed; a failure %s",
+        async (_name, before, after) => {
+            stored.add("acme");
+            repository.getForToken.mockResolvedValue({
+                tenant: { id: "acme" },
+                tokensValidAfter: before,
+            });
+            clients.removeTenantClients.mockImplementation(async () => {
+                expect(repository.update).toHaveBeenLastCalledWith("acme", {
+                    tokensValidAfter: TENANT_DELETING,
+                });
+                throw new Error("Keycloak down");
+            });
+
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toThrow("Keycloak down");
+
+            expect(repository.update).toHaveBeenLastCalledWith("acme", {
+                tokensValidAfter: after,
+            });
+        },
+    );
+
+    test("refuses every token of a tenant that is being deleted", async () => {
+        repository.getForToken.mockResolvedValue({
+            tenant: { id: "acme" },
+            tokensValidAfter: TENANT_DELETING,
+        });
+
+        await expect(
+            service.getTenantOfToken("acme", NOW.getTime() / 1000 + 60),
+        ).resolves.toBe("deleting");
+    });
+
+    test.each([
+        ["sets up a tenant of a prepared realm", false, true],
+        ["skips a tenant whose ID was used before", true, false],
+    ])("the startup import %s", async (_name, used, imported) => {
+        const folder = mkdtempSync(join(tmpdir(), "tenant-setup-"));
+        mkdirSync(join(folder, "acme"));
+        writeFileSync(
+            join(folder, "acme", "info.json"),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: "ACME" },
+            }),
+        );
+        users.countTenantUsers.mockResolvedValue(2);
+        auditLog.hasEntries.mockResolvedValue(used);
+        repository.findActive = vi.fn(async () => null);
+        const internals = service as unknown as {
+            configService: unknown;
+            configOwnershipService: unknown;
+            configMigrationService: unknown;
+            logger: Logger;
+        };
+        internals.configService = { getOrThrow: () => folder };
+        internals.configOwnershipService = {
+            markApplied: vi.fn(async () => undefined),
+        };
+        internals.configMigrationService = new ConfigMigrationService(
+            new ConfigResourceRegistry(),
+        );
+        const error = vi
+            .spyOn(internals.logger, "error")
+            .mockImplementation(() => undefined);
+        vi.spyOn(internals.logger, "warn").mockImplementation(() => undefined);
+        try {
+            await expect(service.setupTenant("acme")).resolves.toBe(imported);
+
+            expect(stored.has("acme")).toBe(imported);
+            if (!imported)
+                expect(error.mock.calls[0][0]).toContain("still has accounts");
+        } finally {
+            vi.restoreAllMocks();
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
+
+    test("creates a tenant with an unused ID without a limit on tokens", async () => {
+        await service.createTenant({ id: "acme" } as never, operator);
+
+        expect(repository.save).toHaveBeenCalledWith({ id: "acme" });
+        expect(auditLog.setAsideFormerTenant).not.toHaveBeenCalled();
+    });
+
+    test("sets the old audit log aside before a tenant gets a used ID, and refuses older tokens", async () => {
+        auditLog.hasEntries.mockResolvedValue(true);
+
+        await service.createTenant({ id: "acme" } as never, operator);
+
+        expect(calls).toEqual(["set aside", "save"]);
+        expect(repository.save).toHaveBeenCalledWith({
+            id: "acme",
+            tokensValidAfter: NOW,
+        });
+    });
+
+    test("saves no tenant when the old audit log cannot be set aside", async () => {
+        auditLog.hasEntries.mockResolvedValue(true);
+        auditLog.setAsideFormerTenant.mockRejectedValue(new Error("db down"));
+
+        await expect(
+            service.createTenant({ id: "acme" } as never, operator),
+        ).rejects.toThrow("db down");
+        expect(repository.save).not.toHaveBeenCalled();
+    });
+
+    test("changes neither when an existing tenant is created again, but gives its admin a new secret", async () => {
+        stored.add("acme");
+        auditLog.hasEntries.mockResolvedValue(true);
+
+        const created = await service.createTenant(
+            { id: "acme", roles: ["tenant:admin"] } as never,
+            operator,
+        );
+
+        expect(auditLog.setAsideFormerTenant).not.toHaveBeenCalled();
+        expect(repository.save.mock.calls[0][0]).not.toHaveProperty(
+            "tokensValidAfter",
+        );
+        expect(clients.addClient).toHaveBeenCalledWith(
+            "acme",
+            expect.objectContaining({ clientId: "acme-admin" }),
+            { newSecret: true },
+        );
+        expect(created.client?.clientSecret).toBe("new");
+    });
+
+    test.each([
+        ["users", true, false],
+        ["clients", true, false],
+        // The startup import, for an ID that had a tenant.
+        ["users", false, true],
+    ])(
+        "refuses an ID with %s left at the identity provider (API: %s, used before: %s)",
+        async (kind, api, used) => {
+            auditLog.hasEntries.mockResolvedValue(used);
+            if (kind === "users") users.countTenantUsers.mockResolvedValue(1);
+            else clients.countTenantClients.mockResolvedValue(1);
+
+            await expect(
+                service.createTenant(
+                    { id: "acme" } as never,
+                    api ? operator : undefined,
+                    undefined,
+                    { startupImport: !api },
+                ),
+            ).rejects.toBeInstanceOf(TenantIdentitiesRemain);
+            expect(calls).toEqual([]);
+        },
+    );
+
+    test.each(["countTenantUsers", "countTenantClients"])(
+        "creates nothing when %s fails",
+        async (method) => {
+            const provider = method === "countTenantUsers" ? users : clients;
+            provider[method].mockRejectedValue(new Error("Keycloak down"));
+
+            await expect(
+                service.createTenant({ id: "acme" } as never, operator),
+            ).rejects.toThrow("Keycloak down");
+            expect(calls).toEqual([]);
+        },
+    );
+
+    test("records the removal of accounts left for an ID without a tenant, so that the ID counts as used", async () => {
+        await service.deleteTenant("acme", operator);
+
+        expect(auditLog.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                tenantId: "acme",
+                actionType: "tenant_deleted",
+                after: { removedUsers: 3, removedClients: 2 },
+            }),
+        );
+    });
+
+    test("lets the startup import create a new tenant for people of a prepared realm, with a warning", async () => {
+        users.countTenantUsers.mockResolvedValue(2);
+        const warn = vi
+            .spyOn(Logger.prototype, "warn")
+            .mockImplementation(() => undefined);
+        try {
+            await service.createTenant(
+                { id: "acme" } as never,
+                undefined,
+                undefined,
+                { startupImport: true },
+            );
+
+            expect(stored.has("acme")).toBe(true);
+            expect(warn.mock.calls[0][0]).toContain("2 user(s)");
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test.each([
+        ["before the tenant was created again", -1, "former"],
+        ["in the same second", 0, { id: "acme" }],
+        ["later", 60, { id: "acme" }],
+        ["without iat", undefined, "former"],
+    ])("a token issued %s", async (_name, offset, expected) => {
+        repository.getForToken.mockResolvedValue({
+            tenant: { id: "acme" },
+            tokensValidAfter: NOW,
+        });
+        const second = Math.floor(NOW.getTime() / 1000);
+
+        await expect(
+            service.getTenantOfToken(
+                "acme",
+                offset === undefined ? undefined : second + offset,
+            ),
+        ).resolves.toEqual(expected);
+    });
+
+    test("accepts every token for a tenant with an unused ID", async () => {
+        repository.getForToken.mockResolvedValue({
+            tenant: { id: "acme" },
+            tokensValidAfter: null,
+        });
+
+        await expect(
+            service.getTenantOfToken("acme", undefined),
+        ).resolves.toEqual({ id: "acme" });
     });
 });

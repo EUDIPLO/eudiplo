@@ -1,0 +1,386 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
+import type { INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import request from "supertest";
+import type { App } from "supertest/types";
+import {
+    GenericContainer,
+    type StartedTestContainer,
+    Wait,
+} from "testcontainers";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { AllExceptionsFilter } from "../../src/all-exceptions.filter.js";
+import { Role } from "../../src/auth/roles/role.enum.js";
+import { USERS_PROVIDER } from "../../src/auth/user/user.provider.js";
+import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
+import { describeWithContainers } from "../container-runtime.js";
+
+const REALM = "eudiplo";
+const PASSWORD = "correct-horse-battery";
+const ROOT = { id: "root", secret: "root-secret" };
+
+/**
+ * Deleting a tenant and creating one with the same ID again, against a real
+ * Keycloak: nobody of the old tenant may get into the new one.
+ */
+describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
+    let container: StartedTestContainer;
+    let kc: KeycloakAdminClient;
+    let app: INestApplication<App>;
+    let folder: string;
+    let issuer: string;
+
+    const http = () => request(app.getHttpServer());
+    const as = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+    /** Keycloak's answer to a token request. */
+    async function tokenResponse(form: Record<string, string>) {
+        const response = await fetch(
+            `${issuer}/protocol/openid-connect/token`,
+            { method: "POST", body: new URLSearchParams(form) },
+        );
+        const body = (await response.json()) as { access_token?: string };
+        return { status: response.status, token: body.access_token ?? "" };
+    }
+    const clientLogin = (id: string, secret: string) =>
+        tokenResponse({
+            grant_type: "client_credentials",
+            client_id: id,
+            client_secret: secret,
+        });
+    const personLogin = (username: string) =>
+        tokenResponse({
+            grant_type: "password",
+            client_id: "eudiplo-ui",
+            username,
+            password: PASSWORD,
+        });
+    const root = async () =>
+        as((await clientLogin(ROOT.id, ROOT.secret)).token);
+
+    const createTenant = async (id: string, roles?: Role[]) =>
+        http()
+            .post("/tenant")
+            .set(await root())
+            .send({ id, name: id, roles });
+    const deleteTenant = async (id: string) =>
+        http()
+            .delete(`/tenant/${id}`)
+            .set(await root());
+
+    /** A person as an administrator adds one in Keycloak. */
+    async function addPerson(
+        username: string,
+        attributes: Record<string, string[]>,
+        roles: string[] = [],
+    ): Promise<string> {
+        const { id } = await kc.users.create({
+            username,
+            email: `${username}@example.com`,
+            firstName: username,
+            lastName: "Test",
+            enabled: true,
+            attributes,
+            credentials: [
+                { type: "password", value: PASSWORD, temporary: false },
+            ],
+        });
+        const realmRoles = await kc.roles.find();
+        await kc.users.addRealmRoleMappings({
+            id,
+            roles: realmRoles
+                .filter((role) => roles.includes(role.name!))
+                .map((role) => ({ id: role.id!, name: role.name! })),
+        });
+        return id;
+    }
+    const person = async (username: string) =>
+        (await kc.users.find({ username, exact: true }))[0];
+    const kcClient = async (clientId: string) =>
+        (await kc.clients.find({ clientId }))[0];
+
+    beforeAll(async () => {
+        container = await new GenericContainer(
+            "quay.io/keycloak/keycloak:26.8.2",
+        )
+            .withEnvironment({
+                KC_BOOTSTRAP_ADMIN_USERNAME: "admin",
+                KC_BOOTSTRAP_ADMIN_PASSWORD: "admin",
+            })
+            .withCommand(["start-dev"])
+            .withExposedPorts(8080)
+            .withWaitStrategy(Wait.forHttp("/realms/master", 8080))
+            .withStartupTimeout(150_000)
+            .start();
+        const baseUrl = `http://127.0.0.1:${container.getMappedPort(8080)}`;
+        issuer = `${baseUrl}/realms/${REALM}`;
+
+        kc = new KeycloakAdminClient({ baseUrl, realmName: "master" });
+        await kc.auth({
+            grantType: "password",
+            clientId: "admin-cli",
+            username: "admin",
+            password: "admin",
+        });
+        // A long session, as the admin token of this test is not refreshed.
+        await kc.realms.update(
+            { realm: "master" },
+            { accessTokenLifespan: 3600 },
+        );
+        await kc.auth({
+            grantType: "password",
+            clientId: "admin-cli",
+            username: "admin",
+            password: "admin",
+        });
+        await kc.realms.create({ realm: REALM, enabled: true });
+        kc.setConfig({ realmName: REALM });
+
+        // The admin client, as the Keycloak guide sets it up.
+        const admin = await kc.clients.create({
+            clientId: "eudiplo-admin",
+            secret: "admin-secret",
+            serviceAccountsEnabled: true,
+            standardFlowEnabled: false,
+            attributes: { "client_credentials.use_refresh_token": "true" },
+        });
+        const account = await kc.clients.getServiceAccountUser(admin);
+        const management = await kcClient("realm-management");
+        const realmAdmin = await kc.clients.findRole({
+            id: management.id!,
+            roleName: "realm-admin",
+        });
+        await kc.users.addClientRoleMappings({
+            id: account.id!,
+            clientUniqueId: management.id!,
+            roles: [{ id: realmAdmin!.id!, name: "realm-admin" }],
+        });
+        // Keycloak 26.8 gives only tokens with this scope access to its
+        // admin API.
+        const adminApi = (await kc.clientScopes.find()).find(
+            (scope) => scope.name === "kc-admin-api",
+        );
+        await kc.clients.addDefaultClientScope({
+            id: admin.id,
+            clientScopeId: adminApi!.id!,
+        });
+
+        folder = mkdtempSync(join(tmpdir(), "eudiplo-keycloak-"));
+        vi.stubEnv("FOLDER", folder);
+        vi.stubEnv("OIDC", issuer);
+        vi.stubEnv("OIDC_CLIENT_ID", "eudiplo-admin");
+        vi.stubEnv("OIDC_CLIENT_SECRET", "admin-secret");
+        vi.stubEnv("OIDC_UI_URL", "http://localhost:4200");
+        vi.stubEnv("AUTH_CLIENT_ID", ROOT.id);
+        vi.stubEnv("AUTH_CLIENT_SECRET", ROOT.secret);
+        vi.stubEnv("CONFIG_IMPORT_MODE", "disabled");
+        // AppModule reads the environment when it is imported.
+        const { AppModule } = await import("../../src/app.module.js");
+        const module = await Test.createTestingModule({
+            imports: [AppModule],
+        }).compile();
+        app = module.createNestApplication();
+        app.useGlobalPipes(createAppValidationPipe());
+        app.useGlobalFilters(new AllExceptionsFilter());
+        await app.init();
+
+        // People sign in here with their password instead of in a browser.
+        const ui = await kcClient("eudiplo-ui");
+        await kc.clients.update(
+            { id: ui.id! },
+            { ...ui, directAccessGrantsEnabled: true },
+        );
+        await kc.clients.addProtocolMapper(
+            { id: ui.id! },
+            {
+                name: "tenant_id",
+                protocol: "openid-connect",
+                protocolMapper: "oidc-usermodel-attribute-mapper",
+                config: {
+                    "user.attribute": "tenant_id",
+                    "claim.name": "tenant_id",
+                    "jsonType.label": "String",
+                    "access.token.claim": "true",
+                },
+            },
+        );
+    }, 240_000);
+
+    afterAll(async () => {
+        await app?.close();
+        await container?.stop();
+        vi.unstubAllEnvs();
+        if (folder) rmSync(folder, { recursive: true, force: true });
+    });
+
+    test("admits nobody of a deleted tenant to a tenant with the same ID", async () => {
+        const created = await createTenant("acme", [Role.TenantAdmin]);
+        expect(created.status).toBe(201);
+        const oldSecret = created.body.client.clientSecret as string;
+        await addPerson("alice", { tenant_id: ["acme"] }, [Role.TenantAdmin]);
+        const alice = await personLogin("alice");
+        const machine = await clientLogin("acme-admin", oldSecret);
+        await http().get("/client").set(as(alice.token)).expect(200);
+        await http().get("/client").set(as(machine.token)).expect(200);
+        // Leaves an entry only the old tenant may read.
+        await http()
+            .post("/client")
+            .set(as(machine.token))
+            .send({ clientId: "acme-shop", roles: [Role.IssuanceOffer] })
+            .expect(201);
+
+        expect((await deleteTenant("acme")).status).toBe(204);
+        expect(await person("alice")).toBeUndefined();
+        expect(await kcClient("acme-admin")).toBeUndefined();
+        expect(await kcClient("acme-shop")).toBeUndefined();
+
+        // iat has whole seconds: the new tenant starts in a later one.
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        const again = await createTenant("acme", [Role.TenantAdmin]);
+        expect(again.status).toBe(201);
+        const newSecret = again.body.client.clientSecret as string;
+        expect(newSecret).toEqual(expect.any(String));
+        expect(newSecret).not.toBe(oldSecret);
+
+        expect((await personLogin("alice")).status).not.toBe(200);
+        expect((await clientLogin("acme-admin", oldSecret)).status).toBe(401);
+        // Both tokens are from before and have not expired.
+        await http().get("/client").set(as(alice.token)).expect(401);
+        await http().get("/client").set(as(machine.token)).expect(401);
+
+        const fresh = await clientLogin("acme-admin", newSecret);
+        const log = await http()
+            .get("/admin/audit-logs")
+            .set(as(fresh.token))
+            .expect(200);
+        expect(
+            log.body.map((entry: { actionType: string }) => entry.actionType),
+        ).toEqual(["tenant_created"]);
+        expect(log.body[0]).not.toHaveProperty("formerTenant");
+    });
+
+    test("leaves people and clients of other tenants and applications", async () => {
+        await createTenant("beta", [Role.TenantAdmin]);
+        await createTenant("beta2", [Role.TenantAdmin]);
+        await addPerson("bob", { tenant_id: ["beta2"] });
+        // Keycloak's attribute search ignores case.
+        await addPerson("carol", { tenant_id: ["BETA"] });
+        await addPerson("dave", {});
+        await kc.clients.create({ clientId: "other-app" });
+
+        expect((await deleteTenant("beta")).status).toBe(204);
+
+        for (const username of ["bob", "carol", "dave"])
+            expect(await person(username)).toBeDefined();
+        for (const clientId of ["beta2-admin", "other-app", "eudiplo-ui"])
+            expect(await kcClient(clientId)).toBeDefined();
+        expect(await kcClient("beta-admin")).toBeUndefined();
+    });
+
+    test("only takes the tenant from a person with rights beyond it", async () => {
+        await createTenant("gamma");
+        await addPerson("olga", { tenant_id: ["gamma"] }, [Role.Tenants]);
+        // Gets the role of another application from a group.
+        await addPerson("kim", { tenant_id: ["gamma"] }, []);
+        const shop = await kc.clients.create({ clientId: "group-shop" });
+        await kc.clients.createRole({ id: shop.id, name: "buyer" });
+        const buyer = await kc.clients.findRole({
+            id: shop.id,
+            roleName: "buyer",
+        });
+        const group = await kc.groups.create({ name: "buyers" });
+        await kc.groups.addClientRoleMappings({
+            id: group.id,
+            clientUniqueId: shop.id,
+            roles: [{ id: buyer!.id!, name: "buyer" }],
+        });
+        await kc.users.addToGroup({
+            id: (await person("kim")).id!,
+            groupId: group.id,
+        });
+
+        expect((await deleteTenant("gamma")).status).toBe(204);
+
+        const olga = await person("olga");
+        expect(olga.attributes?.tenant_id).toBeUndefined();
+        expect(olga.email).toBe("olga@example.com");
+        expect((await person("kim")).attributes?.tenant_id).toBeUndefined();
+        const { token } = await personLogin("olga");
+        await http().get("/tenant").set(as(token)).expect(200);
+    });
+
+    test("keeps the tenant when Keycloak fails halfway, and the delete can be repeated", async () => {
+        await createTenant("delta", [Role.TenantAdmin]);
+        await addPerson("erin", { tenant_id: ["delta"] });
+        await addPerson("frank", { tenant_id: ["delta"] });
+        const { kc: adapter } = app.get(USERS_PROVIDER) as unknown as {
+            kc: KeycloakAdminClient;
+        };
+        const { token: erin } = await personLogin("erin");
+        const asErin = async () =>
+            (await http().get("/auth/me").set(as(erin))).status;
+        expect(await asErin()).toBe(200);
+        const del = adapter.users.del;
+        let calls = 0;
+        let during: number | undefined;
+        adapter.users.del = async (payload) => {
+            if (++calls === 2) {
+                during = await asErin();
+                throw new TypeError("fetch failed");
+            }
+            return del(payload);
+        };
+        try {
+            const failed = await deleteTenant("delta");
+            expect(failed.status).toBe(502);
+            // The tenant cannot create accounts while they are removed.
+            expect(during).toBe(401);
+            expect(await asErin()).toBe(200);
+            expect(failed.body.message).toContain("was not deleted");
+        } finally {
+            adapter.users.del = del;
+        }
+        await http()
+            .get("/tenant/delta")
+            .set(await root())
+            .expect(200);
+
+        expect((await deleteTenant("delta")).status).toBe(204);
+        expect(await person("erin")).toBeUndefined();
+        expect(await person("frank")).toBeUndefined();
+        expect((await createTenant("delta")).status).toBe(201);
+    });
+
+    test("refuses a tenant ID that still has people in Keycloak until they are removed", async () => {
+        // As a delete by an earlier version left them.
+        await addPerson("grace", { tenant_id: ["epsilon"] });
+
+        const refused = await createTenant("epsilon", [Role.TenantAdmin]);
+        expect(refused.status).toBe(409);
+        expect(refused.body.message).toContain("1 user");
+        await http()
+            .get("/tenant/epsilon")
+            .set(await root())
+            .expect(404);
+
+        expect((await deleteTenant("epsilon")).status).toBe(204);
+        expect((await createTenant("epsilon")).status).toBe(201);
+        expect(await person("grace")).toBeUndefined();
+    });
+
+    test("gives the admin client a new secret when an existing tenant is created again", async () => {
+        const first = await createTenant("zeta", [Role.TenantAdmin]);
+        const second = await createTenant("zeta", [Role.TenantAdmin]);
+
+        const secret = second.body.client.clientSecret as string;
+        expect(secret).toEqual(expect.any(String));
+        expect(
+            (await clientLogin("zeta-admin", first.body.client.clientSecret))
+                .status,
+        ).toBe(401);
+        expect((await clientLogin("zeta-admin", secret)).status).toBe(200);
+    });
+});

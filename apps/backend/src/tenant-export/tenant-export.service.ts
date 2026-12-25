@@ -289,7 +289,18 @@ export class TenantExportService {
             },
             "audit-log": () =>
                 table(
-                    { repository: this.auditLogEntries, keys: ["id"] },
+                    {
+                        repository: this.auditLogEntries,
+                        keys: ["id"],
+                        scope: (query, id) =>
+                            query
+                                .where("t.tenantId = :tenantId", {
+                                    tenantId: id,
+                                })
+                                .andWhere("t.formerTenant = :former", {
+                                    former: false,
+                                }),
+                    },
                     recordWith(AUDIT_LOG_COLUMNS),
                 ),
         };

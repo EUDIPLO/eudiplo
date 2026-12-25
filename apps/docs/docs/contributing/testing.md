@@ -50,7 +50,7 @@ pnpm --filter @eudiplo/backend test:e2e:local
 The script builds the workspace packages the backend depends on (`@eudiplo/config-format`) and runs every suite except the OIDF conformance tests, without coverage. Prerequisites:
 
 - **Port 3000 must be free.** The suites start the backend there and abort with a clear error when the port is taken. Stop `pnpm dev:backend` or a Compose stack first, and do not run two E2E runs in parallel.
-- **Docker is optional.** The PostgreSQL, HashiCorp Vault and S3 (RustFS) suites start containers with [Testcontainers](https://testcontainers.com/). Without a container runtime they are skipped with a warning. Set `E2E_SKIP_CONTAINERS=true` to skip them on purpose. In CI (`CI` set) a missing runtime fails the run.
+- **Docker is optional.** The PostgreSQL, Keycloak, HashiCorp Vault and S3 (RustFS) suites start containers with [Testcontainers](https://testcontainers.com/). Without a container runtime they are skipped with a warning. Set `E2E_SKIP_CONTAINERS=true` to skip them on purpose. In CI (`CI` set) a missing runtime fails the run.
 
 You need no `.env` file, no hosts entry and no running webhook receiver:
 

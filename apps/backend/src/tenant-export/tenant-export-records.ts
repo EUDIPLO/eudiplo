@@ -437,7 +437,11 @@ export const AUDIT_LOG_COLUMNS = {
     before: "export",
     after: "export",
     requestId: "export",
-} as const satisfies Record<Columns<AuditLogEntity, never>, Disposition>;
+} as const satisfies Record<
+    // The export leaves out the entries of a former tenant.
+    Columns<AuditLogEntity, "formerTenant">,
+    Disposition
+>;
 
 /** A line of `certificates.jsonl`: never a private key member. */
 export function certificateRecord(

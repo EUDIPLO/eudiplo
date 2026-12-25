@@ -40,7 +40,8 @@ is also the name of the tenant's folder in `CONFIG_FOLDER`; other IDs answer
 `400`. The startup import does not check folder names against this rule, so
 name tenant folders by it as well. An ID whose
 [variable prefix](secret-references.md#a-tenants-variables) a stored tenant
-has already, such as `acme_shop` next to `acme-shop`, answers `409`.
+has already, such as `acme_shop` next to `acme-shop`, answers `409`, and so does
+an ID for which Keycloak still has [users or clients](keycloak.md#5-delete-a-tenant).
 
 If you pass `roles`, EUDIPLO also creates the client `acme-admin` with
 `clients:manage` plus these roles, and returns its secret once in the response.
@@ -53,12 +54,29 @@ a tenant's clients, but sending `POST /api/tenant` again for the existing
 tenant, with its name and all roles the admin client needs, gives that client
 `clients:manage` and these roles and removes its other EUDIPLO roles (with
 Keycloak only those mapped directly to it, see
-[Keycloak SSO](keycloak.md#4-give-people-access)); with the built-in server it
-also returns a new secret.
-`DELETE /api/tenant/:id` removes the tenant with its data and files, except its
-[event register](../concepts/event-register.md#retention), which stays. Tenants can
+[Keycloak SSO](keycloak.md#4-give-people-access)). It also returns a new
+secret; the old one stops working. Tenants can
 also be created from a config folder with an `info.json`
 ([configuration as code](configuration-as-code.md)).
+
+### Delete a tenant
+
+`DELETE /api/tenant/:id` removes the tenant with its data and files. With
+Keycloak, it first deletes the tenant's people and clients there; if that
+fails, it answers `502`, the tenant stays, and you send the request again
+([details](keycloak.md#5-delete-a-tenant)). Another identity provider
+(`OIDC_PROVIDER=generic`) manages people itself: remove their tenant claim
+there. While the delete runs, the tenant's people and clients get `401`.
+
+The [event register](../concepts/event-register.md#retention) and the
+[audit log](logging.md#audit-log) stay in the database. A tenant created later with the same ID
+continues the old event register and can read it, but does not see the audit log
+entries of the deleted tenant. With an identity provider, it also refuses
+access tokens issued before it was created with `401`. EUDIPLO
+recognizes a used ID by its audit log entries, so not after
+[`AUDIT_LOG_RETENTION_DAYS`](logging.md#audit-log) removed them all. Export the
+[whole tenant](../reference/tenant-export.md) before you delete it, and do not
+reuse the ID for another organization.
 
 ## API authentication
 
@@ -114,7 +132,7 @@ curl -X POST https://eudiplo.example.com/api/client \
 To set the secret yourself, add `"secret": "<value>"`; without it, EUDIPLO
 generates a random one. The response contains the secret once and EUDIPLO
 cannot show it again; the built-in server stores only a bcrypt hash, Keycloak
-keeps the secret in the realm. When EUDIPLO takes over an existing Keycloak
+keeps the secret in the realm. When this request takes over an existing Keycloak
 client ([Keycloak](keycloak.md)) without `secret`, the client keeps its
 secret and the response contains none. Rotate it with `POST /api/client/:id/rotate-secret`;
 with the built-in server, tokens issued with the old secret stop working at
@@ -299,8 +317,7 @@ also deletes it in Keycloak, which then issues no new tokens to it. Without
 accepts only tokens of the clients it manages
 ([details](keycloak.md#2-configure-eudiplo)); creating a client with the same
 ID again makes those that have not expired valid again. Deleting a tenant
-leaves its clients in Keycloak, but without `OIDC_AUDIENCE` their tokens get
-`401` too; delete them in Keycloak. With `OIDC_AUDIENCE` set, the tokens of a
+deletes its clients in Keycloak too ([details](keycloak.md#5-delete-a-tenant)). With `OIDC_AUDIENCE` set, the tokens of a
 deleted client stay valid until they expire (the realm's access token
 lifespan, 5 minutes by default), without the client's config limits. After a new secret, the tokens
 a client already has stay valid until they expire in both cases. Keep that

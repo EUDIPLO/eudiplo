@@ -9,6 +9,7 @@ import { FrontendConfigService } from '../../services/frontend-config.service';
 
 describe('TenantShowComponent', () => {
   let fixture: ComponentFixture<TenantShowComponent>;
+  let deleteResponse: () => Response;
   let tenantResponse: { status: number; body: unknown };
   let requests: string[];
 
@@ -16,6 +17,7 @@ describe('TenantShowComponent', () => {
 
   beforeEach(async () => {
     requests = [];
+    deleteResponse = () => new Response(null, { status: 200 });
     tenantResponse = {
       status: 200,
       body: {
@@ -35,7 +37,7 @@ describe('TenantShowComponent', () => {
         const request = input instanceof Request ? input : new Request(String(input));
         const url = new URL(request.url);
         requests.push(`${request.method} ${url.pathname}`);
-        if (request.method === 'DELETE') return new Response(null, { status: 200 });
+        if (request.method === 'DELETE') return deleteResponse();
         const { status, body } =
           url.pathname === '/api/tenant/acme' ? tenantResponse : { status: 200, body: {} };
         return new Response(JSON.stringify(body), {
@@ -163,6 +165,7 @@ describe('TenantShowComponent', () => {
   it('deletes the tenant once its ID is typed and returns to the list', async () => {
     const prompt = vi.fn<typeof globalThis.prompt>(() => 'acme');
     vi.stubGlobal('prompt', prompt);
+    vi.spyOn(TestBed.inject(FrontendConfigService), 'authMode', 'get').mockReturnValue('keycloak');
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     await render();
     // The component imports MatSnackBarModule, which gives it its own MatSnackBar
@@ -181,6 +184,7 @@ describe('TenantShowComponent', () => {
     expect(prompt.mock.lastCall?.[0]).toContain(
       'Delete tenant "ACME Corp" (acme) and all its data?'
     );
+    expect(prompt.mock.lastCall?.[0]).toContain('deleted in Keycloak');
     expect(prompt.mock.lastCall?.[0]).toContain('Type the tenant ID "acme" to confirm.');
   });
 
@@ -207,6 +211,26 @@ describe('TenantShowComponent', () => {
     expect(snackBar.mock.lastCall?.[0]).toBe(
       'The ID you typed is not "acme". The tenant was not deleted.'
     );
+  });
+
+  it('stays on the tenant and says why when the delete fails', async () => {
+    vi.stubGlobal('prompt', () => 'acme');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    deleteResponse = () =>
+      new Response(JSON.stringify({ statusCode: 502, message: 'Delete the tenant again.' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await render();
+    const component = fixture.componentInstance;
+    const snackBar = vi.spyOn((component as unknown as { snackBar: MatSnackBar }).snackBar, 'open');
+
+    await component.deleteTenant();
+
+    expect(snackBar.mock.lastCall?.[0]).toBe('Failed to delete tenant: Delete the tenant again.');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.deleting).toBe(false);
   });
 
   it('sends one delete when Delete tenant is selected twice, and disables it meanwhile', async () => {

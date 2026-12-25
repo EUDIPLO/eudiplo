@@ -24,6 +24,10 @@ import {
     redactAuditLogSecretsEntities,
 } from "../persistence/redact-audit-log-secrets.contract.js";
 import {
+    separateFormerTenantsContract,
+    separateFormerTenantsEntities,
+} from "../persistence/separate-former-tenants.contract.js";
+import {
     createPostgresDatabase,
     type PostgresDatabase,
     useSharedPostgres,
@@ -519,6 +523,16 @@ describe("Migration tests: secrets", () => {
                 type: "postgres",
                 url: postgresContainer.getConnectionUri(),
                 entities: addTokensValidAfterEntities,
+                synchronize: true,
+                dropSchema: true,
+            }).initialize(),
+        );
+
+        separateFormerTenantsContract(() =>
+            new DataSource({
+                type: "postgres",
+                url: postgresContainer.getConnectionUri(),
+                entities: separateFormerTenantsEntities,
                 synchronize: true,
                 dropSchema: true,
             }).initialize(),

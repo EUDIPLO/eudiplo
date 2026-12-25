@@ -180,7 +180,7 @@ With Keycloak, staff sign in with personal accounts and single sign-on instead o
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `403` "This endpoint requires a tenant context" | A root token, or a Keycloak user without the `tenant_id` claim | Use the organization's admin client; with Keycloak, add the mapper of [Keycloak SSO, step 3](../operate/keycloak.md#3-put-the-tenant-into-user-tokens) |
-| `400` or `409` on `POST /api/tenant` | The tenant ID breaks the ID rules | Choose an ID as described in [Create a tenant](../operate/tenants-and-access.md#create-a-tenant) |
+| `400` or `409` on `POST /api/tenant` | The tenant ID breaks the ID rules, or Keycloak still has accounts for it | Choose an ID as described in [Create a tenant](../operate/tenants-and-access.md#create-a-tenant), or [remove the accounts](../operate/keycloak.md#5-delete-a-tenant) |
 | `409` "Client ID … is already in use" | Client IDs are unique across all tenants | Prefix client IDs with the tenant ID |
 | `403` "Cannot grant …" | The admin client may not hand out `tenants:manage` or `tenant:admin`, or a role it does not have | Choose roles from those the admin client holds |
 | `404` "Issuance configuration for tenant … not found" on the offer | The issuer settings of step 5 are missing | Run the `issuer/config` call of step 5 |

@@ -337,7 +337,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
             throw new UnauthorizedException(clientRefusal);
         }
 
-        const tenantEntity = await this.findTenant(tenantId);
+        const tenantEntity = await this.findTenant(tenantId, payload.iat);
 
         return {
             entity: tenantEntity,
@@ -398,17 +398,32 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
 
     /**
      * The tenant an external token names, or `undefined` when there is none;
-     * other errors fail.
+     * other errors fail. A token issued before the tenant was created again
+     * may name the deleted tenant with that ID and is refused.
      */
-    private async findTenant(tenantId: string | undefined) {
+    private async findTenant(
+        tenantId: string | undefined,
+        issuedAt: number | undefined,
+    ) {
         if (!tenantId) {
             return undefined;
         }
-        return this.tenantService.getTenant(tenantId).catch((error) => {
-            if (error instanceof TenantNotFound) {
-                return undefined;
-            }
-            throw error;
-        });
+        const tenant = await this.tenantService
+            .getTenantOfToken(tenantId, issuedAt)
+            .catch((error) => {
+                if (error instanceof TenantNotFound) {
+                    return undefined;
+                }
+                throw error;
+            });
+        if (tenant === "former") {
+            throw new UnauthorizedException(
+                "This token was issued before its tenant was created; get a new one",
+            );
+        }
+        if (tenant === "deleting") {
+            throw new UnauthorizedException("The tenant is being deleted");
+        }
+        return tenant;
     }
 }

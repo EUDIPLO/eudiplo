@@ -439,6 +439,15 @@ export class InternalClientsProvider
         await this.repo.delete({ clientId, tenant: { id: tenantId } });
     }
 
+    /** The clients are rows of the tenant and go with it. */
+    removeTenantClients(_tenantId: string): Promise<number> {
+        return Promise.resolve(0);
+    }
+
+    countTenantClients(_tenantId: string): Promise<number> {
+        return Promise.resolve(0);
+    }
+
     async validateClientCredentials(
         clientId: string,
         clientSecret: string,

@@ -40,13 +40,17 @@ describe("JwtStrategy", () => {
     }
 
     let clients: Map<string, ClientData>;
-    let tenantService: { getTenant: ReturnType<typeof vi.fn> };
+    let tenantService: {
+        getTenant: ReturnType<typeof vi.fn>;
+        getTenantOfToken: ReturnType<typeof vi.fn>;
+    };
     let clientsProvider: { getClientById: ReturnType<typeof vi.fn> };
 
     beforeEach(() => {
         clients = new Map();
         tenantService = {
             getTenant: vi.fn(async (id: string) => ({ id, name: id })),
+            getTenantOfToken: vi.fn(async (id: string) => ({ id, name: id })),
         };
         clientsProvider = {
             getClientById: vi.fn(async (id: string) => clients.get(id) ?? null),
@@ -353,8 +357,40 @@ describe("JwtStrategy", () => {
             expect(user.client?.allowedIssuanceConfigs).toEqual(["pid"]);
         });
 
+        test("refuses every token of a tenant that is being deleted", async () => {
+            tenantService.getTenantOfToken.mockResolvedValueOnce("deleting");
+
+            await expect(
+                strategy.validate({
+                    tenant_id: "acme",
+                    iat: NOW,
+                    exp: NOW + 300,
+                    azp: "eudiplo-ui",
+                    realm_access: { roles: [Role.TenantAdmin] },
+                } as never),
+            ).rejects.toThrow("The tenant is being deleted");
+        });
+
+        test("refuses a token issued before its tenant was created again", async () => {
+            tenantService.getTenantOfToken.mockResolvedValueOnce("former");
+
+            await expect(
+                strategy.validate({
+                    tenant_id: "acme",
+                    iat: NOW,
+                    exp: NOW + 300,
+                    azp: "eudiplo-ui",
+                    realm_access: { roles: [Role.TenantAdmin] },
+                } as never),
+            ).rejects.toThrow("issued before its tenant was created");
+            expect(tenantService.getTenantOfToken).toHaveBeenCalledWith(
+                "acme",
+                NOW,
+            );
+        });
+
         test("leaves out a tenant that does not exist", async () => {
-            tenantService.getTenant.mockRejectedValueOnce(
+            tenantService.getTenantOfToken.mockRejectedValueOnce(
                 new TenantNotFound("gone"),
             );
 
@@ -366,6 +402,21 @@ describe("JwtStrategy", () => {
             } as never);
 
             expect(user.entity).toBeUndefined();
+        });
+
+        test("fails when the tenant lookup fails for another reason", async () => {
+            tenantService.getTenantOfToken.mockRejectedValueOnce(
+                new Error("db down"),
+            );
+
+            await expect(
+                strategy.validate({
+                    tenant_id: "acme",
+                    exp: NOW + 300,
+                    azp: "eudiplo-ui",
+                    realm_access: { roles: [Role.Issuances] },
+                } as never),
+            ).rejects.toThrow("db down");
         });
 
         test("fails when the client lookup fails, instead of dropping its limits", async () => {

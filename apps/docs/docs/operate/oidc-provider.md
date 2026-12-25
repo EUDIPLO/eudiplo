@@ -30,6 +30,7 @@ EUDIPLO accepts an access token only when all of this holds:
 | `aud` | Contains `OIDC_AUDIENCE` |
 | `exp` | Present and in the future |
 | Tenant | The claim named by `OIDC_SUB` (default `tenant_id`) holds an existing tenant ID. Without it, tenant endpoints answer `403` |
+| `iat` | For a tenant that was created with the ID of a deleted one: present and not before that tenant's creation. Otherwise `401` |
 | Roles | The claim named by `OIDC_ROLES_CLAIM`, or `roles` / `realm_access.roles` without it, holds [EUDIPLO role names](../reference/roles.md) |
 
 `OIDC_ROLES_CLAIM` is a claim name or a dot path into nested claims
@@ -222,6 +223,7 @@ in the first four rows.
 | `401` "Access token is not a JWT…" | The provider issues opaque access tokens | Switch it to JWT access tokens (see the provider notes) |
 | `401` "Not an access token: …" | The caller sent an ID token or another kind of token, or the provider puts another `typ` than `JWT` or `at+jwt` into its access tokens' header | Send the access token of the token response, not the ID token. If real access tokens get this, check their header's `typ` |
 | `401` "Access token has no expiry" | The provider issues access tokens without `exp` | Give the provider's access tokens a lifetime |
+| `401` "This token was issued before its tenant was created; get a new one" | The tenant ID belonged to a deleted tenant before, and the token is older than the new tenant or has no `iat` | Get a new token. If new tokens get this too, let the provider add `iat` |
 | `401` without a reason | Wrong `aud`, `iss`, key or algorithm | Decode a token and compare it with step 1 |
 | "This endpoint requires a tenant context" | The token has no tenant claim, or the tenant does not exist | Map the claim named by `OIDC_SUB`, and create the tenant |
 | `403` on an endpoint | The roles claim lacks the role, or is not where `OIDC_ROLES_CLAIM` points | Check `GET /api/auth/me`, then the claim mapping |

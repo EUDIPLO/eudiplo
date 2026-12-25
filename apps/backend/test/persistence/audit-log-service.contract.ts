@@ -51,6 +51,56 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
     const actions = (entries: AuditLogEntity[]) =>
         entries.map((entry) => entry.actionType);
 
+    describe("a tenant created with the ID of a deleted one", () => {
+        const old = new Date("2026-01-01T10:00:00Z");
+
+        beforeEach(async () => {
+            await add("t1", "tenant_deleted", old);
+            await add("t2", "tenant_created", old);
+            await service.setAsideFormerTenant("t1");
+        });
+
+        test("does not see the old entries, which stay stored", async () => {
+            await add("t1", "tenant_created", new Date("2026-01-02T10:00:00Z"));
+
+            expect(actions(await list("t1"))).toEqual(["tenant_created"]);
+            expect(await list("t1", { q: "tenant_deleted" })).toEqual([]);
+            expect((await service.pageByTenant("t1", {}, 1, 10)).total).toBe(1);
+            expect(actions(await list("t2"))).toEqual(["tenant_created"]);
+            expect(await repository.countBy({ tenantId: "t1" })).toBe(2);
+        });
+
+        test("hasEntries counts the old entries too", async () => {
+            expect(await service.hasEntries("t1")).toBe(true);
+            expect(await service.hasEntries("unused")).toBe(false);
+        });
+
+        test("prunes both apart and shows the new tenant no record of the old one", async () => {
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 1;
+            await add(
+                "t1",
+                "client_created",
+                new Date("2025-12-31T10:00:00Z"),
+                {
+                    formerTenant: true,
+                },
+            );
+            await add("t1", "tenant_created", new Date("2026-01-02T10:00:00Z"));
+
+            await service.pruneOldLogs();
+
+            expect(actions(await list("t1"))).toEqual(["tenant_created"]);
+            const former = await repository.findBy({
+                tenantId: "t1",
+                formerTenant: true,
+            });
+            expect(actions(former).sort()).toEqual([
+                "audit_log_pruned",
+                "tenant_deleted",
+            ]);
+        });
+    });
+
     describe("filters", () => {
         beforeEach(async () => {
             await add(
