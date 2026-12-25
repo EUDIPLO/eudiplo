@@ -13883,9 +13883,8 @@ export const CreateLegalHoldDtoSchema = {
     properties: {
         sessionId: {
             type: 'string',
-            minLength: 1,
-            maxLength: 255,
-            description: 'The session to hold. Name exactly one of sessionId or reference.'
+            description: 'The ID of the session to hold. Name exactly one of sessionId or reference.',
+            format: 'uuid'
         },
         reference: {
             type: 'string',

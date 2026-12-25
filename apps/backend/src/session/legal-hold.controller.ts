@@ -50,6 +50,11 @@ export class LegalHoldController {
     })
     @ApiResponse({ status: 201, type: LegalHold })
     @ApiResponse({
+        status: 400,
+        description:
+            "The sessionId is not a UUID, or not exactly one of sessionId and reference is named",
+    })
+    @ApiResponse({
         status: 404,
         description: "No session with this sessionId in the tenant",
     })

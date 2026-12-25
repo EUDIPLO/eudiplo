@@ -101,8 +101,8 @@ curl https://eudiplo.example/api/legal-hold -H "Authorization: Bearer $TOKEN"
 curl -X DELETE https://eudiplo.example/api/legal-hold/<id> -H "Authorization: Bearer $TOKEN"
 ```
 
-Name exactly one of `sessionId` and `reference`; a `sessionId` must be a session
-of the tenant. The `reason` (up to 500 characters) is stored in plaintext with
+Name exactly one of `sessionId` and `reference`. A `sessionId` that is no UUID is
+refused with `400`, one that is no session of the tenant with `404`. The `reason` (up to 500 characters) is stored in plaintext with
 the hold and in the audit log: never put personal data into it. Setting and
 lifting a hold are recorded in the audit log as `legal_hold_set` and
 `legal_hold_lifted`. Once a hold is lifted, the next run of the maintenance job

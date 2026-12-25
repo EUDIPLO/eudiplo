@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DataSource } from "typeorm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { AddWalletAttestationStatusCheckMode1785000000000 } from "../../src/database/migrations/1785000000000-AddWalletAttestationStatusCheckMode.js";
 import { BackfillIssuanceWalletNonce1785300000000 } from "../../src/database/migrations/1785300000000-BackfillIssuanceWalletNonce.js";
 import { SeparatePresentationWalletReferences1785400000000 } from "../../src/database/migrations/1785400000000-SeparatePresentationWalletReferences.js";
@@ -16,6 +16,7 @@ import { FollowWalletUnitIdentifierLists1789000000000 } from "../../src/database
 import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
 import { AddOidcClientRequireSameDevice1789400000000 } from "../../src/database/migrations/1789400000000-AddOidcClientRequireSameDevice.js";
 import { AddStatusListAllocationOrder1789500000000 } from "../../src/database/migrations/1789500000000-AddStatusListAllocationOrder.js";
+import { CanonicalLegalHoldSessionIds1790400000000 } from "../../src/database/migrations/1790400000000-CanonicalLegalHoldSessionIds.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     createPostgresDatabase,
@@ -756,6 +757,113 @@ describe("Migration tests: issuance-and-presentation", () => {
                     dataSource,
                     driftAfterSynchronize,
                 );
+            });
+        });
+    });
+
+    describe("CanonicalLegalHoldSessionIds1790400000000", () => {
+        const ID = "0f8b1c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b";
+        /** Stored session IDs by the number of their hold. */
+        const STORED = [
+            ID,
+            ID.toUpperCase(),
+            `{${ID}}`,
+            `{${ID.toUpperCase()}}`,
+            ID.replaceAll("-", ""),
+            ID.replaceAll("-", "").replace(/(.{4})(?=.)/g, "$1-"),
+            // No UUID, which only a database edited by hand has: left alone.
+            "no-uuid",
+            null,
+        ];
+
+        /** Runs the migration twice; returns the stored IDs and its log. */
+        async function migrated(
+            options:
+                | { type: "better-sqlite3"; database: string }
+                | { type: "postgres"; url: string },
+        ): Promise<{ stored: (string | null)[]; logged: string[] }> {
+            const log = vi.spyOn(console, "log").mockImplementation(() => {});
+            const dataSource = await new DataSource({
+                ...options,
+                logging: false,
+            }).initialize();
+            const queryRunner = dataSource.createQueryRunner();
+            const migration = new CanonicalLegalHoldSessionIds1790400000000();
+            try {
+                // Nothing to correct before the table exists.
+                await migration.up(queryRunner);
+                await dataSource.query(
+                    `CREATE TABLE "tenant_entity" ("id" varchar PRIMARY KEY)`,
+                );
+                await dataSource.query(
+                    `INSERT INTO "tenant_entity" ("id") VALUES ('t')`,
+                );
+                await new AddLegalHold1787700000000().up(queryRunner);
+                for (const [n, sessionId] of STORED.entries()) {
+                    await dataSource.query(
+                        `INSERT INTO "legal_hold" ("id", "tenantId", "sessionId", "reference", "reason", "createdBy") VALUES ('00000000-0000-4000-8000-00000000000${n}', 't', ${sessionId === null ? "NULL, 'CASE-{1}'" : `'${sessionId}', NULL`}, 'reason', '{"type":"client"}')`,
+                    );
+                }
+
+                await migration.up(queryRunner);
+                await migration.up(queryRunner);
+                await migration.down();
+
+                const rows: {
+                    sessionId: string | null;
+                    reference: string | null;
+                }[] = await dataSource.query(
+                    `SELECT "sessionId", "reference" FROM "legal_hold" ORDER BY "id"`,
+                );
+                expect(rows.at(-1)?.reference).toBe("CASE-{1}");
+                return {
+                    stored: rows.map((row) => row.sessionId),
+                    logged: log.mock.calls
+                        .map(([message]) => String(message))
+                        .filter((message) => message.includes("legal hold")),
+                };
+            } finally {
+                log.mockRestore();
+                await queryRunner.release();
+                await dataSource.destroy();
+            }
+        }
+
+        test("SQLite: leaves every hold as it is", async () => {
+            expect(
+                await migrated({
+                    type: "better-sqlite3",
+                    database: ":memory:",
+                }),
+            ).toEqual({ stored: STORED, logged: [] });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let database: PostgresDatabase;
+
+            beforeAll(async () => {
+                database = await createPostgresDatabase();
+            }, 60_000);
+
+            afterAll(async () => {
+                await database?.stop();
+            });
+
+            test("gives stored session IDs the canonical spelling", async () => {
+                expect(
+                    await migrated({
+                        type: "postgres",
+                        url: database.getConnectionUri(),
+                    }),
+                ).toEqual({
+                    stored: [ID, ID, ID, ID, ID, ID, "no-uuid", null],
+                    // Once: the second run finds nothing to correct.
+                    logged: [
+                        expect.stringContaining(
+                            "[Migration] Corrected the session ID of 5 legal hold(s)",
+                        ),
+                    ],
+                });
             });
         });
     });

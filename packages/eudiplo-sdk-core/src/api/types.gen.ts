@@ -6582,7 +6582,7 @@ export type LegalHold = {
 
 export type CreateLegalHoldDto = {
     /**
-     * The session to hold. Name exactly one of sessionId or reference.
+     * The ID of the session to hold. Name exactly one of sessionId or reference.
      */
     sessionId?: string;
     /**
@@ -12179,6 +12179,10 @@ export type LegalHoldControllerCreateData = {
 };
 
 export type LegalHoldControllerCreateErrors = {
+    /**
+     * The sessionId is not a UUID, or not exactly one of sessionId and reference is named
+     */
+    400: unknown;
     /**
      * No session with this sessionId in the tenant
      */

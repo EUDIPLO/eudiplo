@@ -243,6 +243,14 @@ describe("Session retention: issuance records and legal holds", () => {
             .set("Authorization", auth())
             .send({ sessionId, reference: "both", reason: "x" })
             .expect(400);
+        // Not a UUID: refused before the lookup, on every database.
+        for (const noUuid of ["order-4711", `{${sessionId}}`]) {
+            await api()
+                .post("/legal-hold")
+                .set("Authorization", auth())
+                .send({ sessionId: noUuid, reason: "x" })
+                .expect(400);
+        }
         await api()
             .post("/legal-hold")
             .set("Authorization", auth())
