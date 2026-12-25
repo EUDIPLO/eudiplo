@@ -1,18 +1,23 @@
 import "reflect-metadata";
+import { randomUUID } from "node:crypto";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
+import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
+import { Session } from "../../src/session/entities/session.entity.js";
 import { FederationTrustAnchorEntity } from "../../src/trust/federation-trust-anchor/entities/federation-trust-anchor.entity.js";
+import { PresentationConfig } from "../../src/verifier/presentations/entities/presentation-config.entity.js";
+import { WebhookEventEntity } from "../../src/webhook/entities/webhook-event.entity.js";
 import { federationKey } from "../federation/federation-fixture.js";
 import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 import { clientToken, setupIssuanceTestApp } from "../utils.js";
 
 /**
- * Trust lists and federation trust anchors are managed by
+ * Webhook endpoints, trust lists and federation trust anchors are managed by
  * issuance:manage or presentation:manage. One that a side uses changes only
  * with the role of that side.
  */
@@ -103,6 +108,272 @@ describe("Resources shared by issuance and presentation", () => {
             ],
         },
         ...extra,
+    });
+
+    describe("webhook endpoints", () => {
+        const path = "/issuer/webhook-endpoints";
+        const name = (id: string) => `Webhook endpoint "${id}"`;
+        const body = (id: string) => ({
+            id,
+            name: id,
+            url: "http://localhost:8790/events",
+            auth: { type: "none" },
+        });
+        const create = (id: string) =>
+            send(admin, "post", path, body(id)).expect(201);
+
+        /** Every way to change the endpoint is refused for the token. */
+        async function allRefused(token: string, id: string, role: Role) {
+            const state = async () => [
+                (await read(`${path}/${id}`)).url,
+                (await read(`${path}/${id}/delivery`)).signed,
+            ];
+            const before = await state();
+            for (const attempt of [
+                send(token, "patch", `${path}/${id}`, {
+                    url: "http://localhost:8791/other",
+                }),
+                send(token, "post", `${path}/${id}/signing-secret`),
+                send(token, "post", `${path}/${id}/resume`),
+                send(token, "delete", `${path}/${id}`),
+            ]) {
+                await refused(attempt, name(id), role);
+            }
+            expect(await state()).toEqual(before);
+        }
+
+        async function allAccepted(token: string, id: string) {
+            await send(token, "patch", `${path}/${id}`, {
+                name: "Renamed",
+            }).expect(200);
+            await send(token, "post", `${path}/${id}/signing-secret`).expect(
+                200,
+            );
+            await send(token, "post", `${path}/${id}/resume`).expect(200);
+            await send(token, "delete", `${path}/${id}`).expect(204);
+            await send(token, "post", path, body(id)).expect(201);
+        }
+
+        test("one a presentation configuration names needs presentation:manage", async () => {
+            await create("results");
+            await send(
+                admin,
+                "post",
+                "/verifier/config",
+                presentationConfig("uses-results", {
+                    webhookEndpointId: "results",
+                }),
+            ).expect(201);
+
+            await allRefused(issuer, "results", Role.Presentations);
+            for (const token of [verifier, both, admin]) {
+                await allAccepted(token, "results");
+            }
+
+            // A deleted endpoint is still named: creating it anew decides
+            // where the events go.
+            await send(verifier, "delete", `${path}/results`).expect(204);
+            await refused(
+                send(issuer, "post", path, body("results")),
+                name("results"),
+                Role.Presentations,
+            );
+            await send(verifier, "post", path, body("results")).expect(201);
+        });
+
+        test("one a credential configuration names needs issuance:manage", async () => {
+            await create("status");
+            await send(admin, "patch", "/issuer/credentials/pid-no-key", {
+                webhookEndpointId: "status",
+            }).expect(200);
+
+            await allRefused(verifier, "status", Role.Issuances);
+            for (const token of [issuer, both, admin]) {
+                await allAccepted(token, "status");
+            }
+        });
+
+        test("one an offer has named stays with issuance, without its session and when created again", async () => {
+            await create("offers");
+            const offer = await send(admin, "post", "/issuer/offer", {
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+                webhookEndpointId: "offers",
+            }).expect(201);
+            const id = offer.body.session;
+            const sessions = app.get(DataSource).getRepository(Session);
+
+            await allRefused(verifier, "offers", Role.Issuances);
+            await sessions.delete({ id });
+            await allRefused(verifier, "offers", Role.Issuances);
+
+            await send(issuer, "delete", `${path}/offers`).expect(204);
+            await refused(
+                send(verifier, "post", path, body("offers")),
+                name("offers"),
+                Role.Issuances,
+            );
+            await send(issuer, "post", path, body("offers")).expect(201);
+            await allRefused(verifier, "offers", Role.Issuances);
+
+            // Server state: neither shown nor set through the API.
+            const { body: stored } = await request(app.getHttpServer())
+                .get(`${path}/offers`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${issuer}`)
+                .expect(200);
+            expect(JSON.stringify(stored)).not.toMatch(/offerUse|usedBy/i);
+        });
+
+        test("one a finished issuance session names needs issuance:manage while it is stored", async () => {
+            await create("finished");
+            const sessions = app.get(DataSource).getRepository(Session);
+            const { id } = await sessions.save({
+                id: randomUUID(),
+                tenantId: "root",
+                status: "completed",
+                webhookEndpointId: "finished",
+            } as Partial<Session>);
+            await allRefused(verifier, "finished", Role.Issuances);
+            await sessions.delete({ id });
+            await allAccepted(verifier, "finished");
+        });
+
+        test("use in another tenant does not count", async () => {
+            const source = app.get(DataSource);
+            await source
+                .getRepository(TenantEntity)
+                .insert({ id: "elsewhere", name: "Elsewhere" } as never);
+            await source.getRepository(PresentationConfig).insert({
+                ...presentationConfig("elsewhere", {
+                    webhookEndpointId: "same-id",
+                }),
+                tenantId: "elsewhere",
+            } as never);
+            await source.getRepository(Session).insert({
+                id: randomUUID(),
+                tenantId: "elsewhere",
+                requestId: "gone",
+                status: "active",
+                webhookEndpointId: "same-id",
+            } as never);
+            await source
+                .getRepository(WebhookEventEntity)
+                .insert(event("same-id", { tenantId: "elsewhere" }));
+            await create("same-id");
+            await allAccepted(issuer, "same-id");
+        });
+
+        const event = (endpointId: string, extra: object = {}) =>
+            ({
+                id: randomUUID(),
+                tenantId: "root",
+                sequence: 900_000,
+                type: "presentation.result",
+                occurredAt: new Date(),
+                sessionId: null,
+                sessionType: "presentation",
+                requestId: "gone",
+                credentialConfigurationIds: null,
+                payload: { type: "presentation.result" },
+                webhookEndpointId: endpointId,
+                inlineWebhook: null,
+                targetKey: `endpoint:${endpointId}`,
+                status: "failed",
+                attempts: 1,
+                nextAttemptAt: new Date(),
+                retryUntil: new Date(),
+                expiresAt: new Date(Date.now() + 3_600_000),
+                ...extra,
+            }) as never;
+
+        test.each([
+            ["presentation", Role.Presentations, () => [issuer, verifier]],
+            ["issuance", Role.Issuances, () => [verifier, issuer]],
+        ] as const)(
+            "one with stored %s events needs the role of their side, since each can be redelivered",
+            async (sessionType, role, callers) => {
+                const [other, own] = callers();
+                const id = `queue-${sessionType}`;
+                await create(id);
+                const events = app
+                    .get(DataSource)
+                    .getRepository(WebhookEventEntity);
+                await events.insert(event(id, { sessionType }));
+                for (const status of [
+                    "failed",
+                    "pending",
+                    "delivered",
+                ] as const) {
+                    await events.update({ webhookEndpointId: id }, { status });
+                    await allRefused(other, id, role);
+                }
+                await allAccepted(own, id);
+                await events.delete({ webhookEndpointId: id });
+                await allAccepted(other, id);
+            },
+        );
+
+        test("a client limited to some configurations resumes only their failed events", async () => {
+            const { body: client } = await send(admin, "post", "/client", {
+                clientId: "limited-verifier",
+                roles: [Role.Presentations],
+                allowedPresentationConfigs: ["uses-results"],
+            }).expect(201);
+            const limited = await request(app.getHttpServer())
+                .post("/api/oauth2/token")
+                .trustLocalhost()
+                .send({
+                    client_id: "limited-verifier",
+                    client_secret: client.clientSecret,
+                    grant_type: "client_credentials",
+                })
+                .expect(201);
+            await create("mixed");
+            const events = app
+                .get(DataSource)
+                .getRepository(WebhookEventEntity);
+            await events.insert([
+                event("mixed", { sequence: 900_001 }),
+                event("mixed", {
+                    sequence: 900_002,
+                    requestId: "uses-results",
+                }),
+            ]);
+
+            const { body: result } = await send(
+                limited.body.access_token,
+                "post",
+                `${path}/mixed/resume`,
+            ).expect(200);
+
+            expect(result).toEqual({ resumed: false, pending: 1 });
+            const other = await events.findOneByOrFail({ sequence: 900_001 });
+            expect(other.status).toBe("failed");
+        });
+
+        test("one an open presentation session names needs presentation:manage until it ends", async () => {
+            await create("open-request");
+            const sessions = app.get(DataSource).getRepository(Session);
+            const { id } = await sessions.save({
+                id: randomUUID(),
+                tenantId: "root",
+                requestId: "gone",
+                status: "active",
+                webhookEndpointId: "open-request",
+            } as Partial<Session>);
+
+            await allRefused(issuer, "open-request", Role.Presentations);
+            await sessions.update({ id }, { status: "completed" } as object);
+            await allAccepted(issuer, "open-request");
+        });
+
+        test("an unreferenced one stays open to either role", async () => {
+            await create("unused");
+            await allAccepted(issuer, "unused");
+            await allAccepted(verifier, "unused");
+        });
     });
 
     describe("trust lists", () => {

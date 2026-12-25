@@ -17,43 +17,20 @@ import {
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, type TokenPayload } from "../auth/token.decorator.js";
-import {
-    readOnlySessionTypes,
-    sessionChangeScope,
-    sessionConfigLimits,
-    sessionReadScope,
-} from "../session/session-scope.js";
 import { WebhookOutbox } from "./application/webhook-outbox.js";
-import type { WebhookEventReader } from "./domain/webhook-event-access.js";
 import {
     toWebhookEventDto,
     WebhookEventDto,
     WebhookEventPageDto,
     WebhookEventQueryDto,
 } from "./dto/webhook-event.dto.js";
+import {
+    webhookEventReader,
+    webhookEventRedeliverer,
+} from "./webhook-event-reader.js";
 
 const READ_NOTE =
     "A client reads the events of the session types and configurations whose sessions it may read, as for GET /api/session. A client that reads sessions of a type only through `sessions:read` does not get their `session.fetched` events, since the session may still be open for a wallet.";
-
-/** Who may read events: as for reading their sessions. */
-function readerOf(token: TokenPayload): WebhookEventReader {
-    const scope = sessionReadScope(token);
-    return {
-        types: scope ? [scope] : ["issuance", "presentation"],
-        readOnly: readOnlySessionTypes(token),
-        limits: sessionConfigLimits(token),
-    };
-}
-
-/** Who may redeliver events: as for cancelling their sessions. */
-function redelivererOf(token: TokenPayload): WebhookEventReader {
-    const scope = sessionChangeScope(token);
-    return {
-        types: scope ? [scope] : ["issuance", "presentation"],
-        readOnly: [],
-        limits: sessionConfigLimits(token),
-    };
-}
 
 /**
  * The tenant's webhook events in sequence order, the same ones and the same
@@ -80,7 +57,7 @@ export class WebhookEventController {
     ): Promise<WebhookEventPageDto> {
         const page = await this.outbox.listEvents(
             token.entity!.id,
-            readerOf(token),
+            webhookEventReader(token),
             query,
         );
         return { ...page, events: page.events.map(toWebhookEventDto) };
@@ -99,7 +76,11 @@ export class WebhookEventController {
         @Param("id") id: string,
     ): Promise<WebhookEventDto> {
         return toWebhookEventDto(
-            await this.outbox.getEvent(token.entity!.id, readerOf(token), id),
+            await this.outbox.getEvent(
+                token.entity!.id,
+                webhookEventReader(token),
+                id,
+            ),
         );
     }
 
@@ -130,7 +111,7 @@ export class WebhookEventController {
         const event = await this.outbox.redeliver(
             tenantId,
             id,
-            redelivererOf(token),
+            webhookEventRedeliverer(token),
         );
         await this.auditLog.record({
             tenantId,

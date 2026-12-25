@@ -262,15 +262,18 @@ client or user with more rights than its own
 ### Resources both sides use
 
 `issuance:manage` and `presentation:manage` both manage
+[webhook endpoints](../reference/webhooks.md#who-may-change-an-endpoint),
 [trust lists](../trust/trust-lists.md#publish-a-managed-trust-list) and
 [federation trust anchors](../trust/federation.md#register-trust-anchors). Once
 one of them is in use, changing it needs the role of every side that uses it:
 `issuance:manage` when issuance does, `presentation:manage` when presentations
 do, and both when both do. `tenant:admin` includes both roles. So a client of
-one side cannot decide whom the other side trusts. A resource that neither side uses is open to either role.
+one side cannot redirect the events of the other side or decide whom the other
+side trusts. A resource that neither side uses is open to either role.
 
 | Resource | Used by issuance | Used by presentations |
 | --- | --- | --- |
+| Webhook endpoint | A credential configuration or an offer named it, or a stored session or event of issuance does ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it |
 | Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
 | Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
 

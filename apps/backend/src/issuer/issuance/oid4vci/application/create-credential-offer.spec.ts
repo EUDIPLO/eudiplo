@@ -58,8 +58,12 @@ function fixture(offerLifetimeSeconds?: number | null) {
         .mockReturnValueOnce("session")
         .mockReturnValueOnce("wallet-nonce")
         .mockReturnValueOnce("code");
+    const mark = vi.fn(async () => {
+        events.push("mark");
+    });
     return {
         events,
+        mark,
         execute,
         update,
         protocol,
@@ -78,6 +82,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             { execute: vi.fn().mockResolvedValue([]) },
             credentialLifetimes,
             credentialConfigVersions,
+            { mark },
         ),
     };
 }
@@ -95,6 +100,33 @@ describe("CreateCredentialOffer", () => {
         },
         tx_code: "1234",
     };
+    it("marks the webhook endpoint of the offer as used by issuance before the session is stored", async () => {
+        const f = fixture();
+        await f.useCase.execute("tenant", {
+            ...request,
+            webhookEndpointId: "shop",
+        });
+        expect(f.mark).toHaveBeenCalledExactlyOnceWith("tenant", "shop");
+        expect(f.mark.mock.invocationCallOrder[0]).toBeLessThan(
+            f.execute.mock.invocationCallOrder[0],
+        );
+    });
+    it("marks nothing without a webhook endpoint or for a refused offer", async () => {
+        const f = fixture();
+        await f.useCase.execute("tenant", request);
+        const refused = fixture();
+        refused.credentialConfigVersions.execute.mockRejectedValue(
+            new Error("disabled"),
+        );
+        await expect(
+            refused.useCase.execute("tenant", {
+                ...request,
+                webhookEndpointId: "shop",
+            }),
+        ).rejects.toThrow("disabled");
+        expect(f.mark).not.toHaveBeenCalled();
+        expect(refused.mark).not.toHaveBeenCalled();
+    });
     it("validates before persistence and persists the encoded offer afterward", async () => {
         const f = fixture();
         await expect(f.useCase.execute("tenant", request)).resolves.toEqual({
@@ -288,6 +320,7 @@ describe("CreateCredentialOffer", () => {
             { execute },
             { execute: vi.fn().mockResolvedValue(undefined) },
             f.credentialConfigVersions,
+            { mark: vi.fn() },
             {
                 record,
                 recordQuietly: vi.fn(),
@@ -334,6 +367,7 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
             f.credentialConfigVersions,
+            { mark: vi.fn() },
             { record, recordQuietly: vi.fn(), keyedDigest: vi.fn() } as never,
         );
         await useCase.execute("tenant", {
@@ -362,6 +396,7 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             without.credentialLifetimes,
             without.credentialConfigVersions,
+            { mark: vi.fn() },
             {
                 record: plain,
                 recordQuietly: vi.fn(),
@@ -392,6 +427,7 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
             f.credentialConfigVersions,
+            { mark: vi.fn() },
             {
                 record,
                 recordQuietly: vi.fn(),

@@ -11851,6 +11851,10 @@ export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
 
 export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
     /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
      * Webhook endpoint not found
      */
     404: unknown;
@@ -11875,6 +11879,10 @@ export type WebhookEndpointDeliveryControllerResumeData = {
 };
 
 export type WebhookEndpointDeliveryControllerResumeErrors = {
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12693,6 +12701,10 @@ export type WebhookEndpointControllerCreateErrors = {
      */
     400: unknown;
     /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
      * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -12717,6 +12729,10 @@ export type WebhookEndpointControllerDeleteData = {
 };
 
 export type WebhookEndpointControllerDeleteErrors = {
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12771,6 +12787,10 @@ export type WebhookEndpointControllerUpdateErrors = {
      * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
      */
     400: unknown;
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */

@@ -303,7 +303,12 @@ describe('WebhookEndpointShowComponent', () => {
     const getDelivery = vi
       .fn()
       .mockResolvedValueOnce(paused)
-      .mockResolvedValue({ ...paused, pausedAt: null, pauseReason: null });
+      .mockResolvedValue({
+        ...paused,
+        pausedAt: null,
+        pauseReason: null,
+        events: { pending: 3, delivered: 7, failed: 0 },
+      });
     const resume = vi.fn().mockResolvedValue({ resumed: true, pending: 3 });
     const { fixture, element, snackBar } = render({
       getById: async () => endpoint as never,
@@ -344,7 +349,10 @@ describe('WebhookEndpointShowComponent', () => {
     const resume = vi.fn().mockResolvedValue({ resumed: false, pending: 1 });
     const { fixture, element, snackBar } = render({
       getById: async () => endpoint as never,
-      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed: 1 } }),
+      getDelivery: vi
+        .fn()
+        .mockResolvedValueOnce({ ...active, events: { pending: 0, delivered: 3, failed: 1 } })
+        .mockResolvedValue({ ...active, events: { pending: 1, delivered: 3, failed: 0 } }),
       resume,
     });
     await loaded(fixture);
@@ -362,6 +370,75 @@ describe('WebhookEndpointShowComponent', () => {
       )
     );
   });
+
+  it('confirms a resume also when the delivery state cannot be loaded again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { fixture, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery: vi.fn().mockResolvedValueOnce(active).mockRejectedValue(new Error('down')),
+      resume: vi.fn().mockResolvedValue({ resumed: true, pending: 2 }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.resume();
+    await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      'Deliveries resumed. 2 events are pending again.',
+      'Close',
+      expect.anything()
+    );
+    expect(fixture.componentInstance.deliveryError).toBeTruthy();
+  });
+
+  it('says which failed events a resume left out', async () => {
+    const { fixture, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed: 2 } }),
+      resume: vi.fn().mockResolvedValue({ resumed: false, pending: 0 }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.resume();
+    await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      '0 events are pending again. 2 events stay failed. An account limited to some configurations resends only their events.',
+      'Close',
+      expect.anything()
+    );
+  });
+
+  it.each([
+    ['resume', 'resume', 'Failed to resume deliveries'],
+    ['rotateSigningSecret', 'rotateSigningSecret', 'Failed to generate a signing secret'],
+    ['deleteEndpoint', 'delete', 'Failed to delete webhook endpoint'],
+  ] as const)(
+    'names the missing role when %s is refused for the other side',
+    async (action, call, failed) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const message =
+        'Webhook endpoint "hook" is used for presentations, so this also needs the role presentation:manage.';
+      const { fixture, snackBar, navigate } = render({
+        getById: async () => endpoint as never,
+        [call]: vi.fn().mockRejectedValue({ statusCode: 403, message }),
+      });
+      await loaded(fixture);
+
+      fixture.componentInstance[action]();
+
+      await vi.waitFor(() =>
+        expect(snackBar.open).toHaveBeenCalledWith(
+          `${failed}: ${message}`,
+          'Close',
+          expect.anything()
+        )
+      );
+      expect(navigate).not.toHaveBeenCalled();
+      expect(fixture.componentInstance.endpoint).toBeDefined();
+    }
+  );
 
   it('says when the delivery state could not be loaded and keeps the endpoint on the page', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
