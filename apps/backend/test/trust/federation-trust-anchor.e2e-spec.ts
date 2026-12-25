@@ -3,9 +3,10 @@ import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import { FEDERATION_TRUST_ANCHOR_REPOSITORY } from "../../src/trust/federation-trust-anchor/ports/federation-trust-anchor.repository.js";
 import { federationKey } from "../federation/federation-fixture.js";
-import { setupPresentationTestApp } from "../utils.js";
+import { clientToken, setupPresentationTestApp } from "../utils.js";
 
 describe("Federation trust anchors", () => {
     let app: INestApplication<App>;
@@ -95,6 +96,67 @@ describe("Federation trust anchors", () => {
 
         await api().delete("/federation-trust-anchor/crud-ta").expect(204);
         await api().get("/federation-trust-anchor/crud-ta").expect(404);
+    });
+
+    test("an anchor the issuance configuration names is changed only with issuance:manage", async () => {
+        const key = await federationKey("sides-ta");
+        const entityId = "https://sides-ta.example.org";
+        const anchor = { id: "sides-ta", entityId, jwks: { keys: [key.jwk] } };
+        const as = (token: string) => ({
+            patch: (body: object) =>
+                request(app.getHttpServer())
+                    .patch("/federation-trust-anchor/sides-ta")
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${token}`)
+                    .send(body),
+        });
+        const verifier = await clientToken(app, authToken, "ta-verifier", [
+            Role.Presentations,
+        ]);
+        const issuer = await clientToken(app, authToken, "ta-issuer", [
+            Role.Issuances,
+        ]);
+
+        await api().post("/federation-trust-anchor", anchor).expect(201);
+        // While no configuration names it, either manage role changes it.
+        await as(verifier).patch({ description: "Unused" }).expect(200);
+        await api()
+            .post("/issuer/config", {
+                authorizationServers: [
+                    { id: "issuer-built-in", type: "built-in" },
+                ],
+                display: [],
+                federation: {
+                    trustAnchors: [
+                        {
+                            entityId,
+                            entityConfigurationUri: `${entityId}/.well-known/openid-federation`,
+                        },
+                    ],
+                },
+            })
+            .expect(201);
+
+        const refused = await as(verifier)
+            .patch({ jwks: { keys: [(await federationKey("other")).jwk] } })
+            .expect(403);
+        expect(refused.body).toMatchObject({
+            code: "USED_BY_OTHER_SIDE",
+            message:
+                'Trust anchor "sides-ta" is used by the issuance side, so changing it needs issuance:manage as well (tenant:admin includes both)',
+            sides: ["issuance"],
+            requiredRoles: ["issuance:manage"],
+        });
+        await api()
+            .get("/federation-trust-anchor/sides-ta")
+            .expect(200)
+            .expect((res) =>
+                expect(res.body.jwks.keys).toEqual([
+                    expect.objectContaining({ kid: "sides-ta" }),
+                ]),
+            );
+        // The side that names it changes it.
+        await as(issuer).patch({ description: "Of the issuer" }).expect(200);
     });
 
     test("registers an entity ID only once", async () => {

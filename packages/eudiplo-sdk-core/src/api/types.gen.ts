@@ -11350,6 +11350,10 @@ export type TrustListControllerCreateTrustListErrors = {
      */
     400: unknown;
     /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * The tenant already has a trust list with the ID in the body (change it with PUT), or the body sets no keyChainId, and the tenant has no trustList key chain or the one EUDIPLO picks has no valid certificate
      */
     409: unknown;
@@ -11424,6 +11428,10 @@ export type TrustListControllerUpdateTrustListErrors = {
      * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field. An entity key chain of another usage type that the stored list already names in the same field is accepted
      */
     400: unknown;
+    /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * The tenant has no trust list with this ID
      */
@@ -11614,6 +11622,10 @@ export type FederationTrustAnchorControllerCreateData = {
 
 export type FederationTrustAnchorControllerCreateErrors = {
     /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * The ID or entity ID is already registered
      */
     409: unknown;
@@ -11694,6 +11706,10 @@ export type FederationTrustAnchorControllerUpdateData = {
 };
 
 export type FederationTrustAnchorControllerUpdateErrors = {
+    /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Trust anchor not found
      */

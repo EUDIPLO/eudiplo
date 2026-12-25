@@ -1198,31 +1198,39 @@ describe("Trust List e2e Tests", () => {
             },
         });
 
+        const listBody = (name: string): TrustListCreateDto => ({
+            id: listId,
+            keyChainId: "570852d7-7e7f-40af-a0e3-a6ebffd75ed0",
+            scheme: TEST_TRUST_LIST_SCHEME,
+            entities: [
+                {
+                    type: "internal",
+                    issuerKeyChainId: "c3f24b6e-9b71-4b62-8d37-5f1a2c9e47ad",
+                    revocationKeyChainId:
+                        "1f8c6b29-a4d3-4e7f-b2a0-9c5d13e8f746",
+                    info: {
+                        name,
+                        contactUri: "info@example.com",
+                        website: "https://example.com/",
+                    },
+                },
+            ],
+        });
+        const publishedSequence = async () =>
+            (
+                await request(ctx.app.getHttpServer())
+                    .get(`/trust-list/${listId}`)
+                    .set("Authorization", `Bearer ${ctx.authToken}`)
+                    .expect(200)
+            ).body.sequenceNumber as number;
+
         beforeAll(async () => {
             const server = ctx.app.getHttpServer();
             const auth = `Bearer ${ctx.authToken}`;
             await request(server)
                 .post("/trust-list")
                 .set("Authorization", auth)
-                .send({
-                    id: listId,
-                    keyChainId: "570852d7-7e7f-40af-a0e3-a6ebffd75ed0",
-                    scheme: TEST_TRUST_LIST_SCHEME,
-                    entities: [
-                        {
-                            type: "internal",
-                            issuerKeyChainId:
-                                "c3f24b6e-9b71-4b62-8d37-5f1a2c9e47ad",
-                            revocationKeyChainId:
-                                "1f8c6b29-a4d3-4e7f-b2a0-9c5d13e8f746",
-                            info: {
-                                name: "Referenced Provider",
-                                contactUri: "info@example.com",
-                                website: "https://example.com/",
-                            },
-                        },
-                    ],
-                } satisfies TrustListCreateDto)
+                .send(listBody("Referenced Provider"))
                 .expect(201);
             await request(server)
                 .post("/verifier/config")
@@ -1403,6 +1411,79 @@ describe("Trust List e2e Tests", () => {
             );
         });
 
+        test.each([
+            ["issuance:manage", "presentation"],
+            ["presentation:manage", "issuance"],
+        ])(
+            "refuses an update with only %s: the %s side references the list",
+            async (role, otherSide) => {
+                const token = await clientToken(
+                    `trust-list-update-${otherSide}`,
+                    [role],
+                );
+                const before = await publishedSequence();
+
+                const response = await request(ctx.app.getHttpServer())
+                    .put(`/trust-list/${listId}`)
+                    .set("Authorization", `Bearer ${token}`)
+                    .send(listBody("Provider of the other side"))
+                    .expect(403);
+
+                expect(response.body).toMatchObject({
+                    code: "USED_BY_OTHER_SIDE",
+                    message: `Trust list "${listId}" is used by the ${otherSide} side, so changing it needs ${otherSide}:manage as well (tenant:admin includes both)`,
+                    sides: [otherSide],
+                    requiredRoles: [`${otherSide}:manage`],
+                });
+                // Nothing was published.
+                expect(await publishedSequence()).toBe(before);
+            },
+        );
+
+        test("refuses a new list under an ID the other side already references", async () => {
+            // The presentation config "other-list" names this ID, and the
+            // tenant has no such list yet.
+            const token = await clientToken("trust-list-create-other-side", [
+                "issuance:manage",
+            ]);
+            const server = ctx.app.getHttpServer();
+
+            const response = await request(server)
+                .post("/trust-list")
+                .set("Authorization", `Bearer ${token}`)
+                .send({
+                    ...listBody("Provider of the other side"),
+                    id: `${listId}-old`,
+                })
+                .expect(403);
+
+            expect(response.body).toMatchObject({
+                code: "USED_BY_OTHER_SIDE",
+                sides: ["presentation"],
+                requiredRoles: ["presentation:manage"],
+            });
+            await request(server)
+                .get(`/trust-list/${listId}-old`)
+                .set("Authorization", `Bearer ${ctx.authToken}`)
+                .expect(404);
+        });
+
+        test("updates the list for a caller that manages both sides", async () => {
+            const token = await clientToken("trust-list-update-both", [
+                "issuance:manage",
+                "presentation:manage",
+            ]);
+            const before = await publishedSequence();
+
+            await request(ctx.app.getHttpServer())
+                .put(`/trust-list/${listId}`)
+                .set("Authorization", `Bearer ${token}`)
+                .send(listBody("Provider of both sides"))
+                .expect(200);
+
+            expect(await publishedSequence()).toBe(before + 1);
+        });
+
         test("keeps refusing while one reference is left", async () => {
             const server = ctx.app.getHttpServer();
             const auth = `Bearer ${ctx.authToken}`;
@@ -1425,6 +1506,18 @@ describe("Trust List e2e Tests", () => {
             expect(response.body.references).toEqual([
                 { kind: "IssuanceConfig" },
             ]);
+        });
+
+        test("lets issuance:manage update the list once only its side references it", async () => {
+            const token = await clientToken("trust-list-update-own-side", [
+                "issuance:manage",
+            ]);
+
+            await request(ctx.app.getHttpServer())
+                .put(`/trust-list/${listId}`)
+                .set("Authorization", `Bearer ${token}`)
+                .send(listBody("Provider of the issuance side"))
+                .expect(200);
         });
 
         test("deletes the list once no configuration of its tenant references it", async () => {

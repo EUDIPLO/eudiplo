@@ -14,6 +14,7 @@ import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { AuditLogRequestMeta } from "../../audit-log/audit-log.service.js";
 import { AuditMeta } from "../../audit-log/audit-log-context.util.js";
 import { Role } from "../../auth/roles/role.enum.js";
+import { throwUsedByOtherSide } from "../../auth/roles/used-by-other-side.exception.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import { ConflictError } from "../../shared/domain/conflict-error.js";
@@ -37,6 +38,9 @@ const readRoles: Record<FederationTrustAnchorReferenceKind, Role[]> = {
     PresentationConfig: [Role.PresentationRead],
     IssuanceConfig: [Role.IssuanceRead],
 };
+
+const USED_BY_OTHER_SIDE =
+    "(code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles";
 
 /**
  * Maps the service's errors to their HTTP status. Configurations naming an
@@ -68,7 +72,7 @@ function httpError(error: unknown, token: TokenPayload): never {
     if (error instanceof ConflictError) {
         throw new ConflictException(error.message);
     }
-    throw error;
+    return throwUsedByOtherSide(error);
 }
 
 /**
@@ -116,6 +120,7 @@ export class FederationTrustAnchorController {
         description: "Trust anchor registered",
         type: FederationTrustAnchorResponseDto,
     })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({
         status: 409,
         description: "The ID or entity ID is already registered",
@@ -138,6 +143,7 @@ export class FederationTrustAnchorController {
         description: "Trust anchor updated",
         type: FederationTrustAnchorResponseDto,
     })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({ status: 404, description: "Trust anchor not found" })
     @ApiResponse({
         status: 409,

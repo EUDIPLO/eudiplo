@@ -39,6 +39,9 @@ that tenant ([which entries](../trust/trust-lists.md#caching)).
 `GET /api/config-bundles/resources/:kind` and
 `GET /api/config-bundles/resources/:kind/:id/document` also check the kind
 ([which roles](config-bundle-format.md#management-api)).
+Changing a webhook endpoint, a trust list or a federation trust anchor that the
+other side uses needs that side's manage role as well
+([shared resources](../operate/tenants-and-access.md#api-clients-with-least-privilege)).
 
 ## How roles include each other
 
