@@ -11191,7 +11191,7 @@ export type PresentationManagementControllerResolveIssuerMetadataData = {
 
 export type PresentationManagementControllerResolveIssuerMetadataErrors = {
     /**
-     * Invalid issuer URL or metadata could not be resolved
+     * Invalid issuer URL, the metadata could not be loaded or is invalid, or its credential_issuer is not the requested issuer. The server log has the reason of a failed download.
      */
     400: unknown;
 };

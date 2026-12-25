@@ -1,8 +1,17 @@
 import { createVerify, X509Certificate } from "node:crypto";
-import { BadRequestException, Injectable } from "@nestjs/common";
+import {
+    BadRequestException,
+    HttpException,
+    Injectable,
+    Logger,
+} from "@nestjs/common";
 import * as eudiAttestationSchema from "@owf/eudi-attestation-schema";
 import { type AttestationFormat } from "@owf/eudi-attestation-schema";
 import { base64url, decodeJwt, decodeProtectedHeader } from "jose";
+import {
+    type CredentialIssuerMetadata,
+    CredentialIssuerMetadataSchema,
+} from "../schemas/credential-issuer-metadata.schema.js";
 import { MetadataFetchService } from "./metadata-fetch.service.js";
 
 type BuildDcqlFromSchemaMetaResult = {
@@ -109,26 +118,55 @@ type SchemaMetaSdkCompat = {
  */
 @Injectable()
 export class MetadataImportService {
+    private readonly logger = new Logger(MetadataImportService.name);
+
     constructor(private readonly metadataFetchService: MetadataFetchService) {}
 
     /**
      * Resolve OID4VCI credential issuer metadata server-side.
      * This is used by the web client to avoid browser CORS restrictions.
+     * Only the known members are returned, and only when the document names
+     * the requested issuer, so the route does not read other JSON resources.
      */
-    async resolveCredentialIssuerMetadata(issuerUrl: string) {
+    async resolveCredentialIssuerMetadata(
+        issuerUrl: string,
+    ): Promise<CredentialIssuerMetadata> {
         const metadataUrl =
             this.metadataFetchService.buildCredentialIssuerMetadataUrl(
                 issuerUrl,
             );
-        const metadata = await this.metadataFetchService.fetch(metadataUrl);
+        const result = CredentialIssuerMetadataSchema.safeParse(
+            await this.metadataFetchService.fetch(metadataUrl),
+        );
 
-        if (!metadata || typeof metadata !== "object") {
+        if (!result.success) {
+            const members = result.error.issues.map(({ path }) =>
+                path.length ? path.join(".") : "document",
+            );
+            this.logger.warn(
+                `Metadata from ${metadataUrl} is no credential issuer metadata, invalid: ${JSON.stringify(members).slice(0, 500)}`,
+            );
             throw new BadRequestException(
-                `Issuer metadata response from ${metadataUrl} is invalid`,
+                "The response is not valid credential issuer metadata",
             );
         }
 
-        return metadata;
+        const { credential_issuer: credentialIssuer } = result.data;
+        if (
+            !this.metadataFetchService.isRequestedIssuer(
+                issuerUrl,
+                credentialIssuer,
+            )
+        ) {
+            this.logger.warn(
+                `Metadata from ${metadataUrl} names another credential_issuer: ${JSON.stringify(credentialIssuer).slice(0, 500)}`,
+            );
+            throw new BadRequestException(
+                "The credential_issuer of the metadata is not the requested issuer. Enter the URL the issuer publishes as its credential_issuer.",
+            );
+        }
+
+        return result.data;
     }
 
     /**
@@ -143,7 +181,7 @@ export class MetadataImportService {
 
         if (!response || typeof response !== "object") {
             throw new BadRequestException(
-                `Schema metadata response from ${schemaMetadataUrl} is invalid`,
+                "The schema metadata response is invalid",
             );
         }
 
@@ -225,24 +263,12 @@ export class MetadataImportService {
         const resolve = async (uri: string) => ({
             content: await this.metadataFetchService.fetch(uri),
         });
-        const schemaMetaSdk =
-            eudiAttestationSchema as unknown as SchemaMetaSdkCompat;
-        const resolved =
-            typeof schemaMetaSdk.verifyResolveAndBuildDcql === "function"
-                ? await schemaMetaSdk.verifyResolveAndBuildDcql({
-                      jws: signedJwt,
-                      verifier,
-                      selectedFormats,
-                      resolve,
-                      includeTrustedAuthorities: true,
-                  })
-                : await verifyResolveAndBuildDcqlInSteps(
-                      schemaMetaSdk,
-                      signedJwt,
-                      verifier,
-                      selectedFormats,
-                      resolve,
-                  );
+        const resolved = await this.verifyAndBuildDcql(
+            signedJwt,
+            verifier,
+            selectedFormats,
+            resolve,
+        );
 
         const payload = resolved.verified.payload;
         const id = typeof payload.id === "string" ? payload.id : undefined;
@@ -282,6 +308,45 @@ export class MetadataImportService {
                 dcqlQuery: resolved.dcql,
             },
         };
+    }
+
+    /**
+     * Runs the SDK, whose errors quote the referenced documents: they are
+     * logged, and the caller only learns that the metadata is invalid.
+     */
+    private async verifyAndBuildDcql(
+        signedJwt: string,
+        verifier: SchemaMetadataVerifier,
+        selectedFormats: AttestationFormat[],
+        resolve: (uri: string) => Promise<{ content: string | object }>,
+    ): Promise<VerifiedSchemaMeta> {
+        const schemaMetaSdk =
+            eudiAttestationSchema as unknown as SchemaMetaSdkCompat;
+        try {
+            return typeof schemaMetaSdk.verifyResolveAndBuildDcql === "function"
+                ? await schemaMetaSdk.verifyResolveAndBuildDcql({
+                      jws: signedJwt,
+                      verifier,
+                      selectedFormats,
+                      resolve,
+                      includeTrustedAuthorities: true,
+                  })
+                : await verifyResolveAndBuildDcqlInSteps(
+                      schemaMetaSdk,
+                      signedJwt,
+                      verifier,
+                      selectedFormats,
+                      resolve,
+                  );
+        } catch (error) {
+            if (error instanceof HttpException) throw error;
+            this.logger.warn(
+                `Schema metadata is refused: ${JSON.stringify(error instanceof Error ? error.message : "unknown error").slice(0, 1000)}`,
+            );
+            throw new BadRequestException(
+                "The schema metadata JWT is invalid, or a schema it references could not be loaded or is invalid. The server log has the reason.",
+            );
+        }
     }
 }
 

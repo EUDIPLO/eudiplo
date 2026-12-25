@@ -20,6 +20,8 @@ Open **Credential Verification → Verification Configs** and choose **Create co
 3. **Settings**: review the request lifetime (default 300 seconds), the status check mode (default strict) and the access key chain (default: the tenant's access key chain). The same section, **Request and verification options**, holds the redirect URI and the [allowed origins](#allowed-origins-digital-credentials-api) for the Digital Credentials API; further sections hold the **Registration certificate**, the webhook endpoint (**Application integration**) and **Transaction data**.
 4. **Review**: check the request and choose **Create Verification Config**. Use **New Verification** on the saved configuration to test it with a wallet.
 
+**Import from Issuer** and **Import from Schema** load the URL through the EUDIPLO server, under the [outbound URL policy](../operate/outbound-requests.md). A redirect to another origin (scheme, host or port) is refused, so enter the final URL. **Import from Issuer** also refuses metadata whose `credential_issuer` is not the issuer you entered. When a download fails, the dialog names no details; the server log has the reason.
+
 **Switch to editor** shows all sections at once; existing configurations open in this mode. **Use guided setup** returns to the steps. Both modes edit the same form.
 
 ### Visual query builder and JSON

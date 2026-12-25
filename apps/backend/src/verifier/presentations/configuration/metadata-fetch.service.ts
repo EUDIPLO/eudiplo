@@ -1,13 +1,25 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 
 /**
+ * The one answer to every failed download. Which step failed, the status, the
+ * final URL and the network error would tell the caller about hosts that only
+ * the backend reaches, so they are logged instead.
+ */
+const METADATA_NOT_LOADED =
+    "The metadata could not be loaded. Check that the URL uses HTTPS, is allowed by the outbound URL policy, answers with JSON or a JWT, and does not redirect to another origin. The server log has the reason.";
+
+const WELL_KNOWN_PATH = "/.well-known/openid-credential-issuer";
+
+/**
  * Fetches externally hosted issuer/schema metadata under the shared outbound
- * URL policy (`OUTBOUND_URL_*` settings). Every redirect hop is checked, and
- * the connected address is validated at connect time.
+ * URL policy (`OUTBOUND_URL_*` settings). Every redirect hop is checked and
+ * must stay on the requested origin, and the connected address is validated
+ * at connect time.
  */
 @Injectable()
 export class MetadataFetchService {
+    private readonly logger = new Logger(MetadataFetchService.name);
     private readonly timeoutMs = 5000;
     private readonly maxRedirects = 3;
     private readonly maxResponseBytes = 5 * 1024 * 1024;
@@ -22,19 +34,18 @@ export class MetadataFetchService {
                 timeoutMs: this.timeoutMs,
                 maxBytes: this.maxResponseBytes,
                 maxRedirects: this.maxRedirects,
+                sameOriginRedirects: true,
                 headers: { accept: "application/json" },
             })
-            .catch((error) => {
-                if (error instanceof BadRequestException) throw error;
-                throw new BadRequestException(
-                    `Failed to fetch issuer metadata from ${metadataUrl}: ${error instanceof Error ? error.message : "unknown error"}`,
+            .catch((error: unknown) => {
+                throw this.notLoaded(
+                    metadataUrl,
+                    error instanceof Error ? error.message : "unknown error",
                 );
             });
 
         if (response.status < 200 || response.status >= 300) {
-            throw new BadRequestException(
-                `Failed to fetch issuer metadata from ${response.url}: HTTP ${response.status}`,
-            );
+            throw this.notLoaded(metadataUrl, `HTTP ${response.status}`);
         }
 
         const text = response.body;
@@ -44,13 +55,56 @@ export class MetadataFetchService {
             if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(text)) {
                 return { signedJwt: text };
             }
-            throw new BadRequestException(
-                `Issuer metadata response from ${response.url} is not valid JSON or JWT`,
+            throw this.notLoaded(
+                metadataUrl,
+                "the response is not valid JSON or JWT",
             );
         }
     }
 
+    /** Logs `reason` and returns the exception that does not name it. */
+    private notLoaded(metadataUrl: string, reason: string) {
+        // The query may hold a token of the caller.
+        const { origin, pathname } = new URL(metadataUrl);
+        this.logger.warn(
+            `Failed to load metadata from ${origin}${pathname}: ${reason}`,
+        );
+        return new BadRequestException(METADATA_NOT_LOADED);
+    }
+
     buildCredentialIssuerMetadataUrl(inputUrl: string): string {
+        const { origin, path } = this.parseIssuerUrl(inputUrl);
+        return `${origin}${WELL_KNOWN_PATH}${path}`;
+    }
+
+    /**
+     * Whether `credentialIssuer`, as published in the metadata, is the issuer
+     * `inputUrl` asks for. Both are compared as parsed URLs without a trailing
+     * slash, since {@link buildCredentialIssuerMetadataUrl} drops it as well.
+     */
+    isRequestedIssuer(inputUrl: string, credentialIssuer: string): boolean {
+        const requested = this.parseIssuerUrl(inputUrl);
+        let published: URL;
+        try {
+            published = new URL(credentialIssuer);
+        } catch {
+            return false;
+        }
+        return (
+            !published.username &&
+            !published.password &&
+            !published.search &&
+            !published.hash &&
+            published.origin === requested.origin &&
+            published.pathname.replace(/\/$/, "") === requested.path
+        );
+    }
+
+    /**
+     * Origin and path of the issuer identifier that an issuer URL or the URL
+     * of its metadata stands for; the path has no trailing slash.
+     */
+    private parseIssuerUrl(inputUrl: string): { origin: string; path: string } {
         let parsedUrl: URL;
         try {
             parsedUrl = new URL(inputUrl.trim());
@@ -69,13 +123,13 @@ export class MetadataFetchService {
             );
         }
 
-        const wellKnownPrefix = "/.well-known/openid-credential-issuer";
-        const normalizedPath = parsedUrl.pathname.replace(/\/$/, "");
-        const issuerPath = normalizedPath.startsWith(wellKnownPrefix)
-            ? normalizedPath.slice(wellKnownPrefix.length) || ""
-            : normalizedPath;
-
-        return `${parsedUrl.origin}${wellKnownPrefix}${issuerPath}`;
+        const path = parsedUrl.pathname.replace(/\/$/, "");
+        const isMetadataUrl =
+            path === WELL_KNOWN_PATH || path.startsWith(`${WELL_KNOWN_PATH}/`);
+        return {
+            origin: parsedUrl.origin,
+            path: isMetadataUrl ? path.slice(WELL_KNOWN_PATH.length) : path,
+        };
     }
 
     private assertNoUserinfo(inputUrl: string): void {
@@ -83,11 +137,11 @@ export class MetadataFetchService {
         try {
             parsedUrl = new URL(inputUrl);
         } catch {
-            throw new BadRequestException("issuerUrl must be a valid URL");
+            throw new BadRequestException("The URL is not valid");
         }
         if (parsedUrl.username || parsedUrl.password) {
             throw new BadRequestException(
-                "issuerUrl must not include userinfo credentials",
+                "The URL must not include userinfo credentials",
             );
         }
     }

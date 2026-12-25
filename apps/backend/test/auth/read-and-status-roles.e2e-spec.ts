@@ -142,6 +142,31 @@ describe("Read and status roles (e2e)", () => {
         await app?.close();
     });
 
+    test("the metadata imports of the configuration editor need presentation:manage", async () => {
+        const editor = await clientToken(app, adminToken, "roles-editor", [
+            Role.Presentations,
+        ]);
+        // Each body passes the role check and is then refused with 400,
+        // before any download.
+        const imports: [string, object][] = [
+            [
+                "issuer-metadata/resolve",
+                { issuerUrl: "https://issuer.example/?a=b" },
+            ],
+            [
+                "schema-metadata/resolve",
+                { schemaMetadataUrl: "https://user:pass@issuer.example/" },
+            ],
+            ["schema-metadata/resolve-jwt", { signedJwt: "no-jwt" }],
+        ];
+        for (const [path, body] of imports) {
+            await as(verifierReader)
+                .post(`/verifier/config/${path}`, body)
+                .expect(403);
+            await as(editor).post(`/verifier/config/${path}`, body).expect(400);
+        }
+    });
+
     describe("sessions:read", () => {
         test("reads sessions, logs and counts of both types once a wallet can no longer use them", async () => {
             const list = await as(sessionReader).get("/session").expect(200);

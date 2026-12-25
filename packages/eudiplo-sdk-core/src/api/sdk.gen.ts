@@ -811,7 +811,7 @@ export const presentationManagementControllerStorePresentationConfig = <ThrowOnE
 /**
  * Resolve external issuer metadata
  *
- * Fetches OpenID4VCI credential issuer metadata from an external issuer URL on the server side.
+ * Fetches OpenID4VCI credential issuer metadata from an external issuer URL on the server side. The response is limited to the members listed here, and its credential_issuer is the requested issuer. A redirect to another origin is refused.
  */
 export const presentationManagementControllerResolveIssuerMetadata = <ThrowOnError extends boolean = true>(options: Options<PresentationManagementControllerResolveIssuerMetadataData, ThrowOnError>): RequestResult<PresentationManagementControllerResolveIssuerMetadataResponses, PresentationManagementControllerResolveIssuerMetadataErrors, ThrowOnError> => (options.client ?? client).post<PresentationManagementControllerResolveIssuerMetadataResponses, PresentationManagementControllerResolveIssuerMetadataErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -826,7 +826,7 @@ export const presentationManagementControllerResolveIssuerMetadata = <ThrowOnErr
 /**
  * Resolve external schema metadata
  *
- * Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import.
+ * Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import. A redirect to another origin is refused.
  */
 export const presentationManagementControllerResolveSchemaMetadata = <ThrowOnError extends boolean = true>(options: Options<PresentationManagementControllerResolveSchemaMetadataData, ThrowOnError>): RequestResult<PresentationManagementControllerResolveSchemaMetadataResponses, PresentationManagementControllerResolveSchemaMetadataErrors, ThrowOnError> => (options.client ?? client).post<PresentationManagementControllerResolveSchemaMetadataResponses, PresentationManagementControllerResolveSchemaMetadataErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
