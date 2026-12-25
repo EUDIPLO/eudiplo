@@ -81,7 +81,6 @@ describe("audit action catalog", () => {
         expect(PRUNING_GROUPS).toContain(ACCESS_ACTION_TYPES);
         expect(new Set(grouped).size).toBe(grouped.length);
         // The service keeps the records of its runs apart on its own.
-        expect(PRUNING_RECORD_ACTION_TYPE).toBe("audit_log_pruned");
         expect(grouped).not.toContain(PRUNING_RECORD_ACTION_TYPE);
     });
 

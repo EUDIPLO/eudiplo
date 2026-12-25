@@ -293,7 +293,8 @@ export class AuditLogService {
 }
 
 const NEWEST_FIRST = { timestamp: "DESC", id: "DESC" } as const;
-const PRUNE_BATCH_SIZE = 500;
+/** How many entries count-based pruning deletes in one statement. */
+export const PRUNE_BATCH_SIZE = 500;
 
 export interface AuditLogPage {
     items: AuditLogEntity[];

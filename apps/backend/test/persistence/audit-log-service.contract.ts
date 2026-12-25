@@ -5,6 +5,7 @@ import type { AuditActionType } from "../../src/audit-log/audit-action-types.js"
 import {
     type AuditLogFilter,
     AuditLogService,
+    PRUNE_BATCH_SIZE,
 } from "../../src/audit-log/audit-log.service.js";
 import { AuditLogEntity } from "../../src/audit-log/entities/audit-log.entity.js";
 
@@ -652,10 +653,46 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             });
         });
 
+        test("a run that deletes by age alone leaves its record a place among the records", async () => {
+            settings.AUDIT_LOG_RETENTION_DAYS = 30;
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 2;
+            await add("t1", "tenant_updated", new Date(Date.now() - 40 * DAY));
+            await add(
+                "t1",
+                "audit_log_pruned",
+                new Date(Date.now() - 3 * DAY),
+                { actorId: "run-3" },
+            );
+            await add(
+                "t1",
+                "audit_log_pruned",
+                new Date(Date.now() - 2 * DAY),
+                { actorId: "run-2" },
+            );
+
+            await service.pruneOldLogs();
+
+            // The older record went for the new one; the count limit deleted
+            // nothing that is counted, so the record does not name it.
+            const remaining = await all("t1");
+            expect(
+                remaining.map((entry) => [entry.actionType, entry.actorId]),
+            ).toEqual([
+                ["audit_log_pruned", null],
+                ["audit_log_pruned", "run-2"],
+            ]);
+            expect(remaining[0].after).toEqual({
+                deletedEntries: 1,
+                retentionDays: 30,
+                olderThan: expect.any(String),
+            });
+        });
+
         test("deletes more entries than one batch holds and counts them all", async () => {
             settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 1;
             const start = Date.now() - 10 * DAY;
-            const rows = Array.from({ length: 502 }, (_, i) => ({
+            const count = PRUNE_BATCH_SIZE + 2;
+            const rows = Array.from({ length: count }, (_, i) => ({
                 tenantId: "t1",
                 actionType: "tenant_updated" as const,
                 actorType: "client" as const,
@@ -671,11 +708,14 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             expect(await all("t1")).toEqual([
                 expect.objectContaining({
                     actionType: "audit_log_pruned",
-                    after: { deletedEntries: 501, maxEntriesPerTenant: 1 },
+                    after: {
+                        deletedEntries: count - 1,
+                        maxEntriesPerTenant: 1,
+                    },
                 }),
                 expect.objectContaining({
                     actionType: "tenant_updated",
-                    actorId: "actor-501",
+                    actorId: `actor-${count - 1}`,
                 }),
             ]);
         });

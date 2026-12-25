@@ -181,6 +181,12 @@ export const PRUNING_RECORD_ACTION_TYPE =
  * The groups count-based pruning keeps the newest N of, each on its own. All
  * entries outside them are the changes, which have a budget of N as well,
  * except `PRUNING_RECORD_ACTION_TYPE`.
+ *
+ * The groups are also named, in words, in the descriptions of
+ * `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` (validation schema, `.env.example`),
+ * in `AuditLogRetentionResponseDto`, in the table of
+ * `apps/docs/docs/operate/logging.md` and in the retention note of the web
+ * client's Activity Logs page: change them with this list.
  */
 export const PRUNING_GROUPS: readonly (readonly AuditActionType[])[] = [
     ACCESS_ACTION_TYPES,
