@@ -62,18 +62,21 @@ function helper(
         statuses: vi.fn(async () => options.statuses ?? []),
         sessionStatuses: vi.fn(async () => options.sessionStatuses ?? []),
     };
+    const endpoints = { usableForRenewal: vi.fn(async () => true) };
     return {
         sealer,
         claims,
         sessions,
         createSession,
         statuses,
+        endpoints,
         hosted: new HostedSealedRefresh(
             sealer,
             claims,
             sessions as any,
             createSession,
             statuses,
+            endpoints,
         ),
     };
 }
@@ -411,6 +414,32 @@ describe("HostedSealedRefresh", () => {
 
         expect(token).toBeUndefined();
         expect(redemption).toEqual({});
+    });
+
+    it("names the grant's webhook endpoint on the renewal session only when the issuance side may send to it", async () => {
+        const kept = helper();
+        await kept.hosted.renew({ ...grant, wh: "hook" }, { ...chained }, 600);
+        expect(kept.endpoints.usableForRenewal).toHaveBeenCalledWith(
+            "tenant-1",
+            "hook",
+        );
+        expect(
+            kept.createSession.execute.mock.calls[0][0].webhookEndpointId,
+        ).toBe("hook");
+
+        // Recorded for the presentation side alone: created anew under the ID.
+        const dropped = helper();
+        dropped.endpoints.usableForRenewal.mockResolvedValue(false);
+        await dropped.hosted.renew(
+            { ...grant, wh: "hook" },
+            { ...chained },
+            600,
+        );
+        const renewal = dropped.createSession.execute.mock.calls[0][0];
+        expect(renewal).not.toHaveProperty("webhookEndpointId");
+        expect(renewal.credentialPayload).not.toHaveProperty(
+            "webhookEndpointId",
+        );
     });
 
     it("carries the wallet attestation status of the issuance session into renewals", async () => {

@@ -1915,9 +1915,22 @@ export class ConfigBundleService {
             this.repos.issuancePolicies,
         ];
         const rows: object[][] = await Promise.all(
-            repositories.map((repository) =>
-                repository.find({ where: { tenantId } }),
-            ),
+            repositories.map(async (repository) => {
+                const found: object[] = await repository.find({
+                    where: { tenantId },
+                });
+                // The sides recorded on a webhook endpoint are no
+                // configuration: a credential offer or a wallet's refresh
+                // records them, which must not make an import plan stale.
+                // Left out here and not by key name: the omitted fields
+                // apply at every depth, also inside free-form content.
+                return repository === this.webhookEndpoints
+                    ? found.map((endpoint) => ({
+                          ...endpoint,
+                          sides: undefined,
+                      }))
+                    : found;
+            }),
         );
         // The secrets as their service gives them: without any value.
         rows.push(await this.tenantSecrets.getAll(tenantId));

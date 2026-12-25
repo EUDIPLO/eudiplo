@@ -10,6 +10,7 @@ import type {
     CredentialClaimsResult,
 } from "../../../../configuration/credentials/domain/credential-claims.js";
 import type { CredentialConfigurationRepository } from "../../../../configuration/credentials/ports/credential-configuration.repository.js";
+import type { IssuanceWebhookEndpoints } from "../../ports/issuance-webhook-endpoints.js";
 import { boundAuthorizationDetails } from "../domain/authorization-details.js";
 import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 
@@ -174,6 +175,40 @@ function validUntilFor(
     return validUntil && Object.hasOwn(validUntil, id)
         ? { validUntil: validUntil[id] }
         : {};
+}
+
+/** The check of the webhook endpoint a sealed grant names. */
+export type RenewalWebhookEndpoints = Pick<
+    IssuanceWebhookEndpoints,
+    "usableForRenewal"
+>;
+
+/**
+ * The renewal session as it is stored: without the webhook endpoint of its
+ * grant (`wh`) when that endpoint is recorded for the presentation side
+ * alone. The ID in the token is then no longer the endpoint the offer
+ * named: that one was deleted, and the presentation side created its own
+ * under the ID. The events of the renewal are not sent there. The grant,
+ * and so the token, keeps `wh`: later renewals ask again.
+ *
+ * Asking records the issuance side on an endpoint without a side, so ask
+ * only once the refresh passed its checks.
+ */
+export async function renewalForEndpoints(
+    renewal: NewSession,
+    endpoints: RenewalWebhookEndpoints,
+): Promise<NewSession> {
+    const endpointId = renewal.webhookEndpointId;
+    if (
+        !endpointId ||
+        (await endpoints.usableForRenewal(renewal.tenantId, endpointId))
+    )
+        return renewal;
+    const { webhookEndpointId: _session, ...rest } = renewal;
+    if (!rest.credentialPayload) return rest;
+    const { webhookEndpointId: _offer, ...credentialPayload } =
+        rest.credentialPayload;
+    return { ...rest, credentialPayload };
 }
 
 /** Bindings of the wallet a refresh checks and the renewal session keeps. */

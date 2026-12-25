@@ -24,6 +24,8 @@ import {
 import { errors as joseErrors } from "jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
+import { UsedByOtherSideError } from "../../../auth/domain/configuration-side.js";
+import { UsedByOtherSideException } from "../../../auth/roles/used-by-other-side.exception.js";
 import { EncryptionService } from "../../../crypto/encryption/encryption.service.js";
 import { digestOf } from "../../../event-register/domain/digest.js";
 import {
@@ -129,6 +131,7 @@ import {
 } from "./exceptions/index.js";
 import { NonceService } from "./nonce.service.js";
 import { Oid4vciSdkFactory } from "./oid4vci-sdk.factory.js";
+import type { OfferCreator } from "./ports/issuance-webhook-endpoints.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
 
 /**
@@ -213,15 +216,19 @@ export class Oid4vciService {
     async createOffer(
         tenantId: string,
         body: OfferRequestDto,
-        createdBy?: string,
+        createdBy: string | undefined,
+        creator: OfferCreator,
     ): Promise<OfferResponse> {
         try {
             return await this.createCredentialOffer.execute(
                 tenantId,
                 body,
                 createdBy,
+                creator,
             );
         } catch (error) {
+            if (error instanceof UsedByOtherSideError)
+                throw new UsedByOtherSideException(error);
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
             if (

@@ -5,7 +5,11 @@ import {
     getChangedFields,
     resolveAuditActor,
 } from "../../../audit-log/audit-log-context.util.js";
-import { assertManagesSides } from "../../../auth/domain/configuration-side.js";
+import {
+    assertManagesSides,
+    type ConfigurationSide,
+    soleSideManagedBy,
+} from "../../../auth/domain/configuration-side.js";
 import { throwUsedByOtherSide } from "../../../auth/roles/used-by-other-side.exception.js";
 import { TokenPayload } from "../../../auth/token.decorator.js";
 import { ConfigImportService } from "../../../platform/config-import/config-import.service.js";
@@ -35,6 +39,7 @@ import {
 } from "../../../webhook/domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import { assertStoredWebhookSecret } from "../../../webhook/stored-webhook-secret.js";
+import { WebhookEndpointSides } from "./application/webhook-endpoint-sides.js";
 import { WebhookEndpointUsers } from "./application/webhook-endpoint-users.js";
 import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
@@ -63,6 +68,7 @@ export class WebhookEndpointService {
         @Inject(SECRET_USAGE)
         secretUsage: SecretUsage,
         private readonly users: WebhookEndpointUsers,
+        private readonly sides: WebhookEndpointSides,
     ) {
         secretUsage.register(async (tenantId, secretId) =>
             entriesNaming(
@@ -85,6 +91,9 @@ export class WebhookEndpointService {
     }
 
     private async importForTenant(tenantId: string) {
+        // A file replaces its stored endpoint, which is deleted and created
+        // again; the sides recorded on it are kept.
+        const recorded = new Map<string, ConfigurationSide[]>();
         await this.configImportService.importConfigsForTenant<CreateWebhookEndpointDto>(
             tenantId,
             {
@@ -105,6 +114,8 @@ export class WebhookEndpointService {
                         tid,
                         data,
                     );
+                    const stored = await this.repo.findForTenant(tid, data.id);
+                    recorded.set(data.id, stored?.sides ?? []);
                     await this.repo.deleteForTenant(tid, data.id);
                 },
                 loadData: (filePath, tenantId) =>
@@ -117,7 +128,7 @@ export class WebhookEndpointService {
                         ),
                     ),
                 processItem: async (tid, dto) => {
-                    await this.create(tid, dto);
+                    await this.insert(tid, dto, recorded.get(dto.id) ?? []);
                 },
             },
         );
@@ -140,7 +151,9 @@ export class WebhookEndpointService {
      * every side using it: the endpoint receives what those sides send,
      * presented and issued credentials included, so whoever changes its
      * address, its authentication or its signing secret, deletes it or
-     * sends its events again decides who gets them.
+     * sends its events again decides who gets them. A side uses the
+     * endpoint when it is recorded on it (`sides`), or when one of its
+     * configurations, sessions or undelivered events names it.
      *
      * @param roles the effective roles of the caller
      * @throws NotFoundException when the tenant has no such endpoint
@@ -151,8 +164,66 @@ export class WebhookEndpointService {
         id: string,
         roles: readonly string[] | undefined,
     ): Promise<void> {
-        await this.getById(tenantId, id);
-        await this.assertManagesUsers(tenantId, id, roles);
+        const endpoint = await this.getById(tenantId, id);
+        await this.assertManagesUsers(tenantId, id, roles, endpoint.sides);
+    }
+
+    /**
+     * {@link assertManagedBy} for a change that decides where the events
+     * of the endpoint go or how its receiver checks them: a caller that
+     * manages one side alone also records that side on an endpoint without
+     * one ({@link recordSideOfChange}). Sending its events again
+     * (a resume) changes nothing about it and records none.
+     *
+     * @param token the caller
+     * @throws NotFoundException when the tenant has no such endpoint
+     * @throws UsedByOtherSideException
+     */
+    async authorizeChange(
+        tenantId: string,
+        id: string,
+        token: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ): Promise<void> {
+        await this.assertManagedBy(tenantId, id, token.roles);
+        await this.recordSideOfChange(tenantId, id, token, requestMeta);
+    }
+
+    /**
+     * Records the side of a caller that manages one side alone on the
+     * endpoint it changes, as creating it does. An endpoint without a
+     * recorded side that nothing stored names is open to both manage
+     * roles, also when the refresh tokens of the issuance side still name
+     * it. Whoever points it elsewhere takes it for their side: the other
+     * side then no longer sends to it, instead of sending to an address
+     * it did not choose. A caller that manages both sides records none.
+     *
+     * @throws UsedByOtherSideException when the other side was recorded
+     * since the caller was checked
+     */
+    private async recordSideOfChange(
+        tenantId: string,
+        id: string,
+        token: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ): Promise<void> {
+        const side = soleSideManagedBy(token.roles);
+        if (!side) return;
+        try {
+            await this.sides.claim(
+                tenantId,
+                id,
+                side,
+                {
+                    roles: token.roles,
+                    actor: resolveAuditActor(token),
+                    requestId: requestMeta?.requestId,
+                },
+                "changing it",
+            );
+        } catch (error) {
+            throwUsedByOtherSide(error);
+        }
     }
 
     /**
@@ -161,14 +232,19 @@ export class WebhookEndpointService {
      * after its delete or before its import: whoever creates it under that
      * ID receives what they send.
      *
+     * @param recorded the sides recorded on the endpoint, when it exists
      * @throws UsedByOtherSideException
      */
     private async assertManagesUsers(
         tenantId: string,
         id: string,
         roles: readonly string[] | undefined,
+        recorded: readonly ConfigurationSide[] = [],
     ): Promise<void> {
-        const sides = await this.users.sidesUsing(tenantId, id);
+        const sides = [
+            ...recorded,
+            ...(await this.users.sidesUsing(tenantId, id)),
+        ];
         try {
             assertManagesSides(
                 `Webhook endpoint ${JSON.stringify(id)}`,
@@ -180,9 +256,34 @@ export class WebhookEndpointService {
         }
     }
 
-    async create(
+    /**
+     * Creates an endpoint. One created by a caller that manages only one
+     * side is recorded for that side, so that the other cannot point it
+     * elsewhere before a configuration or an offer names it. The roles of
+     * a caller that manages both sides do not say which side it is for;
+     * neither does an import. Such an endpoint has no side until an offer
+     * names it.
+     */
+    create(
         tenantId: string,
         dto: CreateWebhookEndpoint,
+        actorToken?: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ) {
+        const side = soleSideManagedBy(actorToken?.roles);
+        return this.insert(
+            tenantId,
+            dto,
+            side ? [side] : [],
+            actorToken,
+            requestMeta,
+        );
+    }
+
+    private async insert(
+        tenantId: string,
+        dto: CreateWebhookEndpoint,
+        sides: ConfigurationSide[],
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
     ) {
@@ -191,8 +292,6 @@ export class WebhookEndpointService {
         if (await this.repo.existsForTenant(tenantId, dto.id)) {
             throw new ResourceIdTaken("Webhook endpoint", dto.id);
         }
-        if (actorToken)
-            await this.assertManagesUsers(tenantId, dto.id, actorToken.roles);
         await this.outboundUrlPolicyService.assertSafeUrl(dto.url);
         await assertStoredWebhookSecret(
             this.secretValues,
@@ -200,10 +299,16 @@ export class WebhookEndpointService {
             tenantId,
             dto,
         );
+        // Last before the insert, after the outbound URL check: that one
+        // resolves a host name of the caller and can take long, and a
+        // session that names the ID in the meantime must still count.
+        if (actorToken)
+            await this.assertManagesUsers(tenantId, dto.id, actorToken.roles);
 
         const saved = await this.repo.create({
             ...dto,
             tenantId,
+            sides,
         });
 
         if (actorToken) {
@@ -232,7 +337,12 @@ export class WebhookEndpointService {
     ) {
         const existing = await this.getById(tenantId, id);
         if (actorToken)
-            await this.assertManagesUsers(tenantId, id, actorToken.roles);
+            await this.assertManagesUsers(
+                tenantId,
+                id,
+                actorToken.roles,
+                existing.sides,
+            );
 
         if (dto.url) {
             await this.outboundUrlPolicyService.assertSafeUrl(dto.url);
@@ -247,6 +357,21 @@ export class WebhookEndpointService {
             next,
         );
 
+        if (actorToken) {
+            // Checked again, last before the change: the outbound URL check
+            // resolves a host name of the caller and can take long, and a
+            // side that names or records the endpoint in the meantime must
+            // still count. A refused change records no side, and neither
+            // does a request that changes nothing.
+            await this.assertManagedBy(tenantId, id, actorToken.roles);
+            if (changedEndpointFields(existing, next).length > 0)
+                await this.recordSideOfChange(
+                    tenantId,
+                    id,
+                    actorToken,
+                    requestMeta,
+                );
+        }
         const saved = await this.repo.save(next);
 
         if (actorToken) {
@@ -272,7 +397,12 @@ export class WebhookEndpointService {
     ) {
         const existing = await this.getById(tenantId, id);
         if (actorToken)
-            await this.assertManagesUsers(tenantId, id, actorToken.roles);
+            await this.assertManagesUsers(
+                tenantId,
+                id,
+                actorToken.roles,
+                existing.sides,
+            );
         const result = await this.repo.deleteForTenant(tenantId, id);
 
         if (actorToken) {
@@ -300,6 +430,7 @@ export class WebhookEndpointService {
                 this.secrets.isShown(value),
             ),
             events: endpoint.events ?? null,
+            sides: endpoint.sides ?? [],
         };
     }
 }

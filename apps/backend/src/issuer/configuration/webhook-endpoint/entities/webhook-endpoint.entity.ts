@@ -4,6 +4,7 @@ import {
     getSchemaPath,
 } from "@nestjs/swagger";
 import { Column, Entity, ManyToOne, PrimaryColumn } from "typeorm";
+import type { ConfigurationSide } from "../../../../auth/domain/configuration-side.js";
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
 import { encryptedJsonPaths } from "../../../../platform/data-encryption/encrypted-column.transformer.js";
 import type { StoredWebhookAuth } from "../../../../webhook/domain/webhook-configuration.js";
@@ -15,6 +16,7 @@ import {
     StoredWebHookAuthConfigHeader,
     WebHookAuthConfigNone,
 } from "../../../../webhook/webhook.dto.js";
+import { webhookEndpointSidesTransformer } from "./webhook-endpoint-sides.transformer.js";
 
 /**
  * A Webhook Endpoint is a reusable notification target that receives
@@ -72,4 +74,16 @@ export class WebhookEndpointEntity {
     })
     @Column("json", { nullable: true })
     events?: WebhookEvent[] | null;
+
+    @ApiProperty({
+        description:
+            "The sides the endpoint is recorded for. Set by EUDIPLO, not by a request: the side of a creator that holds only one of issuance:manage and presentation:manage, the side of such a caller that changes an endpoint without a side or gives it a new signing secret, and the issuance side once a credential offer names the endpoint, or a refresh token that carries the claims of such an offer is redeemed for an endpoint without a side. A recorded side stays; changing the endpoint needs its manage role.",
+        enum: ["issuance", "presentation"],
+        isArray: true,
+    })
+    @Column("varchar", {
+        nullable: true,
+        transformer: webhookEndpointSidesTransformer,
+    })
+    sides!: ConfigurationSide[];
 }

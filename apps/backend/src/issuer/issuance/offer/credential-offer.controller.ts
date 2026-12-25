@@ -14,7 +14,11 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
-import { resolveAuditActor } from "../../../audit-log/audit-log-context.util.js";
+import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    resolveAuditActor,
+} from "../../../audit-log/audit-log-context.util.js";
 import { configsOutsideAllowList } from "../../../auth/client/domain/config-allow-list.js";
 import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
@@ -59,6 +63,11 @@ export class CredentialOfferController {
             "image/png": { schema: { type: "string", format: "binary" } },
         },
     })
+    @ApiResponse({
+        status: 403,
+        description:
+            "The client's allow-list does not cover a credential configuration of the offer. Or, with code USED_BY_OTHER_SIDE: `webhookEndpointId` names an endpoint that is recorded for the presentation side alone (its `sides`), and the caller lacks presentation:manage. Naming an endpoint in an offer records the issuance side on it; `sides` and `requiredRoles` name what is missing.",
+    })
     @ApiProduces("application/json", "image/png")
     @ApiBody({
         type: OfferRequestDto,
@@ -78,6 +87,7 @@ export class CredentialOfferController {
         @Res() res: Response,
         @Body() body: OfferRequestDto,
         @Token() user: TokenPayload,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ) {
         // The client's allow-list, when it has one, limits the configurations;
         // an empty list allows none.
@@ -102,10 +112,12 @@ export class CredentialOfferController {
                 );
         }
 
+        const actor = resolveAuditActor(user);
         const values = await this.oid4vciService.createOffer(
             user.entity!.id,
             body,
-            actorKey(resolveAuditActor(user)) ?? undefined,
+            actorKey(actor) ?? undefined,
+            { roles: user.roles, actor, requestId: requestMeta?.requestId },
         );
 
         res.send(values);

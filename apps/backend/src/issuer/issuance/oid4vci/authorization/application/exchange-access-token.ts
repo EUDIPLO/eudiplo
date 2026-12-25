@@ -104,7 +104,9 @@ import { grantRequestedConfigurations } from "./requested-credential-configurati
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
+    type RenewalWebhookEndpoints,
     type ResolveSealedClaims,
+    renewalForEndpoints,
     renewalSession,
     type SealedClaims,
     sealedGrantContext,
@@ -151,6 +153,8 @@ export interface SealedRefreshTokens {
      * also for refresh tokens that are not sealed.
      */
     statuses: RefreshGrantCredentialStatuses;
+    /** Asked before the session of a refresh names the grant's endpoint. */
+    endpoints: RenewalWebhookEndpoints;
 }
 
 /** No sealed refresh tokens: `refreshTokenClaims: "token"` fails with an error. */
@@ -186,6 +190,13 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
     // status lists. The module always passes the real ones, which a
     // refresh token without claims needs as well.
     statuses: NO_REFRESH_GRANT_STATUSES,
+    // Never asked: no sealed token opens.
+    endpoints: {
+        usableForRenewal: () =>
+            Promise.reject(
+                new Error("Sealed refresh tokens are not available"),
+            ),
+    },
 };
 
 export interface AccessTokenRequest {
@@ -720,8 +731,14 @@ export class ExchangeAccessToken {
         if (pendingRenewal) {
             // Every check passed: the new batch gets its issuance session,
             // following the wallet attestation presented now or the sealed one.
+            // Its webhook endpoint is asked for only now: a refused refresh
+            // records no side on it.
+            const renewal = await renewalForEndpoints(
+                pendingRenewal,
+                this.sealed.endpoints,
+            );
             await this.sealed.sessions.execute({
-                ...pendingRenewal,
+                ...renewal,
                 ...(walletInstanceStatus ? { walletInstanceStatus } : {}),
             });
             found.session = session;

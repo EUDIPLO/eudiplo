@@ -1,3 +1,4 @@
+import type { ConfigurationSide } from "../../../../auth/domain/configuration-side.js";
 import type { WebhookEndpointData } from "../domain/webhook-endpoint-data.js";
 
 export const WEBHOOK_ENDPOINT_REPOSITORY = Symbol(
@@ -17,7 +18,26 @@ export interface WebhookEndpointRepository {
      * @throws ResourceIdTaken when the tenant already has one with this ID.
      */
     create(config: WebhookEndpointData): Promise<WebhookEndpointData>;
-    /** Stores it, replacing a stored one with the same ID. */
+    /**
+     * Stores it, replacing a stored one with the same ID. The recorded
+     * sides of a stored one are kept, whatever `config.sides` says: only
+     * {@link create} and {@link addSide} set them.
+     */
     save(config: WebhookEndpointData): Promise<WebhookEndpointData>;
+    /**
+     * Records `side` on the endpoint next to the sides `onto`, in one
+     * step, only while those are the sides recorded on it: the caller
+     * decided on them.
+     * @returns the recorded sides afterwards; `undefined` when nothing was
+     * recorded, because the tenant has no such endpoint or its recorded
+     * sides are not `onto` (any more). The caller then reads the endpoint
+     * and decides again.
+     */
+    addSide(
+        tenantId: string,
+        id: string,
+        side: ConfigurationSide,
+        onto: readonly ConfigurationSide[],
+    ): Promise<ConfigurationSide[] | undefined>;
     deleteForTenant(tenantId: string, id: string): Promise<void>;
 }

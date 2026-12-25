@@ -258,8 +258,11 @@ code `USED_BY_OTHER_SIDE` and names the missing role:
 
 - a [webhook endpoint](../reference/webhooks.md#webhook-endpoints) that a
   configuration, a stored session or an undelivered event of the other side
-  names: changing or deleting it, generating its signing secret and resuming
-  it, and creating one under an ID they still name after its delete.
+  names, or that is recorded for the other side (its `sides`): changing or
+  deleting it, generating its signing secret and resuming it, and creating
+  one under an ID they still name after its delete. An offer
+  (`issuance:offer`) that names an endpoint recorded for the presentation
+  side alone needs `presentation:manage` as well.
 - a trust list or federation trust anchor that a configuration of the other
   side references: updating it, and creating one under the ID or entity ID
   such a configuration already names. A presentation configuration counts for the

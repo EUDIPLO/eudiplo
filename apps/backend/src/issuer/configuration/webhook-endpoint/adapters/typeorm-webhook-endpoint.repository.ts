@@ -1,8 +1,13 @@
 import type { Repository } from "typeorm";
+import type { ConfigurationSide } from "../../../../auth/domain/configuration-side.js";
 import { insertNew } from "../../../../database/insert-new.js";
 import { ResourceIdTaken } from "../../../../shared/domain/conflict-error.js";
 import type { WebhookEndpointData } from "../domain/webhook-endpoint-data.js";
 import type { WebhookEndpointEntity } from "../entities/webhook-endpoint.entity.js";
+import {
+    sidesOfStored,
+    storedSides,
+} from "../entities/webhook-endpoint-sides.transformer.js";
 import type { WebhookEndpointRepository } from "../ports/webhook-endpoint.repository.js";
 
 export class TypeOrmWebhookEndpointRepository
@@ -42,7 +47,56 @@ export class TypeOrmWebhookEndpointRepository
     }
 
     async save(config: WebhookEndpointData): Promise<WebhookEndpointData> {
-        return this.toData(await this.repository.save(config));
+        // Without the sides: a column that is left out keeps its value, so
+        // a side recorded since `config` was read is not lost.
+        const { sides: _sides, ...fields } = config;
+        await this.repository.save(fields);
+        return this.toData(
+            await this.repository.findOneByOrFail({
+                id: config.id,
+                tenantId: config.tenantId,
+            }),
+        );
+    }
+
+    async addSide(
+        tenantId: string,
+        id: string,
+        side: ConfigurationSide,
+        onto: readonly ConfigurationSide[],
+    ): Promise<ConfigurationSide[] | undefined> {
+        // The column as it is stored, which the update compares: a value
+        // another writer stored in another order still matches itself.
+        const row = await this.repository
+            .createQueryBuilder("endpoint")
+            .select("endpoint.sides", "sides")
+            .where("endpoint.id = :id AND endpoint.tenantId = :tenantId", {
+                id,
+                tenantId,
+            })
+            .getRawOne<{ sides: string | null }>();
+        if (!row) return undefined;
+        const recorded = sidesOfStored(row.sides);
+        if (
+            recorded.length !== onto.length ||
+            recorded.some((one) => !onto.includes(one))
+        )
+            return undefined;
+        if (recorded.includes(side)) return recorded;
+        const next = sidesOfStored(storedSides([...recorded, side]));
+        // Compare and set: the update applies only to the value that was
+        // read, so a side added or an endpoint created anew under the ID
+        // in between is not written over.
+        const update = this.repository
+            .createQueryBuilder()
+            .update()
+            .set({ sides: next })
+            .where(`"id" = :id AND "tenantId" = :tenantId`, { id, tenantId });
+        const result = await (row.sides === null
+            ? update.andWhere(`"sides" IS NULL`)
+            : update.andWhere(`"sides" = :stored`, { stored: row.sides })
+        ).execute();
+        return result.affected ? next : undefined;
     }
 
     async deleteForTenant(tenantId: string, id: string): Promise<void> {
@@ -58,6 +112,7 @@ export class TypeOrmWebhookEndpointRepository
             url: config.url,
             auth: config.auth,
             events: config.events ?? null,
+            sides: config.sides ?? [],
         };
     }
 }

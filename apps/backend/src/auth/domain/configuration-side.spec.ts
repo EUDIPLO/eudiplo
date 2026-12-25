@@ -8,6 +8,7 @@ import {
     assertManagesSides,
     sidesNotManagedBy,
     sidesOfKinds,
+    soleSideManagedBy,
     UsedByOtherSideError,
 } from "./configuration-side.js";
 
@@ -91,6 +92,33 @@ describe("sides of a tenant", () => {
             sides: ["presentation"],
             requiredRoles: ["presentation:manage"],
         });
+    });
+
+    it("names another action than a change in the refusal", () => {
+        expect(() =>
+            assertManagesSides(
+                'Webhook endpoint "hook"',
+                [Role.IssuanceOffer],
+                ["presentation"],
+                "naming it in a credential offer",
+            ),
+        ).toThrow(
+            'Webhook endpoint "hook" is used by the presentation side, so naming it in a credential offer needs presentation:manage as well (tenant:admin includes both)',
+        );
+    });
+
+    it.each([
+        [[Role.Issuances], "issuance"],
+        [effectiveRoles([Role.Presentations]), "presentation"],
+        // Its roles do not say which side a new resource is for.
+        [[Role.Issuances, Role.Presentations], undefined],
+        [effectiveRoles([Role.TenantAdmin]), undefined],
+        // Creating sessions of a side does not manage it.
+        [[Role.IssuanceOffer, Role.PresentationRequest], undefined],
+        [[Role.Issuances, Role.PresentationRequest], "issuance"],
+        [undefined, undefined],
+    ])("with %j the caller manages only the side %j", (roles, side) => {
+        expect(soleSideManagedBy(roles)).toBe(side);
     });
 
     it("leaves any other error as it is", () => {

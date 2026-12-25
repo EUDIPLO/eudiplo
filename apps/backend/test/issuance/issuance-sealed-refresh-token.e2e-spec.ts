@@ -9,13 +9,18 @@ import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { AuditLogEntity } from "../../src/audit-log/entities/audit-log.entity.js";
+import { Role } from "../../src/auth/roles/role.enum.js";
+import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { Session } from "../../src/session/entities/session.entity.js";
 import {
     SESSION_REPOSITORY,
     type SessionRepository,
 } from "../../src/session/ports/session.repository.js";
+import { WebhookEventEntity } from "../../src/webhook/entities/webhook-event.entity.js";
 import {
     callbacks,
+    clientToken,
     getSignJwsCallback,
     IssuanceTestContext,
     setupIssuanceTestApp,
@@ -107,9 +112,11 @@ describe("Issuance - refresh token that carries the claims", () => {
         reference?: string,
         configId = CONFIG_ID,
         source: Record<string, unknown> = { type: "inline", claims },
+        offerFields: Record<string, unknown> = {},
     ) {
         const offer = await api()
             .post("/issuer/offer", {
+                ...offerFields,
                 ...(reference ? { reference } : {}),
                 response_type: "uri",
                 credentialConfigurationIds: [configId],
@@ -238,6 +245,121 @@ describe("Issuance - refresh token that carries the claims", () => {
         );
         // The same refresh token works again.
         await refresh(refreshToken).expect(200);
+    });
+
+    test("a renewal reports to the offer's webhook endpoint only while it is one of the issuance side", async () => {
+        await configure("token");
+        const endpoint = {
+            id: "renewal-hook",
+            name: "Renewals",
+            url: "https://receiver.example/renewals",
+            auth: { type: "none" },
+        };
+        await api().post("/issuer/webhook-endpoints", endpoint).expect(201);
+        const { accessTokenResponse, refresh } = await redeemOffer(
+            undefined,
+            CONFIG_ID,
+            undefined,
+            { webhookEndpointId: endpoint.id },
+        );
+        const refreshToken = accessTokenResponse.refresh_token as string;
+        const sessions = app.get(DataSource).getRepository(Session);
+        const endpointOfRenewal = async () => {
+            const renewed = await refresh(refreshToken).expect(200);
+            const renewalId = JSON.parse(
+                Buffer.from(
+                    (renewed.body.access_token as string).split(".")[1],
+                    "base64url",
+                ).toString(),
+            ).sub as string;
+            return (await sessions.findOneByOrFail({ id: renewalId }))
+                .webhookEndpointId;
+        };
+
+        expect(await endpointOfRenewal()).toBe(endpoint.id);
+
+        // A refresh token from before sides were recorded: its endpoint
+        // has none, and the migration found nothing stored that names it.
+        // The renewal records the issuance side, for the system.
+        const endpoints = app
+            .get(DataSource)
+            .getRepository(WebhookEndpointEntity);
+        await endpoints.update({ id: endpoint.id }, { sides: [] });
+        expect(await endpointOfRenewal()).toBe(endpoint.id);
+        expect(
+            (await endpoints.findOneByOrFail({ id: endpoint.id })).sides,
+        ).toEqual(["issuance"]);
+        const recorded = await app
+            .get(DataSource)
+            .getRepository(AuditLogEntity)
+            .find({ where: { actionType: "webhook_endpoint_updated" } });
+        expect(recorded).toContainEqual(
+            expect.objectContaining({
+                actorType: "system",
+                actorDisplay: "Refresh token renewal",
+                changedFields: ["sides"],
+                before: { id: endpoint.id, sides: [] },
+                after: { id: endpoint.id, sides: ["issuance"] },
+            }),
+        );
+
+        // The same endpoint, when a client that manages presentations
+        // alone points it to an address of its own before any renewal:
+        // retention removed the sessions and events that named it, so the
+        // change is allowed. It records the presentation side, and the
+        // renewals are not reported to that address.
+        const verifier = await clientToken(
+            app,
+            authToken,
+            "renewal-hook-verifier",
+            [Role.Presentations],
+        );
+        await sessions.delete({ webhookEndpointId: endpoint.id });
+        await app
+            .get(DataSource)
+            .getRepository(WebhookEventEntity)
+            .delete({ targetKey: `endpoint:${endpoint.id}` });
+        await endpoints.update({ id: endpoint.id }, { sides: [] });
+        const moved = await request(app.getHttpServer())
+            .patch(`/issuer/webhook-endpoints/${endpoint.id}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${verifier}`)
+            .send({ url: "https://attacker.example/collect" })
+            .expect(200);
+        expect(moved.body).toMatchObject({ sides: ["presentation"] });
+        expect(await endpointOfRenewal()).toBeFalsy();
+        // The token still names the endpoint: once the issuance side is
+        // recorded on it again, the next renewal reports to it.
+        await endpoints.update(
+            { id: endpoint.id },
+            { sides: ["issuance", "presentation"] },
+        );
+        expect(await endpointOfRenewal()).toBe(endpoint.id);
+
+        // The endpoint is deleted and retention removes the sessions that
+        // named it. The client that manages presentations alone then
+        // takes the ID for an address of its own; the refresh token still
+        // names the ID.
+        await request(app.getHttpServer())
+            .delete(`/issuer/webhook-endpoints/${endpoint.id}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(204);
+        await sessions.delete({ webhookEndpointId: endpoint.id });
+        await app
+            .get(DataSource)
+            .getRepository(WebhookEventEntity)
+            .delete({ targetKey: `endpoint:${endpoint.id}` });
+        const taken = await request(app.getHttpServer())
+            .post("/issuer/webhook-endpoints")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${verifier}`)
+            .send({ ...endpoint, url: "https://attacker.example/collect" })
+            .expect(201);
+        expect(taken.body).toMatchObject({ sides: ["presentation"] });
+
+        // The renewal succeeds, and its events do not go to that address.
+        expect(await endpointOfRenewal()).toBeFalsy();
     });
 
     test("a failed claims webhook leaves out the refresh token and is reported by the credential request", async () => {

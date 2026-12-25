@@ -8,6 +8,10 @@ import type { SessionOfferRequest } from "../../../../session/domain/session-dat
 import type { IssuanceConfigRepository } from "../../../configuration/issuance/ports/issuance-config.repository.js";
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
+import type {
+    IssuanceWebhookEndpoints,
+    OfferCreator,
+} from "../ports/issuance-webhook-endpoints.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
 import type { ResolveSessionCredentialConfigVersions } from "./resolve-session-credential-config-versions.js";
 import type { ResolveSessionCredentialLifetimes } from "./resolve-session-credential-lifetimes.js";
@@ -40,13 +44,24 @@ export class CreateCredentialOffer {
             ResolveSessionCredentialConfigVersions,
             "execute"
         >,
+        private readonly endpoints: Pick<
+            IssuanceWebhookEndpoints,
+            "claimForOffer"
+        >,
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
+    /**
+     * @throws UsedByOtherSideError when the offer names a webhook endpoint
+     * that is recorded for the presentation side alone and the roles of
+     * `creator` lack `presentation:manage`
+     */
     async execute(
         tenantId: string,
         request: SessionOfferRequest,
         /** Who creates the offer: `user:<subject>` or `client:<client ID>`. */
-        createdBy?: string,
+        createdBy: string | undefined,
+        /** Who creates the offer, with their effective roles. */
+        creator: OfferCreator,
     ): Promise<{ session: string; uri: string }> {
         // Disabled configurations are refused before anything is stored.
         const credentialConfigVersions =
@@ -102,6 +117,15 @@ export class CreateCredentialOffer {
             tenantId,
             request.credentialLifetimeSeconds,
         );
+        // The endpoint gets the events of the session and of every renewal
+        // of its refresh token, so it belongs to the issuance side from here
+        // on. Last before the session: a refused offer stores nothing.
+        if (request.webhookEndpointId)
+            await this.endpoints.claimForOffer(
+                tenantId,
+                request.webhookEndpointId,
+                creator,
+            );
         const session = await this.sessions.execute({
             id,
             walletNonce,

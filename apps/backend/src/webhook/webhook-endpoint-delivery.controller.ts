@@ -72,7 +72,7 @@ export class WebhookEndpointDeliveryController {
     ): Promise<WebhookSigningSecretDto> {
         const tenantId = token.entity!.id;
         // The receiver checks deliveries with it: a new one cuts them off.
-        await this.endpoints.assertManagedBy(tenantId, id, token.roles);
+        await this.endpoints.authorizeChange(tenantId, id, token, requestMeta);
         const signingSecret = await this.outbox.rotateSigningSecret(
             tenantId,
             id,

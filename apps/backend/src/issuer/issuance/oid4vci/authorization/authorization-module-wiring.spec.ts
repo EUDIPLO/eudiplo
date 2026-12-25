@@ -17,12 +17,15 @@ import { WalletAttestationService } from "../../../../trust/wallet-attestation.s
 import { CREDENTIAL_CLAIMS_PROVIDER } from "../../../configuration/credentials/domain/credential-claims.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import { WebhookEndpointSides } from "../../../configuration/webhook-endpoint/application/webhook-endpoint-sides.js";
 import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
+import { RecordedIssuanceWebhookEndpoints } from "../adapters/recorded-issuance-webhook-endpoints.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { OID4VCI_SETTINGS } from "../oid4vci-settings.js";
 import { DISABLED_CREDENTIAL_CONFIGURATIONS } from "../ports/disabled-credential-configurations.js";
 import { DPOP_PROOF_REPLAY_REGISTRY } from "../ports/dpop-proof-replay-registry.js";
+import { ISSUANCE_WEBHOOK_ENDPOINTS } from "../ports/issuance-webhook-endpoints.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
 import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-built-in-authorization-server-metadata.js";
 import { ExchangeAccessToken } from "./application/exchange-access-token.js";
@@ -38,6 +41,9 @@ describe("AuthorizationModule wiring", () => {
             sessionRefreshStatuses: vi.fn().mockResolvedValue([2]),
         };
         const dpopProofs = { register: vi.fn() };
+        const endpointSides = {
+            claimUnrecorded: vi.fn().mockResolvedValue(false),
+        };
         const events = { ...NO_EVENTS };
         const moduleRef = await Test.createTestingModule({
             providers: [
@@ -81,6 +87,7 @@ describe("AuthorizationModule wiring", () => {
                 { provide: KeyChainService, useValue: {} },
                 { provide: SessionStore, useValue: {} },
                 { provide: TxCodeAttempts, useValue: {} },
+                { provide: WebhookEndpointSides, useValue: endpointSides },
                 { provide: CreateSession, useValue: {} },
                 { provide: DPOP_PROOF_REPLAY_REGISTRY, useValue: dpopProofs },
                 { provide: EVENT_RECORDER, useValue: events },
@@ -119,6 +126,25 @@ describe("AuthorizationModule wiring", () => {
                 2,
             ]);
         }
+        // Both ask the recorded sides before a renewal names the webhook
+        // endpoint its refresh token carries.
+        const endpoints = moduleRef.get(ISSUANCE_WEBHOOK_ENDPOINTS);
+        expect(endpoints).toBeInstanceOf(RecordedIssuanceWebhookEndpoints);
+        expect((moduleRef.get(HostedSealedRefresh) as any).endpoints).toBe(
+            endpoints,
+        );
+        expect(
+            (moduleRef.get(ExchangeAccessToken) as any).sealed.endpoints,
+        ).toBe(endpoints);
+        await expect(endpoints.usableForRenewal("t", "hook")).resolves.toBe(
+            false,
+        );
+        expect(endpointSides.claimUnrecorded).toHaveBeenCalledWith(
+            "t",
+            "hook",
+            "issuance",
+            { type: "system", display: "Refresh token renewal" },
+        );
         expect(statusLists.refreshGrantStatuses).toHaveBeenCalledWith("t", "g");
         expect(statusLists.sessionRefreshStatuses).toHaveBeenCalledWith(
             "t",

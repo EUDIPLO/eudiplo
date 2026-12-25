@@ -2762,6 +2762,10 @@ export type WebhookEndpointEntity = {
      * Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.
      */
     events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
+    /**
+     * The sides the endpoint is recorded for. Set by EUDIPLO, not by a request: the side of a creator that holds only one of issuance:manage and presentation:manage, the side of such a caller that changes an endpoint without a side or gives it a new signing secret, and the issuance side once a credential offer names the endpoint, or a refresh token that carries the claims of such an offer is redeemed for an endpoint without a side. A recorded side stays; changing the endpoint needs its manage role.
+     */
+    sides: Array<'issuance' | 'presentation'>;
     tenant: TenantEntity;
 };
 
@@ -5871,7 +5875,7 @@ export type OfferRequestDto = {
      */
     credentialConfigurationIds: Array<string>;
     /**
-     * ID of the webhook endpoint to notify about the status of the issuance process.
+     * ID of the webhook endpoint to notify about the status of the issuance process. The offer records the issuance side on the endpoint (`sides`); an endpoint recorded for the presentation side alone needs presentation:manage as well.
      */
     webhookEndpointId?: string;
 };
@@ -11851,7 +11855,7 @@ export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
 
 export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a side the endpoint is recorded for (`sides`) needs its manage role; a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
      */
     403: unknown;
     /**
@@ -11880,7 +11884,7 @@ export type WebhookEndpointDeliveryControllerResumeData = {
 
 export type WebhookEndpointDeliveryControllerResumeErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a side the endpoint is recorded for (`sides`) needs its manage role; a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
      */
     403: unknown;
     /**
@@ -12701,7 +12705,7 @@ export type WebhookEndpointControllerCreateErrors = {
      */
     400: unknown;
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a side the endpoint is recorded for (`sides`) needs its manage role; a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
      */
     403: unknown;
     /**
@@ -12730,7 +12734,7 @@ export type WebhookEndpointControllerDeleteData = {
 
 export type WebhookEndpointControllerDeleteErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a side the endpoint is recorded for (`sides`) needs its manage role; a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
      */
     403: unknown;
     /**
@@ -12788,7 +12792,7 @@ export type WebhookEndpointControllerUpdateErrors = {
      */
     400: unknown;
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a side the endpoint is recorded for (`sides`) needs its manage role; a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
      */
     403: unknown;
     /**
@@ -12837,6 +12841,13 @@ export type CredentialOfferControllerGetOfferData = {
     path?: never;
     query?: never;
     url: '/api/issuer/offer';
+};
+
+export type CredentialOfferControllerGetOfferErrors = {
+    /**
+     * The client's allow-list does not cover a credential configuration of the offer. Or, with code USED_BY_OTHER_SIDE: `webhookEndpointId` names an endpoint that is recorded for the presentation side alone (its `sides`), and the caller lacks presentation:manage. Naming an endpoint in an offer records the issuance side on it; `sides` and `requiredRoles` name what is missing.
+     */
+    403: unknown;
 };
 
 export type CredentialOfferControllerGetOfferResponses = {

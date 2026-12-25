@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UsedByOtherSideError } from "../../../../auth/domain/configuration-side.js";
+import { Role } from "../../../../auth/roles/role.enum.js";
 import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
 import { CredentialConfigurationDisabled } from "../../../configuration/credentials/domain/credential-configuration.js";
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
@@ -53,6 +55,11 @@ function fixture(offerLifetimeSeconds?: number | null) {
                 { credentialConfigurationId: "pid", version: 3 },
             ]),
     };
+    const endpoints = {
+        claimForOffer: vi.fn().mockImplementation(async () => {
+            events.push("claim");
+        }),
+    };
     const ids = vi
         .fn()
         .mockReturnValueOnce("session")
@@ -67,6 +74,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
         issuanceConfigs,
         credentialLifetimes,
         credentialConfigVersions,
+        endpoints,
         selectAuthorizationServer,
         useCase: new CreateCredentialOffer(
             { execute },
@@ -78,6 +86,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             { execute: vi.fn().mockResolvedValue([]) },
             credentialLifetimes,
             credentialConfigVersions,
+            endpoints,
         ),
     };
 }
@@ -288,6 +297,7 @@ describe("CreateCredentialOffer", () => {
             { execute },
             { execute: vi.fn().mockResolvedValue(undefined) },
             f.credentialConfigVersions,
+            f.endpoints,
             {
                 record,
                 recordQuietly: vi.fn(),
@@ -334,6 +344,7 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
             f.credentialConfigVersions,
+            f.endpoints,
             { record, recordQuietly: vi.fn(), keyedDigest: vi.fn() } as never,
         );
         await useCase.execute("tenant", {
@@ -362,6 +373,7 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             without.credentialLifetimes,
             without.credentialConfigVersions,
+            without.endpoints,
             {
                 record: plain,
                 recordQuietly: vi.fn(),
@@ -392,6 +404,7 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
             f.credentialConfigVersions,
+            f.endpoints,
             {
                 record,
                 recordQuietly: vi.fn(),
@@ -430,6 +443,66 @@ describe("CreateCredentialOffer", () => {
         await expect(f.useCase.execute("tenant", request)).rejects.toThrow(
             "Credential configuration 'pid' is disabled and cannot be offered",
         );
+        expect(f.execute).not.toHaveBeenCalled();
+        expect(f.update).not.toHaveBeenCalled();
+        expect(f.protocol.encode).not.toHaveBeenCalled();
+    });
+
+    const creator = {
+        roles: [Role.IssuanceOffer],
+        actor: { type: "client" as const, id: "shop" },
+    };
+
+    it("records the issuance side on the webhook endpoint of the offer before the session is stored", async () => {
+        const f = fixture();
+        await f.useCase.execute(
+            "tenant",
+            { ...request, webhookEndpointId: "hook" },
+            "client:shop",
+            creator,
+        );
+
+        expect(f.endpoints.claimForOffer).toHaveBeenCalledWith(
+            "tenant",
+            "hook",
+            creator,
+        );
+        expect(f.events).toEqual([
+            "validate",
+            "claim",
+            "create",
+            "encode",
+            "update",
+        ]);
+        expect(f.execute).toHaveBeenCalledWith(
+            expect.objectContaining({ webhookEndpointId: "hook" }),
+        );
+    });
+
+    it("asks for no endpoint when the offer names none", async () => {
+        const f = fixture();
+        await f.useCase.execute("tenant", request);
+
+        expect(f.endpoints.claimForOffer).not.toHaveBeenCalled();
+    });
+
+    it("stores nothing when the endpoint belongs to the presentation side alone", async () => {
+        const f = fixture();
+        const refusal = new UsedByOtherSideError(
+            'Webhook endpoint "hook"',
+            ["presentation"],
+            "naming it in a credential offer",
+        );
+        f.endpoints.claimForOffer.mockRejectedValue(refusal);
+
+        await expect(
+            f.useCase.execute(
+                "tenant",
+                { ...request, webhookEndpointId: "hook" },
+                "client:shop",
+                creator,
+            ),
+        ).rejects.toBe(refusal);
         expect(f.execute).not.toHaveBeenCalled();
         expect(f.update).not.toHaveBeenCalled();
         expect(f.protocol.encode).not.toHaveBeenCalled();

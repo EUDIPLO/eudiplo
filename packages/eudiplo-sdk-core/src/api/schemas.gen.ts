@@ -6406,6 +6406,17 @@ export const WebhookEndpointEntitySchema = {
             },
             description: 'Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.'
         },
+        sides: {
+            type: 'array',
+            items: {
+                type: 'string',
+                enum: [
+                    'issuance',
+                    'presentation'
+                ]
+            },
+            description: 'The sides the endpoint is recorded for. Set by EUDIPLO, not by a request: the side of a creator that holds only one of issuance:manage and presentation:manage, the side of such a caller that changes an endpoint without a side or gives it a new signing secret, and the issuance side once a credential offer names the endpoint, or a refresh token that carries the claims of such an offer is redeemed for an endpoint without a side. A recorded side stays; changing the endpoint needs its manage role.'
+        },
         tenant: {
             $ref: '#/components/schemas/TenantEntity'
         }
@@ -6416,6 +6427,7 @@ export const WebhookEndpointEntitySchema = {
         'name',
         'url',
         'auth',
+        'sides',
         'tenant'
     ]
 } as const;
@@ -12778,7 +12790,7 @@ export const OfferRequestDtoSchema = {
             type: 'array'
         },
         webhookEndpointId: {
-            description: 'ID of the webhook endpoint to notify about the status of the issuance process.',
+            description: 'ID of the webhook endpoint to notify about the status of the issuance process. The offer records the issuance side on the endpoint (`sides`); an endpoint recorded for the presentation side alone needs presentation:manage as well.',
             type: 'string'
         }
     },

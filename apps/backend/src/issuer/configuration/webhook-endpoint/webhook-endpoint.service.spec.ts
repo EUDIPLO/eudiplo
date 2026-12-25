@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
 import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
-import type { ConfigurationSide } from "../../../auth/domain/configuration-side.js";
-import { Role } from "../../../auth/roles/role.enum.js";
+import {
+    type ConfigurationSide,
+    UsedByOtherSideError,
+} from "../../../auth/domain/configuration-side.js";
+import { effectiveRoles, Role } from "../../../auth/roles/role.enum.js";
 import type { TokenPayload } from "../../../auth/token.decorator.js";
 import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
 import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
@@ -55,6 +58,8 @@ describe.each([
             secretValues: new SecretFieldValues(secretStore.repo, secrets),
             // Webhook endpoints only: the sides that use the endpoint.
             users: { sidesUsing: vi.fn().mockResolvedValue(usedBy) },
+            // Webhook endpoints only: records the side of a change.
+            sides: { claim: vi.fn() },
         }) as WebhookEndpointService;
         vi.spyOn(instance, "getById").mockResolvedValue(existing);
         return { instance, record };
@@ -132,6 +137,35 @@ describe.each([
                 expect((instance as any).repo.save).toHaveBeenCalled();
             });
 
+            it("refuses a new endpoint under an ID that side names while the address is checked", async () => {
+                const { instance } = service();
+                const repo = (instance as any).repo;
+                repo.existsForTenant = vi.fn().mockResolvedValue(false);
+                repo.create = vi.fn();
+                // The check resolves a host name of the caller: a session
+                // of the other side names the ID before it answers.
+                (instance as any).outboundUrlPolicyService.assertSafeUrl =
+                    vi.fn(async () => {
+                        (instance as any).users.sidesUsing = vi
+                            .fn()
+                            .mockResolvedValue(["presentation"]);
+                    });
+
+                await expect(
+                    instance.create(
+                        "t",
+                        {
+                            id: "e",
+                            name: "Taken over",
+                            url: "https://slow.example/collect",
+                            auth: { type: "none" },
+                        } as never,
+                        issuer,
+                    ),
+                ).rejects.toMatchObject({ response: refusal });
+                expect(repo.create).not.toHaveBeenCalled();
+            });
+
             it("refuses a new endpoint under an ID that side already names", async () => {
                 const { instance, record } = service(undefined, undefined, [
                     "presentation",
@@ -153,6 +187,225 @@ describe.each([
                 expect(record).not.toHaveBeenCalled();
             });
 
+            it.each([
+                [
+                    "an update",
+                    (s: WebhookEndpointService) =>
+                        s.update(
+                            "t",
+                            "e",
+                            { url: "https://other.example" },
+                            issuer,
+                        ),
+                ],
+                [
+                    "a delete",
+                    (s: WebhookEndpointService) => s.delete("t", "e", issuer),
+                ],
+                [
+                    "a check before its events are sent again",
+                    (s: WebhookEndpointService) =>
+                        s.assertManagedBy("t", "e", issuer.roles),
+                ],
+                [
+                    "a check before its signing secret is replaced",
+                    (s: WebhookEndpointService) =>
+                        s.authorizeChange("t", "e", issuer),
+                ],
+            ])(
+                "refuses %s of an endpoint recorded for that side, also when nothing names it any more",
+                async (_name, change) => {
+                    // No configuration, session or event names it.
+                    const { instance, record } = service();
+                    vi.spyOn(instance, "getById").mockResolvedValue({
+                        ...existing,
+                        sides: ["presentation"],
+                    } as never);
+
+                    await expect(change(instance)).rejects.toMatchObject({
+                        response: refusal,
+                        status: 403,
+                    });
+                    const repo = (instance as any).repo;
+                    expect(repo.save).not.toHaveBeenCalled();
+                    expect(repo.deleteForTenant).not.toHaveBeenCalled();
+                    expect(record).not.toHaveBeenCalled();
+                },
+            );
+
+            it("names the recorded sides and those that use it together", async () => {
+                const { instance } = service(undefined, undefined, [
+                    "presentation",
+                ]);
+                vi.spyOn(instance, "getById").mockResolvedValue({
+                    ...existing,
+                    sides: ["issuance"],
+                } as never);
+
+                await expect(
+                    instance.update("t", "e", { name: "Renamed" }, {
+                        ...token,
+                        roles: [],
+                    } as TokenPayload),
+                ).rejects.toMatchObject({
+                    response: {
+                        sides: ["issuance", "presentation"],
+                        requiredRoles: [
+                            "issuance:manage",
+                            "presentation:manage",
+                        ],
+                    },
+                });
+            });
+
+            it.each([
+                [
+                    "an update",
+                    (s: WebhookEndpointService) =>
+                        s.update("t", "e", { name: "Renamed" }, issuer, {
+                            requestId: "request-1",
+                        }),
+                ],
+                [
+                    "a check before its signing secret is replaced",
+                    (s: WebhookEndpointService) =>
+                        s.authorizeChange("t", "e", issuer, {
+                            requestId: "request-1",
+                        }),
+                ],
+            ])(
+                "records the side of a caller that manages one side alone with %s",
+                async (_name, change) => {
+                    const { instance } = service();
+
+                    await change(instance);
+
+                    expect((instance as any).sides.claim).toHaveBeenCalledWith(
+                        "t",
+                        "e",
+                        "issuance",
+                        {
+                            roles: issuer.roles,
+                            actor: expect.objectContaining({
+                                type: expect.any(String),
+                            }),
+                            requestId: "request-1",
+                        },
+                        "changing it",
+                    );
+                },
+            );
+
+            it("records no side for a caller that manages both sides, or for a change that is refused", async () => {
+                const both = service();
+                await both.instance.update("t", "e", { name: "Renamed" }, {
+                    ...token,
+                    roles: [Role.Issuances, Role.Presentations],
+                } as TokenPayload);
+                expect(
+                    (both.instance as any).sides.claim,
+                ).not.toHaveBeenCalled();
+
+                const refused = service(undefined, undefined, ["presentation"]);
+                await expect(
+                    refused.instance.update(
+                        "t",
+                        "e",
+                        { name: "Renamed" },
+                        issuer,
+                    ),
+                ).rejects.toMatchObject({ status: 403 });
+                expect(
+                    (refused.instance as any).sides.claim,
+                ).not.toHaveBeenCalled();
+            });
+
+            it.each([
+                [
+                    "a request that changes nothing",
+                    (s: WebhookEndpointService) =>
+                        s.update("t", "e", { name: existing.name }, issuer),
+                ],
+                [
+                    "a check before its events are sent again",
+                    (s: WebhookEndpointService) =>
+                        s.assertManagedBy("t", "e", issuer.roles),
+                ],
+            ])("records no side with %s", async (_name, change) => {
+                const { instance } = service();
+
+                await change(instance);
+
+                expect((instance as any).sides.claim).not.toHaveBeenCalled();
+            });
+
+            it("records no side for a change that its address check refuses", async () => {
+                const { instance } = service();
+                (instance as any).outboundUrlPolicyService.assertSafeUrl =
+                    vi.fn(async () => {
+                        throw new Error("refused address");
+                    });
+
+                await expect(
+                    instance.update(
+                        "t",
+                        "e",
+                        { url: "https://internal.example" },
+                        issuer,
+                    ),
+                ).rejects.toThrow("refused address");
+
+                expect((instance as any).sides.claim).not.toHaveBeenCalled();
+                expect((instance as any).repo.save).not.toHaveBeenCalled();
+            });
+
+            it("refuses a change when the other side names the endpoint while its address is checked", async () => {
+                const users: ConfigurationSide[] = [];
+                const { instance } = service(undefined, undefined, users);
+                (instance as any).outboundUrlPolicyService.assertSafeUrl =
+                    vi.fn(async () => {
+                        users.push("presentation");
+                    });
+
+                await expect(
+                    instance.update(
+                        "t",
+                        "e",
+                        { url: "https://slow.example" },
+                        issuer,
+                    ),
+                ).rejects.toMatchObject({ response: refusal, status: 403 });
+
+                expect((instance as any).sides.claim).not.toHaveBeenCalled();
+                expect((instance as any).repo.save).not.toHaveBeenCalled();
+            });
+
+            it("answers 403 when the other side was recorded since the caller was checked", async () => {
+                const { instance } = service();
+                (instance as any).sides.claim = vi.fn(async () => {
+                    throw new UsedByOtherSideError('Webhook endpoint "e"', [
+                        "presentation",
+                    ]);
+                });
+
+                await expect(
+                    instance.update("t", "e", { name: "Renamed" }, issuer),
+                ).rejects.toMatchObject({ response: refusal, status: 403 });
+                expect((instance as any).repo.save).not.toHaveBeenCalled();
+            });
+
+            it("lets its own side change an endpoint recorded for it", async () => {
+                const { instance } = service();
+                vi.spyOn(instance, "getById").mockResolvedValue({
+                    ...existing,
+                    sides: ["issuance"],
+                } as never);
+
+                await instance.update("t", "e", { name: "Renamed" }, issuer);
+
+                expect((instance as any).repo.save).toHaveBeenCalled();
+            });
+
             it("leaves a change that no API caller makes to its own checks", async () => {
                 const { instance } = service(undefined, undefined, [
                     "presentation",
@@ -162,6 +415,102 @@ describe.each([
                 await instance.update("t", "e", { name: "Renamed" });
 
                 expect((instance as any).repo.save).toHaveBeenCalled();
+            });
+        },
+    );
+
+    describe.runIf(Service === WebhookEndpointService)(
+        "the side a new endpoint is recorded for",
+        () => {
+            const fresh = {
+                id: "new",
+                name: "New",
+                url: "https://endpoint.example",
+                auth: { type: "none" as const },
+            };
+
+            it.each([
+                ["issuance:manage alone", [Role.Issuances], ["issuance"]],
+                [
+                    "presentation:manage alone",
+                    effectiveRoles([Role.Presentations]),
+                    ["presentation"],
+                ],
+                ["both manage roles", [Role.Issuances, Role.Presentations], []],
+                ["tenant:admin", effectiveRoles([Role.TenantAdmin]), []],
+            ])("is, for a creator with %s, %j", async (_name, roles, sides) => {
+                const { instance, record } = service();
+
+                await instance.create("t", fresh, {
+                    ...token,
+                    roles,
+                } as TokenPayload);
+
+                expect((instance as any).repo.create).toHaveBeenCalledWith({
+                    ...fresh,
+                    tenantId: "t",
+                    sides,
+                });
+                expect(record.mock.calls[0][0].after.sides).toEqual(sides);
+            });
+
+            it("is none for an import, which no API caller makes", async () => {
+                const { instance } = service();
+
+                await instance.create("t", fresh);
+
+                expect((instance as any).repo.create).toHaveBeenCalledWith({
+                    ...fresh,
+                    tenantId: "t",
+                    sides: [],
+                });
+            });
+
+            it("keeps the recorded sides of an endpoint that a folder file replaces", async () => {
+                const { instance } = service();
+                const importConfigsForTenant = vi.fn();
+                Object.assign(instance, {
+                    configImportService: { importConfigsForTenant },
+                });
+                await (
+                    instance as unknown as {
+                        importForTenant(tenantId: string): Promise<void>;
+                    }
+                ).importForTenant("t");
+                const { deleteExisting, processItem } =
+                    importConfigsForTenant.mock.calls[0][1];
+                const repo = (instance as any).repo;
+                repo.findForTenant = vi.fn(async () => ({
+                    ...existing,
+                    sides: ["issuance"],
+                }));
+                const file = {
+                    id: "e",
+                    name: "From the folder",
+                    url: "https://endpoint.example/v2",
+                    auth: { type: "none" as const },
+                };
+
+                // The file replaces the stored endpoint: deleted, then created.
+                await deleteExisting("t", file);
+                repo.existsForTenant = vi.fn(async () => false);
+                await processItem("t", file);
+
+                expect(repo.deleteForTenant).toHaveBeenCalledWith("t", "e");
+                expect(repo.create).toHaveBeenCalledWith({
+                    ...file,
+                    tenantId: "t",
+                    sides: ["issuance"],
+                });
+
+                // An endpoint the folder adds has no side.
+                await processItem("t", { ...file, id: "added" });
+                expect(repo.create).toHaveBeenLastCalledWith({
+                    ...file,
+                    id: "added",
+                    tenantId: "t",
+                    sides: [],
+                });
             });
         },
     );

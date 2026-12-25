@@ -169,6 +169,10 @@ import {
     type DisabledCredentialConfigurations,
 } from "./oid4vci/ports/disabled-credential-configurations.js";
 import {
+    ISSUANCE_WEBHOOK_ENDPOINTS,
+    type IssuanceWebhookEndpoints,
+} from "./oid4vci/ports/issuance-webhook-endpoints.js";
+import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
 } from "./oid4vci/ports/issuer-metadata-sources.js";
@@ -458,6 +462,7 @@ interface OfferSessionResolvers {
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
                 OFFER_SESSION_RESOLVERS,
+                ISSUANCE_WEBHOOK_ENDPOINTS,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -471,6 +476,7 @@ interface OfferSessionResolvers {
                     credentialLifetimes,
                     credentialConfigVersions,
                 }: OfferSessionResolvers,
+                endpoints: IssuanceWebhookEndpoints,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -486,6 +492,7 @@ interface OfferSessionResolvers {
                     issuancePolicies,
                     credentialLifetimes,
                     credentialConfigVersions,
+                    endpoints,
                     events,
                 ),
         },

@@ -40,7 +40,9 @@ that tenant ([which entries](../trust/trust-lists.md#caching)).
 `GET /api/config-bundles/resources/:kind/:id/document` also check the kind
 ([which roles](config-bundle-format.md#management-api)).
 Changing a webhook endpoint, a trust list or a federation trust anchor that the
-other side uses needs that side's manage role as well
+other side uses needs that side's manage role as well, and so does
+`POST /api/issuer/offer` with a webhook endpoint that is recorded for the
+presentation side alone
 ([shared resources](../operate/tenants-and-access.md#api-clients-with-least-privilege)).
 `PUT` and `DELETE /api/session-config` need `tenant:admin` when they remove data
 sooner ([session retention](../operate/data-retention.md#change-the-settings)).

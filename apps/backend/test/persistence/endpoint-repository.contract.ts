@@ -64,8 +64,11 @@ export function endpointRepositoryContract(
             expect(loaded).toStrictEqual({
                 ...config,
                 description: null,
-                // Only webhook endpoints choose their events; null is the default.
-                ...(kind === "webhook-endpoint" ? { events: null } : {}),
+                // Only webhook endpoints choose their events (null is the
+                // default) and record sides (none at first).
+                ...(kind === "webhook-endpoint"
+                    ? { events: null, sides: [] }
+                    : {}),
             });
             expect(JSON.parse(JSON.stringify(loaded))).toEqual(
                 JSON.parse(JSON.stringify(persisted)),
@@ -91,6 +94,193 @@ export function endpointRepositoryContract(
                     (await repository.findForTenant("tenant-a", config.id))
                         ?.events,
                 ).toBeNull();
+            });
+        }
+
+        if (kind === "webhook-endpoint") {
+            const endpoints = () =>
+                adapter as unknown as TypeOrmWebhookEndpointRepository;
+            const sidesOf = async (tenantId = "tenant-a") =>
+                (await endpoints().findForTenant(tenantId, config.id))?.sides;
+
+            it("records the sides a new endpoint is created with, and none without", async () => {
+                const created = await endpoints().create({
+                    ...config,
+                    sides: ["presentation"],
+                });
+                expect(created.sides).toEqual(["presentation"]);
+                expect(await sidesOf()).toEqual(["presentation"]);
+
+                await endpoints().create({ ...config, tenantId: "tenant-b" });
+                expect(await sidesOf("tenant-b")).toEqual([]);
+                expect(
+                    (await endpoints().listForTenant("tenant-a")).map(
+                        (endpoint) => endpoint.sides,
+                    ),
+                ).toEqual([["presentation"]]);
+            });
+
+            it("keeps the recorded sides when the endpoint is saved, whatever the saved value says", async () => {
+                await endpoints().create({ ...config, sides: ["issuance"] });
+
+                // As read before a side was recorded, and without any.
+                const stale = await endpoints().save({
+                    ...config,
+                    name: "Renamed",
+                    sides: [],
+                });
+                expect(stale).toMatchObject({
+                    name: "Renamed",
+                    sides: ["issuance"],
+                });
+                await endpoints().save({
+                    ...config,
+                    name: "Renamed",
+                    url: "https://moved.example",
+                });
+
+                expect(
+                    await endpoints().findForTenant("tenant-a", config.id),
+                ).toMatchObject({
+                    name: "Renamed",
+                    url: "https://moved.example",
+                    sides: ["issuance"],
+                });
+            });
+
+            it("adds a side next to the recorded ones, once, and only in its tenant", async () => {
+                await endpoints().create(config);
+                await endpoints().create({ ...config, tenantId: "tenant-b" });
+
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "presentation",
+                        [],
+                    ),
+                ).toEqual(["presentation"]);
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "issuance",
+                        ["presentation"],
+                    ),
+                ).toEqual(["issuance", "presentation"]);
+                // Again: nothing changes.
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "issuance",
+                        ["presentation", "issuance"],
+                    ),
+                ).toEqual(["issuance", "presentation"]);
+
+                expect(await sidesOf()).toEqual(["issuance", "presentation"]);
+                expect(await sidesOf("tenant-b")).toEqual([]);
+                // The rest of the endpoint is untouched.
+                expect(
+                    await endpoints().findForTenant("tenant-a", config.id),
+                ).toMatchObject(config);
+            });
+
+            it("adds a side only next to the sides the caller decided on", async () => {
+                // Created anew by the presentation side since the caller
+                // read an endpoint without a side.
+                await endpoints().create({
+                    ...config,
+                    sides: ["presentation"],
+                });
+
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "issuance",
+                        [],
+                    ),
+                ).toBeUndefined();
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "issuance",
+                        ["issuance", "presentation"],
+                    ),
+                ).toBeUndefined();
+                expect(await sidesOf()).toEqual(["presentation"]);
+            });
+
+            it("keeps the side of one writer when two add theirs to the same sides at once", async () => {
+                await endpoints().create(config);
+
+                const added = await Promise.all([
+                    endpoints().addSide("tenant-a", config.id, "issuance", []),
+                    endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "presentation",
+                        [],
+                    ),
+                ]);
+
+                // Never both written over each other: the second writer is
+                // told to decide again, or it already saw the first side.
+                const stored = await sidesOf();
+                expect(added.filter(Boolean)).toEqual([stored]);
+                expect(stored).toHaveLength(1);
+            });
+
+            it("adds a side to sides that were stored in another order", async () => {
+                await endpoints().create(config);
+                await getDb()
+                    .getRepository(entity)
+                    .createQueryBuilder()
+                    .update()
+                    .set({ sides: () => "'presentation,issuance'" })
+                    .where(`"id" = :id`, { id: config.id })
+                    .execute();
+                await endpoints().create({ ...config, id: "one-side" });
+                await getDb()
+                    .getRepository(entity)
+                    .createQueryBuilder()
+                    .update()
+                    .set({ sides: () => "'presentation'" })
+                    .where(`"id" = :id`, { id: "one-side" })
+                    .execute();
+
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        config.id,
+                        "issuance",
+                        ["issuance", "presentation"],
+                    ),
+                ).toEqual(["presentation", "issuance"]);
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        "one-side",
+                        "issuance",
+                        ["presentation"],
+                    ),
+                ).toEqual(["issuance", "presentation"]);
+            });
+
+            it("adds no side to an endpoint the tenant does not have", async () => {
+                expect(
+                    await endpoints().addSide(
+                        "tenant-a",
+                        "missing",
+                        "issuance",
+                        [],
+                    ),
+                ).toBeUndefined();
+                expect(
+                    await endpoints().existsForTenant("tenant-a", "missing"),
+                ).toBe(false);
             });
         }
 

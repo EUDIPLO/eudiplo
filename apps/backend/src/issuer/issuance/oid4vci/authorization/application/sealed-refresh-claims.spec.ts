@@ -4,6 +4,7 @@ import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 import {
     inlineSealedClaims,
     ResolveSealedClaims,
+    renewalForEndpoints,
     renewalSession,
     sealedGrantContext,
 } from "./sealed-refresh-claims.js";
@@ -253,5 +254,69 @@ describe("renewalSession", () => {
                 completedPresentationConfigIds: [],
             } as SessionData),
         ).toEqual({ flow: "pre_authorized_code", ref: "order-7" });
+    });
+});
+
+describe("renewalForEndpoints", () => {
+    const grant: SealedRefreshGrant = {
+        v: 1,
+        gid: "g",
+        jti: "j",
+        tid: "tenant-1",
+        srv: "built-in",
+        exp: 1,
+        cfg: ["pid"],
+        claims: { pid: { given_name: "Erika" } },
+        wh: "hook",
+    };
+
+    const renewal = () => renewalSession(grant, {}, new Date());
+
+    it("keeps the webhook endpoint the issuance side may send to", async () => {
+        const endpoints = { usableForRenewal: vi.fn(async () => true) };
+        const session = renewal();
+
+        await expect(renewalForEndpoints(session, endpoints)).resolves.toBe(
+            session,
+        );
+        expect(endpoints.usableForRenewal).toHaveBeenCalledWith(
+            "tenant-1",
+            "hook",
+        );
+    });
+
+    it("drops an endpoint that is recorded for the presentation side alone from the session, not from the grant", async () => {
+        const endpoints = { usableForRenewal: vi.fn(async () => false) };
+        const session = renewal();
+
+        const stored = await renewalForEndpoints(session, endpoints);
+
+        expect(stored).not.toHaveProperty("webhookEndpointId");
+        expect(stored.credentialPayload).not.toHaveProperty(
+            "webhookEndpointId",
+        );
+        expect(stored).toEqual({
+            ...session,
+            webhookEndpointId: undefined,
+            credentialPayload: {
+                ...session.credentialPayload,
+                webhookEndpointId: undefined,
+            },
+        });
+        // The token is rotated from the grant, which names it for the
+        // next renewal.
+        expect(grant.wh).toBe("hook");
+        expect(renewal().webhookEndpointId).toBe("hook");
+    });
+
+    it("asks for no endpoint when the grant names none", async () => {
+        const endpoints = { usableForRenewal: vi.fn(async () => false) };
+        const { wh: _wh, ...without } = grant;
+        const session = renewalSession(without, {}, new Date());
+
+        await expect(renewalForEndpoints(session, endpoints)).resolves.toBe(
+            session,
+        );
+        expect(endpoints.usableForRenewal).not.toHaveBeenCalled();
     });
 });

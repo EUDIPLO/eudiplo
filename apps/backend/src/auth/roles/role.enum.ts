@@ -16,7 +16,7 @@ export enum Role {
     PresentationRead = "presentation:read",
     // to manage issuer resources: credential and issuance configurations, attribute providers, status lists and their settings, trust lists, federation trust anchors, webhook endpoints and session settings, and, together with registrar:manage, to request an issuer registration certificate from the EUDI Hub. Changing a webhook endpoint, trust list or federation trust anchor that the presentation side uses also needs presentation:manage, and shorter session retention tenant:admin
     Issuances = "issuance:manage",
-    // to create credential offers, list, read, complete or fail deferred issuance, read, cancel or delete issuance sessions and the status of their credentials, and read and redeliver their webhook events
+    // to create credential offers, list, read, complete or fail deferred issuance, read, cancel or delete issuance sessions and the status of their credentials, and read and redeliver their webhook events. An offer that names a webhook endpoint recorded for the presentation side alone also needs presentation:manage
     IssuanceOffer = "issuance:offer",
     // to list deferred issuance transactions and approve or reject those that wait for approval; separate from issuance:offer so that the person who creates an offer need not be the one who approves its credential
     IssuanceApprove = "issuance:approve",
