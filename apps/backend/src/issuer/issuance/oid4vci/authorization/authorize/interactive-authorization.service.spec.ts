@@ -871,7 +871,7 @@ describe("InteractiveAuthorizationService completeWebAuthorization", () => {
         });
 
         await expect(
-            service.completeWebAuthorization("auth-session", "tenant-1"),
+            service.completeWebAuthorization("auth-session", "tenant-1", null),
         ).resolves.toBe(true);
         expect(authSessionRepository.updateForTenant).toHaveBeenCalledWith(
             "tenant-1",
@@ -893,16 +893,56 @@ describe("InteractiveAuthorizationService completeWebAuthorization", () => {
         });
 
         await expect(
-            service.completeWebAuthorization("auth-session", "tenant-1"),
+            service.completeWebAuthorization("auth-session", "tenant-1", null),
         ).resolves.toBe(false);
         expect(authSessionRepository.updateForTenant).not.toHaveBeenCalled();
+    });
+
+    const granting = (...ids: string[]) =>
+        JSON.stringify(
+            ids.map((id) => ({
+                type: "openid_credential",
+                credential_configuration_id: id,
+                granted_by: "scope",
+            })),
+        );
+
+    it.each([
+        [
+            "every granted configuration is allowed",
+            ["a", "b"],
+            ["a", "b"],
+            true,
+        ],
+        ["one granted configuration is not allowed", ["a", "b"], ["a"], false],
+        ["no configuration is allowed", ["a"], [], false],
+        ["the auth session grants none", [], ["a"], false],
+        ["the caller has no limit", ["a"], undefined, true],
+    ])("when %s", async (_, granted, allowed, completed) => {
+        const { service, authSessionRepository } = interactiveAuthorization({
+            status: "pending",
+            authorizationDetails: granted.length
+                ? granting(...granted)
+                : undefined,
+        });
+
+        await expect(
+            service.completeWebAuthorization(
+                "auth-session",
+                "tenant-1",
+                allowed,
+            ),
+        ).resolves.toBe(completed);
+        expect(authSessionRepository.updateForTenant).toHaveBeenCalledTimes(
+            completed ? 1 : 0,
+        );
     });
 
     it("does not complete an unknown auth session", async () => {
         const { service } = interactiveAuthorization();
 
         await expect(
-            service.completeWebAuthorization("auth-session", "tenant-1"),
+            service.completeWebAuthorization("auth-session", "tenant-1", null),
         ).resolves.toBe(false);
     });
 });
