@@ -313,10 +313,6 @@ export class MdocCredentialVerifierFormat implements CredentialVerifierFormat {
                 },
                 "Validating mDOC claim presence",
             );
-            this.logger.trace(
-                { credentialId, claimName, receivedClaims: result.claims },
-                "[TRACE] mDOC full received claims payload",
-            );
         }
     }
 }
