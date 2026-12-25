@@ -8,13 +8,13 @@ import {
  * the role descriptions of the generated docs (apps/docs/scripts/generate-roles-docs.ts).
  */
 export enum Role {
-    // to manage verifier resources: presentation configurations, OpenID Connect clients, trust lists, federation trust anchors, webhook endpoints and session settings, and, together with registrar:manage, to request a verifier registration certificate from the EUDI Hub
+    // to manage verifier resources: presentation configurations, OpenID Connect clients, trust lists, federation trust anchors, webhook endpoints and session settings, and, together with registrar:manage, to request a verifier registration certificate from the EUDI Hub. Changing a webhook endpoint that the issuance side uses also needs issuance:manage
     Presentations = "presentation:manage",
     // to create presentation requests, read, cancel or delete presentation sessions, and read and redeliver their webhook events
     PresentationRequest = "presentation:request",
     // to read verifier resources: presentation configurations, OpenID Connect clients, trust lists, federation trust anchors, webhook endpoints, session settings and key chains, without changing them
     PresentationRead = "presentation:read",
-    // to manage issuer resources: credential and issuance configurations, attribute providers, status lists and their settings, trust lists, federation trust anchors, webhook endpoints and session settings, and, together with registrar:manage, to request an issuer registration certificate from the EUDI Hub
+    // to manage issuer resources: credential and issuance configurations, attribute providers, status lists and their settings, trust lists, federation trust anchors, webhook endpoints and session settings, and, together with registrar:manage, to request an issuer registration certificate from the EUDI Hub. Changing a webhook endpoint that the presentation side uses also needs presentation:manage
     Issuances = "issuance:manage",
     // to create credential offers, list, read, complete or fail deferred issuance, read, cancel or delete issuance sessions and the status of their credentials, and read and redeliver their webhook events
     IssuanceOffer = "issuance:offer",

@@ -5,6 +5,8 @@ import {
     getChangedFields,
     resolveAuditActor,
 } from "../../../audit-log/audit-log-context.util.js";
+import { assertManagesSides } from "../../../auth/domain/configuration-side.js";
+import { throwUsedByOtherSide } from "../../../auth/roles/used-by-other-side.exception.js";
 import { TokenPayload } from "../../../auth/token.decorator.js";
 import { ConfigImportService } from "../../../platform/config-import/config-import.service.js";
 import {
@@ -33,6 +35,7 @@ import {
 } from "../../../webhook/domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import { assertStoredWebhookSecret } from "../../../webhook/stored-webhook-secret.js";
+import { WebhookEndpointUsers } from "./application/webhook-endpoint-users.js";
 import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
 import {
@@ -59,6 +62,7 @@ export class WebhookEndpointService {
         private readonly secretValues: SecretFieldValues,
         @Inject(SECRET_USAGE)
         secretUsage: SecretUsage,
+        private readonly users: WebhookEndpointUsers,
     ) {
         secretUsage.register(async (tenantId, secretId) =>
             entriesNaming(
@@ -131,6 +135,51 @@ export class WebhookEndpointService {
         return entity;
     }
 
+    /**
+     * Refuses a change of the endpoint by a caller that does not manage
+     * every side using it: the endpoint receives what those sides send,
+     * presented and issued credentials included, so whoever changes its
+     * address, its authentication or its signing secret, deletes it or
+     * sends its events again decides who gets them.
+     *
+     * @param roles the effective roles of the caller
+     * @throws NotFoundException when the tenant has no such endpoint
+     * @throws UsedByOtherSideException
+     */
+    async assertManagedBy(
+        tenantId: string,
+        id: string,
+        roles: readonly string[] | undefined,
+    ): Promise<void> {
+        await this.getById(tenantId, id);
+        await this.assertManagesUsers(tenantId, id, roles);
+    }
+
+    /**
+     * The check of {@link assertManagedBy} for an ID alone. A configuration,
+     * a session or an event can name an endpoint the tenant does not have,
+     * after its delete or before its import: whoever creates it under that
+     * ID receives what they send.
+     *
+     * @throws UsedByOtherSideException
+     */
+    private async assertManagesUsers(
+        tenantId: string,
+        id: string,
+        roles: readonly string[] | undefined,
+    ): Promise<void> {
+        const sides = await this.users.sidesUsing(tenantId, id);
+        try {
+            assertManagesSides(
+                `Webhook endpoint ${JSON.stringify(id)}`,
+                roles ?? [],
+                sides,
+            );
+        } catch (error) {
+            throwUsedByOtherSide(error);
+        }
+    }
+
     async create(
         tenantId: string,
         dto: CreateWebhookEndpoint,
@@ -142,6 +191,8 @@ export class WebhookEndpointService {
         if (await this.repo.existsForTenant(tenantId, dto.id)) {
             throw new ResourceIdTaken("Webhook endpoint", dto.id);
         }
+        if (actorToken)
+            await this.assertManagesUsers(tenantId, dto.id, actorToken.roles);
         await this.outboundUrlPolicyService.assertSafeUrl(dto.url);
         await assertStoredWebhookSecret(
             this.secretValues,
@@ -180,6 +231,8 @@ export class WebhookEndpointService {
         requestMeta?: AuditLogRequestMeta,
     ) {
         const existing = await this.getById(tenantId, id);
+        if (actorToken)
+            await this.assertManagesUsers(tenantId, id, actorToken.roles);
 
         if (dto.url) {
             await this.outboundUrlPolicyService.assertSafeUrl(dto.url);
@@ -218,6 +271,8 @@ export class WebhookEndpointService {
         requestMeta?: AuditLogRequestMeta,
     ) {
         const existing = await this.getById(tenantId, id);
+        if (actorToken)
+            await this.assertManagesUsers(tenantId, id, actorToken.roles);
         const result = await this.repo.deleteForTenant(tenantId, id);
 
         if (actorToken) {

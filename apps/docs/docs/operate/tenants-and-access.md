@@ -242,6 +242,18 @@ which includes `issuance:read`, and so on
 ([how roles include each other](../reference/roles.md#how-roles-include-each-other)).
 `keys:manage` creates, imports, rotates and deletes key chains;
 `issuance:manage` and `presentation:manage` only read and select them.
+
+Some resources belong to both sides: `issuance:manage` and
+`presentation:manage` each create and read webhook endpoints. Changing one
+that the other side uses needs that side's manage role as well, so that one
+side cannot change what the other sends. Such a request answers `403` with
+code `USED_BY_OTHER_SIDE` and names the missing role:
+
+- a [webhook endpoint](../reference/webhooks.md#webhook-endpoints) that a
+  configuration, a stored session or an undelivered event of the other side
+  names: changing or deleting it, generating its signing secret and resuming
+  it, and creating one under an ID they still name after its delete.
+
 Exporting a key chain with its private key (`GET /api/key-chain/{id}/export`
 or its configuration document) needs `keys:export`, and the tenant KMS
 provider configuration (`/api/key-chain/providers/config`), which contains

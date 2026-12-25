@@ -11835,6 +11835,10 @@ export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
 
 export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
     /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * Webhook endpoint not found
      */
     404: unknown;
@@ -11859,6 +11863,10 @@ export type WebhookEndpointDeliveryControllerResumeData = {
 };
 
 export type WebhookEndpointDeliveryControllerResumeErrors = {
+    /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12677,6 +12685,10 @@ export type WebhookEndpointControllerCreateErrors = {
      */
     400: unknown;
     /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -12701,6 +12713,10 @@ export type WebhookEndpointControllerDeleteData = {
 };
 
 export type WebhookEndpointControllerDeleteErrors = {
+    /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12755,6 +12771,10 @@ export type WebhookEndpointControllerUpdateErrors = {
      * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
      */
     400: unknown;
+    /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */

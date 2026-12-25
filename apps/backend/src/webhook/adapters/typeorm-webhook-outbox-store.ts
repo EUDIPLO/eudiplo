@@ -411,6 +411,23 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
         return row ? toRecord(row) : null;
     }
 
+    async undeliveredSessionTypes(
+        tenantId: string,
+        targetKey: string,
+    ): Promise<SessionType[]> {
+        const rows: { sessionType: SessionType }[] = await this.events
+            .createQueryBuilder("event")
+            .select("event.sessionType", "sessionType")
+            .distinct(true)
+            .where(`event."tenantId" = :tenantId`, { tenantId })
+            .andWhere(`event."targetKey" = :targetKey`, { targetKey })
+            .andWhere("event.status != :delivered", {
+                delivered: WebhookDeliveryStatus.Delivered,
+            })
+            .getRawMany();
+        return rows.map((row) => row.sessionType);
+    }
+
     async countByStatus(
         tenantId: string,
         targetKey: string,
