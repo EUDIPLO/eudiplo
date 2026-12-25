@@ -3,6 +3,7 @@ import {
     ACCESS_ACTION_TYPES,
     AUDIT_ACTION_TYPES,
     AUDIT_OBJECT_TYPES,
+    type AuditActionType,
     type AuditObjectType,
     actionTypesMatching,
     actionTypesOf,
@@ -100,6 +101,94 @@ describe("audit action catalog", () => {
                 ...KEY_EXPORT_ACTION_TYPES,
             ].sort(),
         ).toEqual(exports.sort());
+    });
+
+    it("counts as changes only the actions listed here", () => {
+        // An action in no pruning group shares the budget of the changes, so a
+        // new one that can be repeated at will could push them out of the log.
+        // Before adding it here, check the rule at PRUNING_GROUPS.
+        const changes: AuditActionType[] = [
+            "tenant_created",
+            "tenant_updated",
+            "tenant_deleted",
+            "presentation_config_created",
+            "presentation_config_updated",
+            "presentation_config_deleted",
+            "issuance_config_updated",
+            "credential_config_created",
+            "credential_config_updated",
+            "credential_config_deleted",
+            "status_list_config_updated",
+            "status_list_config_reset",
+            "status_list_publication_updated",
+            "status_list_publication_removed",
+            "status_list_publication_failed",
+            "status_list_publication_recovered",
+            "webhook_endpoint_created",
+            "webhook_endpoint_updated",
+            "webhook_endpoint_deleted",
+            "webhook_endpoint_signing_secret_generated",
+            "oidc_client_created",
+            "oidc_client_updated",
+            "oidc_client_deleted",
+            "oidc_client_subject_key_rotated",
+            "oidc_client_secret_added",
+            "oidc_client_secret_updated",
+            "oidc_client_secret_deleted",
+            "attribute_provider_created",
+            "attribute_provider_updated",
+            "attribute_provider_deleted",
+            "federation_trust_anchor_created",
+            "federation_trust_anchor_updated",
+            "federation_trust_anchor_deleted",
+            "issuance_policy_created",
+            "issuance_policy_updated",
+            "issuance_policy_deleted",
+            "config_bundle_imported",
+            "config_client_secret_generated",
+            "config_resource_detached",
+            "config_resource_reattached",
+            "legal_hold_set",
+            "legal_hold_lifted",
+            "key_chain_created",
+            "key_chain_imported",
+            "key_chain_updated",
+            "key_chain_deleted",
+            "key_chain_rotated",
+            "key_chain_retired_key_withdrawn",
+            "key_chain_provider_moved",
+            "trust_list_created",
+            "trust_list_updated",
+            "trust_list_deleted",
+            "client_created",
+            "client_updated",
+            "client_deleted",
+            "client_secret_rotated",
+            "user_created",
+            "user_updated",
+            "user_deleted",
+            "session_config_updated",
+            "session_config_reset",
+            "status_list_created",
+            "status_list_updated",
+            "status_list_deleted",
+            "status_list_reconciled",
+            "kms_config_updated",
+            "kms_config_reset",
+            "secret_created",
+            "secret_updated",
+            "secret_deleted",
+            "cache_cleared",
+            "file_uploaded",
+        ];
+        const grouped = PRUNING_GROUPS.flat();
+        expect(
+            AUDIT_ACTION_TYPES.filter(
+                (action) =>
+                    action !== PRUNING_RECORD_ACTION_TYPE &&
+                    !grouped.includes(action),
+            ).sort(),
+        ).toEqual(changes.sort());
     });
 
     it("puts no action into two pruning groups and the pruning record into none", () => {

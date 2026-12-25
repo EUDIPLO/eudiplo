@@ -182,6 +182,9 @@ export const KEY_EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
  * `credentials:status`), as often as the caller likes or once per session,
  * and one bulk revocation records many. Pruned apart from the changes, so
  * that such a caller cannot push the record of a change out of the log.
+ * `webhook_endpoint_resumed` needs a role that manages configuration, but it
+ * changes none: it requeues deliveries, like `webhook_event_redelivered`, and
+ * each call is recorded, also for an endpoint that is not paused.
  */
 export const OPERATION_ACTION_TYPES: readonly AuditActionType[] = [
     "session_cancelled",
