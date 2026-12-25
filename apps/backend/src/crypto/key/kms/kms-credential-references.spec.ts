@@ -114,6 +114,20 @@ describe("KMS credential references", () => {
                 ["auth", "clientSecret"],
             ).destination,
         ).toBe("https://idp.example/token");
+        // The secret goes to the token endpoint, only its token to baseUrl.
+        expect(
+            kmsCredentialUse(
+                tenant,
+                provider({
+                    id: "c",
+                    type: "csc",
+                    baseUrl: "https://csc.example",
+                    tokenUrl: "https://idp.example/token",
+                    scope: "service",
+                }),
+                ["clientSecret"],
+            ).destination,
+        ).toBe("https://idp.example/token");
         expect(
             kmsCredentialUse(
                 { type: "instance" },
