@@ -451,6 +451,21 @@ export class AdminActivityLogsComponent implements OnInit {
     if (log.actionType === 'event_register_exported') {
       return this.exportedRange(after['from'], after['to']);
     }
+    if (log.actionType === 'key_chain_exported') {
+      // Only what was recorded: an entry without the flag says nothing about the key.
+      const keys =
+        after['privateKey'] === true
+          ? 'with private key'
+          : after['privateKey'] === false
+            ? 'public key only'
+            : undefined;
+      const id = typeof after['id'] === 'string' ? after['id'] : undefined;
+      return [id, keys].filter(Boolean).join(': ') || undefined;
+    }
+    // Which document: a key chain's download is also recorded as its export.
+    if (log.actionType === 'config_resource_exported' && typeof after['kind'] === 'string') {
+      return typeof after['id'] === 'string' ? `${after['kind']} ${after['id']}` : after['kind'];
+    }
     // Reads: which session, if it was about one, and whether the read succeeded.
     if (typeof after['outcome'] === 'string') {
       const outcome =

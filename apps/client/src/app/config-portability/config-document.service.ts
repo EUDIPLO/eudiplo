@@ -100,7 +100,8 @@ export class ConfigDocumentService {
   /**
    * Downloads the document and says in a snackbar that it was saved or why it
    * was not. A second call for the same resource while the first runs does
-   * nothing, so a double click saves one file and writes one audit entry.
+   * nothing, so a double click saves one file and is recorded as one download
+   * (two audit entries for a key chain, which is also recorded as its export).
    */
   async downloadWithFeedback(kind: ConfigResourceKind, id: string): Promise<void> {
     const key = `${kind}/${id}`;

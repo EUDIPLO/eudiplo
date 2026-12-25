@@ -1013,10 +1013,11 @@ describe("KeyChainController authorization", () => {
             service as unknown as KeyChainService,
             kms as never,
             ownership as never,
+            { record: vi.fn() } as never,
         );
         const token = { roles: [Role.Tenants] } as TokenPayload;
 
-        expect(() => controller.export(token, "key")).toThrow(
+        await expect(controller.export(token, "key")).rejects.toThrow(
             ForbiddenException,
         );
         await expect(controller.getTenantKmsConfig(token)).rejects.toThrow(

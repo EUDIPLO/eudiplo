@@ -82,6 +82,7 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     key_chain_rotated: "key_chain",
     key_chain_retired_key_withdrawn: "key_chain_retired_key",
     key_chain_provider_moved: "key_chain_provider",
+    key_chain_exported: "key_chain",
     trust_list_created: "trust_list",
     trust_list_updated: "trust_list",
     trust_list_deleted: "trust_list",
@@ -144,7 +145,9 @@ export const ACCESS_ACTION_TYPES: readonly AuditActionType[] = [
 /**
  * Exports `audit:read` alone allows, each of them recorded, repeats too.
  * Pruned apart from both other groups: a flood of cheap exports must push
- * out neither changes nor access entries.
+ * out neither changes nor access entries. `key_chain_exported` is not one of
+ * them: the record of a key that left counts with the changes, so that
+ * exports `audit:read` alone allows cannot push it out.
  */
 export const EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
     "event_register_exported",

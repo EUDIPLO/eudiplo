@@ -183,11 +183,12 @@ in their place is no secret and is recorded as written, and so is the ID of a
 Changes through the management API to these objects are recorded with the ID
 of the object in `after.id` (where it has one) and the names of the fields the
 request sent as changed fields, never their values (no key material, secrets or
-passwords):
+passwords). The export of a key chain is recorded with them, since it is the
+one request that can hand out a private key:
 
 | Object | Actions |
 | --- | --- |
-| Key chains | `key_chain_created`, `key_chain_imported`, `key_chain_updated` (also for a certificate stored from the EUDI Hub, with `after.source: eudi_hub`), `key_chain_deleted`, `key_chain_rotated` (with `withdrawReplacedKey`), `key_chain_retired_key_withdrawn` (with `kid`), `key_chain_provider_moved` (the operator moved the tenant's key chains to another KMS provider: `before.kmsProvider`, `after.kmsProvider` and `after.keyChains`) |
+| Key chains | `key_chain_created`, `key_chain_imported`, `key_chain_updated` (also for a certificate stored from the EUDI Hub, with `after.source: eudi_hub`), `key_chain_deleted`, `key_chain_rotated` (with `withdrawReplacedKey`), `key_chain_retired_key_withdrawn` (with `kid`), `key_chain_provider_moved` (the operator moved the tenant's key chains to another KMS provider: `before.kmsProvider`, `after.kmsProvider` and `after.keyChains`), `key_chain_exported` (an export of the key chain, by `GET /api/key-chain/{id}/export` or as its configuration document, with `after.privateKey`: whether the export contained private keys; the document is recorded as `config_resource_exported` as well, with the same request ID; an export that cannot be recorded is not answered) |
 | Trust lists | `trust_list_created`, `trust_list_updated`, `trust_list_deleted` |
 | API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
 | Users | `user_created`, `user_updated`, `user_deleted` |
@@ -325,6 +326,9 @@ access entries (reads, `access_denied`, `client_authentication_failed`,
 `tenant_exported`) and all other entries. A caller that causes many refused
 requests, reads, presentation requests or exports therefore cannot push the
 record of a change out of the log; a tenant keeps up to three times N entries.
+The exports of key chains and of configuration (`key_chain_exported`,
+`config_resource_exported`, `config_bundle_exported`) count with the other
+entries, so that exports of the second group cannot push them out.
 
 Each run writes one `audit_log_pruned` entry from the `system` actor for each
 tenant whose entries it deleted. `after.deletedEntries` is the number of deleted

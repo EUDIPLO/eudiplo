@@ -5,6 +5,7 @@ import {
     AUDIT_OBJECT_TYPES,
     actionTypesMatching,
     actionTypesOf,
+    EXPORT_ACTION_TYPES,
 } from "./audit-action-types.js";
 
 describe("audit action catalog", () => {
@@ -36,6 +37,19 @@ describe("audit action catalog", () => {
         expect(ACCESS_ACTION_TYPES).toEqual(
             expect.arrayContaining([...reads, "event_register_verified"]),
         );
+    });
+
+    it("counts the exports of key chains and configuration with the changes", () => {
+        // In the export group, exports audit:read alone allows could push the
+        // record of a key that left out of the log.
+        const apart = [...ACCESS_ACTION_TYPES, ...EXPORT_ACTION_TYPES];
+        for (const action of [
+            "key_chain_exported",
+            "config_resource_exported",
+            "config_bundle_exported",
+        ] as const) {
+            expect(apart, action).not.toContain(action);
+        }
     });
 
     it("finds actions as written and as the web client labels them", () => {

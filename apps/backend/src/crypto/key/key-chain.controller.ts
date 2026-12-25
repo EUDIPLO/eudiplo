@@ -21,6 +21,12 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import type * as x509 from "@peculiar/x509";
+import type { AuditLogRequestMeta } from "../../audit-log/audit-log.service.js";
+import { AuditLogService } from "../../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    resolveAuditActor,
+} from "../../audit-log/audit-log-context.util.js";
 import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { effectiveRoles, Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
@@ -49,6 +55,7 @@ import { KmsProvidersResponseDto } from "./dto/kms-providers-response.dto.js";
 import { KmsTenantConfigResponseDto } from "./dto/kms-tenant-config-response.dto.js";
 import { ProviderHealthResponseDto } from "./dto/provider-health-response.dto.js";
 import { KeyChainService } from "./key-chain.service.js";
+import { keyChainExportedEntry } from "./key-chain-export-audit.js";
 import { KeyNotAtProviderErrorFilter } from "./key-not-at-provider-error.filter.js";
 import { KmsKeyOwnershipService } from "./kms/kms-key-ownership.service.js";
 import { KmsTenantConfigService } from "./kms/kms-tenant-config.service.js";
@@ -95,6 +102,7 @@ export class KeyChainController {
         private readonly keyChainService: KeyChainService,
         private readonly kmsTenantConfigService: KmsTenantConfigService,
         private readonly kmsKeyOwnershipService: KmsKeyOwnershipService,
+        private readonly auditLogService: AuditLogService,
     ) {}
 
     /**
@@ -297,13 +305,18 @@ export class KeyChainController {
      * turns a saved export into a configuration document. Because of that it
      * requires the same roles as the configuration export instead of the
      * key chain management roles.
+     *
+     * Recorded as `key_chain_exported` before the answer leaves, and not
+     * through `@Audited`, which answers a request whose entry could not be
+     * written: no key is handed out without its record. The `KeyChain`
+     * document of the configuration export records the same entry.
      */
     @Get(":id/export")
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Export a key chain as an import request body",
         description:
-            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key, and only when the operator set `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`; without it, which is the default, the export is refused with 403. For external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
+            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key, and only when the operator set `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`; without it, which is the default, the export is refused with 403. For external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Every export is recorded in the audit log as `key_chain_exported`, with whether it included the private key, before it is answered. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 200,
@@ -315,11 +328,24 @@ export class KeyChainController {
         description: `${KEYS_EXPORT_REQUIRED} Also returned for a key chain held in the database while \`KEY_CHAIN_PRIVATE_KEY_EXPORT\` is not set.`,
     })
     @ApiResponse({ status: 404, description: "Key chain not found" })
-    export(
+    async export(
         @Token() token: TokenPayload,
         @Param("id") id: string,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ): Promise<KeyChainExportDto> {
-        return this.keyChainService.export(requireTenantContext(token), id);
+        const tenantId = requireTenantContext(token);
+        const exported = await this.keyChainService.export(tenantId, id);
+        await this.auditLogService.record(
+            keyChainExportedEntry({
+                tenantId,
+                actor: resolveAuditActor(token),
+                // As stored, not as the export escapes it.
+                id,
+                privateKey: exported.key.d !== undefined,
+                requestMeta,
+            }),
+        );
+        return exported;
     }
 
     /**

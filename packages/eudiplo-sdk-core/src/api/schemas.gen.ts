@@ -1470,6 +1470,7 @@ export const AuditLogResponseDtoSchema = {
                 'key_chain_rotated',
                 'key_chain_retired_key_withdrawn',
                 'key_chain_provider_moved',
+                'key_chain_exported',
                 'trust_list_created',
                 'trust_list_updated',
                 'trust_list_deleted',
