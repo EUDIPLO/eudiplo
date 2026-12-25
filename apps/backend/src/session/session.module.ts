@@ -69,6 +69,7 @@ import {
     SESSION_SETTINGS,
     type SessionSettings,
 } from "./session-settings.js";
+import { SessionStreamSlots } from "./session-stream-slots.js";
 
 /** What the audit log records of a legal hold. */
 function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
@@ -295,6 +296,7 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
             }),
         },
         SessionEventsService,
+        SessionStreamSlots,
         { provide: SESSION_REPOSITORY, useClass: TypeOrmSessionRepository },
     ],
     exports: [

@@ -317,6 +317,38 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             expect(statements[0]).toMatch(/LIMIT 1\b/);
         });
 
+        it("reads the status within the tenant without the tenant or encrypted columns", async () => {
+            const db = getDataSource();
+            const stored = await adapter.findForTenant("tenant-a", sessionId);
+            const statements: string[] = [];
+            const spy = vi
+                .spyOn(db.logger, "logQuery")
+                .mockImplementation((query: string) => {
+                    statements.push(query);
+                });
+            let found: Awaited<ReturnType<typeof adapter.findStatusForTenant>>;
+            try {
+                found = await adapter.findStatusForTenant(
+                    "tenant-a",
+                    sessionId,
+                );
+            } finally {
+                spy.mockRestore();
+            }
+
+            expect(found).toEqual({
+                status: SessionStatus.Active,
+                updatedAt: stored?.updatedAt,
+            });
+            expect(statements).toHaveLength(1);
+            expect(statements[0]).not.toMatch(
+                /JOIN|offer|credential|responseEncryptionPrivateJwk/i,
+            );
+            await expect(
+                adapter.findStatusForTenant("tenant-b", sessionId),
+            ).resolves.toBeNull();
+        });
+
         it("returns the session with the lowest ID when a lookup matches several", async () => {
             const db = getDataSource();
             // Highest ID first, so the first row stored is never the answer.

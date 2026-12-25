@@ -606,5 +606,6 @@ describe("OpenAPI contract", () => {
                 "text/event-stream"
             ].schema?.example,
         ).toContain("event: message");
+        expect(sessionEventsOperation.responses).toHaveProperty("429");
     });
 });
