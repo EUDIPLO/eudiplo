@@ -42,6 +42,9 @@ export const KMS_CREDENTIAL_PATHS: readonly string[] = [
  *
  * `aws-kms` is not listed: the secret access key only signs requests to AWS
  * and is never sent ({@link kmsCredentialUse} names the region's endpoint).
+ *
+ * The access token obtained with an OAuth client secret goes elsewhere: see
+ * {@link KMS_CREDENTIAL_TOKEN_SETTINGS}.
  */
 export const KMS_CREDENTIAL_DESTINATIONS: Record<
     string,
@@ -58,6 +61,25 @@ export const KMS_CREDENTIAL_DESTINATIONS: Record<
         sad: ["baseUrl"],
         "authorizeAuthData.*.value": ["baseUrl"],
     },
+};
+
+/**
+ * Settings that decide where the access token obtained with an OAuth client
+ * secret is sent, and what it allows, by provider type and credential path
+ * as in {@link KMS_CREDENTIAL_DESTINATIONS}. A stored client secret is kept
+ * only while these stay the same too: whoever gets the token can sign at the
+ * tenant's KMS as with the secret.
+ *
+ * They are no destinations, because the secret itself is not sent there: the
+ * `destinations` of a secret and the grants of the secret policy are checked
+ * against the token endpoint only ({@link kmsCredentialUse}).
+ */
+export const KMS_CREDENTIAL_TOKEN_SETTINGS: Record<
+    string,
+    Record<string, string[]>
+> = {
+    http: { "auth.clientSecret": ["baseUrl", "auth.scope"] },
+    csc: { clientSecret: ["baseUrl", "scope"] },
 };
 
 /** The field of a client secret in grants of the secret policy. */

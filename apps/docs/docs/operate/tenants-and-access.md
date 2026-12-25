@@ -171,7 +171,10 @@ Completing, failing, approving or rejecting a deferred credential
 `/reject`) or reading it (`GET /api/issuer/deferred/:transactionId`) for a
 configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
 transaction pending; the list (`GET /api/issuer/deferred`) leaves such
-transactions out. The lists do not limit reading the configurations
+transactions out. Completing the web step of an
+[interactive authorization](../issuance/interactive-authorization.md) that
+grants a configuration outside `allowedIssuanceConfigs`, or none, answers
+`{"error": "not_found"}` with HTTP 200 and leaves the step open. The lists do not limit reading the configurations
 themselves.
 
 The lists limit what the client does with its own token, not what it can hand

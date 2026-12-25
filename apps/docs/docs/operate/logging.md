@@ -183,8 +183,8 @@ in their place is no secret and is recorded as written, and so is the ID of a
 Changes through the management API to these objects are recorded with the ID
 of the object in `after.id` (where it has one) and the names of the fields the
 request sent as changed fields, never their values (no key material, secrets or
-passwords), unless the table says otherwise. The export of a key chain is recorded with them, since it is the
-one request that can hand out a private key:
+passwords) apart from the details the table names. The export of a key chain is
+recorded with them, since it is the one request that can hand out a private key:
 
 | Object | Actions |
 | --- | --- |
@@ -197,7 +197,7 @@ one request that can hand out a private key:
 | Sealed refresh grants | `refresh_grant_revoked` with the grant ID as `after.id` and the session named in the request as `after.sessionId` ([revoke a single grant](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
 | Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |
 | Status list publication target | `status_list_publication_updated`, `status_list_publication_removed` (the target before and after, its literal secret access key as `<redacted>`); by the system, `status_list_publication_failed` and `status_list_publication_recovered` for the first failed push of a list and the push that ends the failures ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) |
-| KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
+| KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials, and in `after.servers` for each provider with a server its ID and the stored `vaultUrl`, `baseUrl`, `auth.tokenUrl` and `tokenUrl`, without user information, query and fragment), `kms_config_reset` (also when the tenant had no configuration of its own) |
 | Secrets of the tenant | `secret_created`, `secret_updated` (with `value` in `changedFields` when the stored value was replaced), `secret_deleted`; the entries hold the source, `uses`, `destinations` and `allowAnyDestination`, never a value |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
 | Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |

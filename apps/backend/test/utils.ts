@@ -540,20 +540,21 @@ export function registerEvents(app: INestApplication, sessionId: string) {
 }
 
 /**
- * Creates a client with `roles` in the tenant of `authToken` and returns an
- * access token of that client.
+ * Creates a client with `roles` and optional configuration limits in the
+ * tenant of `authToken` and returns an access token of that client.
  */
 export async function clientToken(
     app: INestApplication,
     authToken: string,
     clientId: string,
     roles: Role[],
+    limits: { allowedIssuanceConfigs?: string[] } = {},
 ): Promise<string> {
     const client = await request(app.getHttpServer())
         .post("/client")
         .trustLocalhost()
         .set("Authorization", `Bearer ${authToken}`)
-        .send({ clientId, roles })
+        .send({ clientId, roles, ...limits })
         .expect(201);
     const response = await request(app.getHttpServer())
         .post("/api/oauth2/token")
