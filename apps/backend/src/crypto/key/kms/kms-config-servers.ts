@@ -28,9 +28,7 @@ export function kmsConfigServers(
 function recordedUrl(url: string): string {
     // Parsing would change the spelling of a `${VAR}` an operator wrote.
     if (url.includes("${") || !URL.canParse(url))
-        return url
-            .replace(/(?:\?|#).*$/s, "")
-            .replace(/^([^/]*\/\/)[^/]*@/, "$1");
+        return url.split(/[?#]/, 1)[0].replace(/^([^/]*\/\/)[^/]*@/, "$1");
     const { origin, pathname } = new URL(url);
     return pathname === "/" ? origin : `${origin}${pathname}`;
 }
