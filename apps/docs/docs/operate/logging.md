@@ -183,7 +183,9 @@ in their place is no secret and is recorded as written, and so is the ID of a
 Changes through the management API to these objects are recorded with the ID
 of the object in `after.id` (where it has one) and the names of the fields the
 request sent as changed fields, never their values (no key material, secrets or
-passwords). The export of a key chain is recorded with them, since it is the
+passwords). Session retention is the exception: its entries also hold the
+stored settings before and after the change, which are no secrets and decide
+what is deleted. The export of a key chain is recorded with them, since it is the
 one request that can hand out a private key:
 
 | Object | Actions |

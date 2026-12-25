@@ -242,6 +242,9 @@ which includes `issuance:read`, and so on
 ([how roles include each other](../reference/roles.md#how-roles-include-each-other)).
 `keys:manage` creates, imports, rotates and deletes key chains;
 `issuance:manage` and `presentation:manage` only read and select them.
+Both set the tenant's [session retention](data-retention.md#change-the-settings),
+but only to keep data longer: removing it sooner needs `tenant:admin`,
+because the settings apply to the sessions of both sides.
 
 Some resources belong to both sides: `issuance:manage` and
 `presentation:manage` each create and read webhook endpoints, trust lists and

@@ -12252,7 +12252,7 @@ export type SessionConfigControllerResetConfigData = {
 
 export type SessionConfigControllerResetConfigErrors = {
     /**
-     * `keepIssuanceRecords` is stored and the caller lacks `tenant:admin`
+     * Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do
      */
     403: unknown;
 };
@@ -12291,7 +12291,7 @@ export type SessionConfigControllerUpdateConfigData = {
 
 export type SessionConfigControllerUpdateConfigErrors = {
     /**
-     * The request changes `keepIssuanceRecords` without `tenant:admin`
+     * Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do
      */
     403: unknown;
 };

@@ -42,6 +42,8 @@ that tenant ([which entries](../trust/trust-lists.md#caching)).
 Changing a webhook endpoint, a trust list or a federation trust anchor that the
 other side uses needs that side's manage role as well
 ([shared resources](../operate/tenants-and-access.md#api-clients-with-least-privilege)).
+`PUT` and `DELETE /api/session-config` need `tenant:admin` when they remove data
+sooner ([session retention](../operate/data-retention.md#change-the-settings)).
 
 ## How roles include each other
 

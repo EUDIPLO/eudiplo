@@ -64,6 +64,45 @@ export function retentionForTenant(
     };
 }
 
+/** A retention setting by which data can be removed sooner. */
+export type RetentionPeriodSetting =
+    | "ttlSeconds"
+    | "cleanupMode"
+    | "evidenceRetentionSeconds"
+    | "logRetentionSeconds";
+
+/**
+ * The settings by which `after` removes data sooner than `before`: a
+ * shorter period, or deleting sessions (`full`) where they were only
+ * anonymized. Both are the settings in effect, so a tenant value that is
+ * removed counts with the default that replaces it, and an evidence
+ * retention that follows the TTL gets shorter with it.
+ *
+ * The periods apply to every session of the tenant, whichever side created
+ * it, so a change listed here is not one side's to make.
+ */
+export function retentionShortenedBy(
+    before: SessionRetentionSettings,
+    after: SessionRetentionSettings,
+): RetentionPeriodSetting[] {
+    const forever = Number.POSITIVE_INFINITY;
+    const shortened: Record<RetentionPeriodSetting, boolean> = {
+        ttlSeconds: after.ttlSeconds < before.ttlSeconds,
+        cleanupMode:
+            before.cleanupMode === SessionCleanupMode.Anonymize &&
+            after.cleanupMode === SessionCleanupMode.Full,
+        evidenceRetentionSeconds:
+            after.evidenceRetentionSeconds < before.evidenceRetentionSeconds,
+        // null keeps the logs until their session is deleted.
+        logRetentionSeconds:
+            (after.logRetentionSeconds ?? forever) <
+            (before.logRetentionSeconds ?? forever),
+    };
+    return (Object.keys(shortened) as RetentionPeriodSetting[]).filter(
+        (setting) => shortened[setting],
+    );
+}
+
 /**
  * Sessions created before this instant have their claims due for removal,
  * unless a legal hold names them.
