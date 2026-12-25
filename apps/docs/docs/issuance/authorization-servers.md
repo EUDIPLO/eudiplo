@@ -112,11 +112,30 @@ EUDIPLO acts as the authorization server towards the wallet and delegates the lo
 
 - Register `{PUBLIC_URL}/issuers/{tenant}/chained-as/callback` as redirect URI of the upstream client.
 - EUDIPLO uses OpenID Connect discovery, the authorization code flow with PKCE (`S256`), and sends `client_id` and `client_secret` in the token request body. Omit `clientSecret` for a public client. `scopes` defaults to `["openid"]`. `clientSecret` can also name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) as `{ "secretRef": "<id>" }`, which is how it uses the tenant's own variables and Vault secrets, or be a [secret reference](../operate/secret-references.md) to an operator secret that a `bound` grant gives the tenant ([outbound fields](../operate/secret-references.md#outbound-fields)); both are read when the code is exchanged. The API returns a literal `clientSecret` as `<redacted>` (a reference as written); sending `<redacted>` back keeps the stored secret of the server with the same `id`, unless `upstream.issuer` changes, which needs the secret again.
-- EUDIPLO fetches the discovery document and calls the token endpoint under the [outbound URL policy](../concepts/security-model.md#https-and-tls): both need HTTPS on a public address unless `OUTBOUND_URL_ALLOW_HTTP` is set or [`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`](../operate/outbound-requests.md#services-in-your-network) lists the server, and the token endpoint must answer without a redirect. Each of these requests, and token introspection at an external authorization server, must finish within 10 seconds, body included; a redirect from the introspection endpoint fails the check.
-- Attribute providers receive the upstream user as `identity`: `iss` and `sub` of the upstream ID token and the ID token claims merged over the upstream access token claims. EUDIPLO keeps these claims, encrypted, at most until the claims of the session are removed ([Data Retention](../operate/data-retention.md#retention-categories)), or until they are sealed into a refresh token.
+- EUDIPLO fetches the discovery document and the signing keys (`jwks_uri`) and calls the token endpoint under the [outbound URL policy](../concepts/security-model.md#https-and-tls): all three need HTTPS on a public address unless `OUTBOUND_URL_ALLOW_HTTP` is set or [`OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS`](../operate/outbound-requests.md#services-in-your-network) lists the server, and the token endpoint must answer without a redirect. Each of these requests, and those for the metadata, keys and token introspection of an external authorization server, must finish within 10 seconds, body included; a redirect from the introspection endpoint fails the check.
+- Attribute providers receive the upstream user as `identity`: `iss` and `sub` of the upstream ID token and the ID token claims merged over the upstream access token claims, both only from [verified tokens](#checks-of-the-upstream-sign-in). EUDIPLO keeps these claims, encrypted, at most until the claims of the session are removed ([Data Retention](../operate/data-retention.md#retention-categories)), or until they are sealed into a refresh token.
 - If several people log in with the same offer, the first one whose wallet redeems its code gets the credentials, with their own `identity`.
 - EUDIPLO's access token contains `issuer_state`, `client_id`, `upstream_iss` and `upstream_sub`; its `sub` is the wallet's `client_id`. Its `issuer_state` claim holds the EUDIPLO session ID, not the `issuer_state` of the offer.
 - Endpoints: `/issuers/{tenant}/chained-as/{par,authorize,callback,token}`, metadata at `/.well-known/oauth-authorization-server/issuers/{tenant}/chained-as`, keys at `/.well-known/jwks.json/issuers/{tenant}/chained-as`.
+
+### Checks of the upstream sign-in
+
+EUDIPLO uses the upstream sign-in only if all of this holds (OpenID Connect Core 1.0, Section 3.1.3.7, and OpenID Connect Discovery 1.0, Section 4.3):
+
+- `issuer` in the discovery document and `iss` in the ID token are identical to `upstream.issuer`, a trailing slash included. The provider must therefore serve the document under the issuer it names: for Microsoft Entra ID, use the issuer of one directory, `https://login.microsoftonline.com/<directory ID>/v2.0`, not `common` or `organizations`.
+- The token response has an ID token, so `scopes` must include `openid`.
+- The ID token is signed with a key at the document's `jwks_uri`, using an RSA, ECDSA or EdDSA algorithm (`RS*`, `PS*`, `ES*`, `EdDSA`). `none` and algorithms keyed with the client secret, such as `HS256`, are not accepted, nor are encrypted ID tokens.
+- `aud` contains `upstream.clientId`, and `azp`, if present, equals it. An ID token with several audiences needs `azp`.
+- `exp` has not passed, with the clock tolerance `CRYPTO_TOLERANCE`; `iat` and `sub` are present.
+- `nonce` is the one EUDIPLO sent for this sign-in.
+
+Otherwise the authorization ends: the wallet is redirected with `server_error`, and the reason is in the server log and, when it is enabled, in the [session log](../reference/session-outcome.md#session-logs) (`Sign-in at the upstream provider failed: …`).
+
+The claims of the upstream access token are added only if it is a JWT that passes the same check of signature, issuer and `exp`, names the `sub` of the ID token, and carries no `azp` or `client_id` of another client. Otherwise the sign-in continues with the ID token claims alone. For a JWT, the same logs then say why; an opaque token adds nothing. Keycloak's access tokens pass. Microsoft Entra ID issues access tokens for Microsoft Graph that only Graph can verify, so configure the claims you need for the ID token.
+
+EUDIPLO keeps the signing keys for up to 10 minutes and fetches them again when a token names an unknown key, at most every 30 seconds. After a key rotation at the provider, sign-ins continue without a change in EUDIPLO.
+
+### Start a chained flow
 
 Start chained flows from an authorization code offer; the wallet must send the offer's `issuer_state` in its pushed authorization request, unless the entry allows [wallet-initiated requests](#wallet-initiated-requests).
 

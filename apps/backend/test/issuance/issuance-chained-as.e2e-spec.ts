@@ -13,6 +13,7 @@ import {
     exportJWK,
     generateKeyPair,
     importJWK,
+    type JWTPayload,
     jwtVerify,
     SignJWT,
 } from "jose";
@@ -60,6 +61,7 @@ import {
     getToken,
     readConfig,
 } from "../utils.js";
+import { UpstreamOidcProvider } from "./upstream-oidc-provider.js";
 
 setGlobalDispatcher(
     new Agent({
@@ -85,64 +87,21 @@ const SECRET_ENV = "EUDIPLO_HAIP__UPSTREAM_SECRET";
 const SECRET_VALUE = "upstream-secret-from-env";
 const MISSING_ENV = "EUDIPLO_HAIP__NOT_SET";
 
+/** Signs the ID tokens; created with the test app. */
+let upstream: UpstreamOidcProvider;
+
 /**
  * Sets up nock mocks for the upstream OIDC provider
  */
 function setupUpstreamOidcMocks() {
-    // Mock OIDC discovery endpoint
-    nock(UPSTREAM_ISSUER)
-        .get("/.well-known/openid-configuration")
-        .reply(200, {
-            issuer: UPSTREAM_ISSUER,
-            authorization_endpoint: `${UPSTREAM_ISSUER}/protocol/openid-connect/auth`,
-            token_endpoint: `${UPSTREAM_ISSUER}/protocol/openid-connect/token`,
-            userinfo_endpoint: `${UPSTREAM_ISSUER}/protocol/openid-connect/userinfo`,
-            jwks_uri: `${UPSTREAM_ISSUER}/protocol/openid-connect/certs`,
-            scopes_supported: ["openid", "profile", "email"],
-            response_types_supported: ["code"],
-            token_endpoint_auth_methods_supported: [
-                "client_secret_post",
-                "client_secret_basic",
-            ],
-        })
-        .persist();
+    upstream.mockMetadata();
 }
 
 /**
  * Mock token response from upstream OIDC provider
  */
-function mockUpstreamTokenResponse(idTokenClaims: Record<string, unknown>) {
-    nock(UPSTREAM_ISSUER)
-        .post("/protocol/openid-connect/token")
-        .reply(200, {
-            access_token: "mock-upstream-access-token",
-            token_type: "Bearer",
-            expires_in: 3600,
-            // For simplicity, use a base64-encoded fake ID token
-            // In real scenario, this would be a proper JWT signed by the upstream OIDC
-            id_token: createFakeIdToken(idTokenClaims),
-        })
-        .persist();
-}
-
-/**
- * Creates a fake ID token for testing (not cryptographically valid, but parseable)
- */
-function createFakeIdToken(claims: Record<string, unknown>): string {
-    const header = Buffer.from(
-        JSON.stringify({ alg: "none", typ: "JWT" }),
-    ).toString("base64url");
-    const payload = Buffer.from(
-        JSON.stringify({
-            iss: UPSTREAM_ISSUER,
-            aud: UPSTREAM_CLIENT_ID,
-            sub: claims.sub || "test-user",
-            iat: Math.floor(Date.now() / 1000),
-            exp: Math.floor(Date.now() / 1000) + 3600,
-            ...claims,
-        }),
-    ).toString("base64url");
-    return `${header}.${payload}.`;
+function mockUpstreamTokenResponse(idTokenClaims: JWTPayload) {
+    upstream.mockTokens(idTokenClaims);
 }
 
 async function holderKey() {
@@ -232,6 +191,11 @@ describe("Issuance - Chained AS Flow", () => {
         publicUrl = configService.getOrThrow<string>("PUBLIC_URL");
 
         await app.init();
+        upstream = await UpstreamOidcProvider.create(
+            UPSTREAM_ISSUER,
+            UPSTREAM_CLIENT_ID,
+        );
+        upstream.watch(app.getHttpServer());
 
         sessionStore = app.get(SessionStore);
 
@@ -921,16 +885,15 @@ describe("Issuance - Chained AS Flow", () => {
     function captureUpstreamTokenRequests(): URLSearchParams[] {
         const bodies: URLSearchParams[] = [];
         nock(UPSTREAM_ISSUER)
-            .post("/protocol/openid-connect/token", (body) => {
+            .post("/token", (body) => {
                 bodies.push(new URLSearchParams(body));
                 return true;
             })
-            .reply(200, {
-                access_token: "mock-upstream-access-token",
-                token_type: "Bearer",
-                expires_in: 3600,
-                id_token: createFakeIdToken({ sub: "referenced-secret-user" }),
-            })
+            .reply(200, (request) =>
+                upstream.tokenResponse(request, {
+                    sub: "referenced-secret-user",
+                }),
+            )
             .persist();
         return bodies;
     }

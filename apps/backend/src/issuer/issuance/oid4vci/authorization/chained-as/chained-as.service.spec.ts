@@ -1,4 +1,11 @@
 import { randomUUID } from "node:crypto";
+import {
+    createLocalJWKSet,
+    exportJWK,
+    generateKeyPair,
+    type JWTPayload,
+    SignJWT,
+} from "jose";
 import type { MetricService } from "nestjs-otel";
 import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -141,6 +148,28 @@ describe("ChainedAsService upstream discovery caching & deduplication", () => {
             expect.stringContaining("returning stale discovery document"),
         );
     });
+
+    it("uses no document that names another issuer, nor the older one instead", async () => {
+        const issuer = "https://upstream.example.org";
+        const document = {
+            issuer,
+            authorization_endpoint: `${issuer}/auth`,
+            token_endpoint: `${issuer}/token`,
+            jwks_uri: `${issuer}/jwks`,
+        };
+        vi.mocked(discoveryResolver.resolve)
+            .mockResolvedValueOnce(document)
+            .mockResolvedValue({ ...document, issuer: "https://evil.example" });
+        await service.getUpstreamDiscovery("tenant-1", issuer);
+        (service as any).discoveryCache.get(issuer).expiresAt = 0;
+
+        for (let attempt = 0; attempt < 2; attempt++)
+            await expect(
+                service.getUpstreamDiscovery("tenant-1", issuer),
+            ).rejects.toThrow('names the issuer "https://evil.example"');
+        // The refused document was not cached.
+        expect(discoveryResolver.resolve).toHaveBeenCalledTimes(3);
+    });
 });
 
 describe("ChainedAsService upstream identity lookup", () => {
@@ -195,6 +224,16 @@ describe("ChainedAsService upstream identity lookup", () => {
             "a session without token ID, for a token without one",
             [{ upstreamIdTokenClaims: { sub: "bob" } }],
             {},
+        ],
+        [
+            "a login without ID token",
+            [
+                {
+                    accessTokenJti: "token-a",
+                    upstreamAccessTokenClaims: { iss: "https://idp", sub: "x" },
+                },
+            ],
+            { jti: "token-a" },
         ],
     ])("returns undefined when it finds %s", async (_, sessions, token) => {
         const service = withRepository({
@@ -684,6 +723,90 @@ describe("ChainedAsService refresh token rotation", () => {
             );
         },
     );
+});
+
+describe("ChainedAsService upstream claims", () => {
+    /** The identity and the session log after a sign-in with these tokens. */
+    async function signIn(accessTokenClaims: JWTPayload) {
+        const { privateKey, publicKey } = await generateKeyPair("ES256");
+        const jwk = await exportJWK(publicKey);
+        const sign = (claims: JWTPayload) =>
+            new SignJWT({ iss: "https://idp", sub: "alice", ...claims })
+                .setProtectedHeader({ alg: "ES256" })
+                .setIssuedAt()
+                .setExpirationTime("5m")
+                .sign(privateKey);
+        const session = {
+            tenantId: "tenant-1",
+            issuerState: "issuance-session",
+            upstreamNonce: "nonce",
+            accessTokenJti: "token",
+        };
+        const logNote = vi.fn();
+        const service = Object.assign(
+            Object.create(ChainedAsService.prototype),
+            {
+                logger: { warn: vi.fn() },
+                sessionLog: { logNote },
+                cryptoService: { allowedSkewInSeconds: 5 },
+                oidcKeyResolver: {
+                    keysAt: () => createLocalJWKSet({ keys: [jwk] }),
+                },
+                sessionRepository: {
+                    findTokenIssued: vi.fn().mockResolvedValue([session]),
+                },
+            },
+        ) as unknown as ChainedAsService & {
+            keepUpstreamClaims(...args: unknown[]): Promise<void>;
+        };
+        await service.keepUpstreamClaims(
+            session,
+            {
+                idToken: await sign({
+                    aud: "client",
+                    nonce: "nonce",
+                    name: "Alice",
+                }),
+                accessToken: await sign(accessTokenClaims),
+            },
+            { issuer: "https://idp", clientId: "client" },
+            { jwks_uri: "https://idp/jwks" },
+        );
+        const identity = await service.getUpstreamIdentity(
+            "tenant-1",
+            "issuance-session",
+            { jti: "token" },
+        );
+        return { identity, logNote };
+    }
+
+    it("merges the ID token over the verified access token", async () => {
+        const { identity, logNote } = await signIn({
+            name: "From the access token",
+            roles: ["member"],
+        });
+
+        expect(identity).toMatchObject({
+            iss: "https://idp",
+            sub: "alice",
+            token_claims: { name: "Alice", roles: ["member"] },
+        });
+        expect(logNote).not.toHaveBeenCalled();
+    });
+
+    it("leaves out an access token that fails the checks, and notes why", async () => {
+        const { identity, logNote } = await signIn({
+            sub: "bob",
+            roles: ["admin"],
+        });
+
+        expect(identity?.sub).toBe("alice");
+        expect(identity?.token_claims).not.toHaveProperty("roles");
+        expect(logNote).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: "issuance-session", tenantId: "tenant-1" },
+            expect.stringContaining("names another user (sub)"),
+        );
+    });
 });
 
 describe("ChainedAsService failed upstream sign-in", () => {

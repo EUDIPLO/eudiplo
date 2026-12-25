@@ -28,6 +28,8 @@ export async function getAuthorizationServerJson<T>(
 ): Promise<T> {
     const response = await policy.getFollowingRedirects(url, {
         timeoutMs: TIMEOUT_MS,
+        // The timeout above restarts with every byte and redirect.
+        signal: AbortSignal.timeout(TIMEOUT_MS),
         maxBytes: MAX_BYTES,
         maxRedirects: MAX_REDIRECTS,
         headers: { accept: options.accept ?? "application/json" },

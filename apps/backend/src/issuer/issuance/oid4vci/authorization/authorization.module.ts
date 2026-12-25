@@ -88,10 +88,12 @@ import { AuthorizeService } from "./authorize/authorize.service.js";
 import { InteractiveAuthorizationController } from "./authorize/interactive-authorization.controller.js";
 import { InteractiveAuthorizationService } from "./authorize/interactive-authorization.service.js";
 import { HttpOidcDiscoveryResolver } from "./chained-as/adapters/http-oidc-discovery-resolver.js";
+import { HttpOidcKeyResolver } from "./chained-as/adapters/http-oidc-key-resolver.js";
 import { HttpOidcTokenExchanger } from "./chained-as/adapters/http-oidc-token-exchanger.js";
 import { ChainedAsController } from "./chained-as/chained-as.controller.js";
 import { ChainedAsService } from "./chained-as/chained-as.service.js";
 import { OIDC_DISCOVERY_RESOLVER } from "./chained-as/ports/oidc-discovery-resolver.js";
+import { OIDC_KEY_RESOLVER } from "./chained-as/ports/oidc-key-resolver.js";
 import { OIDC_TOKEN_EXCHANGER } from "./chained-as/ports/oidc-token-exchanger.js";
 import {
     ACCESS_TOKEN_SIGNING_KEYS,
@@ -441,6 +443,12 @@ export const builtInAuthorizationServerProviders = [
             inject: [OutboundUrlPolicyService],
             useFactory: (outboundUrlPolicy: OutboundUrlPolicyService) =>
                 new HttpOidcDiscoveryResolver(outboundUrlPolicy),
+        },
+        {
+            provide: OIDC_KEY_RESOLVER,
+            inject: [OutboundUrlPolicyService],
+            useFactory: (outboundUrlPolicy: OutboundUrlPolicyService) =>
+                new HttpOidcKeyResolver(outboundUrlPolicy),
         },
         {
             provide: OIDC_TOKEN_EXCHANGER,
