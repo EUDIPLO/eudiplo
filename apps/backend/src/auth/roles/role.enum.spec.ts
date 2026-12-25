@@ -19,8 +19,20 @@ describe("effectiveRoles", () => {
             ].sort(),
         );
         expect(effectiveRoles([Role.KeysExport]).sort()).toEqual(
-            [Role.KeysExport, Role.Keys].sort(),
+            [Role.KeysExport, Role.Keys, Role.Kms].sort(),
         );
+    });
+
+    it("keeps kms:manage apart from the key export, but not from the key chains", () => {
+        // Whoever sets the KMS providers decides where keys are held, so the
+        // role includes key management; it exports no private key.
+        expect(effectiveRoles([Role.Kms]).sort()).toEqual(
+            [Role.Kms, Role.Keys].sort(),
+        );
+        expect(effectiveRoles([Role.Keys])).not.toContain(Role.Kms);
+        // keys:export guarded the settings before kms:manage existed.
+        expect(effectiveRoles([Role.KeysExport])).toContain(Role.Kms);
+        expect(effectiveRoles([Role.TenantAdmin])).toContain(Role.Kms);
     });
 
     it("keeps issuance:approve apart from the roles that create offers", () => {

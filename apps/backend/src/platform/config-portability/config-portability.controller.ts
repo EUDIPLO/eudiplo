@@ -32,6 +32,7 @@ import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { requireTenantContext } from "../../auth/tenant-context.util.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
+import { keyChainExportedEntry } from "../../crypto/key/key-chain-export-audit.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigBundleApplyService } from "./config-bundle-apply.service.js";
 import { ConfigBundleArchiveService } from "./config-bundle-archive.service.js";
@@ -53,6 +54,7 @@ import {
 } from "./config-resource-access.js";
 import { ConfigDocumentDto } from "./dto/config-document.dto.js";
 import { ConfigResourceOwnershipDto } from "./dto/config-resource-ownership.dto.js";
+import { holdsPrivateKeys } from "./key-chain-document.js";
 
 /** The 400 of the reattach endpoints for a tenant folder that does not import. */
 const FOLDER_INVALID_DESCRIPTION =
@@ -364,7 +366,7 @@ export class ConfigPortabilityController {
     @ApiOperation({
         summary: "Export one resource as a configuration document",
         description:
-            "Returns the resource as a `$schema` and `spec` document in the current format version, the format of the files in the config folder and of the documents in a configuration bundle. Secrets are `${PLACEHOLDER}` references, as in the bundle export, and image references name the file. With `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`, a key chain held in the database keeps its private keys, for a CA chain also the signing key, which `GET /key-chain/{id}/export` leaves out; without it, which is the default, its `keySource` is `required` with the public key, as in the bundle export. A `KeyChain` document needs `keys:export`, like `KmsConfig`. Other kinds accept the roles that change them through the management API, for example `issuance:manage` for `CredentialConfig` and `keys:manage` for `KeyChainDefaults`. Singleton kinds use their fixed ID: `tenant`, `kms`, `issuance` and `defaults`.",
+            "Returns the resource as a `$schema` and `spec` document in the current format version, the format of the files in the config folder and of the documents in a configuration bundle. Secrets are `${PLACEHOLDER}` references, as in the bundle export, and image references name the file. With `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`, a key chain held in the database keeps its private keys, for a CA chain also the signing key, which `GET /api/key-chain/{id}/export` leaves out; without it, which is the default, its `keySource` is `required` with the public key, as in the bundle export. A `KeyChain` document needs `keys:export` and is also recorded in the audit log as `key_chain_exported`, with whether it included private keys; `KmsConfig` needs `kms:manage`, which `keys:export` includes. Other kinds accept the roles that change them through the management API, for example `issuance:manage` for `CredentialConfig` and `keys:manage` for `KeyChainDefaults`. Singleton kinds use their fixed ID: `tenant`, `kms`, `issuance` and `defaults`.",
     })
     @ApiParam({ name: "kind", enum: CONFIG_RESOURCE_KINDS })
     @ApiParam({ name: "id", description: "Resource ID" })
@@ -405,12 +407,28 @@ export class ConfigPortabilityController {
             kind,
             id,
         );
+        const actor = resolveAuditActor(token);
+        const requestMeta = extractRequestMeta(request);
+        if (kind === "KeyChain") {
+            // As GET /key-chain/{id}/export records it, so that one action
+            // finds every export of a single key chain, with whether its
+            // private keys left.
+            await this.auditLogService.record(
+                keyChainExportedEntry({
+                    tenantId,
+                    actor,
+                    id,
+                    privateKey: holdsPrivateKeys(document.spec),
+                    requestMeta,
+                }),
+            );
+        }
         await this.auditLogService.record({
             tenantId,
             actionType: "config_resource_exported",
-            actor: resolveAuditActor(token),
+            actor,
             after: { kind, id },
-            requestMeta: extractRequestMeta(request),
+            requestMeta,
         });
         return document;
     }

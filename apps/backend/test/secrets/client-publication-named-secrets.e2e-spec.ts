@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
@@ -63,9 +64,9 @@ describe("Client secrets and the publication key that name a secret of the tenan
         secretAccessKey: { secretRef: "s3-key" },
     };
 
-    /** A Client document of format v4. */
+    /** A Client document of the current format, as the export's manifest names it. */
     const clientDocument = (clientId: string, secret: unknown) => ({
-        $schema: "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
+        $schema: schemaUrl("Client"),
         kind: "Client",
         metadata: {},
         spec: { clientId, roles: [Role.IssuanceOffer], secret },
@@ -495,8 +496,7 @@ describe("Client secrets and the publication key that name a secret of the tenan
 
     it("blocks a bundle whose client names a secret not meant for clients", async () => {
         const document = {
-            $schema:
-                "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
+            $schema: schemaUrl("Client"),
             kind: "Client",
             metadata: {},
             spec: {

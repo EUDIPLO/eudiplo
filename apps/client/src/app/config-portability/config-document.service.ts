@@ -23,7 +23,7 @@ import type { ConfigResourceKind } from './config-ownership.service';
 const CONFIG_DOCUMENT_ROLES: Record<ConfigResourceKind, Role[]> = {
   Tenant: [...TENANT_ADMIN_ROLES, 'issuance:manage', 'presentation:manage'],
   Client: [...TENANT_ADMIN_ROLES, 'clients:manage'],
-  KmsConfig: ['keys:export'],
+  KmsConfig: ['kms:manage'],
   KeyChain: ['keys:export'],
   KeyChainDefaults: ['keys:manage'],
   IssuanceConfig: [...TENANT_ADMIN_ROLES, 'issuance:manage'],
@@ -100,7 +100,8 @@ export class ConfigDocumentService {
   /**
    * Downloads the document and says in a snackbar that it was saved or why it
    * was not. A second call for the same resource while the first runs does
-   * nothing, so a double click saves one file and writes one audit entry.
+   * nothing, so a double click saves one file and is recorded as one download
+   * (two audit entries for a key chain, which is also recorded as its export).
    */
   async downloadWithFeedback(kind: ConfigResourceKind, id: string): Promise<void> {
     const key = `${kind}/${id}`;

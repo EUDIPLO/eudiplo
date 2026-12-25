@@ -160,6 +160,11 @@ test('downloads a key chain without its private key and says why', async ({ page
     (issue) => issue.code
   );
   expect(codes).toContain('PRIVATE_KEY_REQUIRED');
+
+  // The download is recorded as an export of the key chain, with what left.
+  await page.goto('/admin/activity-logs');
+  await expect(page.getByText(`${keyChainId}: public key only`)).toBeVisible();
+  await expect(page.getByText(`KeyChain ${keyChainId}`, { exact: true })).toBeVisible();
 });
 
 test('downloads a trust list from the list as a document that imports unchanged', async ({

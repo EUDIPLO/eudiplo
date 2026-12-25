@@ -81,6 +81,16 @@ const actorIcons: Record<AuditLogResponseDto['actorType'], string> = {
   system: 'settings',
 };
 
+/**
+ * What a key chain export held, by the recorded `privateKey` flag. An entry
+ * without the flag says nothing about the key.
+ */
+function exportedKeys(privateKey: unknown): string | undefined {
+  if (privateKey === true) return 'with private key';
+  if (privateKey === false) return 'public key only';
+  return undefined;
+}
+
 /** The caches a `cache_cleared` entry names, as the row shows them. */
 const CACHE_NAMES: Record<string, string> = {
   all: 'All caches',
@@ -450,6 +460,15 @@ export class AdminActivityLogsComponent implements OnInit {
     }
     if (log.actionType === 'event_register_exported') {
       return this.exportedRange(after['from'], after['to']);
+    }
+    if (log.actionType === 'key_chain_exported') {
+      const keys = exportedKeys(after['privateKey']);
+      const id = typeof after['id'] === 'string' ? after['id'] : undefined;
+      return [id, keys].filter(Boolean).join(': ') || undefined;
+    }
+    // Which document: a key chain's download is also recorded as its export.
+    if (log.actionType === 'config_resource_exported' && typeof after['kind'] === 'string') {
+      return typeof after['id'] === 'string' ? `${after['kind']} ${after['id']}` : after['kind'];
     }
     // Reads: which session, if it was about one, and whether the read succeeded.
     if (typeof after['outcome'] === 'string') {

@@ -230,7 +230,8 @@ Typical role sets:
 | Reviewer who approves deferred credentials | `issuance:approve`                                   |
 | Support staff who look up sessions and revoke credentials | `sessions:read`, `credentials:status`        |
 | Auditor                                  | `audit:read`, `sessions:read`, and `issuance:read` or `presentation:read` to see the configurations |
-| Key custodian                            | `keys:manage`; `keys:export` to also export private keys (where `KEY_CHAIN_PRIVATE_KEY_EXPORT` allows it) and change the KMS settings |
+| Key custodian                            | `keys:manage`; `keys:export` to also export private keys (where `KEY_CHAIN_PRIVATE_KEY_EXPORT` allows it) |
+| Person who sets the tenant's KMS providers | `kms:manage`, which includes `keys:manage`; `secrets:manage` as well to write a KMS credential that names a variable or Vault secret of the tenant ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) |
 | Person who defines the tenant's secrets  | `secrets:manage` ([Secrets of a tenant](secrets.md)) |
 | CI pipeline that imports configuration   | `tenant:admin`                                                |
 | Person who configures a tenant           | `issuance:manage`, `presentation:manage`, `keys:manage`, `clients:manage`, `users:manage`, and the roles they hand out; or `tenant:admin`, which includes every role of the tenant |
@@ -242,9 +243,11 @@ which includes `issuance:read`, and so on
 `keys:manage` creates, imports, rotates and deletes key chains;
 `issuance:manage` and `presentation:manage` only read and select them.
 Exporting a key chain with its private key (`GET /api/key-chain/{id}/export`
-or its configuration document) and the tenant KMS provider configuration
-(`/api/key-chain/providers/config`), which contains provider credentials, need
-`keys:export`, which `tenant:admin` includes. The private key of a `db` key
+or its configuration document) needs `keys:export`, and the tenant KMS
+provider configuration (`/api/key-chain/providers/config`), which contains
+provider credentials and decides where the tenant's keys are held, needs
+`kms:manage`, which includes `keys:manage`. `tenant:admin` includes both, and
+`keys:export` includes `kms:manage`. The private key of a `db` key
 chain leaves the API only when the operator sets
 `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 ([key chain export](../trust/keys-and-certificates.md#export-a-key-chain)). Configuration bundles need

@@ -1,3 +1,4 @@
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import request from "supertest";
@@ -251,6 +252,54 @@ describe("Role model (e2e)", () => {
             expect((await as(exporter).get("/key-chain")).status).toBe(200);
         });
 
+        test("includes kms:manage, which manages the KMS settings and key chains without exporting a key", async () => {
+            const kmsManager = await token("role-model-kms-manager", [
+                Role.Kms,
+            ]);
+            // Writes, reads and removes the tenant's KMS providers.
+            expect(
+                (
+                    await as(kmsManager).put("/key-chain/providers/config", {
+                        providers: [{ id: "own-db", type: "db" }],
+                    })
+                ).status,
+            ).toBe(200);
+            const stored = await as(kmsManager).get(
+                "/key-chain/providers/config",
+            );
+            expect(stored.status).toBe(200);
+            expect(stored.body.tenantConfig.providers).toEqual([
+                { id: "own-db", type: "db" },
+            ]);
+            const document = await as(kmsManager).get(
+                "/config-bundles/resources/KmsConfig/kms/document",
+            );
+            expect(document.status).toBe(200);
+            expect(document.body.$schema).toBe(schemaUrl("KmsConfig"));
+            expect(
+                (await as(kmsManager).delete("/key-chain/providers/config"))
+                    .status,
+            ).toBe(204);
+            // kms:manage includes keys:manage: whoever sets the providers
+            // decides where keys are held.
+            expect(
+                (await as(kmsManager).get("/key-chain/providers")).status,
+            ).toBe(200);
+            expect((await as(kmsManager).get("/key-chain")).status).toBe(200);
+            // But it exports no key chain.
+            expect(
+                (await as(kmsManager).get(`/key-chain/${keyChainId}/export`))
+                    .status,
+            ).toBe(403);
+            expect(
+                (
+                    await as(kmsManager).get(
+                        `/config-bundles/resources/KeyChain/${keyChainId}/document`,
+                    )
+                ).status,
+            ).toBe(403);
+        });
+
         test("is not part of keys:manage", async () => {
             const custodian = await token("role-model-key-custodian", [
                 Role.Keys,
@@ -265,6 +314,10 @@ describe("Role model (e2e)", () => {
                         `/config-bundles/resources/KeyChain/${keyChainId}/document`,
                     )
                 ).status,
+            ).toBe(403);
+            // Nor are the KMS settings.
+            expect(
+                (await as(custodian).get("/key-chain/providers/config")).status,
             ).toBe(403);
         });
     });

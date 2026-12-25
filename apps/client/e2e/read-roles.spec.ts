@@ -345,15 +345,17 @@ test.describe('read and status roles', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
-  test('keys:export shows the tenant KMS configuration', async ({ page }) => {
-    // The demo test-client does not hold keys:export, so it cannot grant it; root can.
+  test('kms:manage alone shows the tenant KMS configuration', async ({ page }) => {
+    // The demo test-client does not hold kms:manage, so it cannot grant it; root can.
     test.skip(
       !hasRootCredentials,
       'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
     );
-    const tenant = await createTenant('kms-export', 'KMS Export', ['keys:export']);
+    const tenant = await createTenant('kms-manage', 'KMS Manage', ['kms:manage']);
     await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
-    await page.goto('/kms');
+    const nav = page.locator('mat-sidenav');
+    await nav.getByText('KMS Providers', { exact: true }).click();
+    await expect(page).toHaveURL(/\/kms$/);
     await expect(page.getByRole('heading', { name: 'KMS Providers' })).toBeVisible();
     await expect(page.getByText('Tenant KMS Configuration', { exact: true })).toBeVisible();
   });

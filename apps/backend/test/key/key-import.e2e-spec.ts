@@ -8,6 +8,7 @@ import request from "supertest";
 import { v4 } from "uuid";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
+import { AuditLogService } from "../../src/audit-log/audit-log.service.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { EncryptionService } from "../../src/crypto/encryption/encryption.service.js";
 import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
@@ -154,6 +155,17 @@ describe("Key Chain — Import (e2e)", () => {
     });
 
     describe("export", () => {
+        const exportEntries = async (keyId: string) =>
+            (
+                await app
+                    .get(AuditLogService)
+                    .listByTenant(
+                        tenantAdminTenantId,
+                        { actionType: ["key_chain_exported"] },
+                        100,
+                    )
+            ).filter((entry) => entry.after?.id === keyId);
+
         test("rejects callers that only manage issuance or presentation resources", async () => {
             const keyId = await importKeyChain(authToken);
 
@@ -181,6 +193,8 @@ describe("Key Chain — Import (e2e)", () => {
                 expect(JSON.stringify(response.body)).not.toContain(
                     privateKey.d,
                 );
+                // Nothing left, so no export is recorded for this key chain.
+                expect(await exportEntries(keyId)).toEqual([]);
             } finally {
                 settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
             }
@@ -192,10 +206,22 @@ describe("Key Chain — Import (e2e)", () => {
             const response = await request(app.getHttpServer())
                 .get(`/key-chain/${keyId}/export`)
                 .set("Authorization", `Bearer ${tenantAdminToken}`)
+                .set("x-request-id", "key-export-request")
                 .expect(200);
 
             expect(response.body.id).toBe(keyId);
             expect(response.body.key.d).toBe(privateKey.d);
+
+            // The export is recorded with its actor, without the key.
+            const [entry, ...more] = await exportEntries(keyId);
+            expect(more).toEqual([]);
+            expect(entry).toMatchObject({
+                actionType: "key_chain_exported",
+                actorType: "client",
+                requestId: "key-export-request",
+                after: { id: keyId, privateKey: true },
+            });
+            expect(JSON.stringify(entry)).not.toContain(privateKey.d);
         });
 
         test("re-imports the export of a key chain created without a description", async () => {

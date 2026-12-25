@@ -27,7 +27,7 @@ const roleAreas: { title: string; icon: string; roles: string[] }[] = [
   {
     title: 'Keys and certificates',
     icon: 'key',
-    roles: ['keys:manage', 'keys:export', 'registrar:manage'],
+    roles: ['keys:manage', 'keys:export', 'kms:manage', 'registrar:manage'],
   },
   {
     title: 'Administration',

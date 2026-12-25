@@ -82,10 +82,13 @@ these fields never name one of the tenant's own references
 - A value written into the field, such as a literal API key, is stored
   encrypted as before.
 
-The client secrets of the built-in authorization server, KMS credentials, the
-private keys of key chains and the value of a stored secret are not sent to
-an address a tenant writes in the same resource, and keep accepting the
-tenant's own references.
+The client secrets of the built-in authorization server, the private keys of
+key chains and the value of a stored secret are not sent to an address a
+tenant writes in the same resource, and keep accepting the tenant's own
+references. So do KMS credentials, which are sent to the provider's address:
+through the API, a client that manages the tenant's secrets
+(`secrets:manage`) brings such a reference in
+([Grants](#grants)).
 
 ## Reference syntax
 
@@ -264,15 +267,21 @@ inside is the tenant's, and it may send those values to any URL the
 only the tenant's own secrets there.
 
 Inside a tenant, every client that may write a secret field other than the
-[outbound fields](#outbound-fields) can name any reference of the namespace
-there, whatever role guards the field that names it now. The outbound fields,
-which send a value to an address of the resource's choosing, name the
-namespace only through a secret of the tenant. Three further exceptions are
-built in, and they hold for every secret field. The tenant's
+[outbound fields](#outbound-fields) and the credentials of its KMS providers
+can name any reference of the namespace there, whatever role guards the
+field that names it now. The outbound fields, which send a value to an
+address of the resource's choosing, name the namespace only through a secret
+of the tenant. A KMS credential is sent to an address of its configuration
+too, so through the API only a client with `secrets:manage` brings a
+reference of the namespace into one
+([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). Where a value of the
+namespace is sent is therefore decided by `secrets:manage`, by
+`tenant:admin`, which includes it, or by the operator's files. Three further
+exceptions are built in, and they hold for every secret field. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
 other field can name them. A secret that the tenant's KMS configuration
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
-credentials, which only `keys:export` may set. Writing a webhook endpoint,
+credentials, which only `kms:manage` may set. Writing a webhook endpoint,
 attribute provider or other field that names it from the tenant's own
 namespace is refused with `400`. A webhook endpoint or attribute provider
 stored before the KMS configuration named it fails when it is sent and sends

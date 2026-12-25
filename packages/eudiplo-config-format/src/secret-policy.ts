@@ -25,6 +25,10 @@ import {
  *   Vault secrets below `<mount>/eudiplo/<tenant>/` of every listed mount.
  *   The fields that send their value to an address the resource names
  *   (OUTBOUND_SECRET_FIELDS) use them only through a secret of the tenant.
+ *   A KMS provider credential is sent to an address of its configuration
+ *   too: the backend lets only a caller that manages the tenant's secrets
+ *   bring one of the tenant's own references into it through the API
+ *   (KmsTenantConfigService).
  * - Beyond those, a tenant may name only the operator secrets that a bound
  *   grant of the policy file (`secret-policy.json` in CONFIG_FOLDER) gives
  *   it, in the listed fields and toward the listed origins.
@@ -92,7 +96,7 @@ export interface SecretSourceRules {
  * Inside its own namespace a tenant may name any reference in any field, but
  * the roles of the tenant decide who writes which field: a client that may
  * only manage webhook endpoints must not get a secret that only a client
- * with `keys:export` may set, by naming its reference as a webhook's API
+ * with `kms:manage` may set, by naming its reference as a webhook's API
  * key. A reservation ties such a reference to the kind that names it.
  */
 export interface SecretReservations {
@@ -455,8 +459,12 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
         return source.refusal(reference, scope.type);
     }
 
-    /** Whether `reference` is one of the tenant's own references. */
-    private isTenantsOwn(reference: SecretReference, tenantId: string): boolean {
+    /**
+     * Whether `reference` is one of the tenant's own references: a variable
+     * of its prefix, or a Vault secret below `<mount>/eudiplo/<tenant>/`.
+     * Says nothing about whether a use may name it ({@link refusal}).
+     */
+    isTenantsOwn(reference: SecretReference, tenantId: string): boolean {
         if (reference.source === "env") {
             const prefix = this.namespaces.prefix(tenantId);
             return prefix !== undefined && reference.variable.startsWith(prefix);

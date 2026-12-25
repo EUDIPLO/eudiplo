@@ -21,7 +21,10 @@ import { getToken } from "../utils.js";
  * secret reference of a credential and the server it is sent to. It may
  * name only the variables of its own namespace, those starting with
  * EUDIPLO_KMSREFS__, so it cannot send a secret of the instance or of
- * another tenant to a server of its choice.
+ * another tenant to a server of its choice. Within the tenant, only a client
+ * that manages its secrets (`secrets:manage`) brings such a reference in:
+ * the namespace also holds secrets that `kms:manage` alone must not get,
+ * such as the variable a client's secret is read from.
  */
 describe("Secret references in a tenant kms.json", () => {
     const tenantId = "kmsrefs";
@@ -32,6 +35,9 @@ describe("Secret references in a tenant kms.json", () => {
     let authorization: string;
     const variables = {
         EUDIPLO_KMSREFS__KMS_TOKEN: "kms-bearer-from-env",
+        EUDIPLO_KMSREFS__SECOND_TOKEN: "second-kms-bearer-from-env",
+        // As an export names the secret of the tenant's admin client.
+        EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET: "client-secret-do-not-send",
         OTHER_KMS_TOKEN: "not-granted-do-not-send",
     };
     const before = Object.fromEntries(
@@ -45,14 +51,28 @@ describe("Secret references in a tenant kms.json", () => {
         auth: { type: "bearer", token },
         algorithms: ["ES256"],
     });
-    const putConfig = (token: string) =>
+    const putConfig = (token: string, url = baseUrl) =>
         request(app.getHttpServer())
             .put("/key-chain/providers/config")
             .set("Authorization", authorization)
             .send({
                 defaultProvider: "own-db",
-                providers: [{ id: "own-db", type: "db" }, provider(token)],
+                providers: [
+                    { id: "own-db", type: "db" },
+                    { ...provider(token), baseUrl: url },
+                ],
             });
+    /** A token of the tenant's client with the helper's roles and `roles`. */
+    const tokenWith = async (roles: Role[]) => {
+        const config = app.get(ConfigService);
+        return `Bearer ${await getToken(
+            app,
+            config.getOrThrow<string>("AUTH_CLIENT_ID"),
+            config.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+            tenantId,
+            roles,
+        )}`;
+    };
     const createKeyChain = () =>
         request(app.getHttpServer())
             .post("/key-chain")
@@ -131,7 +151,7 @@ describe("Secret references in a tenant kms.json", () => {
 
     it("keeps the reference to KMS credentials: a webhook endpoint may not name it", async () => {
         // A client that may only manage presentations must not get the
-        // KMS credential, which only keys:export may set, by sending it to
+        // KMS credential, which only kms:manage may set, by sending it to
         // a server of its own as a webhook's API key.
         await putConfig("${env:EUDIPLO_KMSREFS__KMS_TOKEN}").expect(200);
         const config = app.get(ConfigService);
@@ -181,6 +201,87 @@ describe("Secret references in a tenant kms.json", () => {
                 tenantId,
                 [Role.TenantAdmin, Role.Keys],
             )}`;
+        }
+    });
+
+    it("does not let kms:manage without secrets:manage send a secret of the tenant's namespace to a server of its choice", async () => {
+        // The variable a client's secret is read from lies in the tenant's
+        // namespace, and the client chooses the provider's server (here the
+        // mock KMS): without the refusal, the provider's health check would
+        // carry the secret of a tenant:admin client to it.
+        const stored = "${env:EUDIPLO_KMSREFS__KMS_TOKEN}";
+        await putConfig(stored).expect(200);
+        const refusal =
+            "providers[1] ('own-kms').auth.token names one of the tenant's own secret references, which only a caller with the secrets:manage role brings into a KMS provider credential";
+        try {
+            // Neither role holds secrets:manage or tenant:admin. keys:export
+            // includes kms:manage, with which the test goes on.
+            for (const role of [Role.KeysExport, Role.Kms]) {
+                authorization = await tokenWith([role]);
+                mockKms.lastAuthorization = undefined;
+                for (const reference of [
+                    "${env:EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET}",
+                    "${EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET}",
+                ]) {
+                    const response = await putConfig(reference).expect(400);
+                    expect(response.body.message).toContain(refusal);
+                    expect(response.body.message).toContain(
+                        "lists KmsConfig:providers.*.auth.token in its uses",
+                    );
+                }
+            }
+            // Nor through a bundle, which only tenant:admin sends: the
+            // import relies on it and does not check for secrets:manage.
+            for (const route of [
+                "/config-bundles/plan",
+                `/config-bundles/import?planFingerprint=${"0".repeat(64)}`,
+            ])
+                await request(app.getHttpServer())
+                    .post(route)
+                    .set("Authorization", authorization)
+                    .send({})
+                    .expect(403);
+
+            // The stored reference is kept, but not for another server.
+            await putConfig(stored).expect(200);
+            const moved = await putConfig(
+                stored,
+                "https://attacker.example.com",
+            ).expect(400);
+            expect(moved.body.message).toContain(
+                "providers[1] ('own-kms').auth.token keeps a stored secret reference but baseUrl changes",
+            );
+
+            const health = await request(app.getHttpServer())
+                .get("/key-chain/providers/health")
+                .set("Authorization", authorization)
+                .expect(200);
+            // The health check reached the server, with the stored token.
+            expect(mockKms.lastAuthorization).toBe(
+                `Bearer ${variables.EUDIPLO_KMSREFS__KMS_TOKEN}`,
+            );
+            expect(JSON.stringify(health.body)).not.toContain(
+                variables.EUDIPLO_KMSREFS__CLIENT_ADMIN_SECRET,
+            );
+            const kept = await request(app.getHttpServer())
+                .get("/key-chain/providers/config")
+                .set("Authorization", authorization)
+                .expect(200);
+            expect(kept.body.tenantConfig.providers[1]).toMatchObject({
+                baseUrl,
+                auth: { token: stored },
+            });
+
+            // secrets:manage decides where the tenant's secrets go.
+            authorization = await tokenWith([Role.Kms, Role.Secrets]);
+            const second = "${env:EUDIPLO_KMSREFS__SECOND_TOKEN}";
+            const changed = await putConfig(second).expect(200);
+            expect(changed.body.tenantConfig.providers[1].auth.token).toBe(
+                second,
+            );
+        } finally {
+            // A token with other roles for the tenant ends the earlier ones.
+            authorization = await tokenWith([Role.TenantAdmin, Role.Keys]);
         }
     });
 

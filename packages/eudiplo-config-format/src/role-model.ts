@@ -17,6 +17,7 @@ export const IMPLIED_ROLES: Readonly<Record<string, readonly string[]>> = {
         "audit:read",
         "sessions:read",
         "keys:export",
+        "kms:manage",
         "secrets:manage",
     ],
     "issuance:manage": ["issuance:offer", "credentials:status"],
@@ -26,8 +27,13 @@ export const IMPLIED_ROLES: Readonly<Record<string, readonly string[]>> = {
     "presentation:manage": ["presentation:request"],
     "presentation:request": ["presentation:read"],
     "presentation:read": [],
-    "keys:export": ["keys:manage"],
+    // keys:export guarded the KMS provider settings before kms:manage
+    // existed, and keeps including it so that its holders keep that right.
+    "keys:export": ["keys:manage", "kms:manage"],
     "keys:manage": [],
+    // The KMS provider settings decide where the tenant's keys are held and
+    // what signs with them, so their role is no less than key management.
+    "kms:manage": ["keys:manage"],
     "secrets:manage": [],
     "clients:manage": [],
     "users:manage": [],

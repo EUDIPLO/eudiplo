@@ -249,7 +249,7 @@ describe("config upgrade", () => {
             JSON.parse(await readFile(join(source, "info.json"), "utf8")),
         ).toEqual({ name: "Example" });
     });
-    it("upgrades a v1 client file to v4, keeping roles that need no addition", async () => {
+    it("upgrades a v1 client file to v5, keeping roles that need no addition", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "client-folder");
         await mkdir(join(source, "clients"), { recursive: true });
@@ -281,7 +281,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v5/ClientConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });
@@ -343,7 +343,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${file}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("Client", 4));
+        expect(result.$schema).toBe(schemaUrl("Client", 5));
         expect(result.spec).toEqual({
             clientId: "shop",
             roles: ["issuance:offer"],

@@ -67,7 +67,7 @@ rejects versions newer than its own.
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
 | `Tenant`             | `TenantConfigFile`            | 6               | yes       |
-| `Client`             | `ClientConfigFile`            | 4               |           |
+| `Client`             | `ClientConfigFile`            | 5               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 3               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
@@ -443,6 +443,11 @@ every configuration in 10.x, with the warning
 (`{ "secretRef": "<id>" }`; only with the built-in authorization server).
 The v3 to v4 step changes nothing; `eudiplo config upgrade` wraps a bare
 client file whose `secret` names a secret as v4. 10.x cannot read v4 files.
+
+**Client v5**, after EUDIPLO 11.0, accepts the role `kms:manage`: the
+tenant's own KMS provider settings, which `keys:export` includes
+([how roles include each other](roles.md#how-roles-include-each-other)).
+The v4 to v5 step changes nothing. Releases before it cannot read v5 files.
 
 **KmsConfig v2** came with EUDIPLO 10.0 as well. It adds the optional
 `algorithms` and `defaultAlgorithm` of a provider, which limit the
@@ -899,7 +904,7 @@ file-managed resources for them:
 | `IssuanceConfig`, `CredentialConfig`, `IssuancePolicy`, `AttributeProvider`, `StatusList` | `issuance:manage`                     |
 | `PresentationConfig`                                                    | `presentation:manage`                                   |
 | `Client`                                                                | `clients:manage`                                        |
-| `KmsConfig`                                                             | `keys:export`                                           |
+| `KmsConfig`                                                             | `kms:manage`                                            |
 | `Secret`                                                                | `secrets:manage`                                        |
 
 ### Single resources

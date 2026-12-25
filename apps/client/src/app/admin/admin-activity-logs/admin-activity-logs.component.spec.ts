@@ -349,6 +349,41 @@ describe('AdminActivityLogsComponent', () => {
       ]);
     });
 
+    it('says in the row whether a key chain export held the private key', async () => {
+      await render();
+      const exported = (after: AuditLogResponseDto['after']): AuditLogResponseDto => ({
+        ...logs[0],
+        actionType: 'key_chain_exported',
+        changedFields: undefined,
+        before: undefined,
+        after,
+      });
+
+      expect(component.rowSummary(exported({ id: 'chain-1', privateKey: true }))).toBe(
+        'chain-1: with private key'
+      );
+      expect(component.rowSummary(exported({ id: 'chain-1', privateKey: false }))).toBe(
+        'chain-1: public key only'
+      );
+      // Without the flag the row claims nothing about the key.
+      expect(component.rowSummary(exported({ id: 'chain-1' }))).toBe('chain-1');
+      expect(component.rowSummary(exported({ privateKey: true }))).toBe('with private key');
+      expect(component.rowSummary(exported({}))).toBeUndefined();
+    });
+
+    it('names the document of an exported configuration resource in the row', async () => {
+      await render();
+      const exported: AuditLogResponseDto = {
+        ...logs[0],
+        actionType: 'config_resource_exported',
+        changedFields: undefined,
+        before: undefined,
+        after: { kind: 'KeyChain', id: 'chain-1' },
+      };
+
+      expect(component.rowSummary(exported)).toBe('KeyChain chain-1');
+    });
+
     it('marks fields without a recorded value even when the body named the id', async () => {
       await render();
       const created: AuditLogResponseDto = {

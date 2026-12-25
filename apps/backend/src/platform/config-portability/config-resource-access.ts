@@ -18,7 +18,7 @@ const CONFIG_RESOURCE_MANAGE_ROLES: Record<
     // Session and status list settings are stored on the tenant.
     Tenant: [Role.Issuances, Role.Presentations],
     Client: [Role.Clients],
-    KmsConfig: [Role.KeysExport],
+    KmsConfig: [Role.Kms],
     KeyChain: [Role.Keys],
     KeyChainDefaults: [Role.Keys],
     IssuanceConfig: [Role.Issuances],

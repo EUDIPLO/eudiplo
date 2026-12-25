@@ -31,7 +31,17 @@ interface InternalChainProblem {
  * `activeJwk` goes through the key chain importer instead.
  */
 export function isInternalChainWithPrivateKeys(spec: Spec): boolean {
-    return spec.keySource?.type === "private-jwk" && !!spec.keySource.activeJwk;
+    return holdsPrivateKeys(spec) && !!spec.keySource.activeJwk;
+}
+
+/**
+ * Whether a key chain document holds private keys: only the `private-jwk`
+ * key source does, with the key in `jwk` and, for an internal chain, the
+ * signing key in `activeJwk`. A key source that gains private keys belongs
+ * here, since the audit entry of a document export reads it.
+ */
+export function holdsPrivateKeys(spec: Spec): boolean {
+    return spec.keySource?.type === "private-jwk";
 }
 
 /**

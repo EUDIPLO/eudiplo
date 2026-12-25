@@ -36,6 +36,7 @@ import {
     KmsPlaceholderRefusedError,
     KmsSecretDestinationChangedError,
     KmsSecretNotStoredError,
+    newKmsOwnReferenceRefusal,
     redactKmsConfig,
     restoreKmsSecrets,
 } from "./kms-config-secrets.js";
@@ -67,6 +68,15 @@ export interface KmsTenantConfigWriter {
      * may bring in `${VAR}` placeholders, which the API refuses.
      */
     operator?: boolean;
+    /**
+     * A caller that manages the tenant's secrets (`secrets:manage`, which
+     * `tenant:admin` includes): it may bring one of the tenant's own secret
+     * references into a credential, since it decides anyway which fields
+     * and addresses a secret of the tenant goes to. Another caller of the
+     * API only keeps the ones the stored configuration holds
+     * (newKmsOwnReferenceRefusal).
+     */
+    managesSecrets?: boolean;
     /**
      * The one-time import of a tenant `kms.json`: written only while nothing
      * else wrote the tenant's configuration (KmsTenantProviderStore.replace).
@@ -171,7 +181,9 @@ export class KmsTenantConfigService {
      * does not let it name, for the address the provider sends it to. The
      * tenant writes both the reference and that address, so a reference
      * outside its own namespace, or bound to another address, is refused, and
-     * so is one that reads the source of a secret of the tenant.
+     * so is one that reads the source of a secret of the tenant. A reference
+     * of its own namespace passes here; newKmsOwnReferenceRefusal decides
+     * whether the caller may bring it in.
      *
      * @throws BadRequestException naming the credential
      */
@@ -269,10 +281,13 @@ export class KmsTenantConfigService {
      * as the redaction marker keeps the stored value of the same provider, as
      * long as the address it is sent to stays the same. A credential that
      * names a secret is sent as written and needs neither.
+     *
+     * @param writer what the caller's roles let it bring in
      */
     async updateTenantConfig(
         tenantId: string,
         config: KmsConfig,
+        writer: Pick<KmsTenantConfigWriter, "managesSecrets"> = {},
     ): Promise<KmsConfig> {
         let restored: KmsConfig;
         try {
@@ -290,8 +305,9 @@ export class KmsTenantConfigService {
             throw error;
         }
         return (
-            (await this.saveTenantConfig(tenantId, restored)) ??
-            this.getEffectiveConfig(tenantId)
+            (await this.saveTenantConfig(tenantId, restored, {
+                managesSecrets: writer.managesSecrets,
+            })) ?? this.getEffectiveConfig(tenantId)
         );
     }
 
@@ -300,7 +316,8 @@ export class KmsTenantConfigService {
      * undefined: a host-bound setting (hostBoundProviderIssues), a new
      * `${VAR}` placeholder, a kept one whose variable is unset or may not be
      * used, or a credential that is a secret reference the tenant's policy
-     * refuses or that reads the source of a secret of the tenant. For plans;
+     * refuses or that reads the source of a secret of the tenant. For plans
+     * of bundles, which a caller that manages the tenant's secrets sends;
      * says nothing about a configuration that is invalid in another way.
      */
     async refusedSetting(
@@ -483,7 +500,10 @@ export class KmsTenantConfigService {
      * Write the tenant configuration sent through the API, by an update or a
      * configuration bundle. It may keep the `${VAR}` placeholders the stored
      * configuration holds but not bring in new ones
-     * (assertNoNewKmsPlaceholders), unless the operator writes it. No writer
+     * (assertNoNewKmsPlaceholders), unless the operator writes it. The same
+     * holds for a credential that is one of the tenant's own secret
+     * references, unless the writer manages the tenant's secrets
+     * (newKmsOwnReferenceRefusal). No writer
      * but the one-time import of a 10.x `kms.json` may bring in a provider
      * with a host-bound setting (hostBoundRefusal).
      * No provider may take the `id` of a provider of the catalogue the tenant
@@ -512,18 +532,11 @@ export class KmsTenantConfigService {
             if (hostBound) throw hostBound.exception;
         }
         if (!writer.operator) {
-            try {
-                const stored = await this.getTenantConfig(tenantId);
-                assertNoNewKmsPlaceholders(validatedConfig, stored);
-            } catch (error) {
-                if (error instanceof KmsPlaceholderRefusedError) {
-                    throw new BadRequestException(error.message);
-                }
-                throw error;
-            }
-            // Every reference, also one the stored configuration holds: its
-            // address may have changed, or the policy since it was stored.
-            await this.assertCredentialReferences(tenantId, validatedConfig);
+            await this.assertApiWriterMay(
+                tenantId,
+                validatedConfig,
+                writer.managesSecrets,
+            );
         }
         const taken = await this.takenProviderIdRefusal(
             tenantId,
@@ -548,6 +561,39 @@ export class KmsTenantConfigService {
         if (!written) return null;
         this.refreshTenantConfig(tenantId);
         return this.getEffectiveConfig(tenantId);
+    }
+
+    /**
+     * What a writer other than the operator may not bring into the tenant
+     * configuration: a new `${VAR}` placeholder, a credential reference the
+     * policy refuses and, without `managesSecrets`, a new reference of the
+     * tenant's own namespace.
+     */
+    private async assertApiWriterMay(
+        tenantId: string,
+        validatedConfig: KmsConfig,
+        managesSecrets: boolean | undefined,
+    ): Promise<void> {
+        const stored = await this.getTenantConfig(tenantId);
+        try {
+            assertNoNewKmsPlaceholders(validatedConfig, stored);
+        } catch (error) {
+            if (error instanceof KmsPlaceholderRefusedError) {
+                throw new BadRequestException(error.message);
+            }
+            throw error;
+        }
+        // Every reference, also one the stored configuration holds: its
+        // address may have changed, or the policy since it was stored.
+        await this.assertCredentialReferences(tenantId, validatedConfig);
+        // After the policy, whose refusal names the secret that reads a
+        // reference when there is one.
+        const ownReference = managesSecrets
+            ? undefined
+            : newKmsOwnReferenceRefusal(validatedConfig, stored, (value) =>
+                  this.secrets.isTenantsOwn(value, tenantId),
+              );
+        if (ownReference) throw new BadRequestException(ownReference);
     }
 
     async deleteTenantConfig(tenantId: string): Promise<void> {

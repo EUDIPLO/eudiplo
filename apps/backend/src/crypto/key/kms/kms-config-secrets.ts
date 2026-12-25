@@ -5,6 +5,8 @@ import {
 } from "../schemas/kms-config.schema.js";
 import {
     KMS_CREDENTIAL_DESTINATIONS,
+    kmsCredentialField,
+    kmsCredentials,
     matches,
     valueAt,
 } from "./kms-credential-references.js";
@@ -44,6 +46,52 @@ export class KmsPlaceholderRefusedError extends Error {
         super(message);
         this.name = "KmsPlaceholderRefusedError";
     }
+}
+
+/**
+ * The first setting that names where the credentials of `provider` are sent
+ * ({@link KMS_CREDENTIAL_DESTINATIONS}, every one of its type) and differs
+ * from the stored provider's, or undefined when all are the same.
+ */
+function changedDestination(
+    provider: { type: string },
+    storedProvider: unknown,
+): string | undefined {
+    const destinations = new Set(
+        Object.values(KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {}).flat(),
+    );
+    for (const destination of destinations) {
+        const destinationPath = destination.split(".");
+        if (
+            valueAt(provider, destinationPath) !==
+            valueAt(storedProvider, destinationPath)
+        )
+            return destination;
+    }
+    return undefined;
+}
+
+/**
+ * How `value` at `fieldPath` of `provider` differs from what the stored
+ * configuration holds: `"new"` when the stored provider with the same `id`
+ * has another `type` or another value there, the setting that changed when
+ * it holds the value but the provider's credentials would go to another
+ * address ({@link changedDestination}), and undefined when it is kept as
+ * stored.
+ */
+function notKeptAsStored(
+    provider: { type: string },
+    storedProvider: { type: string } | undefined,
+    fieldPath: (string | number)[],
+    value: string,
+): "new" | { destination: string } | undefined {
+    if (
+        storedProvider?.type !== provider.type ||
+        valueAt(storedProvider, fieldPath) !== value
+    )
+        return "new";
+    const destination = changedDestination(provider, storedProvider);
+    return destination === undefined ? undefined : { destination };
 }
 
 function isSecretPath(path: (string | number)[]): boolean {
@@ -207,28 +255,69 @@ export function assertNoNewKmsPlaceholders(
         const storedProvider = storedProviders.get(provider.id);
         const fieldPath = path.slice(2);
         const label = `providers[${path[1]}] ('${provider.id}').${fieldPath.join(".")}`;
-        if (
-            storedProvider?.type !== provider.type ||
-            valueAt(storedProvider, fieldPath) !== value
-        ) {
-            refuse(label);
-        }
-        const destinations = new Set(
-            Object.values(
-                KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {},
-            ).flat(),
+        const change = notKeptAsStored(
+            provider,
+            storedProvider,
+            fieldPath,
+            value,
         );
-        for (const destination of destinations) {
-            const destinationPath = destination.split(".");
-            if (
-                valueAt(provider, destinationPath) !==
-                valueAt(storedProvider, destinationPath)
-            ) {
-                throw new KmsPlaceholderRefusedError(
-                    `${label} keeps a stored \${VAR} placeholder but ${destination} changes; send the value, a stored placeholder is not sent to a new address`,
-                );
-            }
+        if (change === "new") return refuse(label);
+        if (change) {
+            throw new KmsPlaceholderRefusedError(
+                `${label} keeps a stored \${VAR} placeholder but ${change.destination} changes; send the value, a stored placeholder is not sent to a new address`,
+            );
         }
     };
     visit(update, []);
+}
+
+/**
+ * Why an update of the tenant configuration may not bring one of the
+ * tenant's own secret references (`${env:EUDIPLO_<TENANT>__…}`,
+ * `${vault:<mount>/eudiplo/<tenant>/…}`) into a provider credential, or
+ * undefined when it brings none in. For a writer that does not manage the
+ * tenant's secrets (`secrets:manage`).
+ *
+ * A provider of the tenant's own sends its credential to an address the same
+ * configuration names, so whoever writes the configuration could otherwise
+ * name any secret among the tenant's own references, such as the variable a
+ * client's secret is read from, and have its value sent to a server of its
+ * choice. Where such a value may go is decided by `secrets:manage`: the
+ * writer names a secret of the tenant (`{ "secretRef": … }`), whose `uses`
+ * and `destinations` a client with that role set.
+ *
+ * A reference the stored configuration already holds at the same place of
+ * the provider with the same `id` and `type` is kept, as long as every
+ * setting that names where the provider's credentials are sent
+ * ({@link KMS_CREDENTIAL_DESTINATIONS}) stays the same.
+ *
+ * @param isOwn whether a credential is one of the tenant's own references
+ */
+export function newKmsOwnReferenceRefusal(
+    update: Pick<KmsConfig, "providers">,
+    stored: Pick<KmsConfig, "providers"> | null,
+    isOwn: (value: string) => boolean,
+): string | undefined {
+    const storedProviders = new Map(
+        (stored?.providers ?? []).map((provider) => [provider.id, provider]),
+    );
+    for (const [index, provider] of update.providers.entries()) {
+        // A provider of another shape is refused by the schema.
+        if (!provider || typeof provider !== "object") continue;
+        for (const { path, value } of kmsCredentials(provider)) {
+            if (!isOwn(value)) continue;
+            const label = `providers[${index}] ('${provider.id}').${path.join(".")}`;
+            const change = notKeptAsStored(
+                provider,
+                storedProviders.get(provider.id),
+                path,
+                value,
+            );
+            if (change === "new")
+                return `${label} names one of the tenant's own secret references, which only a caller with the secrets:manage role brings into a KMS provider credential. Name a secret of the tenant that lists ${kmsCredentialField(path)} in its uses and the origin of the address the credential is sent to in its destinations ({ "secretRef": "<id>" }), or send the request with a client that has secrets:manage`;
+            if (change)
+                return `${label} keeps a stored secret reference but ${change.destination} changes; only a caller with the secrets:manage role sends a secret reference of the tenant to a new address`;
+        }
+    }
+    return undefined;
 }

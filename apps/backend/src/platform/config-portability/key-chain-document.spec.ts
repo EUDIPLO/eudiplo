@@ -4,6 +4,7 @@ import { KeyChainEntity } from "../../crypto/key/entities/key-chain.entity.js";
 import {
     appliedKeyChainType,
     externalKeyIds,
+    holdsPrivateKeys,
     internalChainProblems,
     isInternalChainWithPrivateKeys,
     keyChainProviderChange,
@@ -407,5 +408,23 @@ describe("keyChainProviderChange", () => {
             }),
         );
         expect(change?.message).toContain("creates or imports its key there");
+    });
+});
+
+describe("holdsPrivateKeys", () => {
+    it.each([
+        ["private-jwk", true],
+        ["required", false],
+        ["external-reference", false],
+        ["regenerate", false],
+    ])(
+        "says for a %s key source whether the document holds private keys",
+        (type, expected) => {
+            expect(holdsPrivateKeys({ keySource: { type } })).toBe(expected);
+        },
+    );
+
+    it("finds none in a document without a key source", () => {
+        expect(holdsPrivateKeys({})).toBe(false);
     });
 });

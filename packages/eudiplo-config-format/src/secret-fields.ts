@@ -194,6 +194,16 @@ export function kmsSecretRefCredentials(
 }
 
 /**
+ * The field of the credential at `path` of a provider, as `<Kind>:<path>`
+ * with `*` for the provider and for every position in a list, such as
+ * `KmsConfig:providers.*.vaultToken`.
+ */
+export const kmsCredentialField = (path: readonly (string | number)[]) =>
+    `${KMS_CONFIG_KIND}:providers.*.${path
+        .map((part) => (typeof part === "number" ? "*" : part))
+        .join(".")}`;
+
+/**
  * How the credential at `path` of a provider is used: by the tenant whose
  * `kms.json` holds it, or the instance for the global file, sent to the
  * address its destination setting names.
@@ -224,9 +234,7 @@ export function kmsCredentialUse(
               : undefined;
     return {
         scope,
-        field: `${KMS_CONFIG_KIND}:providers.*.${path
-            .map((part) => (typeof part === "number" ? "*" : part))
-            .join(".")}`,
+        field: kmsCredentialField(path),
         ...(typeof destination === "string" ? { destination } : {}),
     };
 }

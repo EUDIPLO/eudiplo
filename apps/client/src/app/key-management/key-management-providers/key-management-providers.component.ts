@@ -16,7 +16,8 @@ import {
 import { tenantKmsConfigKeepingSchema, tenantKmsConfigSchema } from '../../utils/schemas';
 import { hostBoundProviderIds, hostBoundRefusal } from '../tenant-kms-config.schema';
 import {
-  KEY_ADMIN_FORBIDDEN_MESSAGE,
+  KMS_ADMIN_FORBIDDEN_MESSAGE,
+  KMS_ADMIN_ROLE,
   KEY_ADMIN_ROLE,
   KEY_CREATE_LOCKED_MESSAGE,
   KeyChainService,
@@ -129,7 +130,7 @@ export class KeyManagementProvidersComponent implements OnInit {
   providerLoadError = '';
   /**
    * Whether the backend answered the provider list with 400, as for a refused tenant
-   * configuration: only then can someone with `keys:export` help on this page.
+   * configuration: only then can someone with `kms:manage` help on this page.
    */
   providerLoadRefused = false;
   /**
@@ -151,10 +152,10 @@ export class KeyManagementProvidersComponent implements OnInit {
 
   /**
    * The tenant KMS configuration contains provider credentials and needs
-   * `keys:export`.
+   * `kms:manage`.
    */
   get canManageTenantConfig(): boolean {
-    return this.jwtService.hasRole('keys:export');
+    return this.jwtService.hasRole(KMS_ADMIN_ROLE);
   }
 
   /** The name the Secrets pages show for a credential's field. */
@@ -167,7 +168,7 @@ export class KeyManagementProvidersComponent implements OnInit {
 
   /**
    * The credentials of a tenant provider that name a secret of the tenant. Only the tenant
-   * configuration, which needs `keys:export`, shows them; global providers name none.
+   * configuration, which needs `kms:manage`, shows them; global providers name none.
    */
   namedSecrets(row: ProviderRow): KmsNamedSecret[] {
     return this.tenantConfigLoaded ? kmsSecretRefs(this.tenantConfig, row.name) : [];
@@ -328,7 +329,7 @@ export class KeyManagementProvidersComponent implements OnInit {
       openErrorSnackBar(
         this.snackBar,
         isForbidden(error)
-          ? KEY_ADMIN_FORBIDDEN_MESSAGE
+          ? KMS_ADMIN_FORBIDDEN_MESSAGE
           : getApiErrorMessage(error, 'Failed to save tenant KMS configuration'),
         'Dismiss'
       );
@@ -365,7 +366,7 @@ export class KeyManagementProvidersComponent implements OnInit {
       openErrorSnackBar(
         this.snackBar,
         isForbidden(error)
-          ? KEY_ADMIN_FORBIDDEN_MESSAGE
+          ? KMS_ADMIN_FORBIDDEN_MESSAGE
           : getApiErrorMessage(error, 'Failed to reset tenant KMS configuration'),
         'Dismiss'
       );

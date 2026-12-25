@@ -187,6 +187,19 @@ export class SecretResolver {
     }
 
     /**
+     * Whether `text` is one of the references of `tenantId`'s own: a
+     * variable of its prefix or one of its Vault secrets. False for text
+     * that is no valid reference.
+     */
+    isTenantsOwn(text: string, tenantId: string): boolean {
+        const parsed = parseSecretReference(text);
+        return (
+            parsed?.ok === true &&
+            this.policy.isTenantsOwn(parsed.reference, tenantId)
+        );
+    }
+
+    /**
      * Checks that the tenant may define a secret of its own that reads the
      * reference and may be used in `fields`, without reading it.
      *

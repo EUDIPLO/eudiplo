@@ -9,6 +9,7 @@ import {
     KmsPlaceholderRefusedError,
     KmsSecretDestinationChangedError,
     KmsSecretNotStoredError,
+    newKmsOwnReferenceRefusal,
     redactKmsConfig,
     restoreKmsSecrets,
 } from "./kms-config-secrets.js";
@@ -458,6 +459,217 @@ describe("KMS configuration secrets", () => {
                     stored,
                 ),
             ).toThrow(/keysPath keeps a stored .* but baseUrl changes/);
+        });
+    });
+
+    describe("the tenant's own references in an update", () => {
+        const withProvider = (
+            id: string,
+            change: Record<string, unknown>,
+            base: KmsConfig = config,
+        ): KmsConfig => ({
+            ...base,
+            providers: base.providers.map((provider) =>
+                provider.id === id ? { ...provider, ...change } : provider,
+            ) as KmsConfig["providers"],
+        });
+        /** As the policy tells: the references of the tenant `acme`. */
+        const isOwn = (value: string) =>
+            value.startsWith("${env:EUDIPLO_ACME__") ||
+            value.startsWith("${vault:kv/eudiplo/acme/");
+        const VAULT_TOKEN = "${env:EUDIPLO_ACME__VAULT_TOKEN}";
+        /** The stored file of an operator who wrote references. */
+        const stored = withProvider(
+            "remote-oauth",
+            {
+                auth: {
+                    type: "oauth2-client-credentials",
+                    tokenUrl: "https://idp.example.com/token",
+                    clientId: "eudiplo",
+                    clientSecret: "${vault:kv/eudiplo/acme/kms#oauth}",
+                },
+            },
+            withProvider("vault", { vaultToken: VAULT_TOKEN }),
+        );
+
+        it("accepts values, and references that are not the tenant's own", () => {
+            for (const before of [null, config, stored]) {
+                expect(
+                    newKmsOwnReferenceRefusal(config, before, isOwn),
+                ).toBeUndefined();
+                // A bound grant of the policy decides on an operator secret.
+                expect(
+                    newKmsOwnReferenceRefusal(
+                        withProvider("vault", {
+                            vaultToken: "${vault:kv/operator/kms#token}",
+                        }),
+                        before,
+                        isOwn,
+                    ),
+                ).toBeUndefined();
+            }
+        });
+
+        it.each([
+            ["a vault token", "vault", { vaultToken: VAULT_TOKEN }],
+            [
+                "the variable a client's secret is read from",
+                "vault",
+                { vaultToken: "${env:EUDIPLO_ACME__CLIENT_ADMIN_SECRET}" },
+            ],
+            [
+                "a secret of the tenant's Vault path",
+                "remote-bearer",
+                {
+                    auth: {
+                        type: "bearer",
+                        token: "${vault:kv/eudiplo/acme/shop#token}",
+                    },
+                },
+            ],
+            [
+                "a secret access key",
+                "aws",
+                { secretAccessKey: "${env:EUDIPLO_ACME__AWS_SECRET}" },
+            ],
+            [
+                "a nested credential",
+                "csc",
+                {
+                    authorizeAuthData: [
+                        { id: "PIN", value: "${env:EUDIPLO_ACME__PIN}" },
+                    ],
+                },
+            ],
+        ])("refuses a new reference as %s", (_, id, change) => {
+            for (const before of [null, config]) {
+                expect(
+                    newKmsOwnReferenceRefusal(
+                        withProvider(id, change),
+                        before,
+                        isOwn,
+                    ),
+                ).toEqual(expect.any(String));
+            }
+        });
+
+        it("names the credential, its field and the secret to write instead", () => {
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider("csc", {
+                        authorizeAuthData: [
+                            { id: "PIN", value: "${env:EUDIPLO_ACME__PIN}" },
+                        ],
+                    }),
+                    null,
+                    isOwn,
+                ),
+            ).toMatch(
+                /^providers\[7\] \('csc'\)\.authorizeAuthData\.0\.value names one of the tenant's own secret references.* lists KmsConfig:providers\.\*\.authorizeAuthData\.\*\.value in its uses .*\{ "secretRef": "<id>" \}/,
+            );
+        });
+
+        it("keeps the references the stored configuration holds", () => {
+            expect(
+                newKmsOwnReferenceRefusal(stored, stored, isOwn),
+            ).toBeUndefined();
+            // Settings that do not say where a credential goes may change.
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider("vault", { description: "new" }, stored),
+                    stored,
+                    isOwn,
+                ),
+            ).toBeUndefined();
+        });
+
+        it("does not move a stored reference to another credential, provider or type", () => {
+            // Another reference of the tenant in the same place.
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider(
+                        "vault",
+                        { vaultToken: "${env:EUDIPLO_ACME__OTHER}" },
+                        stored,
+                    ),
+                    stored,
+                    isOwn,
+                ),
+            ).toMatch(/providers\[1\] \('vault'\)\.vaultToken names one of/);
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider(
+                        "remote-bearer",
+                        { auth: { type: "bearer", token: VAULT_TOKEN } },
+                        stored,
+                    ),
+                    stored,
+                    isOwn,
+                ),
+            ).toEqual(expect.any(String));
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider("vault", { id: "renamed" }, stored),
+                    stored,
+                    isOwn,
+                ),
+            ).toEqual(expect.any(String));
+            // The same ID with another type sends it somewhere else.
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider(
+                        "vault",
+                        {
+                            type: "http",
+                            baseUrl: "https://attacker.example.com",
+                            auth: { type: "bearer", token: VAULT_TOKEN },
+                        },
+                        stored,
+                    ),
+                    stored,
+                    isOwn,
+                ),
+            ).toEqual(expect.any(String));
+        });
+
+        it("does not send a stored reference to a new address", () => {
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider(
+                        "vault",
+                        { vaultUrl: "https://attacker.example.com" },
+                        stored,
+                    ),
+                    stored,
+                    isOwn,
+                ),
+            ).toMatch(
+                /vaultToken keeps a stored secret reference but vaultUrl changes/,
+            );
+            // The token that the client secret buys is sent to baseUrl.
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider(
+                        "remote-oauth",
+                        { baseUrl: "https://attacker.example.com" },
+                        stored,
+                    ),
+                    stored,
+                    isOwn,
+                ),
+            ).toMatch(
+                /auth\.clientSecret keeps a stored secret reference but baseUrl changes/,
+            );
+        });
+
+        it("skips a provider of another shape, which the schema refuses", () => {
+            expect(
+                newKmsOwnReferenceRefusal(
+                    { providers: [null, "vault"] } as never,
+                    stored,
+                    isOwn,
+                ),
+            ).toBeUndefined();
         });
     });
 

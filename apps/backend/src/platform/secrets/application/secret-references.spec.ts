@@ -88,6 +88,20 @@ describe("SecretReferences", () => {
         );
     });
 
+    it("tells a tenant's own references, and none without a policy", () => {
+        const { secrets } = stubSecretReferences();
+
+        expect(secrets.isTenantsOwn(own, "acme")).toBe(true);
+        expect(secrets.isTenantsOwn(own, "beta")).toBe(false);
+        expect(
+            secrets.isTenantsOwn("${vault:kv/operator/kms#token}", "acme"),
+        ).toBe(false);
+        // No reference: a literal, or a malformed one.
+        expect(secrets.isTenantsOwn("plain-key", "acme")).toBe(false);
+        expect(secrets.isTenantsOwn("${vault:kv}", "acme")).toBe(false);
+        expect(new SecretReferences().isTenantsOwn(own, "acme")).toBe(false);
+    });
+
     describe("assertOwn", () => {
         const scope = "acme";
         const fields = ["WebhookEndpoint:auth.config.value", "Client:secret"];

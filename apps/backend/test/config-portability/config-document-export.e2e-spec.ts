@@ -12,6 +12,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { AuditLogService } from "../../src/audit-log/audit-log.service.js";
 import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
 import {
     KeyChainEntity,
@@ -91,6 +92,19 @@ describe("single-resource configuration documents", () => {
                 kmsProvider: "db",
                 usage: KeyUsage.Sign,
             });
+    }
+
+    /** The `key_chain_exported` entry of the request with this ID. */
+    async function keyExportEntry(requestId: string) {
+        const entries = await app
+            .get(AuditLogService)
+            .listByTenant(
+                "demo",
+                { actionType: ["key_chain_exported"], requestId },
+                10,
+            );
+        expect(entries).toHaveLength(1);
+        return entries[0];
     }
 
     function download(auth: string, kind: string, id: string) {
@@ -590,11 +604,18 @@ describe("single-resource configuration documents", () => {
                 await token(adminClientId("demo"), adminSecret),
                 "KeyChain",
                 keyChain.id,
-            ).expect(200);
+            )
+                .set("x-request-id", "document-without-key")
+                .expect(200);
 
             expect(response.body.spec.keySource.type).toBe("required");
             expect(response.body.spec.keySource.publicJwk.x).toBeDefined();
             expect(JSON.stringify(response.body)).not.toMatch(/"d":/);
+            // Recorded as an export of the key chain, without its private key.
+            expect(await keyExportEntry("document-without-key")).toMatchObject({
+                actorType: "client",
+                after: { id: keyChain.id, privateKey: false },
+            });
         } finally {
             settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
         }
@@ -606,10 +627,22 @@ describe("single-resource configuration documents", () => {
             await token(adminClientId("demo"), adminSecret),
             "KeyChain",
             keyChain.id,
-        ).expect(200);
+        )
+            .set("x-request-id", "document-with-key")
+            .expect(200);
 
         expect(response.body.spec.keySource.type).toBe("private-jwk");
         expect(response.body.spec.keySource.jwk.d).toBeDefined();
+        // Recorded as an export of the key chain that held private keys,
+        // without them.
+        const entry = await keyExportEntry("document-with-key");
+        expect(entry).toMatchObject({
+            actorType: "client",
+            after: { id: keyChain.id, privateKey: true },
+        });
+        expect(JSON.stringify(entry)).not.toContain(
+            response.body.spec.keySource.jwk.d,
+        );
     });
 
     it("needs tenant:admin for a key chain and a managing role for other kinds", async () => {

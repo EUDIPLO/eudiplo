@@ -34,6 +34,12 @@ import { hasHttpStatus } from '../utils/error-message';
 export const KEY_CHAIN_ROLES: Role[] = ['issuance:read', 'presentation:read', 'keys:manage'];
 
 /**
+ * The role that reads and changes the tenant's own KMS provider settings. It includes
+ * `keys:manage`, and `keys:export` and `tenant:admin` include it.
+ */
+export const KMS_ADMIN_ROLE: Role = 'kms:manage';
+
+/**
  * The role that creates, imports, changes, rotates and deletes key chains,
  * requests their certificates and sets the default access key chain.
  */
@@ -42,8 +48,9 @@ export const KEY_ADMIN_ROLE: Role = 'keys:manage';
 /** Says where a caller without `keys:manage` would be offered to create a key chain. */
 export const KEY_CREATE_LOCKED_MESSAGE = 'Creating key chains needs the keys:manage role.';
 
-/** Message shown when the backend rejects a key administration request. */
-export const KEY_ADMIN_FORBIDDEN_MESSAGE = 'This action requires the keys:export role';
+/** Message shown when the backend rejects a change of the tenant's KMS provider settings. */
+export const KMS_ADMIN_FORBIDDEN_MESSAGE =
+  'This action requires the kms:manage role, which keys:export and tenant:admin include';
 
 /** True when the SDK error is the backend's 403 response. */
 export function isForbidden(error: unknown): boolean {
@@ -98,14 +105,14 @@ export class KeyChainService {
 
   /**
    * The tenant's own configuration and the effective one. Answers 400 with the reason while the
-   * tenant's providers do not load. Requires keys:export.
+   * tenant's providers do not load. Requires kms:manage.
    */
   async getTenantKmsConfig(): Promise<KmsTenantConfigResponseDto> {
     const response = await keyChainControllerGetTenantKmsConfig();
     return response.data as KmsTenantConfigResponseDto;
   }
 
-  /** Requires keys:export. */
+  /** Requires kms:manage. */
   async updateTenantKmsConfig(config: KmsConfigDto): Promise<KmsTenantConfigResponseDto> {
     const response = await keyChainControllerUpdateTenantKmsConfig({
       body: config,
@@ -113,7 +120,7 @@ export class KeyChainService {
     return response.data as KmsTenantConfigResponseDto;
   }
 
-  /** Requires keys:export. */
+  /** Requires kms:manage. */
   async deleteTenantKmsConfig(): Promise<void> {
     await keyChainControllerDeleteTenantKmsConfig();
   }

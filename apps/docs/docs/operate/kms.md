@@ -391,9 +391,10 @@ load: the tenant's key operations and
 startup logs the tenant. Set the variable, or replace the providers with `PUT`
 or remove them with `DELETE`.
 
-Manage them through the API (role `keys:export`, which `tenant:admin` and
-`tenants:manage` include, because the configuration contains provider
-credentials):
+Manage them through the API. The configuration contains provider
+credentials and decides where the tenant's keys are held, so it has a role of
+its own, `kms:manage`, which includes `keys:manage` and which `keys:export`,
+`tenant:admin` and `tenants:manage` include:
 
 | Request                                  | Effect                                                                     |
 | ---------------------------------------- | -------------------------------------------------------------------------- |
@@ -418,7 +419,9 @@ provider with the same `id` and `type`. Any other value replaces the
 credential. `<redacted>` for a credential that is not stored, for example of
 a global provider copied from `effectiveConfig`, is rejected with `400`. So
 are a new `${VAR}` placeholder outside a credential
-([below](#placeholders-in-a-tenant-kmsjson)), a `pkcs11` provider, mTLS
+([below](#placeholders-in-a-tenant-kmsjson)), a new secret reference of the
+tenant's own in a credential when the caller lacks `secrets:manage`
+([below](#secret-references-in-a-tenant-kmsjson)), a `pkcs11` provider, mTLS
 authentication and an `aws-kms` provider without credentials
 ([below](#files-and-aws-credentials-only-in-the-catalogue)), a server the
 outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), and the
@@ -477,7 +480,7 @@ A credential of a tenant's own provider can name a
   not `<redacted>`. A `PUT` sends it as it is, and may change the address it
   is sent to: the secret's `destinations` decide, not the rule above for
   stored credentials.
-- Naming a secret needs `keys:export`, as every change of the tenant's
+- Naming a secret needs `kms:manage`, as every change of the tenant's
   providers does; `secrets:manage` decides which secrets may be used where,
   but cannot change which provider names one. A secret that a provider names
   cannot be deleted (`409`), and `GET /api/secrets/{id}` lists the provider
@@ -512,8 +515,10 @@ instance's environment:
   and the import of a configuration bundle reject a setting other than a
   credential that contains `${VAR}` with `400` (plan issue
   `KMS_PLACEHOLDER_REFUSED`), also for one of the tenant's own variables.
-  Secret references are accepted, and a whole `${VAR}` in a credential is
-  stored as the reference `${env:VAR}`. Write
+  Secret references are accepted, a new one of the tenant's own only from a
+  caller with `secrets:manage`
+  ([below](#secret-references-in-a-tenant-kmsjson)), and a whole `${VAR}` in
+  a credential is stored as the reference `${env:VAR}`. Write
   placeholders to the `kms.json` of the tenant's configuration folder
   yourself, which the startup import applies, or have the tenant send the
   value. A value that the stored configuration already holds in the same field of the provider with the same `id` and
@@ -545,9 +550,10 @@ what it may name:
 
 - The tenant chooses both the reference and the server the credential goes to,
   so only references in its own namespace are accepted. Its own secrets may go
-  to any server the outbound URL policy allows. Other fields of the tenant
+  to any server the outbound URL policy allows, which a client with
+  `secrets:manage` decides (next item). Other fields of the tenant
   cannot name a secret that the `kms.json` names, so a client without
-  `keys:export` cannot have a credential sent to its own server
+  `kms:manage` cannot have a credential sent to its own server
   ([Grants](secret-references.md#grants)). A secret of the instance or of
   another tenant is outside its namespace and is refused with `400` (plan issue
   `KMS_SETTING_REFUSED`). An operator secret it may use only for one server is
@@ -556,6 +562,21 @@ what it may name:
   for `aws-kms`), not against the provider's `id` or position, which the
   tenant chooses: a provider named like the operator's gets the secret only
   for the granted server.
+- Only a caller with `secrets:manage`, which `tenant:admin` includes, brings
+  a reference of the tenant's own namespace into a credential through
+  `PUT /api/key-chain/providers/config`. The namespace also holds secrets
+  that `kms:manage` alone must not get, such as the variable a client
+  secret is read from when a tenant folder or bundle is applied, and the
+  request chooses the server the value is sent to. A caller without
+  `secrets:manage` is answered with `400` for a new reference. It keeps a
+  stored one, in the same credential of the provider with the same `id` and
+  `type`, as long as the settings that say where the provider's credentials
+  are sent (`vaultUrl`, `baseUrl`, `auth.tokenUrl`, `tokenUrl`) stay the
+  same, and it can
+  [name a secret of the tenant](#credentials-that-name-a-secret) whose
+  `uses` and `destinations` allow the credential. A bundle sent to the API
+  and the `kms.json` of a tenant folder are not affected: `tenant:admin` and
+  the operator write them.
 - A provider with a reference counts as shared, like one with a `${VAR}`
   placeholder: EUDIPLO keeps the tenant to its own keys on it
   ([shared providers](#keys-of-a-provider-that-tenants-share)).

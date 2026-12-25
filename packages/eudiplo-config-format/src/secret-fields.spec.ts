@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
     KEY_CHAIN_PRIVATE_KEY_FIELDS,
+    kmsCredentialField,
     kmsCredentials,
+    kmsCredentialUse,
     kmsNamedSecrets,
     kmsReservedFor,
     kmsSecretRefCredentials,
@@ -449,6 +451,21 @@ describe("secret policy file", () => {
         ['"text"', "the file is no JSON object"],
     ])("refuses %s", (text, message) => {
         expect(() => parseSecretPolicyFile(text)).toThrow(message);
+    });
+});
+
+describe("the field of a KMS credential", () => {
+    it("names a credential by its path, with * for the provider and positions", () => {
+        expect(kmsCredentialField(["vaultToken"])).toBe(
+            "KmsConfig:providers.*.vaultToken",
+        );
+        expect(kmsCredentialField(["authorizeAuthData", 2, "value"])).toBe(
+            "KmsConfig:providers.*.authorizeAuthData.*.value",
+        );
+        // The field a use of the credential is checked with.
+        expect(
+            kmsCredentialUse(tenant, { type: "http" }, ["auth", "token"]).field,
+        ).toBe(kmsCredentialField(["auth", "token"]));
     });
 });
 

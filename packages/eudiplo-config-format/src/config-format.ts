@@ -43,7 +43,7 @@ import {
 
 export const CONFIG_FORMATS = {
     Tenant: { slug: "tenant", file: "TenantConfigFile", version: 6 },
-    Client: { slug: "client", file: "ClientConfigFile", version: 4 },
+    Client: { slug: "client", file: "ClientConfigFile", version: 5 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 3 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
     KeyChainDefaults: {
@@ -1337,6 +1337,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // deferred issuance) and secrets:manage, and a secret that names a
         // secret of the tenant ({ "secretRef": … }): a v3 spec is a valid v4
         // spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "client-v5-kms-manage",
+        kind: "Client",
+        from: 4,
+        to: 5,
+        // v5 only accepts one more role, kms:manage (the tenant's KMS
+        // provider settings), which keys:export includes: a v4 spec is a
+        // valid v5 spec.
         migrate: (spec) => ({ spec }),
     },
     {
