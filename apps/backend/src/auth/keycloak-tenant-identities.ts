@@ -1,0 +1,77 @@
+import { BadGatewayException, type Logger } from "@nestjs/common";
+
+/** The user and client attribute, and token claim, that names the tenant. */
+export const TENANT_ATTRIBUTE = "tenant_id";
+
+const PAGE_SIZE = 100;
+const REMOVE_BATCH = 10;
+const MAX_PASSES = 3;
+
+/**
+ * Every item of a Keycloak list: pages until an empty one, as Keycloak may
+ * return a page with fewer items than asked for before the last.
+ */
+export async function allKeycloakPages<T>(
+    page: (query: { first: number; max: number }) => Promise<T[]>,
+): Promise<T[]> {
+    const items: T[] = [];
+    for (let first = 0; ; first += PAGE_SIZE) {
+        const next = await page({ first, max: PAGE_SIZE });
+        if (next.length === 0) return items;
+        items.push(...next);
+    }
+}
+
+/**
+ * Removes what `list` finds until it finds nothing, so that an account
+ * created or shifted to another page meanwhile is found too. An account
+ * someone else removed first counts as removed. Returns how many were
+ * removed; fails when some are still there after a few passes.
+ */
+export async function removeAllListed<T>(
+    list: () => Promise<T[]>,
+    remove: (item: T) => Promise<unknown>,
+): Promise<number> {
+    let removed = 0;
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+        const found = await list();
+        if (found.length === 0) return removed;
+        for (let start = 0; start < found.length; start += REMOVE_BATCH) {
+            const batch = found.slice(start, start + REMOVE_BATCH);
+            await Promise.all(
+                batch.map((item) => ignoreNotFound(remove(item))),
+            );
+            removed += batch.length;
+        }
+    }
+    if ((await list()).length === 0) return removed;
+    throw new Error("Keycloak still lists accounts of the tenant");
+}
+
+async function ignoreNotFound(request: Promise<unknown>): Promise<void> {
+    try {
+        await request;
+    } catch (error) {
+        const status = (error as { response?: { status?: number } } | null)
+            ?.response?.status;
+        if (status !== 404) throw error;
+    }
+}
+
+/**
+ * Runs requests to Keycloak that a change of a tenant depends on. A failure
+ * is logged with its cause and answered with 502 and `message`, which must
+ * say what did not happen.
+ */
+export async function orBadGateway<T>(
+    logger: Logger,
+    message: string,
+    run: () => Promise<T>,
+): Promise<T> {
+    try {
+        return await run();
+    } catch (error) {
+        logger.error(message, error instanceof Error ? error.stack : error);
+        throw new BadGatewayException(message, { cause: error });
+    }
+}

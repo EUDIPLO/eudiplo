@@ -103,6 +103,15 @@ export class IdpManagedClientsProvider extends ClientsProvider {
         this.unsupported();
     }
 
+    /** EUDIPLO neither sees nor changes the provider's clients. */
+    removeTenantClients(_tenantId: string): Promise<number> {
+        return Promise.resolve(0);
+    }
+
+    countTenantClients(_tenantId: string): Promise<number> {
+        return Promise.resolve(0);
+    }
+
     /**
      * Nothing to import: a configuration folder is imported through the
      * config bundle plan, which never calls this.

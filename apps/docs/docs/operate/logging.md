@@ -312,6 +312,13 @@ GET /api/admin/audit-logs/search?from=2026-11-17T14:00:00Z&to=2026-11-17T14:30:0
 
 The web client keeps its filters in the URL, so a filtered view can be shared.
 
+Deleting a tenant does not delete its entries. When a tenant is created later with
+the same ID, the entries of the deleted one stay in the database (table
+`tenant_action_log`, marked with `formerTenant`), but the lists and exports of
+the new tenant leave them out. The limits below apply to them separately.
+With Keycloak, `tenant_deleted` records how many accounts went with the tenant
+(`after.removedUsers`, `after.removedClients`).
+
 The audit log is kept forever unless the operator limits it. Tenants cannot
 delete entries; a daily job at 03:00 applies these limits to every tenant:
 

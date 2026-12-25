@@ -241,6 +241,33 @@ describe("KeycloakClientsProvider.addClient", () => {
         );
     });
 
+    it.each([
+        ["a new secret when asked for one", { newSecret: true }, "new"],
+        ["no new secret otherwise", undefined, undefined],
+    ])("gives an adopted client %s", async (_name, options, secret) => {
+        const { provider: clients, kc } = provider({
+            kcClient: { id: "kc-app", attributes: { tenant_id: "tenant-1" } },
+        });
+        const generateNewClientSecret = vi
+            .fn()
+            .mockResolvedValue({ value: "new" });
+        Object.assign(kc.clients, { generateNewClientSecret });
+
+        const { clientSecret } = await clients.addClient(
+            "tenant-1",
+            dto,
+            options,
+        );
+
+        expect(clientSecret).toBe(secret);
+        expect(generateNewClientSecret).toHaveBeenCalledTimes(secret ? 1 : 0);
+        // The old secret must not get the new roles.
+        if (secret)
+            expect(
+                generateNewClientSecret.mock.invocationCallOrder[0],
+            ).toBeLessThan(kc.clients.update.mock.invocationCallOrder[0]);
+    });
+
     it("gives a new client the requested roles", async () => {
         const { provider: clients, kc } = provider({});
         kc.clients.create.mockResolvedValue({ id: "kc-new" });

@@ -46,10 +46,13 @@ import {
 import { ClientIdTaken } from "../client/domain/client-data.js";
 import { Role } from "../roles/role.enum.js";
 import { TokenPayload } from "../token.decorator.js";
+import { USERS_PROVIDER, UsersProvider } from "../user/user.provider.js";
 import {
     type DefaultKeyChains,
     defaultKeyChainsOrNull,
+    TENANT_DELETING,
     type TenantData,
+    TenantIdentitiesRemain,
     type TenantUpdate,
     TenantVariablePrefixTaken,
 } from "./domain/tenant-data.js";
@@ -92,6 +95,7 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         private readonly outboundUrlPolicy: OutboundUrlPolicyService,
         @Inject(TENANT_VARIABLE_NAMESPACES)
         private readonly variableNamespaces: TenantVariableNamespaceRegistry,
+        @Inject(USERS_PROVIDER) private readonly users: UsersProvider,
     ) {
         this.tenantTotal = metricService.getUpDownCounter("tenant_total", {
             description: "Total number of tenants",
@@ -207,10 +211,15 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
                 validationResult.data.statusListPublication,
             );
             // ID is always derived from folder name, not from config file
-            await this.createTenant({
-                ...validationResult.data,
-                id: tenantId,
-            } as CreateTenant);
+            await this.createTenant(
+                {
+                    ...validationResult.data,
+                    id: tenantId,
+                } as CreateTenant,
+                undefined,
+                undefined,
+                { startupImport: true },
+            );
             await this.configOwnershipService.markApplied({
                 tenantId,
                 kind: "Tenant",
@@ -376,12 +385,15 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
     /**
      * Create a new tenant.
      * @param data
+     * @param options.startupImport Whether the config folder is imported, see
+     * `separateFromFormerTenant`
      * @returns The created tenant with optional client credentials (if roles were specified)
      */
     async createTenant(
         data: CreateTenant,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        { startupImport = false }: { startupImport?: boolean } = {},
     ) {
         const adminClientId = `${data.id}-admin`;
         // An empty list asks for no admin client, like no list.
@@ -408,9 +420,13 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
             : await this.tenantSharingPrefix(data.id);
         if (sharing !== undefined)
             throw new TenantVariablePrefixTaken(data.id, sharing);
+        const reused =
+            !existed &&
+            (await this.separateFromFormerTenant(data.id, startupImport));
         const tenant = await this.tenantRepository.save({
             ...data,
             id: data.id,
+            ...(reused && { tokensValidAfter: new Date() }),
         });
         // A create of a colliding ID that ran at the same time, here or on
         // another replica, passed the check above too: the new tenant gives
@@ -431,11 +447,15 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
 
         if (adminRoles) {
             // Creating an existing tenant again updates its admin client.
-            const client = await this.clients.addClient(tenant.id, {
-                clientId: adminClientId,
-                description: `auto generated admin client for tenant ${tenant.id}`,
-                roles: [Role.Clients, ...adminRoles],
-            });
+            const client = await this.clients.addClient(
+                tenant.id,
+                {
+                    clientId: adminClientId,
+                    description: `auto generated admin client for tenant ${tenant.id}`,
+                    roles: [Role.Clients, ...adminRoles],
+                },
+                { newSecret: true },
+            );
             // Return the client credentials for one-time display
             clientCredentials = {
                 clientId: client.clientId,
@@ -459,6 +479,61 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         }
 
         return result;
+    }
+
+    /**
+     * Keeps a new tenant apart from a deleted one with the same ID: refuses
+     * the ID while the identity provider still has accounts for it, and takes
+     * the old audit log entries out of the new tenant's view.
+     *
+     * The startup import may create a tenant for accounts that exist already,
+     * as with a prepared realm or after a database reset. It is refused only
+     * when the audit log shows that the ID had a tenant in this database.
+     * @returns Whether the ID had a tenant before
+     */
+    private async separateFromFormerTenant(
+        tenantId: string,
+        startupImport: boolean,
+    ): Promise<boolean> {
+        const reused = await this.tenantActionLogService.hasEntries(tenantId);
+        const [users, clients] = await Promise.all([
+            this.users.countTenantUsers(tenantId),
+            this.clients.countTenantClients(tenantId),
+        ]);
+        if (users + clients > 0) {
+            if (reused || !startupImport)
+                throw new TenantIdentitiesRemain(tenantId, users, clients);
+            this.logger.warn(
+                `[${tenantId}] Keycloak already has ${users} user(s) and ${clients} client(s) of this new tenant; they can use it`,
+            );
+        }
+        if (reused)
+            await this.tenantActionLogService.setAsideFormerTenant(tenantId);
+        return reused;
+    }
+
+    /**
+     * The tenant that a token of the identity provider names.
+     * @param issuedAt The token's `iat`, in seconds
+     * @returns `"former"` for a token issued before the tenant was created
+     * with the ID of a deleted one: it may belong to that one; `"deleting"`
+     * while the tenant's delete runs
+     * @throws TenantNotFound
+     */
+    async getTenantOfToken(
+        id: string,
+        issuedAt: number | undefined,
+    ): Promise<TenantData | "former" | "deleting"> {
+        const { tenant, tokensValidAfter } =
+            await this.tenantRepository.getForToken(id);
+        if (tokensValidAfter?.getTime() === TENANT_DELETING.getTime())
+            return "deleting";
+        // iat has whole seconds, so a token of the same second passes.
+        const current =
+            !tokensValidAfter ||
+            (issuedAt !== undefined &&
+                issuedAt >= Math.floor(tokensValidAfter.getTime() / 1000));
+        return current ? tenant : "former";
     }
 
     /**
@@ -554,7 +629,9 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
     }
 
     /**
-     * Deletes a tenant by ID
+     * Deletes a tenant by ID, its accounts at the identity provider first:
+     * while one is left, the tenant stays and the delete can be repeated.
+     * For an ID without a tenant it removes accounts a former one left.
      * @param tenantId The ID of the tenant to delete
      */
     async deleteTenant(
@@ -563,6 +640,12 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         requestMeta?: AuditLogRequestMeta,
     ) {
         const existingTenant = await this.tenantRepository.findById(tenantId);
+
+        const { removedClients, removedUsers } = existingTenant
+            ? await this.whileRefusingTokens(tenantId, () =>
+                  this.removeIdentities(tenantId),
+              )
+            : await this.removeIdentities(tenantId);
 
         //delete all files associated with the tenant
         await this.filesService.deleteByTenant(tenantId);
@@ -578,8 +661,46 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
                 before: existingTenant
                     ? this.sanitizeTenantForLog(existingTenant)
                     : undefined,
+                after:
+                    removedUsers + removedClients > 0
+                        ? { removedUsers, removedClients }
+                        : undefined,
                 requestMeta,
             });
+        }
+    }
+
+    private async removeIdentities(tenantId: string) {
+        const removedClients = await this.clients.removeTenantClients(tenantId);
+        const removedUsers = await this.users.removeTenantUsers(tenantId);
+        return { removedClients, removedUsers };
+    }
+
+    /**
+     * Refuses the identity provider's tokens for the tenant during `run`, so
+     * that the tenant cannot create accounts while they are removed. A
+     * failure gives access back. After a crash the tenant stays refused until
+     * its delete is repeated.
+     */
+    private async whileRefusingTokens<T>(
+        tenantId: string,
+        run: () => Promise<T>,
+    ): Promise<T> {
+        const { tokensValidAfter } =
+            await this.tenantRepository.getForToken(tenantId);
+        await this.tenantRepository.update(tenantId, {
+            tokensValidAfter: TENANT_DELETING,
+        });
+        try {
+            return await run();
+        } catch (error) {
+            // The value from before a crashed or parallel delete is unknown.
+            const interrupted =
+                tokensValidAfter?.getTime() === TENANT_DELETING.getTime();
+            await this.tenantRepository.update(tenantId, {
+                tokensValidAfter: interrupted ? new Date() : tokensValidAfter,
+            });
+            throw error;
         }
     }
 

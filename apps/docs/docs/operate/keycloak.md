@@ -20,7 +20,10 @@ authorization server) is a different setup, configured per tenant in the
 
 - Keycloak 22 or later, reachable from the EUDIPLO backend and from browsers
 - EUDIPLO and the web client deployed at their final HTTPS URLs
-- A realm for EUDIPLO, for example `eudiplo`
+- A realm for EUDIPLO, for example `eudiplo`. Do not share it between EUDIPLO
+  instances: a tenant ID means the same tenant for all of them, and
+  [deleting a tenant](#5-delete-a-tenant) deletes its people and clients in the
+  realm
 
 EUDIPLO uses two Keycloak clients:
 
@@ -202,7 +205,7 @@ roles from groups stay. An update without `roles` keeps all of them.
 Creating a client whose ID already exists in Keycloak with the `tenant_id` of
 the tenant takes over that Keycloak client and replaces its EUDIPLO realm roles
 the same way. This happens when `POST /api/tenant` is sent again for the
-tenant's `<tenant>-admin` client, and when `POST /api/client`, a configuration
+tenant's `<tenant>-admin` client, which then also gets a new secret, and when `POST /api/client`, a configuration
 bundle or a tenant folder creates a client that exists in Keycloak but not
 among EUDIPLO's clients of the tenant. Through `POST /api/client` or a bundle
 import, the caller must be allowed to manage that Keycloak client, as for an
@@ -212,6 +215,44 @@ taken over.
 
 **Checkpoint:** sign in to the web client as a tenant user. The dashboard loads
 and shows only that tenant's data.
+
+## 5. Delete a tenant
+
+`DELETE /api/tenant/{id}`, or deleting the tenant in the web client, also
+removes the tenant's accounts from the realm, before the tenant itself:
+
+| In Keycloak | What happens |
+| --- | --- |
+| Clients whose `tenant_id` attribute is the tenant ID, and clients EUDIPLO lists for the tenant that lack the attribute but put the ID into their tokens | Deleted |
+| Users whose `tenant_id` attribute is the tenant ID | Deleted |
+| Such a user who has `tenants:manage` or a role of another Keycloak client, such as `realm-management` or another application, also from a group or composite role | Keeps the account and roles and loses only `tenant_id` |
+| Everything else, `eudiplo-ui`, `eudiplo-admin` and the `AUTH_CLIENT_ID` client included | Not touched |
+
+EUDIPLO cannot see that a person uses another application of the realm when
+that application needs no client role. Before you delete the tenant, remove the
+`tenant_id` attribute of people whose account must stay.
+
+If Keycloak fails on the way, the request answers `502` and the tenant stays,
+but some of its people and clients may already be gone. Send the request again
+until it answers `204`.
+
+`POST /api/tenant` answers `409` while Keycloak still has users or clients for
+the ID, such as those of a tenant that an earlier version of EUDIPLO deleted:
+they could use the new tenant. `DELETE /api/tenant/{id}` removes them, also
+when no tenant has the ID. A client that you created in Keycloak yourself, with
+a mapper that writes the ID into `tenant_id`, counts too but is not deleted:
+remove it or its mapper in Keycloak. To keep the accounts, for example after a
+database reset, let the startup import create the tenant. The startup import of
+a config folder creates a tenant for people already in the realm and logs a
+warning, unless the audit log shows that the ID had a tenant before; then it
+skips the tenant with an error.
+
+Without `OIDC_AUDIENCE`, a client that such a tenant kept in Keycloak gets `401`
+until EUDIPLO [takes it over](#4-give-people-access).
+
+EUDIPLO finds people by the attribute of their own account. If `tenant_id` comes
+from a group, an LDAP mapper or an identity provider mapper, remove it there
+before you delete the tenant.
 
 ## Troubleshooting
 
@@ -223,5 +264,8 @@ and shows only that tenant's data.
 | API calls return 401 since `OIDC_AUDIENCE` was set   | The token's `aud` lacks the value                           | Add the audience mapper to a realm default client scope, as in [step 2](#2-configure-eudiplo). Clients that existed before the scope became a default need it added in each client's **Client scopes** tab |
 | API calls return 401 "This token was issued to a client of the realm that EUDIPLO does not manage" | Without `OIDC_AUDIENCE`, the token's `azp` is not `eudiplo-ui`, `AUTH_CLIENT_ID` (with `AUTH_CLIENT_SECRET` set) or a client EUDIPLO manages | Get the token with one of these clients, create the client through EUDIPLO, or set `OIDC_AUDIENCE` as in [step 2](#2-configure-eudiplo) |
 | `This endpoint requires a tenant context`            | User token has no `tenant_id` claim, or it names a tenant that does not exist | Add the mapper from [step 3](#3-put-the-tenant-into-user-tokens) and check the user's attribute against the tenant ID |
+| API calls return 401 "This token was issued before its tenant was created; get a new one" | The tenant ID belonged to a deleted tenant before, and the token is older than the new tenant or has no `iat` | Sign in again, or request a new token |
+| `POST /api/tenant` returns 409 "Keycloak still has accounts for the tenant ID …" | Users or clients of the realm carry the tenant ID, such as those of a deleted tenant | See [Delete a tenant](#5-delete-a-tenant) |
+| `DELETE /api/tenant/{id}` returns 502 "Keycloak did not remove every …" | Keycloak failed on the way; the log has the cause | Send the request again until it answers `204` |
 | `403` on an endpoint                                 | Missing realm role                                          | Assign the role listed for the endpoint in the [roles reference](../reference/roles.md#endpoints) |
 | `403` "Cannot grant …" or "Cannot manage …"          | The roles involved go beyond the caller's own               | Assign the realm role to the caller in Keycloak ([granting roles](../reference/roles.md#granting-roles)). A target with a `realm-management` role or another client role can only be managed in Keycloak |

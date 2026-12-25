@@ -51,6 +51,13 @@ export interface TenantData {
      * cannot reach a response or an audit entry.
      */
     statusListPublication?: StatusListPublication | null;
+    /**
+     * Refuses tokens of the identity provider issued before the tenant was
+     * created with the ID of a deleted one, and every token while the tenant
+     * is deleted (`TENANT_DELETING`). Only read by `getForToken`, so it
+     * cannot reach a response or an audit entry.
+     */
+    tokensValidAfter?: Date | null;
     clients?: ClientData[];
 }
 export type TenantUpdate = Partial<Omit<TenantData, "id" | "clients">>;
@@ -60,6 +67,23 @@ export class TenantNotFound extends NotFoundError {
         this.name = "TenantNotFound";
     }
 }
+
+/**
+ * The identity provider still holds accounts for a tenant ID no tenant has,
+ * such as those of a tenant an earlier version deleted: the new tenant would
+ * admit them.
+ */
+export class TenantIdentitiesRemain extends ConflictError {
+    constructor(tenantId: string, users: number, clients: number) {
+        super(
+            `Keycloak still has accounts for the tenant ID '${tenantId}' (${users} user(s), ${clients} client(s)), which could use the new tenant. Choose another ID, or remove them: DELETE /api/tenant/${tenantId} removes all but clients that were created directly in Keycloak.`,
+        );
+        this.name = "TenantIdentitiesRemain";
+    }
+}
+
+/** `tokensValidAfter` of a tenant whose delete runs: no token is that new. */
+export const TENANT_DELETING = new Date(8.64e15);
 
 /**
  * A tenant ID maps to the same variable prefix, `EUDIPLO_<TENANT>__`, as the

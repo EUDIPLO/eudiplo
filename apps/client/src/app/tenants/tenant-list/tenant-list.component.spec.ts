@@ -232,7 +232,10 @@ describe('TenantListComponent errors', () => {
 
   it('says why the tenants could not be loaded', async () => {
     stubFetch(403, { statusCode: 403, message: 'Forbidden resource' });
-    const component = new TenantListComponent({ open: vi.fn() } as never);
+    const component = new TenantListComponent(
+      { open: vi.fn() } as never,
+      { authMode: 'keycloak' } as never
+    );
 
     await component.loadTenants();
 
@@ -243,7 +246,7 @@ describe('TenantListComponent errors', () => {
     stubFetch(409, { statusCode: 409, message: 'Tenant is file-managed' });
     vi.stubGlobal('prompt', () => 't-1');
     const snackBar = { open: vi.fn() };
-    const component = new TenantListComponent(snackBar as never);
+    const component = new TenantListComponent(snackBar as never, { authMode: 'keycloak' } as never);
 
     component.deleteTenant({ id: 't-1', name: 'Tenant' } as never);
 
@@ -260,7 +263,7 @@ describe('TenantListComponent errors', () => {
     const prompt = vi.fn<typeof globalThis.prompt>(() => 't-1');
     vi.stubGlobal('prompt', prompt);
     const snackBar = { open: vi.fn() };
-    const component = new TenantListComponent(snackBar as never);
+    const component = new TenantListComponent(snackBar as never, { authMode: 'keycloak' } as never);
     component.tenants = [
       { id: 't-1', name: 'Tenant' },
       { id: 't-2', name: 'Tenant' },
@@ -274,6 +277,7 @@ describe('TenantListComponent errors', () => {
 
     expect(prompt).toHaveBeenCalledOnce();
     expect(prompt.mock.lastCall?.[0]).toContain('Delete tenant "Tenant" (t-1) and all its data?');
+    expect(prompt.mock.lastCall?.[0]).toContain('deleted in Keycloak');
     expect(component.tenants.map((t) => t.id)).toEqual(['t-2']);
     expect(snackBar.open.mock.lastCall?.[0]).toBe('Tenant deleted successfully');
     expect(component.deletingId).toBeUndefined();
@@ -283,7 +287,7 @@ describe('TenantListComponent errors', () => {
     const fetchSpy = stubFetch(200, {});
     vi.stubGlobal('prompt', () => 'Tenant');
     const snackBar = { open: vi.fn() };
-    const component = new TenantListComponent(snackBar as never);
+    const component = new TenantListComponent(snackBar as never, { authMode: 'keycloak' } as never);
 
     await component.deleteTenant({ id: 't-1', name: 'Tenant' } as never);
 

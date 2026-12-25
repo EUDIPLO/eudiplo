@@ -9624,13 +9624,17 @@ export type TenantControllerInitTenantData = {
 
 export type TenantControllerInitTenantErrors = {
     /**
-     * The admin client ID `<id>-admin` is used by another tenant or the root client, or the ID maps to the same variable prefix (`EUDIPLO_<TENANT>__`) as a stored tenant, such as `acme_shop` next to `acme-shop`
+     * The admin client ID `<id>-admin` is used by another tenant or the root client, or the ID maps to the same variable prefix (`EUDIPLO_<TENANT>__`) as a stored tenant, such as `acme_shop` next to `acme-shop`, or Keycloak still has users or clients whose tenant is this ID
      */
     409: unknown;
     /**
      * With `OIDC_PROVIDER=generic`, `roles` are refused: the identity provider manages the clients
      */
     501: unknown;
+    /**
+     * Keycloak could not be asked for users and clients of this ID; the tenant was not created
+     */
+    502: unknown;
 };
 
 export type TenantControllerInitTenantResponses = {
@@ -9649,6 +9653,13 @@ export type TenantControllerDeleteTenantData = {
     };
     query?: never;
     url: '/api/tenant/{id}';
+};
+
+export type TenantControllerDeleteTenantErrors = {
+    /**
+     * Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again
+     */
+    502: unknown;
 };
 
 export type TenantControllerDeleteTenantResponses = {

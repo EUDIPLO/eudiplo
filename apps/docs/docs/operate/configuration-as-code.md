@@ -148,7 +148,9 @@ file to at least the stored generation shown under **Settings > Config
 Portability**.
 
 A folder of a tenant that does not exist yet is imported only if it contains
-`info.json`. String values can reference environment variables as `${VAR}` or
+`info.json`. With Keycloak, it is skipped with an error when a
+[deleted tenant](keycloak.md#5-delete-a-tenant) had the ID and its accounts are
+still there. String values can reference environment variables as `${VAR}` or
 `${VAR:default}`; a placeholder without a default whose variable is unset
 fails the import of that tenant while other tenants continue. A
 whole `${VAR}` in a secret field is a secret reference instead, read when the

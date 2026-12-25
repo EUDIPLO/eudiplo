@@ -68,7 +68,7 @@ A `.jsonl` file holds one JSON object per line, UTF-8, each line ending in `\n`;
 - **Certificates**: for each key chain its ID, description, usage, KMS provider and external key IDs, the active, previous and root certificate chains (PEM), the retired keys with their certificates, the credential headers (`x5u`, certificate thumbprint and the protected mDOC `x5chain`), rotation settings and times, and `activePublicKey`, `previousPublicKey` and `rootPublicKey`: only the public members (`kty`, `alg`, `kid`, `use`, `crv`, `x`, `y`, `n`, `e`) of the stored keys, also for the retired keys.
 - **Credential configuration versions**: every stored version of each credential configuration with its content; credential configurations hold no secrets. Sessions name the versions they were issued under (`credentialConfigVersions`).
 - **Trust list versions**: every published version with its data, entity configuration and signed JWT.
-- **Legal holds**, **session logs**, **audit log**: every stored column, the fields the API returns.
+- **Legal holds**, **session logs**, **audit log**: every stored column, the fields the API returns. Audit log entries of a deleted tenant that had the same ID are left out.
 
 Not exported: secrets and private keys in any form, the stored values of the tenant's [secrets](../operate/secrets.md) (`configuration.json` holds each secret without it), the values listed above, caches, the webhook delivery sequence and per-endpoint delivery state (with its signing secret), the configuration import journal, the sign-ins of the [OpenID Provider](../operate/oidc-provider.md), active-credential slots, trust list sequence counters and the state of running authorization flows (nonces, DPoP proofs, interactive and chained authorization sessions).
 

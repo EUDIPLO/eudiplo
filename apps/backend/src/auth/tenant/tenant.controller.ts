@@ -62,7 +62,12 @@ export class TenantController {
     @ApiResponse({
         status: 409,
         description:
-            "The admin client ID `<id>-admin` is used by another tenant or the root client, or the ID maps to the same variable prefix (`EUDIPLO_<TENANT>__`) as a stored tenant, such as `acme_shop` next to `acme-shop`",
+            "The admin client ID `<id>-admin` is used by another tenant or the root client, or the ID maps to the same variable prefix (`EUDIPLO_<TENANT>__`) as a stored tenant, such as `acme_shop` next to `acme-shop`, or Keycloak still has users or clients whose tenant is this ID",
+    })
+    @ApiResponse({
+        status: 502,
+        description:
+            "Keycloak could not be asked for users and clients of this ID; the tenant was not created",
     })
     @ApiResponse({
         status: 501,
@@ -113,8 +118,17 @@ export class TenantController {
      * Deletes a tenant by ID
      * @param id The ID of the tenant to delete
      */
-    @ApiOperation({ summary: "Delete a tenant by ID" })
+    @ApiOperation({
+        summary: "Delete a tenant by ID",
+        description:
+            "Deletes the tenant with its data and, with Keycloak, its users and clients there. A user with `tenants:manage` or roles of another Keycloak client only loses the tenant. For an ID without a tenant, it removes the users and clients Keycloak still has for it.",
+    })
     @ApiResponse({ status: 204, description: "Tenant deleted" })
+    @ApiResponse({
+        status: 502,
+        description:
+            "Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again",
+    })
     @Delete(":id")
     @HttpCode(204)
     deleteTenant(

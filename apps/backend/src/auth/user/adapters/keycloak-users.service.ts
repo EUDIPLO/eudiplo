@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
+import type UserRepresentation from "@keycloak/keycloak-admin-client/lib/defs/userRepresentation.js";
 import { Credentials } from "@keycloak/keycloak-admin-client/lib/utils/auth.js";
 import {
     ConflictException,
     Injectable,
+    Logger,
     NotFoundException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -11,6 +13,12 @@ import { decodeJwt } from "jose";
 import { keycloakAuthorizationRoles } from "../../keycloak-authorization-roles.js";
 import { syncEudiploRealmRoles } from "../../keycloak-realm-roles.js";
 import { ROLE_MODEL_11_MARKER } from "../../keycloak-role-model-upgrade.js";
+import {
+    allKeycloakPages,
+    orBadGateway,
+    removeAllListed,
+    TENANT_ATTRIBUTE,
+} from "../../keycloak-tenant-identities.js";
 import { allRoles, isRole, Role } from "../../roles/role.enum.js";
 import { ManagedUserDto } from "../dto/managed-user.dto.js";
 import type { CreateUser, UpdateUser } from "../schemas/create-user.schema.js";
@@ -19,6 +27,7 @@ import { UsersProvider } from "../user.provider.js";
 @Injectable()
 export class KeycloakUsersProvider extends UsersProvider {
     private kc!: KeycloakAdminClient;
+    private readonly logger = new Logger(KeycloakUsersProvider.name);
 
     constructor(private readonly configService: ConfigService) {
         super();
@@ -190,6 +199,111 @@ export class KeycloakUsersProvider extends UsersProvider {
 
         this.ensureTenantOwnership(tenantId, user, "deleted");
         await this.kc.users.del({ id: userId });
+    }
+
+    /**
+     * Deletes the people of the tenant from Keycloak. A person with rights
+     * beyond the tenant only loses its `tenant_id`, so that no operator or
+     * user of another application is deleted with a tenant.
+     */
+    removeTenantUsers(tenantId: string): Promise<number> {
+        return orBadGateway(
+            this.logger,
+            `Keycloak did not remove every user of tenant '${tenantId}', so the tenant was not deleted. Some of its users and clients may already be removed. Delete the tenant again.`,
+            () => {
+                let applications: Promise<string[]> | undefined;
+                return removeAllListed(
+                    () => this.kcUsersOf(tenantId),
+                    async (user) => {
+                        const id = user.id!;
+                        applications ??= this.kcClientsWithRoles();
+                        if (
+                            await this.hasRightsBeyondTenant(
+                                id,
+                                await applications,
+                            )
+                        ) {
+                            this.logger.warn(
+                                `User '${id}' keeps the Keycloak account when tenant '${tenantId}' is deleted, without ${TENANT_ATTRIBUTE}: it has ${Role.Tenants} or roles of another client`,
+                            );
+                            await this.removeTenantAttribute(user);
+                        } else {
+                            await this.kc.users.del({ id });
+                        }
+                    },
+                );
+            },
+        );
+    }
+
+    countTenantUsers(tenantId: string): Promise<number> {
+        return orBadGateway(
+            this.logger,
+            `Keycloak did not list the users with ${TENANT_ATTRIBUTE} '${tenantId}', so the tenant was not created. Send the request again.`,
+            async () => (await this.kcUsersOf(tenantId)).length,
+        );
+    }
+
+    /** The people whose tenant is exactly this one. */
+    private async kcUsersOf(tenantId: string): Promise<UserRepresentation[]> {
+        const quoted = tenantId.replace(/["\\]/g, "\\$&");
+        const users = await allKeycloakPages((query) =>
+            this.kc.users.find({
+                ...query,
+                q: `${TENANT_ATTRIBUTE}:"${quoted}"`,
+            }),
+        );
+        // Keycloak's search ignores case, tenant IDs do not.
+        return users.filter(
+            (user) => this.getTenantOwnerFromKcUser(user) === tenantId,
+        );
+    }
+
+    /**
+     * Whether a person manages tenants or has roles of a Keycloak client,
+     * such as `realm-management` or another application's. The roles of
+     * Keycloak's account console, which everyone has, do not count. Roles from
+     * groups and composite roles do: a deleted account cannot be restored.
+     */
+    private async hasRightsBeyondTenant(
+        userId: string,
+        kcClientIds: string[],
+    ): Promise<boolean> {
+        const realmRoles = await this.kc.users.listCompositeRealmRoleMappings({
+            id: userId,
+        });
+        if (realmRoles.some((role) => role.name === Role.Tenants)) return true;
+        for (const clientUniqueId of kcClientIds) {
+            const roles = await this.kc.users.listCompositeClientRoleMappings({
+                id: userId,
+                clientUniqueId,
+            });
+            if (roles.length > 0) return true;
+        }
+        return false;
+    }
+
+    /** Internal IDs of the Keycloak clients that define roles. */
+    private async kcClientsWithRoles(): Promise<string[]> {
+        const clients = await allKeycloakPages((query) =>
+            this.kc.clients.find(query),
+        );
+        const withRoles: string[] = [];
+        for (const { id, clientId } of clients) {
+            if (!id || clientId === "account") continue;
+            const roles = await this.kc.clients.listRoles({ id });
+            if (roles.length > 0) withRoles.push(id);
+        }
+        return withRoles;
+    }
+
+    /** Keycloak clears the fields an update with attributes leaves out. */
+    private async removeTenantAttribute(
+        user: UserRepresentation,
+    ): Promise<void> {
+        const { [TENANT_ATTRIBUTE]: _tenant, ...attributes } =
+            user.attributes ?? {};
+        await this.kc.users.update({ id: user.id! }, { ...user, attributes });
     }
 
     private getTenantOwnerFromKcUser(user: any): string | undefined {
