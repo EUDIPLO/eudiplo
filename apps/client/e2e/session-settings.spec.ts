@@ -4,7 +4,8 @@ import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant, tenantRequest } from './support/tenants';
 
-// Saves the Session Settings of a tenant in a browser, and checks that Enter in a field of a
+// Saves the Session Settings of a tenant in a browser, says to a caller without tenant:admin
+// that a shorter TTL needs that role, and checks that Enter in a field of a
 // file-managed tenant's settings sends nothing: the form is locked by the click guard on Save,
 // which an implicit submission also passes through.
 
@@ -60,8 +61,8 @@ test.describe('a tenant of its own', () => {
     expect(writes).toHaveLength(1);
 
     const inEffect = page.getByRole('region', { name: 'In effect' });
-    await expect(inEffect.getByText('1 day')).toBeVisible();
-    await expect(inEffect.getByText(/^Anonymize/)).toBeVisible();
+    await expect(inEffect.getByText('1 day', { exact: true })).toBeVisible();
+    await expect(inEffect.getByText('Anonymize', { exact: true })).toBeVisible();
     await expect(page.getByText('No changes')).toBeVisible();
 
     const stored = await tenantRequest(tenant, 'GET', '/session-config');
@@ -70,24 +71,51 @@ test.describe('a tenant of its own', () => {
     // Enter in a field saves too, as the locked test below relies on.
     await ttl.fill('604800');
     await ttl.press('Enter');
-    await expect(inEffect.getByText('7 days')).toBeVisible();
+    await expect(inEffect.getByText('7 days', { exact: true })).toBeVisible();
     expect(writes).toHaveLength(2);
 
     // Keeping sessions for a shorter time removes data sooner, which a manage role of one side
-    // may not decide: the backend's reason is shown and the stored TTL stays.
+    // may not decide. The page says so above the form and, once the value is shorter than the
+    // TTL in effect, under the field; Save then sends nothing and the stored TTL stays.
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Your role can keep data longer' })
+    ).toContainText('need the tenant:admin role');
     await ttl.fill('3600');
+    await expect(ttl).toHaveAccessibleDescription(
+      /Shorter than the 7 days in effect, so saving it needs the tenant:admin role\./
+    );
     await ttl.press('Enter');
-    // Without a stored evidence retention the evidence follows the TTL, so the reason names both.
     await expect(
       page.getByText(
-        'Removing data sooner (ttlSeconds, evidenceRetentionSeconds) requires the tenant:admin role',
+        'Not saved: the change to the session TTL removes data sooner than the settings in effect. Removing data sooner needs the tenant:admin role',
         { exact: false }
       )
     ).toBeVisible();
-    expect(writes).toHaveLength(3);
-    await expect(inEffect.getByText('7 days')).toBeVisible();
+    expect(writes).toHaveLength(2);
+    await expect(ttl).toBeFocused();
+    await expect(inEffect.getByText('7 days', { exact: true })).toBeVisible();
     const kept = await tenantRequest(tenant, 'GET', '/session-config');
     expect(await kept.json()).toMatchObject({ ttlSeconds: 604800 });
+
+    // The page judges as the backend does: what it refuses to send, the backend refuses too,
+    // for each period, and what it lets through is stored.
+    for (const [setting, hint] of [
+      ['evidenceRetentionSeconds', 'Shorter than the 7 days in effect'],
+      ['logRetentionSeconds', 'Logs are now kept until their session is deleted'],
+    ] as const) {
+      const field = page.locator(`input[formcontrolname="${setting}"]`);
+      await field.fill('3600');
+      await expect(field).toHaveAccessibleDescription(new RegExp(hint));
+      await field.fill('');
+    }
+    for (const setting of ['ttlSeconds', 'evidenceRetentionSeconds', 'logRetentionSeconds']) {
+      const refused = await tenantRequest(tenant, 'PUT', '/session-config', { [setting]: 3600 });
+      expect(refused.status, setting).toBe(403);
+      expect(await refused.json(), setting).toMatchObject({
+        code: 'RETENTION_SHORTENED',
+        settings: expect.arrayContaining([setting]),
+      });
+    }
 
     // A reload shows what was saved.
     await page.reload();

@@ -28,6 +28,8 @@ import type { CreateFederationTrustAnchorDto } from '@eudiplo/sdk-core';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
+import { otherSideRefusal } from '../../common/other-side';
+import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { type CreatedForForm, openedFromForm } from '../../common/return-to-form';
 import { ReturnToFormComponent } from '../../common/return-to-form.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
@@ -70,6 +72,7 @@ type JwksValue = CreateFederationTrustAnchorDto['jwks'];
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    RestrictionNoticeComponent,
     ReturnToFormComponent,
     DocsLinkComponent,
   ],
@@ -105,7 +108,8 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
     }),
   });
 
-  private readonly references = inject(FederationTrustAnchorReferences);
+  /** Read by the template for the notice that another side names the trust anchor. */
+  readonly references = inject(FederationTrustAnchorReferences);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   @ViewChild('pageHeading') private readonly pageHeading?: ElementRef<HTMLElement>;
@@ -178,7 +182,8 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
 
   /** Save stays focusable while a save runs, so its tooltip says why it waits. */
   get saveTooltip(): string {
-    return this.saving ? 'Saving the trust anchor…' : '';
+    // A side the caller does not manage names the trust anchor: the backend refuses the save.
+    return this.saving ? 'Saving the trust anchor…' : this.references.otherSideNotice();
   }
 
   hasUnsavedChanges(): boolean {
@@ -199,6 +204,11 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
           { name: 'Federation Keys', controls: [jwks] },
         ],
       });
+      return;
+    }
+    const otherSide = this.references.otherSideNotice();
+    if (otherSide) {
+      openErrorSnackBar(this.snackBar, otherSide);
       return;
     }
     // The backend refuses an entity ID change while configurations name the stored one.
@@ -240,17 +250,36 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
       );
       await this.router.navigate(['/federation-trust-anchor', saved.id]);
     } catch (error) {
+      const failed = this.anchorId
+        ? 'Failed to update the trust anchor'
+        : 'Failed to register the trust anchor';
       openErrorSnackBar(
         this.snackBar,
-        showIssuesAtFields(
-          this.form,
-          error,
-          this.anchorId
-            ? 'Failed to update the trust anchor'
-            : 'Failed to register the trust anchor',
-          // The JWK set is one editor, so its issues are shown there.
-          (path) => (path.startsWith('jwks.') ? 'jwks' : path)
-        )
+        // A configuration of a side the caller does not manage names the entity ID: the stored
+        // one or, after a change, the new one, which the form can undo.
+        (this.anchorId
+          ? this.entityIdChanged
+            ? otherSideRefusal(
+                error,
+                failed,
+                'this trust anchor or its new entity ID',
+                'changing it',
+                'If only the new entity ID is in use, keeping the stored one lets the other changes save.'
+              )
+            : otherSideRefusal(error, failed, 'this trust anchor')
+          : otherSideRefusal(
+              error,
+              failed,
+              'a trust anchor with this entity ID',
+              'registering it'
+            )) ??
+          showIssuesAtFields(
+            this.form,
+            error,
+            failed,
+            // The JWK set is one editor, so its issues are shown there.
+            (path) => (path.startsWith('jwks.') ? 'jwks' : path)
+          )
       );
       // The backend found configurations naming the stored entity ID; show its current state.
       if (hasHttpStatus(error, 409) && this.storedEntityId)

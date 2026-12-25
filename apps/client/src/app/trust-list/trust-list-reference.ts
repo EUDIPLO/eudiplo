@@ -66,3 +66,36 @@ export function presentationConfigReferencesTrustList(
     )
   );
 }
+
+/** A reference of the issuance configuration to a wallet provider trust list. */
+interface WalletProviderTrustListRef {
+  trustListId?: string;
+  url?: string;
+}
+
+/** The parts of the issuance configuration that name wallet provider trust lists. */
+export interface WalletProviderTrustListSource {
+  walletProviderTrustLists?: WalletProviderTrustListRef[] | null;
+  authorizationServers?:
+    { walletProviderTrustLists?: WalletProviderTrustListRef[] | null }[] | null;
+}
+
+/**
+ * True when the issuance configuration checks wallet attestations against the trust list: in its
+ * own `walletProviderTrustLists` or in those of an authorization server, by `trustListId` or by
+ * URL.
+ */
+export function issuanceConfigReferencesTrustList(
+  config: WalletProviderTrustListSource | undefined,
+  list: ManagedTrustList
+): boolean {
+  const refs = [
+    ...(config?.walletProviderTrustLists ?? []),
+    ...(config?.authorizationServers ?? []).flatMap(
+      (server) => server.walletProviderTrustLists ?? []
+    ),
+  ];
+  return refs.some(
+    (ref) => ref.trustListId?.trim() === list.id || urlNamesTrustList(ref.url, list)
+  );
+}

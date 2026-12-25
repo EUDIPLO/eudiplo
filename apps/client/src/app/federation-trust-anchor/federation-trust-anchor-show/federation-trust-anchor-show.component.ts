@@ -16,6 +16,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
+import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
@@ -54,6 +55,7 @@ interface PinnedKey {
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    RestrictionNoticeComponent,
     DocsLinkComponent,
   ],
   templateUrl: './federation-trust-anchor-show.component.html',

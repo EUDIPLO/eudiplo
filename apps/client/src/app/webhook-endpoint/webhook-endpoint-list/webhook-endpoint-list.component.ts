@@ -21,7 +21,7 @@ import { focusRowAfterRemoval } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { JwtService } from '../../services/jwt.service';
-import { getApiErrorMessage } from '../../utils/error-message';
+import { changeErrorMessage } from '../../common/other-side';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
@@ -158,7 +158,12 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
       console.error('Delete error:', error);
       openErrorSnackBar(
         this.snackBar,
-        getApiErrorMessage(error, 'Failed to delete webhook endpoint')
+        changeErrorMessage(
+          error,
+          'Failed to delete webhook endpoint',
+          'this webhook endpoint',
+          'deleting it'
+        )
       );
     } finally {
       this.deleting.delete(endpoint.id);

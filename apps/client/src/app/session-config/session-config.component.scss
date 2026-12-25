@@ -39,6 +39,13 @@
   }
 }
 
+// Under a field: why saving its value needs another role
+.needs-admin {
+  display: block;
+  color: var(--mat-sys-on-surface);
+  font-weight: 500;
+}
+
 // Full Delete: what it removes for good
 .info-box.warning {
   background: color-mix(in srgb, var(--eudiplo-warning) 10%, var(--mat-sys-surface));

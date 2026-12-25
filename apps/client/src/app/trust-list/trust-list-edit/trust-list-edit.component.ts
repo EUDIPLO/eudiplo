@@ -60,6 +60,13 @@ import { ConfigOwnershipDirective } from '../../config-portability/config-owners
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
+import { otherSideReason, otherSideRefusal, otherSideUsesOf } from '../../common/other-side';
+import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
+import { trustListOtherSideNotice } from '../trust-list-other-side';
+import {
+  type WalletProviderTrustListSource,
+  issuanceConfigReferencesTrustList,
+} from '../trust-list-reference';
 import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
 import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../common/focus-if-lost.util';
 import {
@@ -194,6 +201,7 @@ const CREATED_KEY_CHAIN_NAMES: Record<TrustListKeyChainUsage, string> = {
     CertificateInputComponent,
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
+    RestrictionNoticeComponent,
     LoadErrorComponent,
     DocsLinkComponent,
   ],
@@ -603,6 +611,23 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
   }
 
   /**
+   * Says above the form that a side the caller does not manage references the list, as far as
+   * the caller's read roles show it: the backend then refuses the save.
+   */
+  otherSideNotice = '';
+
+  /** Why Save is not available right now; '' while it is. */
+  get saveTooltip(): string {
+    return this.saving ? 'Saving the trust list…' : this.otherSideNotice;
+  }
+
+  private async loadOtherSideNotice(): Promise<void> {
+    const list = this.trustList;
+    if (!list) return;
+    this.otherSideNotice = await trustListOtherSideNotice(this.injector, list);
+  }
+
+  /**
    * Looks up once whether the issuance configuration uses this list for wallet attestations; only
    * with issuance:read, which reading it needs. Without it the backend still refuses such a save.
    */
@@ -618,20 +643,9 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     }
     try {
       const config = (await this.injector.get(IssuanceConfigService).getConfig()) as
-        | {
-            walletProviderTrustLists?: { trustListId?: string }[];
-            authorizationServers?: { walletProviderTrustLists?: { trustListId?: string }[] }[];
-          }
-        | undefined;
-      const refs = [
-        ...(config?.walletProviderTrustLists ?? []),
-        ...(config?.authorizationServers ?? []).flatMap(
-          (server) => server.walletProviderTrustLists ?? []
-        ),
-      ];
-      this.walletAttestationReference = refs.some(
-        (ref) => ref.trustListId?.trim() === this.trustListId
-      );
+        WalletProviderTrustListSource | undefined;
+      this.walletAttestationReference =
+        !!this.trustList && issuanceConfigReferencesTrustList(config, this.trustList);
     } catch {
       // When it fails, the backend still refuses such a save.
       this.walletAttestationReference = undefined;
@@ -1013,6 +1027,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       this.syncPolicyControls();
       this.syncProfileControls();
       void this.loadWalletReferences();
+      void this.loadOtherSideNotice();
       this.showStoredAddressGaps();
       this.showUpgradeGaps();
       this.revalidateSigningKeyChain();
@@ -1245,6 +1260,11 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       this.showWhatBlocksSaving();
       return;
     }
+    // A side the caller does not manage references the list: Save says so, as does its tooltip.
+    if (this.otherSideNotice) {
+      openErrorSnackBar(this.snackBar, this.otherSideNotice);
+      return;
+    }
     if (this.saveRefused) {
       openErrorSnackBar(
         this.snackBar,
@@ -1280,9 +1300,25 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       this.router.navigate(['/trust-list', this.trustListId ?? formValue.id]);
     } catch (error) {
       console.error('Failed to save trust list:', error);
+      const failed = 'Failed to save trust list';
+      // The form did not see the reference, for want of a read role: it says so from now on.
+      if (this.trustListId) {
+        const uses = otherSideUsesOf(error);
+        if (uses.length) this.otherSideNotice = otherSideReason('this trust list', uses);
+      }
       openErrorSnackBar(
         this.snackBar,
-        showIssuesAtFields(this.form, error, 'Failed to save trust list', trustListControlPath)
+        // A list that a side the caller does not manage references, or a new one
+        // under an ID such a side already references.
+        (this.trustListId
+          ? otherSideRefusal(error, failed, 'this trust list')
+          : otherSideRefusal(
+              error,
+              failed,
+              'a trust list with this ID',
+              'creating it',
+              'Or choose another ID.'
+            )) ?? showIssuesAtFields(this.form, error, failed, trustListControlPath)
       );
       for (const entity of this.entitiesArray.controls as FormGroup[]) {
         if (Object.values(entity.controls).some((control) => control.hasError('server'))) {

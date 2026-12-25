@@ -3,6 +3,8 @@ import {
   sessionConfigControllerGetConfig,
   sessionConfigControllerUpdateConfig,
   sessionConfigControllerResetConfig,
+  sessionControllerGetSessionStats,
+  type SessionRetentionDto,
   SessionStorageConfig,
   UpdateSessionConfigDto,
 } from '@eudiplo/sdk-core';
@@ -18,6 +20,9 @@ export const cleanupModes: { value: SessionCleanupMode; label: string; descripti
   },
 ];
 
+/** How long the form waits for the settings in effect before it shows without them. */
+const LOOKUP_TIMEOUT_MS = 10_000;
+
 @Injectable({
   providedIn: 'root',
 })
@@ -28,6 +33,20 @@ export class SessionConfigService {
   async getConfig(): Promise<SessionStorageConfig | null> {
     const response = await sessionConfigControllerGetConfig<true>({});
     return response.data;
+  }
+
+  /**
+   * The settings in effect: the tenant's values, else the global defaults of
+   * the instance. `GET /api/session/stats` reports them with its counts, which
+   * the time range keeps empty.
+   */
+  async getRetentionInEffect(): Promise<SessionRetentionDto> {
+    const response = await sessionControllerGetSessionStats<true>({
+      query: { createdFrom: new Date().toISOString() },
+      // The form waits for the answer; a stalled request must not keep it from showing.
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
+    return response.data.retention;
   }
 
   /**

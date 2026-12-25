@@ -12,6 +12,7 @@
   @if (isEditMode && trustListId) {
     <app-config-ownership-notice kind="TrustList" [resourceId]="trustListId" />
   }
+  <app-restriction-notice [message]="otherSideNotice" />
   <header class="page-header">
     <div class="heading">
       <span class="form-avatar" aria-hidden="true"><mat-icon>shield</mat-icon></span>
@@ -754,9 +755,9 @@
           #saveButton
           matButton="filled"
           type="submit"
-          [disabled]="saving"
+          [disabled]="saving || !!otherSideNotice"
           disabledInteractive
-          [matTooltip]="saving ? 'Saving the trust list…' : ''"
+          [matTooltip]="saveTooltip"
           appConfigManaged
           managedKind="TrustList"
           [managedResourceId]="trustListId || ''"

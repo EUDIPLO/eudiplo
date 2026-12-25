@@ -281,4 +281,55 @@ describe('FederationTrustAnchorShowComponent', () => {
     expect(component.loadError).toBe('');
     await vi.waitFor(() => expect(document.activeElement?.tagName).toBe('H2'));
   });
+
+  it('says before the edit that a side the caller does not manage names the trust anchor', async () => {
+    const { fixture } = render({ roles: ['issuance:manage', 'presentation:read'] });
+    const element = await loaded(fixture);
+
+    expect(
+      element.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim()
+    ).toBe(
+      'The presentation side uses this trust anchor (1 verification config), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+    );
+  });
+
+  it('shows no such notice to a caller who manages both sides, or only reads', async () => {
+    const both = render();
+    expect(
+      (await loaded(both.fixture)).querySelector('app-restriction-notice [role="status"] span')
+    ).toBeNull();
+    TestBed.resetTestingModule();
+
+    const reader = render({ roles: ['issuance:read', 'presentation:read'] });
+    expect(
+      (await loaded(reader.fixture)).querySelector('app-restriction-notice [role="status"] span')
+    ).toBeNull();
+  });
+
+  it('says what a reference it cannot see would mean for a change', async () => {
+    const { fixture } = render({ roles: ['presentation:manage'] });
+    const element = await loaded(fixture);
+
+    expect(element.textContent?.replace(/\s+/g, ' ')).toContain(
+      'If it does, changing the trust anchor also needs the issuance:manage role.'
+    );
+    expect(element.querySelector('app-restriction-notice [role="status"] span')).toBeNull();
+  });
+
+  it('says the same for verification configs it cannot see', async () => {
+    const { fixture } = render({ roles: ['issuance:manage'] });
+    const element = await loaded(fixture);
+
+    expect(element.textContent?.replace(/\s+/g, ' ')).toContain(
+      'If one does, changing the trust anchor also needs the presentation:manage role.'
+    );
+  });
+
+  it('does not tell a reader what a change would need', async () => {
+    const { fixture } = render({ roles: ['issuance:read'] });
+    const element = await loaded(fixture);
+
+    expect(element.textContent).toContain('You need the presentation:read role');
+    expect(element.textContent).not.toContain('also needs');
+  });
 });

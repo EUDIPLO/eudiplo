@@ -27,6 +27,8 @@ import { JwtService } from '../../services/jwt.service';
 import { SECRET_ROLES } from '../../secrets/secret.service';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
+import { changeErrorMessage, otherSideReason, otherSideUsesOf } from '../../common/other-side';
+import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
@@ -62,6 +64,7 @@ import { DocsLinkComponent } from '../../docs/docs-link.component';
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    RestrictionNoticeComponent,
     DatePipe,
     DocsLinkComponent,
   ],
@@ -93,6 +96,12 @@ export class WebhookEndpointShowComponent implements OnInit {
   resuming = false;
   /** While a signing secret is generated; the action waits for it. */
   rotatingSecret = false;
+  /**
+   * That a side the caller does not manage uses the endpoint, as the backend
+   * said when it refused a change; the page says so from then on. It cannot
+   * look this up before: stored sessions and waiting events count too.
+   */
+  otherSideNotice = '';
 
   /** Takes the focus after a successful Retry, which removed the focused Retry button. */
   @ViewChild('pageHeading') private readonly pageHeading?: ElementRef<HTMLElement>;
@@ -197,7 +206,10 @@ export class WebhookEndpointShowComponent implements OnInit {
       })
       .catch((error) => {
         console.error('Resume error:', error);
-        openErrorSnackBar(this.snackBar, getApiErrorMessage(error, 'Failed to resume deliveries'));
+        openErrorSnackBar(
+          this.snackBar,
+          this.changeError(error, 'Failed to resume deliveries', 'sending its events again')
+        );
       })
       .finally(() => (this.resuming = false));
   }
@@ -228,10 +240,20 @@ export class WebhookEndpointShowComponent implements OnInit {
         console.error('Signing secret error:', error);
         openErrorSnackBar(
           this.snackBar,
-          getApiErrorMessage(error, 'Failed to generate a signing secret')
+          this.changeError(error, 'Failed to generate a signing secret', 'a new signing secret')
         );
       })
       .finally(() => (this.rotatingSecret = false));
+  }
+
+  /**
+   * Message for a refused or failed change. A refusal because another side
+   * uses the endpoint also stays on the page, for the actions not tried yet.
+   */
+  private changeError(error: unknown, fallback: string, action: string): string {
+    const uses = otherSideUsesOf(error);
+    if (uses.length) this.otherSideNotice = otherSideReason('this webhook endpoint', uses);
+    return changeErrorMessage(error, fallback, 'this webhook endpoint', action);
   }
 
   /** How EUDIPLO authenticates to the endpoint, as the list's badge says it. */
@@ -308,7 +330,7 @@ export class WebhookEndpointShowComponent implements OnInit {
       .catch((error) => {
         openErrorSnackBar(
           this.snackBar,
-          getApiErrorMessage(error, 'Failed to delete webhook endpoint')
+          this.changeError(error, 'Failed to delete webhook endpoint', 'deleting it')
         );
         console.error('Delete error:', error);
       })

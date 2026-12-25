@@ -128,6 +128,12 @@ the global default, so removing a longer tenant value with `null` or with
 `logRetentionSeconds` where logs were kept until their session is deleted. Without `tenant:admin` such a
 request answers `403` with code `RETENTION_SHORTENED` and the `settings`
 concerned; longer periods and `anonymize` stay with the two manage roles.
+For a user without `tenant:admin` the Web Client says so on the page, shows the
+value in effect next to a global default, does not offer Full Delete where
+sessions are anonymized, and does not send a period shorter than the one in
+effect. It does not know the global default of a setting the tenant stores, so
+a cleared field and **Reset to Defaults** are sent, and the refusal names the
+settings concerned.
 Changing `keepIssuanceRecords`, and `DELETE /api/session-config` while it is
 stored, needs `tenant:admin` too. Every change is recorded in the audit log
 (`session_config_updated`, `session_config_reset`) with the stored settings

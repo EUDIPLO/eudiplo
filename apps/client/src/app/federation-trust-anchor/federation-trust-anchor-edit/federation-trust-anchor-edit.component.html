@@ -41,6 +41,7 @@
       linkLabel="Open trust anchor"
     />
   } @else {
+    <app-restriction-notice [message]="references.otherSideNotice()" />
     <form #formElement [formGroup]="form" (ngSubmit)="onSubmit()">
       <!-- Each section: what it is for on the left, its fields on the right -->
       <section class="form-section" aria-labelledby="anchor-heading">
@@ -150,7 +151,7 @@
         <button
           matButton="filled"
           type="submit"
-          [disabled]="saving"
+          [disabled]="saving || !!references.otherSideNotice()"
           disabledInteractive
           [matTooltip]="saveTooltip"
           appConfigManaged

@@ -2,6 +2,8 @@ import { inject, Injectable } from '@angular/core';
 import type { PresentationConfig } from '@eudiplo/sdk-core';
 import { IssuanceConfigService } from '../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
+import { otherSideReason, otherSideUsesSeen } from '../common/other-side';
+import { type ConfigurationSide, SHARED_WRITE_ROLES } from '../services/resource-roles';
 import { JwtService } from '../services/jwt.service';
 import {
   issuanceConfigNamesTrustAnchor,
@@ -44,6 +46,11 @@ export class FederationTrustAnchorReferences {
     return this.jwtService.hasRole('presentation:read');
   }
 
+  /** Whether the caller changes trust anchors at all; a reader's Edit is locked. */
+  get canChange(): boolean {
+    return this.jwtService.hasRole(SHARED_WRITE_ROLES);
+  }
+
   /** True while a lookup runs, so a question about the references would be incomplete. */
   get loading(): boolean {
     return this.issuance.loading || this.presentations.loading;
@@ -58,11 +65,31 @@ export class FederationTrustAnchorReferences {
    * and 2 verification configs"; empty when none were found.
    */
   describe(): string {
-    const uses: string[] = [];
-    if (this.issuance.found) uses.push('the issuance configuration');
+    const { issuance, presentation } = this.foundBySide();
+    return [issuance, presentation].filter(Boolean).join(' and ');
+  }
+
+  /** What was found of each side, as a sentence names it; '' for a side with nothing found. */
+  private foundBySide(): Record<ConfigurationSide, string> {
     const count = this.presentations.found.length;
-    if (count) uses.push(`${count} verification config${count === 1 ? '' : 's'}`);
-    return uses.join(' and ');
+    return {
+      issuance: this.issuance.found ? 'the issuance configuration' : '',
+      presentation: count ? `${count} verification config${count === 1 ? '' : 's'}` : '',
+    };
+  }
+
+  /**
+   * The configurations found, of a side the caller does not manage: the backend then refuses
+   * to update the trust anchor, and the pages say so before the user edits. '' when none was
+   * found, and for a caller that changes nothing. Configurations the caller cannot read are
+   * not found.
+   */
+  otherSideNotice(): string {
+    if (!this.canChange) return '';
+    return otherSideReason(
+      'this trust anchor',
+      otherSideUsesSeen((role) => this.jwtService.hasRole(role), this.foundBySide())
+    );
   }
 
   private async loadIssuance(entityId: string): Promise<void> {

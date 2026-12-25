@@ -555,6 +555,79 @@ describe('WebhookEndpointShowComponent', () => {
       'hook'
     );
   });
+
+  /** The 403 for an endpoint that a side the caller does not manage uses. */
+  const usedByPresentation = {
+    statusCode: 403,
+    errorCode: 'USED_BY_OTHER_SIDE',
+    code: 'USED_BY_OTHER_SIDE',
+    message:
+      'Webhook endpoint "hook" is used by the presentation side, so changing it needs presentation:manage as well (tenant:admin includes both)',
+    sides: ['presentation'],
+    requiredRoles: ['presentation:manage'],
+  };
+
+  it.each([
+    [
+      'delete',
+      'Failed to delete webhook endpoint: the presentation side uses this webhook endpoint, so deleting it also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+      (c: WebhookEndpointShowComponent) => c.deleteEndpoint(),
+    ],
+    [
+      'resume',
+      'Failed to resume deliveries: the presentation side uses this webhook endpoint, so sending its events again also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+      (c: WebhookEndpointShowComponent) => c.resume(),
+    ],
+    [
+      'rotateSigningSecret',
+      'Failed to generate a signing secret: the presentation side uses this webhook endpoint, so a new signing secret also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+      (c: WebhookEndpointShowComponent) => c.rotateSigningSecret(),
+    ],
+  ])(
+    'names the side and the role when %s is refused because the other side uses the endpoint',
+    async (method, message, act) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const { fixture, element, snackBar, navigate } = render({
+        getById: async () => endpoint as never,
+        [method]: vi.fn().mockRejectedValue(usedByPresentation),
+      });
+      await loaded(fixture);
+      // Nothing says so before: the page cannot look up which sessions and events use it.
+      expect(element.querySelector('app-restriction-notice p')).toBeNull();
+
+      act(fixture.componentInstance);
+      await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+      fixture.detectChanges();
+
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(message);
+      expect(navigate).not.toHaveBeenCalled();
+      // The refusal holds for the other actions too, so it stays on the page.
+      const notice = element.querySelector('app-restriction-notice [role="status"] span');
+      expect(notice?.textContent?.trim()).toBe(
+        'The presentation side uses this webhook endpoint, so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+      );
+    }
+  );
+
+  it('shows no notice about another side after a change failed for another reason', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      delete: vi.fn().mockRejectedValue({ statusCode: 403, message: 'Forbidden resource' }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.deleteEndpoint();
+    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(
+      'Failed to delete webhook endpoint: Forbidden resource'
+    );
+    expect(element.querySelector('app-restriction-notice p')).toBeNull();
+  });
 });
 
 describe('WebhookEndpointShowComponent download button', () => {

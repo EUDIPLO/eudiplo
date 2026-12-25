@@ -16,6 +16,7 @@ import {
 } from '../common/settings-screen.testing';
 import { ConfigOwnershipService } from '../config-portability/config-ownership.service';
 import { SessionConfigComponent } from './session-config.component';
+import { SessionConfigService } from './session-config.service';
 import { grantEveryRole, grantRoles } from '../common/role-lock.testing';
 
 // The tests are about what the actions do; role locks have their own tests.
@@ -27,6 +28,11 @@ type StubResponse = { status: number; body?: unknown } | 'unreachable';
 describe('SessionConfigComponent', () => {
   let responses: Record<string, StubResponse>;
   let requests: string[];
+  /** The query of the last request to each "METHOD path". */
+  let searches: Record<string, URLSearchParams>;
+  /** What the ownership lookup answers for the tenant's settings. */
+  let managedBy: 'file-managed' | 'unknown' | undefined;
+  let started: number;
   let putBodies: unknown[];
   let snackBar: { open: ReturnType<typeof vi.fn> };
   let fixture: ComponentFixture<SessionConfigComponent>;
@@ -81,6 +87,9 @@ describe('SessionConfigComponent', () => {
   beforeEach(async () => {
     responses = {};
     requests = [];
+    searches = {};
+    managedBy = undefined;
+    started = Date.now();
     putBodies = [];
     snackBar = { open: vi.fn() };
     client.setConfig({
@@ -88,6 +97,7 @@ describe('SessionConfigComponent', () => {
         const request = input as Request;
         const key = `${request.method} ${new URL(request.url).pathname}`;
         requests.push(key);
+        searches[key] = new URL(request.url).searchParams;
         if (request.method === 'PUT') putBodies.push(await request.json());
         const stub = responses[key] ?? { status: 404, body: {} };
         if (stub === 'unreachable') throw new TypeError('Failed to fetch');
@@ -102,7 +112,12 @@ describe('SessionConfigComponent', () => {
       providers: [
         {
           provide: ConfigOwnershipService,
-          useValue: { get: async () => undefined },
+          useValue: {
+            get: async () => {
+              if (managedBy === 'unknown') throw new Error('503');
+              return managedBy ? { ownership: managedBy } : undefined;
+            },
+          },
         },
       ],
     })
@@ -910,5 +925,479 @@ describe('SessionConfigComponent', () => {
     expect(component.formatTtl(5400)).toBe('1 hour 30 minutes');
     expect(component.formatTtl(129600)).toBe('1 day 12 hours');
     expect(component.formatTtl(2592000)).toBe('30 days');
+  });
+
+  describe('for a caller without tenant:admin', () => {
+    /** What GET /api/session/stats reports: the tenant's values, else the global defaults. */
+    const inEffect = {
+      ttlSeconds: 86_400,
+      cleanupMode: 'anonymize',
+      evidenceRetentionSeconds: 86_400,
+      logRetentionSeconds: null,
+      keepIssuanceRecords: true,
+    };
+    const shortened = (settings: string[]) => ({
+      statusCode: 403,
+      errorCode: 'RETENTION_SHORTENED',
+      code: 'RETENTION_SHORTENED',
+      message: `Removing data sooner (${settings.join(', ')}) requires the tenant:admin role: the retention settings apply to the sessions of both sides`,
+      settings,
+    });
+    const NEEDS_ADMIN =
+      'Removing data sooner needs the tenant:admin role, because the settings apply to issuance and presentation sessions alike.';
+
+    function field(element: HTMLElement, name: string): HTMLInputElement {
+      return element.querySelector<HTMLInputElement>(`input[formcontrolname="${name}"]`)!;
+    }
+
+    /** The hint under a field, which the input names as its description. */
+    function hintOf(element: HTMLElement, name: string): string {
+      return (
+        field(element, name)
+          .closest('mat-form-field')
+          ?.querySelector('mat-hint')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim() ?? ''
+      );
+    }
+
+    beforeEach(() => {
+      grantRoles(['presentation:manage']);
+      responses['GET /api/session/stats'] = { status: 200, body: { retention: inEffect } };
+    });
+
+    it('says above the form what needs tenant:admin, but not to an administrator or a reader', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+
+      const notice = element.querySelector('app-restriction-notice [role="status"] span');
+      expect(notice?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        'Your role can keep data longer, not remove it sooner. A period shorter than the one in effect, Full Delete where sessions are anonymized, and Reset to Defaults when a global default is shorter than a stored setting need the tenant:admin role, because the settings apply to issuance and presentation sessions alike.'
+      );
+      // The settings in effect are asked for without counting the stored sessions.
+      expect(requests).toContain('GET /api/session/stats');
+      const from = searches['GET /api/session/stats']?.get('createdFrom');
+      expect(Date.parse(from ?? '')).toBeGreaterThanOrEqual(started);
+
+      for (const roles of [['tenant:admin'], ['presentation:read']]) {
+        grantRoles(roles);
+        requests.length = 0;
+        const other = await render();
+        expect(other.querySelector('app-restriction-notice [role="status"]')).toBeNull();
+        expect(requests).not.toContain('GET /api/session/stats');
+      }
+    });
+
+    it('says nothing about the role while a configuration bundle manages the settings', async () => {
+      managedBy = 'file-managed';
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 3600 });
+      fixture.detectChanges();
+
+      expect(element.querySelector('app-restriction-notice [role="status"]')).toBeNull();
+      expect(hintOf(element, 'ttlSeconds')).not.toContain('tenant:admin');
+      expect(requests).not.toContain('GET /api/session/stats');
+    });
+
+    it('shows the default in effect next to a setting the tenant does not store', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 3600 } };
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, ttlSeconds: 3600 } },
+      };
+      const element = await render();
+      const summary = [...element.querySelectorAll('.summary-item')].map((item) =>
+        item.textContent?.replace(/\s+/g, ' ').trim()
+      );
+
+      // Stored: the value alone. Not stored: the default, and its value where one applies.
+      expect(summary).toContain('Session TTL 1 hour');
+      expect(summary).toContain(
+        'Cleanup Mode Global default (SESSION_CLEANUP_MODE of this instance): Anonymize'
+      );
+      expect(summary).toContain(
+        'Evidence retention Global default (SESSION_EVIDENCE_RETENTION, or the TTL): 1 day'
+      );
+      expect(summary).toContain(
+        'Session log retention Global default (SESSION_LOG_RETENTION, or with the session)'
+      );
+    });
+
+    it('says under a period that is shorter than the one in effect that saving it needs tenant:admin', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+      expect(hintOf(element, 'ttlSeconds')).not.toContain('tenant:admin');
+
+      fixture.componentInstance.configForm.patchValue({
+        ttlSeconds: 3600,
+        evidenceRetentionSeconds: 90_000,
+        logRetentionSeconds: 3_153_600_000,
+      });
+      fixture.detectChanges();
+
+      expect(hintOf(element, 'ttlSeconds')).toContain(
+        'Shorter than the 1 day in effect, so saving it needs the tenant:admin role.'
+      );
+      // Longer than in effect: nothing to say.
+      expect(hintOf(element, 'evidenceRetentionSeconds')).not.toContain('tenant:admin');
+      // No period is in effect for the logs, so every period is shorter.
+      expect(hintOf(element, 'logRetentionSeconds')).toContain(
+        'Logs are now kept until their session is deleted, so saving a period needs the tenant:admin role.'
+      );
+
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 86_400 });
+      fixture.detectChanges();
+      expect(hintOf(element, 'ttlSeconds')).not.toContain('tenant:admin');
+    });
+
+    it('refuses a shorter period at once: no question, no request, focus on the field', async () => {
+      const confirm = vi.fn<(message?: string) => boolean>(() => true);
+      vi.stubGlobal('confirm', confirm);
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+      requests.length = 0;
+      fixture.componentInstance.configForm.patchValue({
+        ttlSeconds: 172_800,
+        evidenceRetentionSeconds: 3600,
+      });
+
+      await clickAndWait(element, 'Save Configuration');
+
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(
+        `Not saved: the change to the evidence retention removes data sooner than the settings in effect. ${NEEDS_ADMIN}`
+      );
+      expect(confirm).not.toHaveBeenCalled();
+      // Nothing is written; the settings in effect are read again before the page refuses.
+      expect(requests).toEqual(['GET /api/session/stats']);
+      expect(document.activeElement).toBe(field(element, 'evidenceRetentionSeconds'));
+    });
+
+    it('judges a shorter period by the settings in effect now, not by those the page loaded', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 86_400 } };
+      responses['PUT /api/session-config'] = { status: 200, body: { ttlSeconds: 7200 } };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 7200 });
+      fixture.detectChanges();
+      expect(hintOf(element, 'ttlSeconds')).toContain('Shorter than the 1 day in effect');
+      // A tenant administrator has set one hour in the meantime.
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, ttlSeconds: 3600, evidenceRetentionSeconds: 3600 } },
+      };
+
+      await clickAndWait(element, 'Save Configuration');
+
+      expect(putBodies).toEqual([{ ttlSeconds: 7200 }]);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe('Session configuration saved successfully');
+    });
+
+    it('does not ask about data removed sooner for a first period that is longer than the one in effect', async () => {
+      const confirm = vi.fn<(message?: string) => boolean>(() => true);
+      vi.stubGlobal('confirm', confirm);
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, cleanupMode: 'full' } },
+      };
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      responses['PUT /api/session-config'] = { status: 200, body: { ttlSeconds: 172_800 } };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({
+        ttlSeconds: 172_800,
+        evidenceRetentionSeconds: 172_800,
+      });
+
+      await clickAndWait(element, 'Save Configuration');
+
+      expect(confirm).not.toHaveBeenCalled();
+      expect(putBodies).toHaveLength(1);
+    });
+
+    it('saves a longer period and compares the next change with the new settings in effect', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      responses['PUT /api/session-config'] = { status: 200, body: { ttlSeconds: 172_800 } };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 172_800 });
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, ttlSeconds: 172_800 } },
+      };
+
+      await clickAndWait(element, 'Save Configuration');
+
+      expect(putBodies).toEqual([{ ttlSeconds: 172_800 }]);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe('Session configuration saved successfully');
+      // One day was not shorter before the save; now it is. The success message did not wait
+      // for the settings in effect, so the hint follows a moment later.
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 86_400 });
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(hintOf(element, 'ttlSeconds')).toContain('Shorter than the 2 days in effect');
+      });
+    });
+
+    it('does not offer Full Delete while sessions are anonymized, and says which role does', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      await render();
+      const select = fixture.debugElement.query(By.directive(MatSelect))
+        .componentInstance as MatSelect;
+      select.open();
+      fixture.detectChanges();
+      const options = [
+        ...document.querySelectorAll<HTMLElement>('.cdk-overlay-container mat-option'),
+      ];
+      const fullDelete = options.find((o) => o.textContent?.includes('Full Delete'))!;
+      const anonymize = options.find((o) => o.textContent?.includes('Anonymize'))!;
+
+      expect(fullDelete.getAttribute('aria-disabled')).toBe('true');
+      expect(fullDelete.textContent).toContain(
+        'Needs the tenant:admin role: sessions are anonymized now, and Full Delete removes them'
+      );
+      expect(anonymize.getAttribute('aria-disabled')).toBe('false');
+      select.close();
+    });
+
+    it('offers Full Delete where it is in effect already', async () => {
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, cleanupMode: 'full' } },
+      };
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+      const select = fixture.debugElement.query(By.directive(MatSelect))
+        .componentInstance as MatSelect;
+      select.open();
+      fixture.detectChanges();
+      const fullDelete = [
+        ...document.querySelectorAll<HTMLElement>('.cdk-overlay-container mat-option'),
+      ].find((o) => o.textContent?.includes('Full Delete'))!;
+
+      expect(fullDelete.getAttribute('aria-disabled')).toBe('false');
+      expect(fullDelete.textContent).toContain('Delete entire session record');
+      select.close();
+      // The page knows the default, so it says what it is instead of what it may be.
+      expect(
+        element.querySelector('.info-box.warning')?.textContent?.replace(/\s+/g, ' ')
+      ).toContain('The global default is Full Delete: cleanup removes the whole session record.');
+    });
+
+    it('does not warn of a Full Delete default while the default in effect anonymizes', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+
+      expect(element.textContent).not.toContain('may be Full Delete');
+      expect(element.textContent).not.toContain('The global default is Full Delete');
+    });
+
+    it('sends a shorter period when the settings in effect cannot be read again at Save', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.stubGlobal('confirm', () => true);
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      responses['PUT /api/session-config'] = { status: 403, body: shortened(['ttlSeconds']) };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 3600 });
+      responses['GET /api/session/stats'] = loadFailure;
+
+      await clickAndWait(element, 'Save Configuration');
+
+      // Without them the page cannot judge, so the backend does.
+      expect(putBodies).toEqual([{ ttlSeconds: 3600 }]);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(
+        `Not saved: the change to the session TTL removes data sooner than the settings in effect. ${NEEDS_ADMIN}`
+      );
+    });
+
+    it('keeps Save busy while it reads the settings in effect again, so a second Enter starts nothing', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 86_400 } };
+      responses['PUT /api/session-config'] = { status: 200, body: { ttlSeconds: 7200 } };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 7200 });
+      // A tenant administrator has set one hour in the meantime; the answer is held back.
+      let answer!: (retention: unknown) => void;
+      vi.spyOn(
+        fixture.debugElement.injector.get(SessionConfigService),
+        'getRetentionInEffect'
+      ).mockReturnValue(new Promise((resolve) => (answer = resolve as never)));
+
+      void fixture.componentInstance.onSave();
+      void fixture.componentInstance.onSave();
+      expect(fixture.componentInstance.isSaving).toBe(true);
+      answer({ ...inEffect, ttlSeconds: 3600, evidenceRetentionSeconds: 3600 });
+      await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+      fixture.detectChanges();
+
+      expect(putBodies).toEqual([{ ttlSeconds: 7200 }]);
+      expect(element.querySelector('app-restriction-notice')).not.toBeNull();
+    });
+
+    it('treats settings whose ownership cannot be looked up as changeable here', async () => {
+      managedBy = 'unknown';
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      const element = await render();
+
+      expect(element.querySelector('app-restriction-notice [role="status"]')).not.toBeNull();
+      expect(requests).toContain('GET /api/session/stats');
+    });
+
+    it('says that an emptied period follows a default it does not know, and words the refusal of the backend', async () => {
+      vi.stubGlobal('confirm', () => true);
+      responses['GET /api/session-config'] = {
+        status: 200,
+        body: { ttlSeconds: 604_800, cleanupMode: 'anonymize' },
+      };
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: {
+          retention: { ...inEffect, ttlSeconds: 604_800, evidenceRetentionSeconds: 604_800 },
+        },
+      };
+      responses['PUT /api/session-config'] = {
+        status: 403,
+        body: shortened(['ttlSeconds', 'evidenceRetentionSeconds']),
+      };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: null });
+      fixture.detectChanges();
+
+      expect(hintOf(element, 'ttlSeconds')).toContain(
+        'Emptied, the global default applies: if it is shorter than the stored 7 days, saving needs the tenant:admin role.'
+      );
+
+      await clickAndWait(element, 'Save Configuration');
+
+      // Only the backend knows the default, so the request is sent.
+      expect(putBodies).toEqual([{ ttlSeconds: null, cleanupMode: 'anonymize' }]);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(
+        `Not saved: the change to the session TTL and the evidence retention removes data sooner than the settings in effect. ${NEEDS_ADMIN}`
+      );
+      expect(fixture.componentInstance.currentConfig?.ttlSeconds).toBe(604_800);
+    });
+
+    it('still sends a save when the settings in effect could not be loaded', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.stubGlobal('confirm', () => true);
+      responses['GET /api/session/stats'] = loadFailure;
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      responses['PUT /api/session-config'] = { status: 403, body: shortened(['ttlSeconds']) };
+      const element = await render();
+      // The page loads without them, and the notice still says what needs the role.
+      expect(element.querySelector('app-restriction-notice [role="status"]')).not.toBeNull();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 3600 });
+      fixture.detectChanges();
+      expect(hintOf(element, 'ttlSeconds')).not.toContain('tenant:admin');
+
+      await clickAndWait(element, 'Save Configuration');
+
+      expect(putBodies).toEqual([{ ttlSeconds: 3600 }]);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(
+        `Not saved: the change to the session TTL removes data sooner than the settings in effect. ${NEEDS_ADMIN}`
+      );
+    });
+
+    it('says on Reset that a shorter default is refused, and after the refusal which one', async () => {
+      const confirm = vi.fn<(message?: string) => boolean>(() => true);
+      vi.stubGlobal('confirm', confirm);
+      responses['GET /api/session-config'] = { status: 200, body: { cleanupMode: 'anonymize' } };
+      responses['DELETE /api/session-config'] = { status: 403, body: shortened(['cleanupMode']) };
+      const element = await render();
+
+      // The global default is not known, so Reset can be tried.
+      expectResetAvailable(
+        fixture,
+        'Reset to global defaults. Refused without tenant:admin if a default removes data sooner than the stored settings'
+      );
+
+      await clickAndWait(element, 'Reset to Defaults');
+
+      expect(requests.filter((r) => r === 'DELETE /api/session-config')).toHaveLength(1);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(
+        `Not reset: the global default of the cleanup mode removes data sooner than the stored settings. ${NEEDS_ADMIN}`
+      );
+      expect(fixture.componentInstance.hasStoredCleanupMode).toBe(true);
+      // Now it is known: Reset says why and neither asks nor sends again.
+      expectResetUnavailable(
+        fixture,
+        'Only a tenant administrator (tenant:admin) can reset: the global default of the cleanup mode removes data sooner than the stored settings'
+      );
+      // The handler checks before it asks, so no question means no request either.
+      confirm.mockClear();
+      button(element, 'Reset to Defaults').click();
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a stored TTL', { ttlSeconds: 604_800 }],
+      ['a stored evidence retention', { evidenceRetentionSeconds: 604_800 }],
+      ['a stored log retention', { logRetentionSeconds: 604_800 }],
+    ])('says on Reset that it may be refused for %s', async (_name, stored) => {
+      responses['GET /api/session-config'] = { status: 200, body: stored };
+      await render();
+
+      expectResetAvailable(
+        fixture,
+        'Reset to global defaults. Refused without tenant:admin if a default removes data sooner than the stored settings'
+      );
+    });
+
+    it('compares with the defaults in effect after a reset that went through', async () => {
+      vi.stubGlobal('confirm', () => true);
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 3600 } };
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, ttlSeconds: 3600 } },
+      };
+      responses['DELETE /api/session-config'] = { status: 204 };
+      const element = await render();
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      responses['GET /api/session/stats'] = { status: 200, body: { retention: inEffect } };
+
+      await clickAndWait(element, 'Reset to Defaults');
+
+      expect(snackBar.open.mock.lastCall?.[0]).toBe('Session configuration reset to defaults');
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 7200 });
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(hintOf(element, 'ttlSeconds')).toContain('Shorter than the 1 day in effect');
+      });
+    });
+
+    it('does not tell a tenant administrator that an emptied period needs the role', async () => {
+      grantRoles(['tenant:admin']);
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 3600 } };
+      const element = await render();
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: null });
+      fixture.detectChanges();
+
+      expect(hintOf(element, 'ttlSeconds')).not.toContain('tenant:admin');
+    });
+
+    it('offers Reset again once the stored settings have changed', async () => {
+      vi.stubGlobal('confirm', () => true);
+      responses['GET /api/session-config'] = { status: 200, body: { cleanupMode: 'anonymize' } };
+      responses['DELETE /api/session-config'] = { status: 403, body: shortened(['cleanupMode']) };
+      responses['PUT /api/session-config'] = {
+        status: 200,
+        body: { cleanupMode: 'anonymize', ttlSeconds: 172_800 },
+      };
+      const element = await render();
+      await clickAndWait(element, 'Reset to Defaults');
+      expect(fixture.componentInstance.resetBlocked).toBe(true);
+
+      fixture.componentInstance.configForm.patchValue({ ttlSeconds: 172_800 });
+      await clickAndWait(element, 'Save Configuration');
+
+      expect(fixture.componentInstance.resetBlocked).toBe(false);
+    });
+
+    it('offers Reset without the caveat when no default can remove data sooner', async () => {
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, cleanupMode: 'full' } },
+      };
+      responses['GET /api/session-config'] = { status: 200, body: { cleanupMode: 'full' } };
+      await render();
+
+      expectResetAvailable(fixture, 'Reset to global defaults');
+    });
   });
 });

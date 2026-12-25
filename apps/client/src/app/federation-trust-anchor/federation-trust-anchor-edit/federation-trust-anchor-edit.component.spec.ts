@@ -10,6 +10,7 @@ import { ConfigOwnershipService } from '../../config-portability/config-ownershi
 import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../../services/jwt.service';
+import { effectiveRoles } from '../../services/role-grants';
 import { EditorComponent } from '../../utils/editor/editor.component';
 import { EditorStub } from '../../utils/editor/editor.testing';
 import { FederationTrustAnchorService } from '../federation-trust-anchor.service';
@@ -28,7 +29,9 @@ describe('FederationTrustAnchorEditComponent', () => {
   function render(
     params: { id?: string; entityId?: string; from?: string },
     service: Record<string, unknown>,
-    issuanceEntityIds = ['https://ta.example']
+    issuanceEntityIds = ['https://ta.example'],
+    /** The caller's roles; every role when left out. */
+    roles?: string[]
   ) {
     TestBed.configureTestingModule({
       imports: [FederationTrustAnchorEditComponent],
@@ -38,7 +41,11 @@ describe('FederationTrustAnchorEditComponent', () => {
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
         {
           provide: JwtService,
-          useValue: { hasRole: () => true, canUseConfigPortability: () => false },
+          useValue: {
+            hasRole: (role: string | string[]) =>
+              !roles || [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            canUseConfigPortability: () => false,
+          },
         },
         {
           provide: IssuanceConfigService,
@@ -386,6 +393,129 @@ describe('FederationTrustAnchorEditComponent', () => {
     expect(component.jwksError).toBe("'d' is a private key member");
     expect(snackBar.open.mock.calls[0][0]).toBe(
       'Failed to register the trust anchor. Check the highlighted fields.'
+    );
+  });
+
+  /** The 403 for a trust anchor that a configuration of the other side names. */
+  const usedByIssuance = {
+    statusCode: 403,
+    errorCode: 'USED_BY_OTHER_SIDE',
+    code: 'USED_BY_OTHER_SIDE',
+    message:
+      'Trust anchor "eu-federation" is used by the issuance side, so changing it needs issuance:manage as well (tenant:admin includes both)',
+    sides: ['issuance'],
+    requiredRoles: ['issuance:manage'],
+  };
+
+  it('says before the edit that the issuance configuration, which the caller does not manage, names the trust anchor', async () => {
+    const { component, fixture } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor) },
+      ['https://ta.example'],
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-restriction-notice [role="status"] span')
+        ?.textContent?.trim()
+    ).toBe(
+      'The issuance side uses this trust anchor (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+  });
+
+  it('shows no such notice when the caller manages the side that names the trust anchor', async () => {
+    const { component, fixture } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor) }
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector(
+        'app-restriction-notice [role="status"] span'
+      )
+    ).toBeNull();
+  });
+
+  it('names the side and the role when an update is refused because the other side names the trust anchor', async () => {
+    const update = vi.fn().mockRejectedValue(usedByIssuance);
+    const { component, navigate, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update }
+    );
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+
+    await component.onSubmit();
+
+    expect(snackBar.open.mock.calls[0][0]).toBe(
+      'Failed to update the trust anchor: the issuance side uses this trust anchor, so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('says that the new entity ID may be the reason when an update that changes it is refused', async () => {
+    const update = vi.fn().mockRejectedValue(usedByIssuance);
+    // No configuration names the stored entity ID, so the page shows no notice.
+    const { component, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      []
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    component.form.controls.entityId.setValue('https://other-ta.example');
+
+    await component.onSubmit();
+
+    expect(update).toHaveBeenCalledOnce();
+    expect(snackBar.open.mock.calls[0][0]).toBe(
+      'Failed to update the trust anchor: the issuance side uses this trust anchor or its new entity ID, so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it. If only the new entity ID is in use, keeping the stored one lets the other changes save.'
+    );
+  });
+
+  it('keeps Save unavailable with the reason while the page sees that the other side names the trust anchor', async () => {
+    const update = vi.fn();
+    const { component, fixture, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      ['https://ta.example'],
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+    const reason =
+      'The issuance side uses this trust anchor (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.';
+
+    const save = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      'button[type="submit"]'
+    )!;
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    expect(component.saveTooltip).toBe(reason);
+
+    // Enter in a field submits without showing the tooltip, so the handler says it.
+    await component.onSubmit();
+
+    expect(update).not.toHaveBeenCalled();
+    expect(snackBar.open.mock.calls[0][0]).toBe(reason);
+  });
+
+  it('names the side and the role when registering an entity ID that the other side names is refused', async () => {
+    const create = vi.fn().mockRejectedValue(usedByIssuance);
+    const { component, snackBar } = render({}, { create });
+    component.form.setValue({
+      id: 'eu-federation',
+      entityId: 'https://ta.example',
+      description: '',
+      jwks: jwks as never,
+    });
+
+    await component.onSubmit();
+
+    expect(snackBar.open.mock.calls[0][0]).toBe(
+      'Failed to register the trust anchor: the issuance side uses a trust anchor with this entity ID, so registering it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 });

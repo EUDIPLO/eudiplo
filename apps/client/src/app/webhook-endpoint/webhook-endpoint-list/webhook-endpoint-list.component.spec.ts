@@ -318,4 +318,30 @@ describe('WebhookEndpointListComponent', () => {
     firstCell: 'Notify',
     providers: [manager, ownership],
   });
+
+  it('names the side and the role when a delete is refused because the other side uses the endpoint', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const remove = vi.fn().mockRejectedValue({
+      statusCode: 403,
+      errorCode: 'USED_BY_OTHER_SIDE',
+      code: 'USED_BY_OTHER_SIDE',
+      message:
+        'Webhook endpoint "audit" is used by the issuance side, so changing it needs issuance:manage as well (tenant:admin includes both)',
+      sides: ['issuance'],
+      requiredRoles: ['issuance:manage'],
+    });
+    const { fixture, element, snackBar } = await render({
+      getAll: async () => [audit],
+      delete: remove,
+    });
+
+    await fixture.componentInstance.deleteEndpoint(audit as never);
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(
+      'Failed to delete webhook endpoint: the issuance side uses this webhook endpoint, so deleting it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+    expect(rowNames(element)).toEqual(['Audit trail']);
+  });
 });

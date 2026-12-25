@@ -106,6 +106,12 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
 
   /** The endpoint in messages, such as "webhook endpoint". */
   protected abstract readonly noun: string;
+
+  /**
+   * The message for a save the backend refused for a reason no field can fix; undefined for
+   * every other error, whose issues are shown at the fields.
+   */
+  protected saveRefusal?(error: unknown, failed: string): string | undefined;
   /** Title of the card with the ID, name, description and URL. */
   protected abstract readonly detailsTitle: string;
   /** Title of the JSON view. */
@@ -357,14 +363,16 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
         this.router.navigate([...next], { relativeTo: this.route });
       })
       .catch((error) => {
+        const failed = `Failed to ${verb} ${this.noun}`;
         openErrorSnackBar(
           this.snackBar,
-          showIssuesAtFields(this.form, error, `Failed to ${verb} ${this.noun}`, (path) =>
-            // With a secret, an issue of the API key belongs under the secret's field.
-            path === 'auth.config.value' && this.usesApiKey('secret')
-              ? 'authSecretRef'
-              : authControlPath(path)
-          )
+          this.saveRefusal?.(error, failed) ??
+            showIssuesAtFields(this.form, error, failed, (path) =>
+              // With a secret, an issue of the API key belongs under the secret's field.
+              path === 'auth.config.value' && this.usesApiKey('secret')
+                ? 'authSecretRef'
+                : authControlPath(path)
+            )
         );
         console.error(`${label} ${verb} error:`, error);
       })

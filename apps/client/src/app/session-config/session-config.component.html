@@ -24,6 +24,7 @@
     @if (readOnly) {
       <app-read-only-notice subject="these settings" [roles]="writeRoles" />
     }
+    <app-restriction-notice [message]="needsAdminToShorten ? roleLimitNotice : ''" />
     <form #formElement [formGroup]="configForm" (ngSubmit)="onSave()">
       <!-- Each section: what it is for on the left, its fields on the right -->
       <section class="form-section" aria-labelledby="session-ttl-heading">
@@ -47,6 +48,9 @@
               <mat-hint>
                 Current:
                 {{ formatTtl($safeNavigationMigration(configForm.get('ttlSeconds')?.value)) }}
+                @if (needsAdminHint('ttlSeconds'); as needsAdmin) {
+                  <span class="needs-admin">{{ needsAdmin }}</span>
+                }
               </mat-hint>
               @if (configForm.get('ttlSeconds')?.hasError('integer')) {
                 <mat-error>Enter a whole number of seconds</mat-error>
@@ -109,14 +113,17 @@
                   </span>
                 </mat-option>
                 @for (mode of cleanupModes; track mode.value) {
-                  <mat-option [value]="mode.value">
+                  <mat-option
+                    [value]="mode.value"
+                    [disabled]="mode.value === 'full' && fullDeleteNeedsAdmin"
+                  >
                     <span class="mode-option">
                       <mat-icon>{{
                         mode.value === 'full' ? 'delete_forever' : 'visibility_off'
                       }}</mat-icon>
                       <span>
                         <strong>{{ mode.label }}</strong>
-                        <span class="option-description">{{ mode.description }}</span>
+                        <span class="option-description">{{ cleanupModeDescription(mode) }}</span>
                       </span>
                     </span>
                   </mat-option>
@@ -138,12 +145,20 @@
                   records while they are kept. {{ deletedSessionCredentials }}
                 </span>
               </div>
-            } @else if (!configForm.get('cleanupMode')?.value) {
+            } @else if (
+              !configForm.get('cleanupMode')?.value && defaultCleanupWarning !== 'anonymize'
+            ) {
               <div class="info-box warning">
                 <mat-icon aria-hidden="true">warning</mat-icon>
                 <span>
-                  The <strong>global default</strong> may be Full Delete; then cleanup removes the
-                  whole session record. {{ deletedSessionCredentials }}
+                  @if (defaultCleanupWarning === 'full') {
+                    The <strong>global default</strong> is Full Delete: cleanup removes the whole
+                    session record.
+                  } @else {
+                    The <strong>global default</strong> may be Full Delete; then cleanup removes the
+                    whole session record.
+                  }
+                  {{ deletedSessionCredentials }}
                 </span>
               </div>
             }
@@ -188,6 +203,9 @@
                     'SESSION_EVIDENCE_RETENTION of this instance, or the TTL'
                   )
                 }}
+                @if (needsAdminHint('evidenceRetentionSeconds'); as needsAdmin) {
+                  <span class="needs-admin">{{ needsAdmin }}</span>
+                }
               </mat-hint>
               @if (configForm.get('evidenceRetentionSeconds')?.hasError('integer')) {
                 <mat-error>Enter a whole number of seconds</mat-error>
@@ -216,6 +234,9 @@
                     'SESSION_LOG_RETENTION of this instance, or until the session is deleted'
                   )
                 }}
+                @if (needsAdminHint('logRetentionSeconds'); as needsAdmin) {
+                  <span class="needs-admin">{{ needsAdmin }}</span>
+                }
               </mat-hint>
               @if (configForm.get('logRetentionSeconds')?.hasError('integer')) {
                 <mat-error>Enter a whole number of seconds</mat-error>
@@ -257,11 +278,16 @@
               <dl class="summary">
                 <div class="summary-item">
                   <dt>Session TTL</dt>
-                  <dd>{{ formatTtl(currentConfig.ttlSeconds) }}</dd>
+                  <dd>
+                    {{ formatTtl(currentConfig.ttlSeconds) }}{{ defaultInEffect('ttlSeconds') }}
+                  </dd>
                 </div>
                 <div class="summary-item">
                   <dt>Cleanup Mode</dt>
-                  <dd>{{ cleanupModeLabel(currentConfig.cleanupMode) }}</dd>
+                  <dd>
+                    {{ cleanupModeLabel(currentConfig.cleanupMode)
+                    }}{{ defaultInEffect('cleanupMode') }}
+                  </dd>
                 </div>
                 <div class="summary-item">
                   <dt>Evidence retention</dt>
@@ -271,7 +297,7 @@
                         currentConfig.evidenceRetentionSeconds,
                         'Global default (SESSION_EVIDENCE_RETENTION, or the TTL)'
                       )
-                    }}
+                    }}{{ defaultInEffect('evidenceRetentionSeconds') }}
                   </dd>
                 </div>
                 <div class="summary-item">
@@ -282,7 +308,7 @@
                         currentConfig.logRetentionSeconds,
                         'Global default (SESSION_LOG_RETENTION, or with the session)'
                       )
-                    }}
+                    }}{{ defaultInEffect('logRetentionSeconds') }}
                   </dd>
                 </div>
                 <div class="summary-item">
@@ -311,7 +337,7 @@
           type="button"
           class="danger"
           (click)="onReset()"
-          [disabled]="isSaving || !hasStoredOverride || resetNeedsTenantAdmin"
+          [disabled]="isSaving || !hasStoredOverride || resetBlocked"
           disabledInteractive
           [appRequiresRole]="writeRoles"
           appConfigManaged

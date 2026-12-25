@@ -281,6 +281,70 @@ describe('TrustListEditComponent save', () => {
     expect(country.valid).toBe(true);
   });
 
+  it.each([
+    [
+      'a new list under an ID the other side references',
+      null,
+      'POST',
+      'Failed to save trust list: the presentation side uses a trust list with this ID, so creating it also needs the presentation:manage role, which you do not have. tenant:admin includes it. Or choose another ID.',
+    ],
+    [
+      'an update of a list the other side references',
+      'trust-list',
+      'PUT',
+      'Failed to save trust list: the presentation side uses this trust list, so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+    ],
+  ])('names the side and the role when %s is refused', async (_, routeId, method, message) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchStub.mockImplementation(async (input) => {
+      const refused = (input as Request).method === method;
+      return new Response(
+        JSON.stringify(
+          refused
+            ? {
+                statusCode: 403,
+                errorCode: 'USED_BY_OTHER_SIDE',
+                code: 'USED_BY_OTHER_SIDE',
+                message:
+                  'Trust list "trust-list" is used by the presentation side, so changing it needs presentation:manage as well (tenant:admin includes both)',
+                sides: ['presentation'],
+                requiredRoles: ['presentation:manage'],
+              }
+            : [{ id: 'trust-list-signing', usageType: 'trustList' }]
+        ),
+        { status: refused ? 403 : 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    const navigate = vi.fn();
+    const component = new TrustListEditComponent(
+      { snapshot: { paramMap: { get: () => null } } } as never,
+      { navigate } as never,
+      snackBar as never,
+      { get: () => ({ destroyed: true }) } as never,
+      new ErrorStateMatcher()
+    );
+    component.ngOnInit();
+    // The ID of the list being edited, without loading it.
+    component.trustListId = routeId;
+    component.form.patchValue({ id: 'trust-list', scheme: testScheme });
+    component.addExternalEntity();
+    component.entitiesArray.at(0).patchValue({
+      issuerCertPem: 'pem',
+      revocationCertPem: 'pem',
+      infoName: 'Example',
+      infoContactUri: 'info@example.com',
+      infoWebsite: 'https://example.com/',
+    });
+
+    await component.onSubmit();
+
+    expect(fetchCalls(method)).toBe(1);
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(message);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.saving).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   it('shows rejected fields under the field, and lists the rest', async () => {
     const component = new TrustListEditComponent(
       { snapshot: { paramMap: { get: () => null } } } as never,

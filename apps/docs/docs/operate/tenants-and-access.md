@@ -266,6 +266,14 @@ code `USED_BY_OTHER_SIDE` and names the missing role:
   presentation side, the issuance configuration for the issuance side, and
   for a trust list also a credential configuration.
 
+The Web Client names the side and the role when such a request is refused.
+The pages of a trust list and of a federation trust anchor say it before you
+edit, when your roles let the page read the other side's configurations;
+without that read role the details pages say that a configuration they cannot
+see may reference the resource. Where a form sees the reference, **Save
+Changes** says so instead of sending. A webhook endpoint's page says it once a
+request was refused.
+
 Exporting a key chain with its private key (`GET /api/key-chain/{id}/export`
 or its configuration document) needs `keys:export`, and the tenant KMS
 provider configuration (`/api/key-chain/providers/config`), which contains

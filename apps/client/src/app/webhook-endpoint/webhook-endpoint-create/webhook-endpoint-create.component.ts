@@ -1,3 +1,4 @@
+import { otherSideRefusal } from '../../common/other-side';
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { ApiKeyValueFieldsComponent } from '../../common/api-key-value-fields.component';
 import { ReactiveFormsModule } from '@angular/forms';
@@ -53,6 +54,22 @@ import { DocsLinkComponent } from '../../docs/docs-link.component';
 export class WebhookEndpointCreateComponent extends ApiKeyEndpointFormComponent {
   readonly secretField = 'WebhookEndpoint:auth.config.value' as const;
   protected readonly noun = 'webhook endpoint';
+
+  /**
+   * A webhook endpoint that a side the caller does not manage uses, or a new one under an ID
+   * such a side still names.
+   */
+  protected override saveRefusal(error: unknown, failed: string): string | undefined {
+    return this.create
+      ? otherSideRefusal(
+          error,
+          failed,
+          'a webhook endpoint with this ID',
+          'creating it',
+          'Or choose another ID.'
+        )
+      : otherSideRefusal(error, failed, 'this webhook endpoint');
+  }
   protected readonly detailsTitle = 'Endpoint';
   protected readonly jsonTitle = 'Webhook Endpoint JSON';
   protected readonly jsonSchema = webhookEndpointSchema;

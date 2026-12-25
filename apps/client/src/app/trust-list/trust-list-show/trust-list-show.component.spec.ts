@@ -8,6 +8,7 @@ import { beforeEach, vi } from 'vitest';
 
 import { ApiService } from '../../core';
 import { CredentialConfigService } from '../../issuance/credential-config/credential-config.service';
+import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
 import { FrontendConfigService } from '../../services/frontend-config.service';
 import { JwtService, type Role } from '../../services/jwt.service';
@@ -308,6 +309,7 @@ describe('TrustListShowComponent references', () => {
     loaders: {
       credentialConfigs?: () => Promise<unknown[]>;
       presentationConfigs?: () => Promise<unknown[]>;
+      issuanceConfig?: () => Promise<unknown>;
     } = {}
   ) {
     serveTrustList(trustList);
@@ -324,6 +326,10 @@ describe('TrustListShowComponent references', () => {
         { provide: ApiService, useValue: { getBaseUrl: () => undefined, sessionEnded$: NEVER } },
         { provide: FrontendConfigService, useValue: { getConfig: async () => undefined } },
         { provide: CredentialConfigService, useValue: { loadConfigurations: load } },
+        {
+          provide: IssuanceConfigService,
+          useValue: { getConfig: loaders.issuanceConfig ?? (async () => undefined) },
+        },
         {
           provide: PresentationManagementService,
           useValue: { loadConfigurations: loadPresentations },
@@ -373,6 +379,172 @@ describe('TrustListShowComponent references', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     client.setConfig({ fetch: () => new Promise<Response>(() => undefined) });
+  });
+
+  /** The notice above the header that a side the caller does not manage references the list. */
+  async function otherSideNotice(
+    fixture: ComponentFixture<TrustListShowComponent>
+  ): Promise<string | undefined> {
+    // Both reference lookups have ended once their cards no longer say "Loading".
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Loading');
+    });
+    return (fixture.nativeElement as HTMLElement)
+      .querySelector('app-restriction-notice [role="status"] span')
+      ?.textContent?.trim();
+  }
+
+  it('says before the edit that verification configs of the side the caller does not manage reference the list', async () => {
+    const { fixture } = await render(['issuance:manage', 'presentation:read'], {
+      credentialConfigs: async () => [referencing],
+      presentationConfigs: async () => [checkById, checkByUrl],
+    });
+
+    expect(await otherSideNotice(fixture)).toBe(
+      'The presentation side uses this trust list (2 verification configs), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+    );
+  });
+
+  it('says so for a credential config when the caller manages only the presentation side', async () => {
+    const { fixture } = await render(['presentation:manage', 'issuance:read'], {
+      credentialConfigs: async () => [referencing],
+    });
+
+    expect(await otherSideNotice(fixture)).toBe(
+      'The issuance side uses this trust list (1 credential config), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+  });
+
+  it('says so for the issuance configuration, which checks wallet attestations against the list', async () => {
+    const byId = await render(['presentation:manage', 'issuance:read'], {
+      issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: trustList.id }] }),
+    });
+    expect(await otherSideNotice(byId.fixture)).toBe(
+      'The issuance side uses this trust list (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+    TestBed.resetTestingModule();
+
+    const ofServer = await render(['presentation:manage', 'issuance:read'], {
+      credentialConfigs: async () => [referencing],
+      issuanceConfig: async () => ({
+        authorizationServers: [
+          {
+            walletProviderTrustLists: [{ url: `<TENANT_URL>/trust-list/${trustList.id}` }],
+          },
+        ],
+      }),
+    });
+    expect(await otherSideNotice(ofServer.fixture)).toContain(
+      '(1 credential config and the issuance configuration)'
+    );
+  });
+
+  it('shows no notice when the issuance configuration cannot be loaded or names another list', async () => {
+    const failed = await render(['presentation:manage', 'issuance:read'], {
+      issuanceConfig: async () => {
+        throw new Error('down');
+      },
+    });
+    expect(await otherSideNotice(failed.fixture)).toBeUndefined();
+    TestBed.resetTestingModule();
+
+    const other = await render(['presentation:manage', 'issuance:read'], {
+      issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: 'other-list' }] }),
+    });
+    expect(await otherSideNotice(other.fixture)).toBeUndefined();
+  });
+
+  it('shows no such notice to a caller who manages the sides that reference the list, or only reads', async () => {
+    const loaders = {
+      credentialConfigs: async () => [referencing],
+      presentationConfigs: async () => [checkById],
+    };
+    const both = await render(['tenant:admin'], loaders);
+    expect(await otherSideNotice(both.fixture)).toBeUndefined();
+    TestBed.resetTestingModule();
+
+    const ownSide = await render(['issuance:manage', 'presentation:read'], {
+      credentialConfigs: loaders.credentialConfigs,
+    });
+    expect(await otherSideNotice(ownSide.fixture)).toBeUndefined();
+    TestBed.resetTestingModule();
+
+    // A reader changes nothing: Edit is locked and names the role.
+    const reader = await render(['issuance:read', 'presentation:read'], loaders);
+    expect(await otherSideNotice(reader.fixture)).toBeUndefined();
+  });
+
+  it('says what a reference it cannot see would mean for a change', async () => {
+    const { fixture } = await render(['issuance:manage']);
+
+    const text = await referencesText(
+      fixture,
+      'You need the presentation:read role',
+      presentationsTitle
+    );
+    expect(text.replace(/\s+/g, ' ')).toContain(
+      'If one does, changing the list also needs the presentation:manage role.'
+    );
+    expect(await otherSideNotice(fixture)).toBeUndefined();
+  });
+
+  it('says the same for the issuance side, whose issuance configuration it cannot see either', async () => {
+    const { fixture } = await render(['presentation:manage']);
+
+    const text = await referencesText(fixture, 'You need the issuance:read role');
+    expect(text.replace(/\s+/g, ' ')).toContain(
+      'to see which credential configs reference this trust list, and whether the issuance configuration does. If one does, changing the list also needs the issuance:manage role.'
+    );
+  });
+
+  it('does not tell a reader what a change would need', async () => {
+    const { fixture } = await render(['issuance:read']);
+
+    const text = await referencesText(
+      fixture,
+      'You need the presentation:read role',
+      presentationsTitle
+    );
+    expect(text).not.toContain('also needs');
+  });
+
+  it('lists the issuance configuration that checks wallet attestations against the list, and keeps Delete from asking', async () => {
+    const { fixture } = await render(['presentation:manage', 'issuance:read'], {
+      issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: trustList.id }] }),
+    });
+
+    const card = await referencesCard(fixture, 'Issuance configuration (wallet attestations)');
+    expect(card.querySelector('a[aria-label="Open issuance configuration"]')).not.toBeNull();
+    // The row says what references the list, so the card does not claim that nothing does.
+    expect(card.textContent).not.toContain('No credential configs');
+
+    const confirm = vi.spyOn(globalThis, 'confirm');
+    const snackBar = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+    fixture.componentInstance.delete();
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(snackBar).toHaveBeenCalledWith(
+      'Trust list "Membership issuers" (membership-issuers) is still referenced by' +
+        ' the issuance configuration. Remove these references before deleting it.',
+      'Close',
+      expect.anything()
+    );
+  });
+
+  // GET /api/issuance-config stores the default configuration for a caller with issuance:manage.
+  it('does not read the issuance configuration for a caller who manages the issuance side', async () => {
+    const issuanceConfig = vi.fn(async () => ({
+      walletProviderTrustLists: [{ trustListId: trustList.id }],
+    }));
+    for (const roles of [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][]) {
+      const { fixture } = await render(roles, { issuanceConfig });
+      const text = await referencesText(fixture, 'No credential configs');
+      expect(text).not.toContain('Issuance configuration');
+      TestBed.resetTestingModule();
+    }
+
+    expect(issuanceConfig).not.toHaveBeenCalled();
   });
 
   it('lists the credential configs that reference the list', async () => {
@@ -681,6 +853,36 @@ describe('TrustListShowComponent references', () => {
 
       await vi.waitFor(() => expect(deletes).toHaveLength(1));
       expect(fixture.componentInstance.deleting).toBe(true);
+    });
+
+    it('says that the issuance configuration could not be checked, and looks again after a refused delete', async () => {
+      let fail = true;
+      const issuanceConfig = vi.fn(async () => {
+        if (fail) throw new Error('503');
+        return { walletProviderTrustLists: [{ trustListId: trustList.id }] };
+      });
+      const { fixture } = await render(['presentation:manage', 'issuance:read'], {
+        issuanceConfig,
+      });
+      await referencesText(
+        fixture,
+        'Could not check whether the issuance configuration references this trust list.'
+      );
+      expect(await otherSideNotice(fixture)).toBeUndefined();
+
+      fail = false;
+      answerDelete(409, {
+        statusCode: 409,
+        code: 'TRUST_LIST_IN_USE',
+        message:
+          'Trust list "membership-issuers" is still referenced by the issuance configuration.',
+        references: [{ kind: 'IssuanceConfig' }],
+      });
+      vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+      fixture.componentInstance.delete();
+
+      await referencesCard(fixture, 'Issuance configuration (wallet attestations)');
+      expect(issuanceConfig).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -93,6 +93,61 @@ describe('WebhookEndpointCreateComponent save', () => {
     expect(component.urlError).toBe('Must be an https URL');
   });
 
+  it.each([
+    [
+      'an update',
+      'example',
+      'Failed to update webhook endpoint: the presentation side uses this webhook endpoint, so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+    ],
+    [
+      'a create under an ID the other side names',
+      null,
+      'Failed to create webhook endpoint: the presentation side uses a webhook endpoint with this ID, so creating it also needs the presentation:manage role, which you do not have. tenant:admin includes it. Or choose another ID.',
+    ],
+  ])(
+    'names the side and the role when %s is refused because the other side uses the endpoint',
+    async (_, routeId, message) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const refused = vi.fn().mockRejectedValue({
+        statusCode: 403,
+        errorCode: 'USED_BY_OTHER_SIDE',
+        code: 'USED_BY_OTHER_SIDE',
+        message: 'Webhook endpoint "example" is used by the presentation side, so …',
+        sides: ['presentation'],
+        requiredRoles: ['presentation:manage'],
+      });
+      const snackBar = { open: vi.fn() };
+      const navigate = vi.fn();
+      const component = TestBed.runInInjectionContext(
+        () =>
+          new WebhookEndpointCreateComponent(
+            {
+              create: refused,
+              update: refused,
+              getById: vi
+                .fn()
+                .mockResolvedValue({ id: 'example', name: 'Example', url: 'https://a' }),
+            } as never,
+            { navigate } as never,
+            { snapshot: { paramMap: { get: () => routeId } } } as never,
+            snackBar as never,
+            {} as never
+          )
+      );
+      component.ngOnInit();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      component.form.patchValue({ id: 'example', name: 'Example', url: 'https://a' });
+
+      component.onSubmit();
+      await vi.waitFor(() => expect(component.saving).toBe(false));
+
+      expect(refused).toHaveBeenCalledOnce();
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(message);
+      expect(navigate).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    }
+  );
+
   it('lets Save go again when a rejected header field is hidden by choosing no auth', () => {
     const component = TestBed.runInInjectionContext(
       () =>

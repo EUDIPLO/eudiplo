@@ -21,11 +21,15 @@ export function expectResetUnavailable(fixture: ComponentFixture<unknown>, reaso
   expectUnavailable(fixture, reset, reason);
 }
 
-export function expectResetAvailable(fixture: ComponentFixture<unknown>): void {
+/** Reset to Defaults can be used; its tooltip names it, or `tooltip` with what may refuse it. */
+export function expectResetAvailable(
+  fixture: ComponentFixture<unknown>,
+  tooltip = 'Reset to global defaults'
+): void {
   const reset = findButton(fixture.nativeElement as HTMLElement, 'Reset to Defaults');
   expect(reset.disabled).toBe(false);
   expect(reset.getAttribute('aria-disabled')).toBeNull();
-  expect(buttonTooltip(fixture, 'Reset to Defaults')).toBe('Reset to global defaults');
+  expect(buttonTooltip(fixture, 'Reset to Defaults')).toBe(tooltip);
 }
 
 /** Save looks disabled while a change runs, but stays focusable so that its tooltip says why. */

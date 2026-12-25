@@ -6,6 +6,7 @@
 
   @if (trustList) {
     <app-config-ownership-notice kind="TrustList" [resourceId]="trustList.id" />
+    <app-restriction-notice [message]="otherSideNotice" />
     <!-- Header: the heading and its actions, which the tests find in one container -->
     <header class="page-header">
       <h2 #pageHeading tabindex="-1" class="page-title">Trust List Details</h2>
@@ -222,7 +223,10 @@
           @if (!canReadCredentialConfigs) {
             <p class="url-description">
               You need the <code>issuance:read</code> role to see which credential configs reference
-              this trust list.
+              this trust list, and whether the issuance configuration does.
+              @if (canChange) {
+                If one does, changing the list also needs the <code>issuance:manage</code> role.
+              }
             </p>
           } @else if (relatedCredentialConfigsLoading) {
             <p class="url-description"><output>Loading credential configs…</output></p>
@@ -247,8 +251,30 @@
                 </div>
               }
             </div>
-          } @else {
+          } @else if (!issuanceConfigReferences) {
             <p class="url-description">No credential configs reference this trust list.</p>
+          }
+          @if (issuanceConfigLoading) {
+            <p class="url-description"><output>Loading the issuance configuration…</output></p>
+          } @else if (issuanceConfigFailed) {
+            <p class="url-description" role="alert">
+              Could not check whether the issuance configuration references this trust list.
+            </p>
+          } @else if (issuanceConfigReferences) {
+            <div class="reference-list card-content-top">
+              <div class="reference">
+                <mat-icon class="label-icon" aria-hidden="true">badge</mat-icon>
+                <span class="value">Issuance configuration (wallet attestations)</span>
+                <a
+                  mat-icon-button
+                  routerLink="/issuance-config"
+                  matTooltip="Open issuance configuration"
+                  aria-label="Open issuance configuration"
+                >
+                  <mat-icon>open_in_new</mat-icon>
+                </a>
+              </div>
+            </div>
           }
         </mat-card-content>
       </mat-card>
@@ -263,6 +289,9 @@
             <p class="url-description">
               You need the <code>presentation:read</code> role to see which verification configs
               reference this trust list.
+              @if (canChange) {
+                If one does, changing the list also needs the <code>presentation:manage</code> role.
+              }
             </p>
           } @else if (relatedPresentationConfigsLoading) {
             <p class="url-description"><output>Loading verification configs…</output></p>
