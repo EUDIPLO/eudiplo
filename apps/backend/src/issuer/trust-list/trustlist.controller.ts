@@ -12,6 +12,7 @@ import {
 import { ApiResponse, ApiTags } from "@nestjs/swagger";
 import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
+import { throwUsedByOtherSide } from "../../auth/roles/used-by-other-side.exception.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import {
@@ -64,12 +65,14 @@ function saveError(error: unknown): never {
     if (error instanceof TrustListInputError) {
         throw createValidationException(error.issues);
     }
-    throw error;
+    return throwUsedByOtherSide(error);
 }
 
 const BAD_REQUEST =
     "The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field";
 const LIST_NOT_FOUND = "The tenant has no trust list with this ID";
+const USED_BY_OTHER_SIDE =
+    "(code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles";
 
 /**
  * Controller for managing trust lists.
@@ -91,6 +94,7 @@ export class TrustListController {
         bodyFields: true,
     })
     @ApiResponse({ status: 400, description: BAD_REQUEST })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({
         status: 409,
         description:
@@ -102,7 +106,7 @@ export class TrustListController {
         @Token() token: TokenPayload,
     ) {
         return this.trustListService
-            .create(body, token.entity!)
+            .create(body, token.entity!, token.roles ?? [])
             .catch(saveError);
     }
 
@@ -199,6 +203,7 @@ export class TrustListController {
         status: 400,
         description: `${BAD_REQUEST}. An entity key chain of another usage type that the stored list already names in the same field is accepted`,
     })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({ status: 404, description: LIST_NOT_FOUND })
     @ApiResponse({
         status: 409,
@@ -212,7 +217,7 @@ export class TrustListController {
         @Token() token: TokenPayload,
     ) {
         return this.trustListService
-            .update(token.entity!.id, id, body)
+            .update(token.entity!.id, id, body, token.roles ?? [])
             .catch((error: unknown) => {
                 if (error instanceof TrustListProfileInUseError) {
                     // Configurations the caller may not read are only counted.

@@ -3,6 +3,7 @@ import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuditLogModule } from "../audit-log/audit-log.module.js";
+import { WebhookEndpointUsers } from "../issuer/configuration/webhook-endpoint/application/webhook-endpoint-users.js";
 import {
     WEBHOOK_ENDPOINT_REPOSITORY,
     type WebhookEndpointRepository,
@@ -10,11 +11,13 @@ import {
 import { WebhookEndpointModule } from "../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
 import { SecretsModule } from "../platform/secrets/secrets.module.js";
 import { TenantSecretModule } from "../platform/secrets/tenant-secrets/tenant-secret.module.js";
+import { SessionStore } from "../session/application/session-store.js";
 import { SessionModule } from "../session/session.module.js";
 import { PinoWebhookDeliveryReporter } from "./adapters/pino-webhook-delivery-reporter.js";
 import { RegisterWebhookDeliveryReporter } from "./adapters/register-webhook-delivery-reporter.js";
 import { TypeOrmWebhookOutboxStore } from "./adapters/typeorm-webhook-outbox-store.js";
 import { WebhookOutboxJob } from "./adapters/webhook-outbox.job.js";
+import { StoredWebhookEndpointUsers } from "./application/stored-webhook-endpoint-users.js";
 import { WebhookEventsService } from "./application/webhook-events.service.js";
 import { WebhookOutbox } from "./application/webhook-outbox.js";
 import {
@@ -118,6 +121,19 @@ const LEASE_MS = 3 * WEBHOOK_TIMEOUT_MS;
                     retentionMs: settings.retentionMs,
                     leaseMs: LEASE_MS,
                 }),
+        },
+        {
+            provide: StoredWebhookEndpointUsers,
+            inject: [SessionStore, WEBHOOK_OUTBOX_STORE, WebhookEndpointUsers],
+            useFactory: (
+                sessions: SessionStore,
+                store: WebhookOutboxStore,
+                users: WebhookEndpointUsers,
+            ) => {
+                const source = new StoredWebhookEndpointUsers(sessions, store);
+                users.register(source);
+                return source;
+            },
         },
         WebhookEventsService,
         WebhookOutboxJob,

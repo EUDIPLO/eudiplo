@@ -46,6 +46,7 @@ describe("TenantService updates", () => {
             {} as never,
             {} as never,
             {} as never,
+            {} as never,
             repository as never,
             {
                 getUpDownCounter: vi.fn(() => ({ add: vi.fn() })),
@@ -170,6 +171,7 @@ describe("TenantService setupTenant", () => {
             const repository = { findActive: vi.fn() };
             const service = new TenantService(
                 {} as never,
+                {} as never,
                 { getOrThrow: vi.fn(() => "/config") } as never,
                 {} as never,
                 repository as never,
@@ -203,6 +205,8 @@ describe("TenantService variable prefixes", () => {
         delete: ReturnType<typeof vi.fn>;
     };
     let service: TenantService;
+    let identityUsers: { removeTenantUsers: ReturnType<typeof vi.fn> };
+    let identityClients: { removeTenantClients: ReturnType<typeof vi.fn> };
     /** The stored tenants, as the database holds them. */
     let stored: Map<string, { id: string }>;
 
@@ -223,8 +227,13 @@ describe("TenantService variable prefixes", () => {
                 stored.delete(id);
             }),
         };
+        identityUsers = { removeTenantUsers: vi.fn(async () => undefined) };
+        identityClients = {
+            removeTenantClients: vi.fn(async () => undefined),
+        };
         service = new TenantService(
-            {} as never,
+            identityClients as never,
+            identityUsers as never,
             {} as never,
             {} as never,
             repository as never,
@@ -312,6 +321,84 @@ describe("TenantService variable prefixes", () => {
         expect(namespaces.prefix("acme_shop")).toBe("EUDIPLO_ACME_SHOP__");
     });
 
+    test("deleting a tenant removes its people and clients at the identity provider first", async () => {
+        const order: string[] = [];
+        identityUsers.removeTenantUsers.mockImplementation(async () => {
+            order.push("users");
+        });
+        identityClients.removeTenantClients.mockImplementation(async () => {
+            order.push("clients");
+        });
+        repository.delete.mockImplementation(async (id: string) => {
+            order.push("tenant");
+            stored.delete(id);
+        });
+
+        await service.deleteTenant("acme-shop");
+
+        expect(identityUsers.removeTenantUsers).toHaveBeenCalledWith(
+            "acme-shop",
+        );
+        expect(identityClients.removeTenantClients).toHaveBeenCalledWith(
+            "acme-shop",
+        );
+        // And once more after the tenant is gone, for what it added meanwhile.
+        expect(order).toEqual([
+            "users",
+            "clients",
+            "tenant",
+            "users",
+            "clients",
+        ]);
+    });
+
+    test("keeps the tenant when the identity provider fails, so the delete can be repeated", async () => {
+        identityUsers.removeTenantUsers.mockRejectedValueOnce(
+            new Error("Keycloak unavailable"),
+        );
+
+        await expect(service.deleteTenant("acme-shop")).rejects.toThrow(
+            "Keycloak unavailable",
+        );
+
+        expect(stored.has("acme-shop")).toBe(true);
+        expect(repository.delete).not.toHaveBeenCalled();
+    });
+
+    test("records the delete before the second removal, whose failure surfaces so the delete is repeated", async () => {
+        const record = vi.fn(async () => undefined);
+        (
+            service as unknown as { tenantActionLogService: object }
+        ).tenantActionLogService = { record };
+        identityUsers.removeTenantUsers
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error("Keycloak unavailable"));
+
+        await expect(
+            service.deleteTenant("acme-shop", { roles: [] } as never),
+        ).rejects.toThrow("Keycloak unavailable");
+
+        expect(stored.has("acme-shop")).toBe(false);
+        expect(record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                tenantId: "acme-shop",
+                actionType: "tenant_deleted",
+            }),
+        );
+        // The repeat finds no tenant and removes what is left.
+        await service.deleteTenant("acme-shop");
+        expect(identityUsers.removeTenantUsers).toHaveBeenCalledTimes(4);
+    });
+
+    test("deleting an ID without a tenant removes what an earlier delete left at the identity provider", async () => {
+        await service.deleteTenant("gone");
+
+        expect(identityUsers.removeTenantUsers).toHaveBeenCalledWith("gone");
+        expect(identityClients.removeTenantClients).toHaveBeenCalledWith(
+            "gone",
+        );
+    });
+
     test("refuses a tenant that another replica created, which this registry does not know", async () => {
         await service.onModuleInit();
         // Created through another replica after this one started.
@@ -360,6 +447,7 @@ describe("TenantService variable prefixes", () => {
 
 describe("TenantService info.json secret fields", () => {
     const service = new TenantService(
+        {} as never,
         {} as never,
         {} as never,
         {} as never,

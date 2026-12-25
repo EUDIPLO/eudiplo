@@ -830,7 +830,7 @@ export type CreatedClientResponseDto = {
      */
     secret?: SecretRefDto;
     /**
-     * The client secret. It is returned only now and cannot be read again. Absent when EUDIPLO takes over an existing Keycloak client without a `secret` in the request: that client keeps its secret. Absent too when the request names a secret of the tenant (`secret: { secretRef }`), which `secret` then shows.
+     * The client secret. It is returned only now and cannot be read again. A Keycloak client that EUDIPLO takes over without having a record of it gets a new secret, or the `secret` of the request, which is returned here. Absent when the request names a secret of the tenant (`secret: { secretRef }`), which `secret` then shows.
      */
     clientSecret?: string;
 };
@@ -11350,6 +11350,10 @@ export type TrustListControllerCreateTrustListErrors = {
      */
     400: unknown;
     /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * The tenant already has a trust list with the ID in the body (change it with PUT), or the body sets no keyChainId, and the tenant has no trustList key chain or the one EUDIPLO picks has no valid certificate
      */
     409: unknown;
@@ -11424,6 +11428,10 @@ export type TrustListControllerUpdateTrustListErrors = {
      * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field. An entity key chain of another usage type that the stored list already names in the same field is accepted
      */
     400: unknown;
+    /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * The tenant has no trust list with this ID
      */
@@ -11614,6 +11622,10 @@ export type FederationTrustAnchorControllerCreateData = {
 
 export type FederationTrustAnchorControllerCreateErrors = {
     /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * The ID or entity ID is already registered
      */
     409: unknown;
@@ -11694,6 +11706,10 @@ export type FederationTrustAnchorControllerUpdateData = {
 };
 
 export type FederationTrustAnchorControllerUpdateErrors = {
+    /**
+     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Trust anchor not found
      */
@@ -11835,6 +11851,10 @@ export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
 
 export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
     /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * Webhook endpoint not found
      */
     404: unknown;
@@ -11859,6 +11879,10 @@ export type WebhookEndpointDeliveryControllerResumeData = {
 };
 
 export type WebhookEndpointDeliveryControllerResumeErrors = {
+    /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12228,7 +12252,7 @@ export type SessionConfigControllerResetConfigData = {
 
 export type SessionConfigControllerResetConfigErrors = {
     /**
-     * `keepIssuanceRecords` is stored and the caller lacks `tenant:admin`
+     * Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do
      */
     403: unknown;
 };
@@ -12267,7 +12291,7 @@ export type SessionConfigControllerUpdateConfigData = {
 
 export type SessionConfigControllerUpdateConfigErrors = {
     /**
-     * The request changes `keepIssuanceRecords` without `tenant:admin`
+     * Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do
      */
     403: unknown;
 };
@@ -12677,6 +12701,10 @@ export type WebhookEndpointControllerCreateErrors = {
      */
     400: unknown;
     /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
+    /**
      * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -12701,6 +12729,10 @@ export type WebhookEndpointControllerDeleteData = {
 };
 
 export type WebhookEndpointControllerDeleteErrors = {
+    /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12755,6 +12787,10 @@ export type WebhookEndpointControllerUpdateErrors = {
      * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
      */
     400: unknown;
+    /**
+     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */

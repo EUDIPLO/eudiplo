@@ -74,6 +74,17 @@ export abstract class ClientsProvider {
     abstract removeClient(tenantId: string, clientId: string): Promise<void>;
 
     /**
+     * Removes what an identity provider keeps of the tenant's clients, for a
+     * tenant that is being deleted: left behind, they would get tokens for a
+     * tenant created later under the same ID. EUDIPLO's own client records
+     * are deleted with the tenant, so only an adapter that keeps clients
+     * elsewhere has something to do.
+     */
+    async removeTenantClients(_tenantId: string): Promise<void> {
+        // Nothing is kept outside the tenant's own records.
+    }
+
+    /**
      * Fails when EUDIPLO cannot create clients, so that a caller such as
      * tenant creation fails before it changes anything.
      */

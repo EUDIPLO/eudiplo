@@ -118,6 +118,8 @@ export const tenantControllerInitTenant = <ThrowOnError extends boolean = true>(
 
 /**
  * Delete a tenant by ID
+ *
+ * Deletes the tenant with its configuration, sessions, files and clients. With Keycloak, it first deletes every Keycloak user and client whose `tenant_id` attribute is the tenant; if that fails, the tenant is kept and the request can be repeated. It removes them once more after the tenant is deleted, for what was added meanwhile; if only that fails, the request fails with the tenant deleted and can be repeated as well. For an ID without a tenant it answers 204 and removes what an earlier delete left in Keycloak. The audit log of the tenant is kept.
  */
 export const tenantControllerDeleteTenant = <ThrowOnError extends boolean = true>(options: Options<TenantControllerDeleteTenantData, ThrowOnError>): RequestResult<TenantControllerDeleteTenantResponses, unknown, ThrowOnError> => (options.client ?? client).delete<TenantControllerDeleteTenantResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1288,7 +1290,7 @@ export const legalHoldControllerLift = <ThrowOnError extends boolean = true>(opt
 /**
  * Reset session storage configuration
  *
- * Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored.
+ * Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored, or when a default removes data sooner than the stored setting it replaces.
  */
 export const sessionConfigControllerResetConfig = <ThrowOnError extends boolean = true>(options?: Options<SessionConfigControllerResetConfigData, ThrowOnError>): RequestResult<SessionConfigControllerResetConfigResponses, SessionConfigControllerResetConfigErrors, ThrowOnError> => (options?.client ?? client).delete<SessionConfigControllerResetConfigResponses, SessionConfigControllerResetConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1310,7 +1312,7 @@ export const sessionConfigControllerGetConfig = <ThrowOnError extends boolean = 
 /**
  * Update session storage configuration
  *
- * Updates the session storage configuration for the current tenant. Changing `keepIssuanceRecords` needs `tenant:admin`, since it decides whether issuance records can be deleted.
+ * Updates the session storage configuration for the current tenant. The settings apply to the sessions of both sides, so a change by which data is removed sooner needs `tenant:admin`: a shorter `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds` than the one in effect (a value removed with `null` counts with the default that replaces it), or `cleanupMode` `full` instead of `anonymize`. Changing `keepIssuanceRecords` needs `tenant:admin` as well, since it decides whether issuance records can be deleted. Longer periods and `anonymize` stay with `issuance:manage` and `presentation:manage`.
  */
 export const sessionConfigControllerUpdateConfig = <ThrowOnError extends boolean = true>(options: Options<SessionConfigControllerUpdateConfigData, ThrowOnError>): RequestResult<SessionConfigControllerUpdateConfigResponses, SessionConfigControllerUpdateConfigErrors, ThrowOnError> => (options.client ?? client).put<SessionConfigControllerUpdateConfigResponses, SessionConfigControllerUpdateConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

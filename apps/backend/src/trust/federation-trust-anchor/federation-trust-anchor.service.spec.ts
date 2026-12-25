@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AuditLogService } from "../../audit-log/audit-log.service.js";
+import { Role } from "../../auth/roles/role.enum.js";
+import type { TokenPayload } from "../../auth/token.decorator.js";
 import { ResourceIdTaken } from "../../shared/domain/conflict-error.js";
 import { FederationTrustAnchorReferences } from "./application/federation-trust-anchor-references.js";
 import type { FederationTrustAnchorData } from "./domain/federation-trust-anchor-data.js";
@@ -181,5 +183,126 @@ describe("FederationTrustAnchorService", () => {
             }),
         ).resolves.toMatchObject({ description: "Renamed" });
         expect(findReferences).not.toHaveBeenCalled();
+    });
+
+    describe("an anchor the other side names", () => {
+        const as = (...roles: Role[]) => ({ roles }) as TokenPayload;
+
+        it("refuses an update without the manage role of that side, and saves nothing", async () => {
+            const { service: anchors, repo } = service([pid]);
+
+            await expect(
+                anchors.update(
+                    "acme",
+                    anchor.id,
+                    { jwks: { keys: [] } },
+                    as(Role.Issuances),
+                ),
+            ).rejects.toMatchObject({
+                name: "UsedByOtherSideError",
+                message: `Trust anchor "${anchor.id}" is used by the presentation side, so changing it needs presentation:manage as well (tenant:admin includes both)`,
+                sides: ["presentation"],
+                requiredRoles: ["presentation:manage"],
+            });
+            expect(repo.save).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["the side that names it", [Role.Presentations], [pid]],
+            [
+                "both sides",
+                [Role.Issuances, Role.Presentations],
+                [pid, { kind: "IssuanceConfig" as const }],
+            ],
+            [
+                "either side while no configuration names it",
+                [Role.Issuances],
+                [],
+            ],
+        ])(
+            "lets a caller managing %s update it",
+            async (_name, roles, named) => {
+                const { service: anchors, repo } = service(named);
+
+                await anchors.update(
+                    "acme",
+                    anchor.id,
+                    { description: "Renewed" },
+                    as(...roles),
+                );
+
+                expect(repo.save).toHaveBeenCalled();
+            },
+        );
+
+        it("refuses an update when the issuance configuration names it and the caller manages presentation only", async () => {
+            const { service: anchors, repo } = service([
+                { kind: "IssuanceConfig" as const },
+            ]);
+
+            await expect(
+                anchors.update(
+                    "acme",
+                    anchor.id,
+                    { description: "Renewed" },
+                    as(Role.Presentations),
+                ),
+            ).rejects.toMatchObject({
+                name: "UsedByOtherSideError",
+                sides: ["issuance"],
+            });
+            expect(repo.save).not.toHaveBeenCalled();
+        });
+
+        it("refuses to give an anchor an entity ID that side already names", async () => {
+            const named = "https://named.example.org";
+            const { service: anchors, repo, findReferences } = service([]);
+            findReferences.mockImplementation(async (_tenant, entityId) =>
+                entityId === named ? [pid] : [],
+            );
+
+            await expect(
+                anchors.update(
+                    "acme",
+                    anchor.id,
+                    { entityId: named },
+                    as(Role.Issuances),
+                ),
+            ).rejects.toMatchObject({
+                name: "UsedByOtherSideError",
+                sides: ["presentation"],
+            });
+            expect(repo.save).not.toHaveBeenCalled();
+        });
+
+        it("refuses to register an entity ID that side already names, and stores nothing", async () => {
+            // A stored configuration can name an entity ID nobody registered.
+            const { service: anchors, repo } = service([pid]);
+
+            await expect(
+                anchors.create(
+                    "acme",
+                    {
+                        id: "new",
+                        entityId: anchor.entityId,
+                        jwks: { keys: [] },
+                    } as never,
+                    { ...as(Role.Issuances), entity: { id: "acme" } } as never,
+                ),
+            ).rejects.toMatchObject({
+                name: "UsedByOtherSideError",
+                sides: ["presentation"],
+            });
+            expect(repo.create).not.toHaveBeenCalled();
+        });
+
+        it("leaves an update that no API caller makes to its own checks", async () => {
+            const { service: anchors, repo } = service([pid]);
+
+            // A configuration import: tenant:admin, checked at its route.
+            await anchors.update("acme", anchor.id, { description: "Renewed" });
+
+            expect(repo.save).toHaveBeenCalled();
+        });
     });
 });

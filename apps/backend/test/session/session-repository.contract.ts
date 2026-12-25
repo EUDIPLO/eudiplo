@@ -1286,6 +1286,37 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     );
             });
 
+            it("names the types of the sessions that name a webhook endpoint", async () => {
+                const repository = getDataSource().getRepository(Session);
+                const naming = (id: string, webhookEndpointId: string) =>
+                    repository.update({ id }, { webhookEndpointId });
+                expect(
+                    await adapter.typesNamingWebhookEndpoint(
+                        "tenant-a",
+                        "shop",
+                    ),
+                ).toEqual([]);
+
+                await naming(ids.pendingAge, "shop");
+                // Another endpoint and another tenant do not count.
+                await naming(ids.pidOffer, "other");
+                await naming(ids.otherTenant, "shop");
+                expect(
+                    await adapter.typesNamingWebhookEndpoint(
+                        "tenant-a",
+                        "shop",
+                    ),
+                ).toEqual(["presentation"]);
+
+                await naming(ids.mdlOffer, "shop");
+                expect(
+                    await adapter.typesNamingWebhookEndpoint(
+                        "tenant-a",
+                        "shop",
+                    ),
+                ).toEqual(["issuance", "presentation"]);
+            });
+
             it("counts the tenant's sessions per type and status", async () => {
                 const counts = await adapter.countForTenant("tenant-a", {});
                 expect(counts).toHaveLength(4);

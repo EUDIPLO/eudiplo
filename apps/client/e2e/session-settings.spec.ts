@@ -68,14 +68,30 @@ test.describe('a tenant of its own', () => {
     expect(await stored.json()).toMatchObject({ ttlSeconds: 86400, cleanupMode: 'anonymize' });
 
     // Enter in a field saves too, as the locked test below relies on.
+    await ttl.fill('604800');
+    await ttl.press('Enter');
+    await expect(inEffect.getByText('7 days')).toBeVisible();
+    expect(writes).toHaveLength(2);
+
+    // Keeping sessions for a shorter time removes data sooner, which a manage role of one side
+    // may not decide: the backend's reason is shown and the stored TTL stays.
     await ttl.fill('3600');
     await ttl.press('Enter');
-    await expect(inEffect.getByText('1 hour')).toBeVisible();
-    expect(writes).toHaveLength(2);
+    // Without a stored evidence retention the evidence follows the TTL, so the reason names both.
+    await expect(
+      page.getByText(
+        'Removing data sooner (ttlSeconds, evidenceRetentionSeconds) requires the tenant:admin role',
+        { exact: false }
+      )
+    ).toBeVisible();
+    expect(writes).toHaveLength(3);
+    await expect(inEffect.getByText('7 days')).toBeVisible();
+    const kept = await tenantRequest(tenant, 'GET', '/session-config');
+    expect(await kept.json()).toMatchObject({ ttlSeconds: 604800 });
 
     // A reload shows what was saved.
     await page.reload();
-    await expect(ttl).toHaveValue('3600');
+    await expect(ttl).toHaveValue('604800');
     await expect(page.getByRole('combobox', { name: 'Cleanup mode' })).toHaveText(/Anonymize/);
   });
 });

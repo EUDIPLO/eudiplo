@@ -206,7 +206,15 @@ tenant's `<tenant>-admin` client, and when `POST /api/client`, a configuration
 bundle or a tenant folder creates a client that exists in Keycloak but not
 among EUDIPLO's clients of the tenant. Through `POST /api/client` or a bundle
 import, the caller must be allowed to manage that Keycloak client, as for an
-update, and to grant each requested role. A
+update, and to grant each requested role. A Keycloak client that is not among
+EUDIPLO's clients of the tenant also gets a new secret when it is taken over,
+or the secret the request sends, so that a secret from before stops working;
+the answer of `POST /api/tenant` or `POST /api/client` shows it once. A client
+file of a tenant folder or bundle without `secret` gets a new one that is
+shown nowhere: set `secret` in the file, or read it in Keycloak; with a
+database that is reset at every start, that happens at every start. The
+`<tenant>-admin` client of an existing tenant that EUDIPLO has a record of
+keeps its secret when `POST /api/tenant` is sent again. A
 Keycloak client without that attribute, or with another tenant's, is never
 taken over.
 

@@ -9,6 +9,8 @@ import {
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, type TokenPayload } from "../auth/token.decorator.js";
+import { USED_BY_OTHER_SIDE } from "../issuer/configuration/webhook-endpoint/webhook-endpoint.openapi.js";
+import { WebhookEndpointService } from "../issuer/configuration/webhook-endpoint/webhook-endpoint.service.js";
 import { WebhookOutbox } from "./application/webhook-outbox.js";
 import {
     WebhookEndpointDeliveryDto,
@@ -28,6 +30,7 @@ export class WebhookEndpointDeliveryController {
     constructor(
         @Inject(WebhookOutbox) private readonly outbox: WebhookOutbox,
         private readonly auditLog: AuditLogService,
+        private readonly endpoints: WebhookEndpointService,
     ) {}
 
     @Get(":id/delivery")
@@ -60,6 +63,7 @@ export class WebhookEndpointDeliveryController {
     })
     @ApiParam({ name: "id", description: "The webhook endpoint ID" })
     @ApiResponse({ status: 200, type: WebhookSigningSecretDto })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     async rotateSigningSecret(
         @Param("id") id: string,
@@ -67,6 +71,8 @@ export class WebhookEndpointDeliveryController {
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<WebhookSigningSecretDto> {
         const tenantId = token.entity!.id;
+        // The receiver checks deliveries with it: a new one cuts them off.
+        await this.endpoints.assertManagedBy(tenantId, id, token.roles);
         const signingSecret = await this.outbox.rotateSigningSecret(
             tenantId,
             id,
@@ -90,6 +96,7 @@ export class WebhookEndpointDeliveryController {
     })
     @ApiParam({ name: "id", description: "The webhook endpoint ID" })
     @ApiResponse({ status: 200, type: WebhookEndpointResumeDto })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     async resume(
         @Param("id") id: string,
@@ -97,6 +104,8 @@ export class WebhookEndpointDeliveryController {
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<WebhookEndpointResumeDto> {
         const tenantId = token.entity!.id;
+        // Sends the stored events of every side that uses the endpoint.
+        await this.endpoints.assertManagedBy(tenantId, id, token.roles);
         const result = await this.outbox.resumeEndpoint(tenantId, id);
         await this.auditLog.record({
             tenantId,

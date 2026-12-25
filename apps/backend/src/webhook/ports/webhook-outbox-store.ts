@@ -138,6 +138,15 @@ export interface WebhookOutboxStore {
         },
     ): Promise<WebhookEventPage>;
     get(tenantId: string, id: string): Promise<WebhookEventRecord | null>;
+    /**
+     * The session types of a target's events that are not delivered, each
+     * once: pending and failed events are sent, or can be sent again, to
+     * where the target points.
+     */
+    undeliveredSessionTypes(
+        tenantId: string,
+        targetKey: string,
+    ): Promise<SessionType[]>;
     /** Events per delivery status of a target. */
     countByStatus(
         tenantId: string,

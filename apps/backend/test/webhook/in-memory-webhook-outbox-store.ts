@@ -266,6 +266,21 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
         return row ? copy(row) : null;
     }
 
+    async undeliveredSessionTypes(tenantId: string, targetKey: string) {
+        return [
+            ...new Set(
+                this.rows
+                    .filter(
+                        (row) =>
+                            row.tenantId === tenantId &&
+                            row.targetKey === targetKey &&
+                            row.delivery.status !== "delivered",
+                    )
+                    .map((row) => row.scope.sessionType),
+            ),
+        ];
+    }
+
     async countByStatus(tenantId: string, targetKey: string) {
         const counts = { pending: 0, delivered: 0, failed: 0 };
         for (const row of this.rows) {

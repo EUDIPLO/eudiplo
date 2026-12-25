@@ -530,6 +530,63 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                 });
             });
 
+            test("names the session types of a target's undelivered events", async () => {
+                const issuance = {
+                    sessionType: "issuance" as const,
+                    requestId: null,
+                    credentialConfigurationIds: ["pid"],
+                };
+                const delivered = await store.append(newEvent());
+                await store.append(newEvent({ scope: issuance }));
+                await store.append(newEvent({ scope: issuance }));
+                // Another target and another tenant do not count.
+                await store.append(
+                    newEvent({
+                        target: { kind: "endpoint", endpointId: "other" },
+                        targetKey: "endpoint:other",
+                    }),
+                );
+                await store.append(newEvent({ tenantId: "tenant-2" }));
+                expect(
+                    (
+                        await store.undeliveredSessionTypes(
+                            "tenant-1",
+                            "endpoint:shop",
+                        )
+                    ).sort(),
+                ).toEqual(["issuance", "presentation"]);
+
+                await store.markDelivered(delivered.id, t0, 1);
+
+                expect(
+                    await store.undeliveredSessionTypes(
+                        "tenant-1",
+                        "endpoint:shop",
+                    ),
+                ).toEqual(["issuance"]);
+                // A failed event is sent again when the endpoint is resumed.
+                const failed = await store.append(newEvent());
+                await store.markFailed(failed.id, {
+                    attempts: 1,
+                    lastAttemptAt: t0,
+                    lastError: "500",
+                });
+                expect(
+                    (
+                        await store.undeliveredSessionTypes(
+                            "tenant-1",
+                            "endpoint:shop",
+                        )
+                    ).sort(),
+                ).toEqual(["issuance", "presentation"]);
+                expect(
+                    await store.undeliveredSessionTypes(
+                        "tenant-1",
+                        "endpoint:unused",
+                    ),
+                ).toEqual([]);
+            });
+
             test("deletes events after their retention", async () => {
                 await store.append(newEvent({ expiresAt: later(1000) }));
                 await store.append(newEvent({ expiresAt: later(5000) }));

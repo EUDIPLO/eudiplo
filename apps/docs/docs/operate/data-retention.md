@@ -118,10 +118,23 @@ is exported without them. Exporting deletes no data and changes no retention; it
 
 A tenant changes its settings with `PUT /api/session-config` (roles
 `issuance:manage` or `presentation:manage`), or under
-**Sessions → Session Settings** in the Web Client. Changing
-`keepIssuanceRecords`, and `DELETE /api/session-config` while it is stored,
-needs `tenant:admin`. Every change is recorded in the audit log
-(`session_config_updated`, `session_config_reset`):
+**Sessions → Session Settings** in the Web Client. The settings apply to the
+sessions of both sides, so a change that removes data sooner needs
+`tenant:admin`: a `ttlSeconds`, `evidenceRetentionSeconds` or
+`logRetentionSeconds` shorter than the one in effect, or `cleanupMode` `full`
+instead of `anonymize`. The setting in effect is the tenant's value or else
+the global default, so removing a longer tenant value with `null` or with
+`DELETE /api/session-config` counts as well, and so does a
+`logRetentionSeconds` where logs were kept until their session is deleted. Without `tenant:admin` such a
+request answers `403` with code `RETENTION_SHORTENED` and the `settings`
+concerned; longer periods and `anonymize` stay with the two manage roles.
+Changing `keepIssuanceRecords`, and `DELETE /api/session-config` while it is
+stored, needs `tenant:admin` too. Every change is recorded in the audit log
+(`session_config_updated`, `session_config_reset`) with the stored settings
+before and after it. This example needs `tenant:admin`: it stores
+`keepIssuanceRecords`, which counts as changing it where none is stored (that
+refusal carries no code), and with the default settings its `ttlSeconds` and
+`logRetentionSeconds` are shorter:
 
 ```json
 {

@@ -4,7 +4,9 @@ import { Repository } from "typeorm";
 import { SessionStorageConfig } from "../auth/tenant/entities/session-storage-config.js";
 import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
 import {
+    type RetentionPeriodSetting,
     retentionForTenant,
+    retentionShortenedBy,
     SessionCleanupMode,
     type SessionRetentionSettings,
 } from "./domain/session-retention.js";
@@ -82,67 +84,90 @@ export class SessionConfigService {
     }
 
     /**
-     * Update the session storage configuration for a tenant.
-     * @param tenantId The tenant ID
-     * @param config The new session storage configuration
-     * @returns The updated session storage configuration
+     * Makes an update, or a reset when `config` is null, that `allow`
+     * accepts. The change is judged and stored from one read of the stored
+     * configuration: judged on an earlier read, two requests that each
+     * remove nothing sooner could together store a configuration that does.
+     *
+     * @param allow throws to refuse the change; nothing is stored then
+     * @returns the change as it was made
      */
-    async updateConfig(
+    async applyChange(
         tenantId: string,
-        config: UpdateSessionConfigDto,
-    ): Promise<SessionStorageConfig> {
+        config: UpdateSessionConfigDto | null,
+        allow: (change: SessionConfigChange) => void,
+    ): Promise<SessionConfigChange> {
         const tenant = await this.tenantRepository.findOneByOrFail({
             id: tenantId,
         });
-
-        // Build updated config, handling null values
-        const updatedConfig: SessionStorageConfig = {
-            ...tenant.sessionConfig,
-        };
-
-        // Handle ttlSeconds: null means reset to default, number means set value
-        if (config.ttlSeconds === null) {
-            delete updatedConfig.ttlSeconds;
-        } else if (config.ttlSeconds !== undefined) {
-            updatedConfig.ttlSeconds = config.ttlSeconds;
-        }
-
-        // Handle cleanupMode
-        if (config.cleanupMode !== undefined) {
-            updatedConfig.cleanupMode = config.cleanupMode;
-        }
-
-        // null resets to the default, a value sets it.
-        for (const field of [
-            "evidenceRetentionSeconds",
-            "logRetentionSeconds",
-            "keepIssuanceRecords",
-        ] as const) {
-            const value = config[field];
-            if (value === null) {
-                delete updatedConfig[field];
-            } else if (value !== undefined) {
-                (updatedConfig as Record<typeof field, unknown>)[field] = value;
-            }
-        }
-
+        const change = this.changeOf(
+            tenantId,
+            tenant.sessionConfig ?? null,
+            config,
+        );
+        allow(change);
         await this.tenantRepository.update(
             { id: tenantId },
-            { sessionConfig: updatedConfig },
+            { sessionConfig: change.after },
         );
-
-        return updatedConfig;
+        return change;
     }
 
     /**
-     * Reset the session storage configuration for a tenant to defaults.
-     * @param tenantId The tenant ID
+     * What an update of `before` would do, or a reset when `config` is
+     * null: the stored configuration before and after it, and the settings
+     * by which the tenant's data would be removed sooner than now.
      */
-    async resetConfig(tenantId: string): Promise<void> {
-        const tenant = await this.tenantRepository.findOneByOrFail({
-            id: tenantId,
-        });
-        tenant.sessionConfig = null;
-        await this.tenantRepository.save(tenant);
+    private changeOf(
+        tenantId: string,
+        before: SessionStorageConfig | null,
+        config: UpdateSessionConfigDto | null,
+    ): SessionConfigChange {
+        const after = config ? withUpdate(before, config) : null;
+        const defaults = retentionDefaults(this.settings);
+        return {
+            before,
+            after,
+            removesSooner: retentionShortenedBy(
+                retentionForTenant({ tenantId, ...before }, defaults),
+                retentionForTenant({ tenantId, ...after }, defaults),
+            ),
+        };
     }
+}
+
+/** A change of a tenant's session storage configuration. */
+export interface SessionConfigChange {
+    /** The stored configuration; null when the tenant follows the defaults. */
+    before: SessionStorageConfig | null;
+    /** The configuration the change stores; null for a reset. */
+    after: SessionStorageConfig | null;
+    /** The settings in effect by which data would be removed sooner. */
+    removesSooner: RetentionPeriodSetting[];
+}
+
+/** The stored configuration with an update applied. */
+function withUpdate(
+    stored: SessionStorageConfig | null | undefined,
+    config: UpdateSessionConfigDto,
+): SessionStorageConfig {
+    const updated: SessionStorageConfig = { ...stored };
+    if (config.cleanupMode !== undefined) {
+        updated.cleanupMode = config.cleanupMode;
+    }
+    // null resets to the default, a value sets it.
+    for (const field of [
+        "ttlSeconds",
+        "evidenceRetentionSeconds",
+        "logRetentionSeconds",
+        "keepIssuanceRecords",
+    ] as const) {
+        const value = config[field];
+        if (value === null) {
+            delete updated[field];
+        } else if (value !== undefined) {
+            (updated as Record<typeof field, unknown>)[field] = value;
+        }
+    }
+    return updated;
 }

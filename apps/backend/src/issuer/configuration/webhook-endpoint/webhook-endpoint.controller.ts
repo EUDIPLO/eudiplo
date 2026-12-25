@@ -28,13 +28,16 @@ import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
 import { UpdateWebhookEndpointDto } from "./dto/update-webhook-endpoint.dto.js";
 import { WebhookEndpointEntity } from "./entities/webhook-endpoint.entity.js";
+import { USED_BY_OTHER_SIDE } from "./webhook-endpoint.openapi.js";
 import { WebhookEndpointService } from "./webhook-endpoint.service.js";
 
 // Webhook endpoints are referenced from both sides: issuance configs and,
 // since 7.0 replaced the inline `webhook` payload with `webhookEndpointId`,
 // presentation configs too. Gating them on issuance alone meant a
 // verification-only tenant could not register the webhook its own presentation
-// config needs. RolesGuard is OR, so either role grants access.
+// config needs. RolesGuard is OR, so either role grants access; a change of
+// an endpoint the other side uses needs that side's manage role as well
+// (WebhookEndpointService.assertManagedBy).
 @ApiTags("Issuer")
 @Secured([Role.Issuances, Role.Presentations])
 @Controller("issuer/webhook-endpoints")
@@ -88,6 +91,7 @@ export class WebhookEndpointController {
         description: "Webhook endpoint created",
         type: WebhookEndpointEntity,
     })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({
         status: 409,
         description:
@@ -120,6 +124,7 @@ export class WebhookEndpointController {
         description: "Webhook endpoint updated",
         type: WebhookEndpointEntity,
     })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     @ApiResponse({
         status: 400,
@@ -148,6 +153,7 @@ export class WebhookEndpointController {
     @Delete(":id")
     @ApiOperation({ summary: "Delete a webhook endpoint" })
     @ApiResponse({ status: 204, description: "Webhook endpoint deleted" })
+    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     @HttpCode(204)
     delete(

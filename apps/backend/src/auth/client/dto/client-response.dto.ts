@@ -63,7 +63,7 @@ export class ClientResponseDto {
 export class CreatedClientResponseDto extends ClientResponseDto {
     @ApiPropertyOptional({
         description:
-            "The client secret. It is returned only now and cannot be read again. Absent when EUDIPLO takes over an existing Keycloak client without a `secret` in the request: that client keeps its secret. Absent too when the request names a secret of the tenant (`secret: { secretRef }`), which `secret` then shows.",
+            "The client secret. It is returned only now and cannot be read again. A Keycloak client that EUDIPLO takes over without having a record of it gets a new secret, or the `secret` of the request, which is returned here. Absent when the request names a secret of the tenant (`secret: { secretRef }`), which `secret` then shows.",
     })
     clientSecret?: string;
 }

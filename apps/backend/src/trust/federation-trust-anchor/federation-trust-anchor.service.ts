@@ -5,6 +5,10 @@ import {
     getChangedFields,
     resolveAuditActor,
 } from "../../audit-log/audit-log-context.util.js";
+import {
+    assertManagesSides,
+    sidesOfKinds,
+} from "../../auth/domain/configuration-side.js";
 import type { TokenPayload } from "../../auth/token.decorator.js";
 import { ResourceIdTaken } from "../../shared/domain/conflict-error.js";
 import { FederationTrustAnchorReferences } from "./application/federation-trust-anchor-references.js";
@@ -94,6 +98,13 @@ export class FederationTrustAnchorService {
             throw new ResourceIdTaken("Federation trust anchor", dto.id);
         }
         await this.assertEntityIdFree(tenantId, dto.entityId, dto.id);
+        if (actorToken) {
+            // A stored configuration can name an entity ID nobody has
+            // registered: whoever registers it decides whom its side trusts.
+            await this.assertManagesReferences(tenantId, dto.id, actorToken, [
+                dto.entityId,
+            ]);
+        }
         let saved: FederationTrustAnchorData;
         try {
             saved = await this.repo.create({ ...dto, tenantId });
@@ -118,6 +129,30 @@ export class FederationTrustAnchorService {
         return saved;
     }
 
+    /**
+     * @throws UsedByOtherSideError when a configuration of a side the
+     * caller does not manage names one of `entityIds`
+     */
+    private async assertManagesReferences(
+        tenantId: string,
+        id: string,
+        actorToken: TokenPayload,
+        entityIds: string[],
+    ): Promise<void> {
+        const references = (
+            await Promise.all(
+                [...new Set(entityIds)].map((entityId) =>
+                    this.references.find(tenantId, entityId),
+                ),
+            )
+        ).flat();
+        assertManagesSides(
+            `Trust anchor ${JSON.stringify(id)}`,
+            actorToken.roles ?? [],
+            sidesOfKinds(references.map(({ kind }) => kind)),
+        );
+    }
+
     async update(
         tenantId: string,
         id: string,
@@ -127,6 +162,14 @@ export class FederationTrustAnchorService {
         { checkReferences = true }: FederationTrustAnchorChangeOptions = {},
     ) {
         const existing = await this.getById(tenantId, id);
+        if (actorToken) {
+            // The anchor decides whom the sides that name it trust, under
+            // its entity ID and under the one it is given.
+            await this.assertManagesReferences(tenantId, id, actorToken, [
+                existing.entityId,
+                ...(dto.entityId === undefined ? [] : [dto.entityId]),
+            ]);
+        }
         if (dto.entityId !== undefined && dto.entityId !== existing.entityId) {
             await this.assertEntityIdFree(tenantId, dto.entityId, id);
             if (checkReferences) {

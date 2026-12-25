@@ -32,6 +32,10 @@ import {
 } from "@owf/eudi-lote";
 import { LessThan, Repository } from "typeorm";
 import { v4 } from "uuid";
+import {
+    assertManagesSides,
+    sidesOfKinds,
+} from "../../auth/domain/configuration-side.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import {
     CertificateInfo,
@@ -259,11 +263,18 @@ export class TrustListService {
      * Create a new trust list
      * @param values
      * @param tenant
+     * @param changedBy the effective roles of the API caller, as for
+     * {@link update}: a configuration can reference a list the tenant does
+     * not have, and whoever creates it under that ID decides whom the
+     * configuration's side trusts.
      * @returns
+     * @throws UsedByOtherSideError when a side the caller does not manage
+     * references the ID
      */
     async create(
         values: TrustListCreateDto,
         tenant: Pick<TenantEntity, "id" | "name">,
+        changedBy?: readonly string[],
     ): Promise<TrustList> {
         if (
             values.id &&
@@ -276,7 +287,27 @@ export class TrustListService {
             // answer; the insert decides between concurrent creates.
             throw new ResourceIdTaken("Trust list", values.id);
         }
+        if (changedBy && values.id) {
+            await this.assertManagesReferences(tenant.id, values.id, changedBy);
+        }
         return this.buildAndSaveTrustList(values, tenant);
+    }
+
+    /**
+     * @throws UsedByOtherSideError when a configuration of a side that
+     * `roles` do not manage references the list `id`
+     */
+    private async assertManagesReferences(
+        tenantId: string,
+        id: string,
+        roles: readonly string[],
+    ): Promise<void> {
+        const references = await this.references.find({ tenantId, id });
+        assertManagesSides(
+            `Trust list ${JSON.stringify(id)}`,
+            roles,
+            sidesOfKinds(references.map(({ kind }) => kind)),
+        );
     }
 
     /**
@@ -337,17 +368,27 @@ export class TrustListService {
      * @param tenantId
      * @param id
      * @param values
+     * @param changedBy the effective roles of the API caller. A list that
+     * configurations reference decides whom their side trusts, so the caller
+     * must manage every side that references it. Not set for a change that
+     * no role decides, such as an import by the operator.
      * @returns
+     * @throws UsedByOtherSideError when a side the caller does not manage
+     * references the list
      */
     async update(
         tenantId: string,
         id: string,
         values: TrustListCreateDto,
+        changedBy?: readonly string[],
     ): Promise<TrustList> {
         const existing = await this.get(tenantId, id);
         const tenant = await this.tenantRepository.findOneByOrFail({
             id: tenantId,
         });
+        if (changedBy) {
+            await this.assertManagesReferences(tenantId, id, changedBy);
+        }
         await this.checkProfileChange(existing, values);
 
         return this.buildAndSaveTrustList(values, tenant, existing);
