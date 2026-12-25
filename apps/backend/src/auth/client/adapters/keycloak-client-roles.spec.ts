@@ -30,6 +30,9 @@ function provider({
             ),
             create: vi.fn().mockRejectedValue({ response: { status: 409 } }),
             update: vi.fn().mockResolvedValue(undefined),
+            generateNewClientSecret: vi
+                .fn()
+                .mockResolvedValue({ value: "generated" }),
             getServiceAccountUser: vi.fn().mockResolvedValue(serviceAccount),
         },
         roles: {
@@ -239,6 +242,67 @@ describe("KeycloakClientsProvider.addClient", () => {
                 roles: ["issuance:offer", "presentation:request"],
             }),
         );
+    });
+
+    describe("the secret of an adopted client", () => {
+        const dto = { clientId: "acme-admin", roles: [] as never };
+        const kcClient = {
+            id: "kc-admin",
+            attributes: { tenant_id: "acme" },
+        };
+        const withSecrets = (kc: object) => {
+            const generateNewClientSecret = vi
+                .fn()
+                .mockResolvedValue({ value: "new-secret" });
+            Object.assign((kc as { clients: object }).clients, {
+                generateNewClientSecret,
+            });
+            return generateNewClientSecret;
+        };
+
+        it("is replaced when EUDIPLO has no record of the client: it may be left from a deleted tenant", async () => {
+            const { provider: clients, kc } = provider({ kcClient });
+            const generate = withSecrets(kc);
+
+            const created = await clients.addClient("acme", dto);
+
+            expect(generate).toHaveBeenCalledWith({ id: "kc-admin" });
+            expect(created).toMatchObject({ clientSecret: "new-secret" });
+        });
+
+        it("becomes the secret the caller names for such a client", async () => {
+            const { provider: clients, kc } = provider({ kcClient });
+            const generate = withSecrets(kc);
+
+            const created = await clients.addClient("acme", {
+                ...dto,
+                secret: "chosen-secret",
+            });
+
+            expect(kc.clients.update).toHaveBeenCalledWith(
+                { id: "kc-admin" },
+                expect.objectContaining({ secret: "chosen-secret" }),
+            );
+            expect(generate).not.toHaveBeenCalled();
+            expect(created).toMatchObject({ clientSecret: "chosen-secret" });
+        });
+
+        it("stays for a client of the tenant that EUDIPLO knows", async () => {
+            const { provider: clients, kc } = provider({
+                kcClient,
+                mirror: { clientId: "acme-admin", tenantId: "acme" },
+            });
+            const generate = withSecrets(kc);
+
+            const created = await clients.addClient("acme", dto);
+
+            expect(generate).not.toHaveBeenCalled();
+            expect(kc.clients.update).toHaveBeenCalledWith(
+                { id: "kc-admin" },
+                expect.not.objectContaining({ secret: expect.anything() }),
+            );
+            expect(created.clientSecret).toBeUndefined();
+        });
     });
 
     it("gives a new client the requested roles", async () => {

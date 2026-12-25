@@ -8,6 +8,7 @@ describe('tenantDeleteQuestion', () => {
 
     expect(question).toMatch(/^Delete tenant "ACME Corp" \(acme\) and all its data\?/);
     expect(question).toContain('key chains, configurations, API clients, sessions');
+    expect(question).toContain('its users and its clients are deleted in Keycloak as well');
     expect(question).toContain('This cannot be undone.');
     expect(question).toMatch(/Type the tenant ID "acme" to confirm\.$/);
   });

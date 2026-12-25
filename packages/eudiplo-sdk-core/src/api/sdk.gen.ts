@@ -118,6 +118,8 @@ export const tenantControllerInitTenant = <ThrowOnError extends boolean = true>(
 
 /**
  * Delete a tenant by ID
+ *
+ * Deletes the tenant with its configuration, sessions, files and clients. With Keycloak, it first deletes every Keycloak user and client whose `tenant_id` attribute is the tenant; if that fails, the tenant is kept and the request can be repeated. It removes them once more after the tenant is deleted, for what was added meanwhile; if only that fails, the request fails with the tenant deleted and can be repeated as well. For an ID without a tenant it answers 204 and removes what an earlier delete left in Keycloak. The audit log of the tenant is kept.
  */
 export const tenantControllerDeleteTenant = <ThrowOnError extends boolean = true>(options: Options<TenantControllerDeleteTenantData, ThrowOnError>): RequestResult<TenantControllerDeleteTenantResponses, unknown, ThrowOnError> => (options.client ?? client).delete<TenantControllerDeleteTenantResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
