@@ -259,6 +259,28 @@ A caller hands out only roles it has, including those its roles include, so
 client or user with more rights than its own
 ([granting roles](../reference/roles.md#granting-roles)).
 
+### Resources both sides use
+
+`issuance:manage` and `presentation:manage` both manage
+[trust lists](../trust/trust-lists.md#publish-a-managed-trust-list) and
+[federation trust anchors](../trust/federation.md#register-trust-anchors). Once
+one of them is in use, changing it needs the role of every side that uses it:
+`issuance:manage` when issuance does, `presentation:manage` when presentations
+do, and both when both do. `tenant:admin` includes both roles. So a client of
+one side cannot decide whom the other side trusts. A resource that neither side uses is open to either role.
+
+| Resource | Used by issuance | Used by presentations |
+| --- | --- | --- |
+| Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
+| Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
+
+Other requests answer `403` with `errorCode: "REFERENCED_BY_OTHER_SIDE"` and
+name the missing role, but not what uses the resource. The rule also covers
+creating a resource under an ID, or a trust anchor with an entity ID, that is
+still named although it was deleted. A trust list or trust anchor in use cannot
+be deleted by any role (`409`). Configuration bundles need `tenant:admin` and
+therefore both roles.
+
 ### Revoke access
 
 With the built-in server, EUDIPLO reads the client on every request: a token is

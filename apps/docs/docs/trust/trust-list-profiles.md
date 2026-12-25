@@ -47,7 +47,7 @@ The EUDIPLO verifier reads a credential whose issuer is listed under `PID/Issuan
 
 An update may change the profile. `PUT` replaces the whole list, so a body without `profile` saves it as `eaa-providers`. The list then publishes another type and other service types, so tell the wallets and verifiers that use it; leaving `wallet-providers` removes the wallet solutions. While the issuance configuration checks wallet and key attestations against a list that publishes wallet providers (`walletProviderTrustLists`, also of an authorization server), also a list of 10.x that still mixes them with attestation providers:
 
-- `PUT` refuses another profile with `409` and the code `TRUST_LIST_PROFILE_IN_USE`, naming the configuration in `message` and `references` like [a refused delete](trust-lists.md#delete-a-trust-list),
+- `PUT` refuses another profile with `409` and the code `TRUST_LIST_PROFILE_IN_USE`, naming the configuration in `message` and `references` like [a refused delete](trust-lists.md#delete-a-trust-list); a caller without `issuance:manage` gets a `403` instead ([resources both sides use](../operate/tenants-and-access.md#resources-both-sides-use)),
 - the [plan](../operate/configuration-as-code.md#plan-and-import) of a configuration bundle or config folder blocks such a `TrustList` document with `TRUST_LIST_PROFILE_IN_USE` at `/spec/profile`, unless the same bundle also removes the reference from the issuance configuration, so the import applies nothing, and a startup import skips the tenant and logs the issue,
 - the per-kind folder import, used when the bundle pipeline is not available, refuses the file, logs it and keeps the stored list.
 

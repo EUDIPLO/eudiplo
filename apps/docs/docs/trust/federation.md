@@ -30,7 +30,7 @@ Resolution uses [`@owf/openid-federation`](https://github.com/openwallet-foundat
 
 ## Register trust anchors
 
-A trust anchor is trusted only when the tenant has registered it with its federation keys. Get the keys out of band, for example from the federation operator's published key set, not from the trust anchor's `.well-known` URL alone. Register each trust anchor once per tenant (`POST /api/federation-trust-anchor`, with `issuance:manage` or `presentation:manage`); issuance configurations and DCQL queries then name it by entity ID:
+A trust anchor is trusted only when the tenant has registered it with its federation keys. Get the keys out of band, for example from the federation operator's published key set, not from the trust anchor's `.well-known` URL alone. Register each trust anchor once per tenant (`POST /api/federation-trust-anchor`, with `issuance:manage` or `presentation:manage`; an entity ID a configuration names needs [the role of the side that uses it](../operate/tenants-and-access.md#resources-both-sides-use)); issuance configurations and DCQL queries then name it by entity ID:
 
 ```json
 {
@@ -56,7 +56,7 @@ In the Web Client, open **Cryptographic Assets → Federation Trust Anchors** (w
 
 ### Delete a trust anchor
 
-`DELETE /api/federation-trust-anchor/{id}`, and a `PATCH` that changes `entityId`, answer `409` while an issuance or presentation configuration of the tenant still names the entity ID: in the issuance configuration's `federation.trustAnchors`, or in an `openid_federation` entry of a query without an `etsi_tl` entry. The response names the configurations in `message` and lists them in `references`. Configurations the caller's roles cannot read are only counted, without ID and description: the issuance configuration needs `issuance:read`, presentation configs `presentation:read`, or a role that includes it. Changing `description` or `jwks` is not refused.
+`DELETE /api/federation-trust-anchor/{id}`, and a `PATCH` that changes `entityId`, answer `409` while an issuance or presentation configuration of the tenant still names the entity ID: in the issuance configuration's `federation.trustAnchors`, or in an `openid_federation` entry of a query without an `etsi_tl` entry. The response names the configurations in `message` and lists them in `references`. Configurations the caller's roles cannot read are only counted, without ID and description: the issuance configuration needs `issuance:read`, presentation configs `presentation:read`, or a role that includes it. Changing `description` or `jwks` is not refused for this reason, but like every change it needs [the role of each side that names the entity ID](../operate/tenants-and-access.md#resources-both-sides-use): otherwise `PATCH` answers `403` with `errorCode: "REFERENCED_BY_OTHER_SIDE"`.
 
 ```json
 {
