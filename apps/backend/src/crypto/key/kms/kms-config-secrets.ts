@@ -6,7 +6,9 @@ import {
 import {
     KMS_CREDENTIAL_DESTINATIONS,
     kmsCredentialField,
+    kmsCredentialFurtherDestinations,
     kmsCredentials,
+    kmsSecretRefCredentials,
     matches,
     valueAt,
 } from "./kms-credential-references.js";
@@ -269,6 +271,77 @@ export function assertNoNewKmsPlaceholders(
         }
     };
     visit(update, []);
+}
+
+/** A credential that names a secret, and an address its token would go to. */
+export interface KmsTokenDestination {
+    /** The `id` of the provider. */
+    providerId: string;
+    /** The credential, for messages. */
+    label: string;
+    path: (string | number)[];
+    /** The credential as written: a string or `{ "secretRef": … }`. */
+    credential: string | { secretRef: string };
+    /** The setting of the provider that names the address. */
+    setting: string;
+}
+
+/** The ID of the secret `value` names, or `value` itself. */
+const namedBy = (value: unknown) =>
+    isSecretRef(value) ? `secretRef:${value.secretRef}` : value;
+
+/**
+ * The addresses that would receive what a provider obtains with a
+ * credential of `update`, for the credentials an update brings in or sends
+ * to another address ({@link kmsCredentialFurtherDestinations}): the access
+ * token of an OAuth client secret goes to the provider's `baseUrl`. The
+ * caller checks each against the policy and the secret's `destinations`,
+ * as it does for the address the credential itself is sent to.
+ *
+ * A credential the stored configuration holds at the same place of the
+ * provider with the same `id` and `type` is left out while every address of
+ * the provider stays the same ({@link changedDestination}): it was stored
+ * before these addresses were checked, and keeping it sends nothing
+ * anywhere new.
+ */
+export function newKmsTokenDestinations(
+    update: Pick<KmsConfig, "providers">,
+    stored: Pick<KmsConfig, "providers"> | null,
+): KmsTokenDestination[] {
+    const storedProviders = new Map(
+        (stored?.providers ?? []).map((provider) => [provider.id, provider]),
+    );
+    return update.providers.flatMap((provider, index) => {
+        const storedProvider = storedProviders.get(provider.id);
+        const credentials = [
+            ...kmsCredentials(provider).map(({ path, value }) => ({
+                path,
+                credential: value as string | { secretRef: string },
+            })),
+            ...kmsSecretRefCredentials(provider).map(({ path, secretRef }) => ({
+                path,
+                credential: { secretRef },
+            })),
+        ];
+        return credentials.flatMap(({ path, credential }) => {
+            const kept =
+                storedProvider?.type === provider.type &&
+                namedBy(valueAt(storedProvider, path)) ===
+                    namedBy(credential) &&
+                changedDestination(provider, storedProvider) === undefined;
+            return kept
+                ? []
+                : kmsCredentialFurtherDestinations(provider, path).map(
+                      (setting) => ({
+                          providerId: provider.id,
+                          label: `providers[${index}] ('${provider.id}').${path.join(".")}`,
+                          path,
+                          credential,
+                          setting,
+                      }),
+                  );
+        });
+    });
 }
 
 /**

@@ -37,13 +37,16 @@ import {
     KmsSecretDestinationChangedError,
     KmsSecretNotStoredError,
     newKmsOwnReferenceRefusal,
+    newKmsTokenDestinations,
     redactKmsConfig,
     restoreKmsSecrets,
 } from "./kms-config-secrets.js";
 import {
+    kmsCredentialField,
     kmsCredentials,
     kmsCredentialUse,
     kmsSecretRefCredentials,
+    valueAt,
 } from "./kms-credential-references.js";
 import { KmsProviderRegistry } from "./kms-provider.registry.js";
 import { KmsTenantProviderStore } from "./kms-tenant-provider.store.js";
@@ -193,6 +196,77 @@ export class KmsTenantConfigService {
     ): Promise<void> {
         const refusal = await this.credentialReferenceRefusal(tenantId, config);
         if (refusal) throw new BadRequestException(refusal);
+    }
+
+    /**
+     * Why a credential of `config` that names a secret is refused for an
+     * address that receives what the provider obtains with it, or undefined
+     * (newKmsTokenDestinations): the access token of an OAuth client secret
+     * goes to the provider's `baseUrl`, so the secret must allow that
+     * address like the token endpoint. Otherwise whoever writes the
+     * configuration would have a token of a secret it cannot read sent to a
+     * server of its choice. Stored providers keep working as they are.
+     *
+     * @param resolved `config` with its placeholders resolved, for the
+     * addresses
+     * @param managesSecrets the writer manages the tenant's secrets
+     * (`secrets:manage`, a bundle import): it decides where a secret of the
+     * tenant may be sent and could add the address to it, so only a secret
+     * the operator granted for an address is checked, which the tenant
+     * cannot change
+     */
+    private async tokenDestinationRefusal(
+        tenantId: string,
+        config: Pick<KmsConfig, "providers">,
+        resolved: Pick<KmsConfig, "providers">,
+        managesSecrets: boolean | undefined,
+    ): Promise<string | undefined> {
+        const stored = await this.getTenantConfig(tenantId);
+        const destinations = newKmsTokenDestinations(config, stored);
+        if (destinations.length === 0) return undefined;
+        // By `id`: `resolved` leaves out the providers the tenant cannot
+        // load, so the positions differ.
+        const resolvedProviders = new Map(
+            resolved.providers.map((provider) => [provider.id, provider]),
+        );
+        for (const found of destinations) {
+            if (
+                managesSecrets &&
+                (typeof found.credential !== "string" ||
+                    this.secrets.isTenantsOwn(found.credential, tenantId))
+            )
+                continue;
+            const destination = valueAt(
+                resolvedProviders.get(found.providerId),
+                found.setting.split("."),
+            );
+            // No address to check the secret against: nothing is sent to an
+            // address nobody checked.
+            if (typeof destination !== "string")
+                return `${found.label}: the token obtained with it is sent to ${found.setting}, which the provider does not set`;
+            const use = {
+                scope: { type: "tenant" as const, tenantId },
+                field: kmsCredentialField(found.path),
+                destination,
+            };
+            if (typeof found.credential !== "string" && !this.secretValues)
+                return `${found.label}: the backend reads no secrets of tenants here`;
+            try {
+                await (typeof found.credential === "string"
+                    ? this.secrets.assertAllowed(found.credential, use)
+                    : this.secretValues?.assertAllowed(found.credential, use));
+            } catch (error) {
+                if (
+                    error instanceof TenantSecretUnknown ||
+                    error instanceof TenantSecretRefused ||
+                    error instanceof SecretReferenceRefusedError ||
+                    error instanceof SecretReferenceInvalidError
+                )
+                    return `${found.label}: the token obtained with it is sent to ${found.setting}, and ${error.message}`;
+                throw error;
+            }
+        }
+        return undefined;
     }
 
     /** Why a credential reference of `config` is refused, or undefined. */
@@ -358,8 +432,9 @@ export class KmsTenantConfigService {
             : undefined;
         if (referenceRefusal)
             return { code: "KMS_SETTING_REFUSED", message: referenceRefusal };
+        let resolved: KmsConfig;
         try {
-            this.kmsConfigService.resolveTenantConfig(
+            resolved = this.kmsConfigService.resolveTenantConfig(
                 config,
                 "tenant KMS configuration",
                 tenantId,
@@ -397,8 +472,23 @@ export class KmsTenantConfigService {
                     message: response.message,
                 };
             }
+            return undefined;
         }
-        return undefined;
+        // As for the import itself, whose caller manages the tenant's
+        // secrets. A shape the schema refuses is reported elsewhere.
+        const tokenDestination =
+            Array.isArray((config as Partial<KmsConfig> | null)?.providers) &&
+            Array.isArray(resolved?.providers)
+                ? await this.tokenDestinationRefusal(
+                      tenantId,
+                      config as KmsConfig,
+                      resolved,
+                      true,
+                  )
+                : undefined;
+        return tokenDestination
+            ? { code: "KMS_SETTING_REFUSED", message: tokenDestination }
+            : undefined;
     }
 
     /**
@@ -552,7 +642,16 @@ export class KmsTenantConfigService {
         );
         // For every writer, the operator's folder file too: the secrets are
         // the tenant's, and their uses and destinations decide.
-        const refusal = await this.namedSecretRefusal(tenantId, resolved);
+        const refusal =
+            (await this.namedSecretRefusal(tenantId, resolved)) ??
+            (writer.operator
+                ? undefined
+                : await this.tokenDestinationRefusal(
+                      tenantId,
+                      validatedConfig,
+                      resolved,
+                      writer.managesSecrets,
+                  ));
         if (refusal) throw new BadRequestException(refusal);
 
         const written = await this.store.replace(tenantId, validatedConfig, {

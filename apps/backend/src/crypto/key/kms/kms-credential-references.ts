@@ -6,6 +6,7 @@ export {
     KMS_CONFIG_KIND,
     KMS_CREDENTIAL_DESTINATIONS,
     kmsCredentialField,
+    kmsCredentialFurtherDestinations,
     kmsCredentials,
     kmsCredentialUse,
     kmsSecretRefCredentials,
