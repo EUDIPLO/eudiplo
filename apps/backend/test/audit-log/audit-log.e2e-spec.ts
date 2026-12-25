@@ -183,8 +183,9 @@ describe("Audit log filters, search and retention", () => {
             config.set("AUDIT_LOG_MAX_ENTRIES_PER_TENANT", 0);
         }
 
+        // The newest two entries, and the record of the run apart from them.
         const root = await search("pageSize=100");
-        expect(root.total).toBe(2);
+        expect(root.total).toBe(3);
         expect((await search("objectType=audit_log")).items).toEqual([
             expect.objectContaining({
                 actionType: "audit_log_pruned",

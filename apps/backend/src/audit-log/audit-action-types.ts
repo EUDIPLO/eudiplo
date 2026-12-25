@@ -144,14 +144,48 @@ export const ACCESS_ACTION_TYPES: readonly AuditActionType[] = [
 
 /**
  * Exports `audit:read` alone allows, each of them recorded, repeats too.
- * Pruned apart from both other groups: a flood of cheap exports must push
- * out neither changes nor access entries. `key_chain_exported` is not one of
- * them: the record of a key that left counts with the changes, so that
- * exports `audit:read` alone allows cannot push it out.
+ * Pruned apart from the other groups: a flood of cheap exports must push
+ * out neither changes nor access entries.
  */
 export const EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
     "event_register_exported",
     "tenant_exported",
+];
+
+/**
+ * Exports of configuration: of one resource as a document, which the roles
+ * that manage its kind allow, for a key chain `keys:export`
+ * (`mayExportConfigDocument`), and of the bundle.
+ * They change nothing and are recorded each time, repeats too, so they are
+ * pruned apart from the changes: repeated exports must push out neither the
+ * record of a change nor `key_chain_exported`. They are also apart from
+ * `EXPORT_ACTION_TYPES`, so that `audit:read` alone cannot push them out.
+ *
+ * `key_chain_exported` is in neither export group: the record of a key that
+ * left counts with the changes, which no export of another kind can push out.
+ */
+export const CONFIG_EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
+    "config_resource_exported",
+    "config_bundle_exported",
+];
+
+/**
+ * The record of a pruning run. It is in none of the groups and no change: the
+ * newest N records are kept apart from all of them, so that a record never
+ * takes the place of a change.
+ */
+export const PRUNING_RECORD_ACTION_TYPE =
+    "audit_log_pruned" satisfies AuditActionType;
+
+/**
+ * The groups count-based pruning keeps the newest N of, each on its own. All
+ * entries outside them are the changes, which have a budget of N as well,
+ * except `PRUNING_RECORD_ACTION_TYPE`.
+ */
+export const PRUNING_GROUPS: readonly (readonly AuditActionType[])[] = [
+    ACCESS_ACTION_TYPES,
+    EXPORT_ACTION_TYPES,
+    CONFIG_EXPORT_ACTION_TYPES,
 ];
 
 export const AUDIT_ACTOR_TYPES = ["user", "client", "system"] as const;

@@ -5,7 +5,10 @@ import {
     AUDIT_OBJECT_TYPES,
     actionTypesMatching,
     actionTypesOf,
+    CONFIG_EXPORT_ACTION_TYPES,
     EXPORT_ACTION_TYPES,
+    PRUNING_GROUPS,
+    PRUNING_RECORD_ACTION_TYPE,
 } from "./audit-action-types.js";
 
 describe("audit action catalog", () => {
@@ -39,17 +42,47 @@ describe("audit action catalog", () => {
         );
     });
 
-    it("counts the exports of key chains and configuration with the changes", () => {
-        // In the export group, exports audit:read alone allows could push the
-        // record of a key that left out of the log.
-        const apart = [...ACCESS_ACTION_TYPES, ...EXPORT_ACTION_TYPES];
+    it("prunes the exports of configuration apart from every other entry", () => {
+        // With the changes, repeated document exports, which the roles that
+        // manage a kind allow, would push the record of a change out of the
+        // log; with the exports audit:read alone allows, those would push
+        // them out.
+        expect(PRUNING_GROUPS).toContain(CONFIG_EXPORT_ACTION_TYPES);
+        expect(PRUNING_GROUPS).toContain(EXPORT_ACTION_TYPES);
         for (const action of [
-            "key_chain_exported",
             "config_resource_exported",
             "config_bundle_exported",
         ] as const) {
-            expect(apart, action).not.toContain(action);
+            expect(CONFIG_EXPORT_ACTION_TYPES, action).toContain(action);
+            expect(EXPORT_ACTION_TYPES, action).not.toContain(action);
         }
+    });
+
+    it("counts the export of a key chain with the changes", () => {
+        // In a group of exports, cheaper exports could push the record of a
+        // key that left out of the log.
+        expect(PRUNING_GROUPS.flat()).not.toContain("key_chain_exported");
+    });
+
+    it("prunes every export that is not a key chain's apart from the changes", () => {
+        // An export changes nothing and can be repeated at will: a new one
+        // belongs in a pruning group, or here with the reason it does not.
+        const exports = AUDIT_ACTION_TYPES.filter(
+            (action) =>
+                action.endsWith("_exported") && action !== "key_chain_exported",
+        );
+        expect(
+            [...EXPORT_ACTION_TYPES, ...CONFIG_EXPORT_ACTION_TYPES].sort(),
+        ).toEqual(exports.sort());
+    });
+
+    it("puts no action into two pruning groups and the pruning record into none", () => {
+        const grouped = PRUNING_GROUPS.flat();
+        expect(PRUNING_GROUPS).toContain(ACCESS_ACTION_TYPES);
+        expect(new Set(grouped).size).toBe(grouped.length);
+        // The service keeps the records of its runs apart on its own.
+        expect(PRUNING_RECORD_ACTION_TYPE).toBe("audit_log_pruned");
+        expect(grouped).not.toContain(PRUNING_RECORD_ACTION_TYPE);
     });
 
     it("finds actions as written and as the web client labels them", () => {
