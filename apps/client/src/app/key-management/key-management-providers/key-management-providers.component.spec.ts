@@ -347,6 +347,21 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     return { fixture, openDialog, button };
   }
 
+  it('says that an OAuth client secret is entered again when baseUrl changes', async () => {
+    roles = ['kms:manage'];
+    const { fixture } = render();
+    await fixture.componentInstance.refresh();
+    fixture.detectChanges();
+
+    const hint = (fixture.nativeElement as HTMLElement)
+      .querySelector('.tenant-config-subtitle')
+      ?.textContent?.replace(/\s+/g, ' ');
+    expect(hint).toContain('Enter a credential again when you change the URL it is sent to.');
+    expect(hint).toContain(
+      'An OAuth client secret is bound to its token URL and to baseUrl, which receives the access token obtained with it: enter the client secret again when you change either.'
+    );
+  });
+
   it.each([
     [['kms:manage', 'secrets:manage'], '/secrets/vault-token'],
     [['kms:manage'], null],
