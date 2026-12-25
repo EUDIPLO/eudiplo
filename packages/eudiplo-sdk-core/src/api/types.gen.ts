@@ -737,7 +737,7 @@ export type AuditLogRetentionResponseDto = {
      */
     retentionDays: number;
     /**
-     * Only this many of a tenant's newest entries are kept. 0 means no count limit.
+     * Only this many of a tenant's newest entries are kept in each of four groups: access entries, exports of the event register and the tenant, exports of configuration, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.
      */
     maxEntriesPerTenant: number;
 };

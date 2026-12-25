@@ -317,27 +317,41 @@ delete entries; a daily job at 03:00 applies these limits to every tenant:
 
 ```env
 AUDIT_LOG_RETENTION_DAYS=365          # delete entries older than this, 0 = keep
-AUDIT_LOG_MAX_ENTRIES_PER_TENANT=10000  # keep only the newest N per tenant, 0 = all
+AUDIT_LOG_MAX_ENTRIES_PER_TENANT=10000  # keep only the newest N per tenant in each group, 0 = all
 ```
 
-`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies to three groups, each on its own:
-access entries (reads, `access_denied`, `client_authentication_failed`,
-`presentation_requested`), exports (`event_register_exported`,
-`tenant_exported`) and all other entries. A caller that causes many refused
-requests, reads, presentation requests or exports therefore cannot push the
-record of a change out of the log; a tenant keeps up to three times N entries.
-The exports of key chains and of configuration (`key_chain_exported`,
-`config_resource_exported`, `config_bundle_exported`) count with the other
-entries, so that exports of the second group cannot push them out.
+`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies to four groups, each on its own:
+
+| Group | Entries |
+| --- | --- |
+| Access | Reads, `access_denied`, `client_authentication_failed`, `presentation_requested` |
+| Exports of the register and the tenant | `event_register_exported`, `tenant_exported` |
+| Exports of configuration | `config_resource_exported`, `config_bundle_exported` |
+| Changes | All other entries except `audit_log_pruned`, `key_chain_exported` included |
+
+A caller that causes many refused requests, reads, presentation requests or
+exports of the two export groups therefore cannot push the record of a change
+out of the log; a tenant keeps up to four times N entries, and the
+`audit_log_pruned` entries described below. The export of a key chain
+(`key_chain_exported`) counts with the changes, so that no other export can
+push it out: neither the exports `audit:read` alone allows nor the
+configuration documents, which a role that manages a kind can export, for a
+key chain `keys:export`
+([single resources](../reference/config-bundle-format.md#single-resources)).
+The changes share one budget, and every other recorded action counts as one, a
+cleared cache (`cache_cleared`) as much as a changed configuration: a caller
+whose role allows such an action, or the export of a key chain, can push older
+changes out by repeating it often enough.
 
 Each run writes one `audit_log_pruned` entry from the `system` actor for each
 tenant whose entries it deleted. `after.deletedEntries` is the number of deleted
 entries, and `after` names the limits that deleted them: `retentionDays` with
 `olderThan`, `maxEntriesPerTenant`, or both. With
-`AUDIT_LOG_MAX_ENTRIES_PER_TENANT`, that entry counts towards the limit. Earlier
-`audit_log_pruned` entries are deleted like any other entry but are not counted,
-and a run that deletes only those writes no new entry, so a tenant without other
-activity does not get a new entry every night.
+`AUDIT_LOG_MAX_ENTRIES_PER_TENANT`, the newest N of these entries are kept,
+apart from the four groups, so that the entry of a run never takes the place of
+a change. Earlier `audit_log_pruned` entries are deleted like any other entry
+but are not counted, and a run that deletes only those writes no new entry, so a
+tenant without other activity does not get a new entry every night.
 
 To keep the audit log outside EUDIPLO, for example in a SIEM, poll
 `GET /api/admin/audit-logs/search` with `from` set to the time of the last

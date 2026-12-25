@@ -14,7 +14,7 @@ export const AUDIT_LOG_VALIDATION_SCHEMA = Joi.object({
         .min(0)
         .default(0)
         .description(
-            "Keep only the newest N tenant activity audit log entries per tenant. Set to 0 to disable count-based pruning.",
+            "Keep only the newest N tenant activity audit log entries per tenant in each of four groups (access, exports of the register and the tenant, exports of configuration, changes), and the newest N records of pruning runs. Set to 0 to disable count-based pruning.",
         )
         .meta({ group: "log", order: 90 }),
     AUDIT_LOG_READS: Joi.boolean()

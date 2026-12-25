@@ -5,6 +5,7 @@ import type { AuditActionType } from "../../src/audit-log/audit-action-types.js"
 import {
     type AuditLogFilter,
     AuditLogService,
+    PRUNE_BATCH_SIZE,
 } from "../../src/audit-log/audit-log.service.js";
 import { AuditLogEntity } from "../../src/audit-log/entities/audit-log.entity.js";
 
@@ -340,6 +341,12 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             ["presentation_requested", "tenant_exported"],
             ["event_register_exported", "session_read"],
             ["tenant_exported", "session_read"],
+            ["config_resource_exported", "tenant_exported"],
+            ["config_bundle_exported", "access_denied"],
+            ["event_register_exported", "config_resource_exported"],
+            ["session_read", "config_bundle_exported"],
+            ["tenant_exported", "config_bundle_exported"],
+            ["config_bundle_exported", "event_register_exported"],
         ] as const)(
             "lets a flood of %s push out neither changes nor %s",
             async ([flood, other]) => {
@@ -376,7 +383,87 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             },
         );
 
-        test("keeps the newest entries per tenant, the record included", async () => {
+        test.for([
+            "config_resource_exported",
+            "config_bundle_exported",
+        ] as const)(
+            "lets a flood of %s push out neither an older change nor the export of a key",
+            async (flood) => {
+                // The budget of the changes is full, as after any earlier
+                // pruning, and its oldest entry is the export of a key.
+                settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 3;
+                await add(
+                    "t1",
+                    "key_chain_exported",
+                    new Date(Date.now() - 10 * DAY),
+                    { after: { id: "signing", privateKey: true } },
+                );
+                await add(
+                    "t1",
+                    "client_created",
+                    new Date(Date.now() - 9 * DAY),
+                );
+                await add(
+                    "t1",
+                    "kms_config_updated",
+                    new Date(Date.now() - 8 * DAY),
+                );
+                for (let i = 7; i > 1; i--) {
+                    await add("t1", flood, new Date(Date.now() - i * DAY), {
+                        actorId: `flood-${i}`,
+                    });
+                }
+
+                await service.pruneOldLogs();
+
+                const remaining = await list("t1");
+                // Of the exports the newest three are kept, and every change.
+                expect(actions(remaining)).toEqual([
+                    "audit_log_pruned",
+                    flood,
+                    flood,
+                    flood,
+                    "kms_config_updated",
+                    "client_created",
+                    "key_chain_exported",
+                ]);
+                expect(
+                    remaining.slice(1, 4).map((entry) => entry.actorId),
+                ).toEqual(["flood-2", "flood-3", "flood-4"]);
+                expect(remaining[6].after).toEqual({
+                    id: "signing",
+                    privateKey: true,
+                });
+                expect(remaining[0]).toMatchObject({
+                    after: { deletedEntries: 3, maxEntriesPerTenant: 3 },
+                });
+
+                // One more export before each of the next runs: each run
+                // writes a record, and no record takes the place of a change.
+                for (let run = 0; run < 4; run++) {
+                    await add("t1", flood, new Date());
+                    await service.pruneOldLogs();
+                }
+                const later = actions(await list("t1"));
+                expect(
+                    later.filter(
+                        (action) =>
+                            action !== flood && action !== "audit_log_pruned",
+                    ),
+                ).toEqual([
+                    "kms_config_updated",
+                    "client_created",
+                    "key_chain_exported",
+                ]);
+                expect(later.filter((action) => action === flood)).toHaveLength(
+                    3,
+                );
+                // Of the five records, the newest three are kept.
+                expect(await pruned("t1")).toHaveLength(3);
+            },
+        );
+
+        test("keeps the newest entries per tenant, and the record apart from them", async () => {
             settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 3;
             for (let i = 5; i > 0; i--) {
                 await add(
@@ -393,22 +480,24 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             await service.pruneOldLogs();
 
             const remaining = await list("t1");
-            expect(remaining).toHaveLength(3);
+            expect(remaining).toHaveLength(4);
             expect(remaining.slice(1).map((entry) => entry.actorId)).toEqual([
                 "actor-1",
                 "actor-2",
+                "actor-3",
             ]);
             expect(remaining[0]).toMatchObject({
                 actionType: "audit_log_pruned",
-                after: { deletedEntries: 3, maxEntriesPerTenant: 3 },
+                after: { deletedEntries: 2, maxEntriesPerTenant: 3 },
             });
             expect(await repository.count({ where: { tenantId: "t2" } })).toBe(
                 1,
             );
 
-            // The record fills the last place: the next run prunes nothing.
+            // Nothing is over the limit: the next run prunes nothing.
             await service.pruneOldLogs();
             expect(await pruned("t1")).toHaveLength(1);
+            expect(await list("t1")).toHaveLength(4);
         });
 
         test("prunes ties of the same second by id, as the list orders them", async () => {
@@ -417,7 +506,7 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             for (let i = 0; i < 4; i++) {
                 await add("t1", "tenant_updated", sameSecond);
             }
-            const [newest] = await list("t1");
+            const newest = (await list("t1")).slice(0, 2);
 
             await service.pruneOldLogs();
 
@@ -425,8 +514,11 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             expect(remaining.map((entry) => entry.actionType)).toEqual([
                 "audit_log_pruned",
                 "tenant_updated",
+                "tenant_updated",
             ]);
-            expect(remaining[1].id).toBe(newest.id);
+            expect(remaining.slice(1).map((entry) => entry.id)).toEqual(
+                newest.map((entry) => entry.id),
+            );
         });
     });
 
@@ -465,7 +557,7 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             });
         });
 
-        test("both limits together write one record and keep the newest entry", async () => {
+        test("both limits together write one record and keep the newest entries", async () => {
             settings.AUDIT_LOG_RETENTION_DAYS = 30;
             settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 2;
             await add("t1", "tenant_updated", new Date(Date.now() - 40 * DAY));
@@ -486,36 +578,157 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             expect(record).toMatchObject({
                 actionType: "audit_log_pruned",
                 after: {
-                    deletedEntries: 3,
+                    deletedEntries: 2,
                     retentionDays: 30,
                     maxEntriesPerTenant: 2,
                 },
             });
-            expect(rest.map((entry) => entry.actorId)).toEqual(["actor-1"]);
+            expect(rest.map((entry) => entry.actorId)).toEqual([
+                "actor-1",
+                "actor-2",
+            ]);
+        });
+
+        test("earlier pruning records take no place from the changes", async () => {
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 2;
+            await add("t1", "audit_log_pruned", new Date(Date.now() - 4 * DAY));
+            await add("t1", "audit_log_pruned", new Date(Date.now() - 3 * DAY));
+            await add("t1", "tenant_updated", new Date(Date.now() - 2 * DAY));
+            await add("t1", "tenant_created", new Date(Date.now() - DAY));
+
+            await service.pruneOldLogs();
+
+            // Everything is within its limit: nothing goes, nothing is recorded.
+            expect(actions(await all("t1"))).toEqual([
+                "tenant_created",
+                "tenant_updated",
+                "audit_log_pruned",
+                "audit_log_pruned",
+            ]);
         });
 
         test("earlier pruning records over the limit are deleted but not counted", async () => {
-            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 1;
-            await add("t1", "audit_log_pruned", new Date(Date.now() - 2 * DAY));
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 2;
+            for (let i = 6; i > 3; i--) {
+                await add(
+                    "t1",
+                    "audit_log_pruned",
+                    new Date(Date.now() - i * DAY),
+                    { actorId: `run-${i}` },
+                );
+            }
             await add("t1", "tenant_updated", new Date(Date.now() - DAY));
+
+            await service.pruneOldLogs();
+
+            // Only records went: the newest two stay and no new one is written.
+            expect(
+                (await all("t1")).map((entry) => [
+                    entry.actionType,
+                    entry.actorId,
+                ]),
+            ).toEqual([
+                ["tenant_updated", null],
+                ["audit_log_pruned", "run-4"],
+                ["audit_log_pruned", "run-5"],
+            ]);
+
+            // With a counted deletion, the new record takes one of the two places.
+            await add("t1", "tenant_created", new Date(Date.now() - 3 * DAY));
+            await add("t1", "tenant_deleted", new Date(Date.now() - 2 * DAY));
+            await service.pruneOldLogs();
+
+            const remaining = await all("t1");
+            expect(
+                remaining.map((entry) => [entry.actionType, entry.actorId]),
+            ).toEqual([
+                ["audit_log_pruned", null],
+                ["tenant_updated", null],
+                ["tenant_deleted", null],
+                ["audit_log_pruned", "run-4"],
+            ]);
+            expect(remaining[0].after).toEqual({
+                deletedEntries: 1,
+                maxEntriesPerTenant: 2,
+            });
+        });
+
+        test("a run that deletes by age alone leaves its record a place among the records", async () => {
+            settings.AUDIT_LOG_RETENTION_DAYS = 30;
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 2;
+            await add("t1", "tenant_updated", new Date(Date.now() - 40 * DAY));
+            await add(
+                "t1",
+                "audit_log_pruned",
+                new Date(Date.now() - 3 * DAY),
+                { actorId: "run-3" },
+            );
+            await add(
+                "t1",
+                "audit_log_pruned",
+                new Date(Date.now() - 2 * DAY),
+                { actorId: "run-2" },
+            );
+
+            await service.pruneOldLogs();
+
+            // The older record went for the new one; the count limit deleted
+            // nothing that is counted, so the record does not name it.
+            const remaining = await all("t1");
+            expect(
+                remaining.map((entry) => [entry.actionType, entry.actorId]),
+            ).toEqual([
+                ["audit_log_pruned", null],
+                ["audit_log_pruned", "run-2"],
+            ]);
+            expect(remaining[0].after).toEqual({
+                deletedEntries: 1,
+                retentionDays: 30,
+                olderThan: expect.any(String),
+            });
+        });
+
+        test("deletes more entries than one batch holds and counts them all", async () => {
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 1;
+            const start = Date.now() - 10 * DAY;
+            const count = PRUNE_BATCH_SIZE + 2;
+            const rows = Array.from({ length: count }, (_, i) => ({
+                tenantId: "t1",
+                actionType: "tenant_updated" as const,
+                actorType: "client" as const,
+                actorId: `actor-${i}`,
+                timestamp: new Date(start + i * 1000),
+            }));
+            for (let i = 0; i < rows.length; i += 100) {
+                await repository.insert(rows.slice(i, i + 100));
+            }
 
             await service.pruneOldLogs();
 
             expect(await all("t1")).toEqual([
                 expect.objectContaining({
                     actionType: "audit_log_pruned",
-                    after: { deletedEntries: 1, maxEntriesPerTenant: 1 },
+                    after: {
+                        deletedEntries: count - 1,
+                        maxEntriesPerTenant: 1,
+                    },
+                }),
+                expect.objectContaining({
+                    actionType: "tenant_updated",
+                    actorId: `actor-${count - 1}`,
                 }),
             ]);
         });
 
-        test("a limit of one keeps only the pruning record", async () => {
+        test("a limit of one keeps the newest change and the pruning record", async () => {
             settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 1;
+            await add("t1", "audit_log_pruned", new Date(Date.now() - 4 * DAY));
             for (let i = 3; i > 0; i--) {
                 await add(
                     "t1",
                     "tenant_updated",
                     new Date(Date.now() - i * DAY),
+                    { actorId: `actor-${i}` },
                 );
             }
 
@@ -524,7 +737,11 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             expect(await all("t1")).toEqual([
                 expect.objectContaining({
                     actionType: "audit_log_pruned",
-                    after: expect.objectContaining({ deletedEntries: 3 }),
+                    after: { deletedEntries: 2, maxEntriesPerTenant: 1 },
+                }),
+                expect.objectContaining({
+                    actionType: "tenant_updated",
+                    actorId: "actor-1",
                 }),
             ]);
         });

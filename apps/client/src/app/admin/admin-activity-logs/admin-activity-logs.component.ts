@@ -134,6 +134,14 @@ const LOCAL_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 /** The longest search text or id the backend accepts. */
 const MAX_TEXT_LENGTH = 255;
 
+/**
+ * The groups the entry limit applies to, each on its own, in the words of
+ * this page. The docs page linked from it lists the actions of each.
+ */
+const RETENTION_GROUPS =
+  'The groups are: reads, refused requests and presentation requests; exports of the event ' +
+  'register and the tenant; exports of configuration; all other entries.';
+
 /** Text the backend accepts: it trims before it checks the length. */
 function textLength(control: AbstractControl): ValidationErrors | null {
   const length = String(control.value ?? '').trim().length;
@@ -399,18 +407,19 @@ export class AdminActivityLogsComponent implements OnInit {
       }));
   }
 
-  /** A sentence about the retention, or '' while it is unknown. */
+  /** What to say about the retention, or '' while it is unknown. */
   retentionNote(): string {
     if (!this.retention) return '';
     const { retentionDays, maxEntriesPerTenant } = this.retention;
     const limits = [
       ...(retentionDays > 0 ? [`entries older than ${retentionDays} days`] : []),
       ...(maxEntriesPerTenant > 0
-        ? [`all but the newest ${maxEntriesPerTenant.toLocaleString()} entries`]
+        ? [`all but the newest ${maxEntriesPerTenant.toLocaleString()} entries of each group`]
         : []),
     ];
     if (limits.length === 0) return 'Entries are kept until the operator sets a retention.';
-    return `The operator's retention settings delete ${limits.join(' and ')} every night.`;
+    const note = `The operator's retention settings delete ${limits.join(' and ')} every night.`;
+    return maxEntriesPerTenant > 0 ? `${note} ${RETENTION_GROUPS}` : note;
   }
 
   describe(log: AuditLogResponseDto): ActionDescription {

@@ -16,13 +16,13 @@ import {
     Repository,
 } from "typeorm";
 import {
-    ACCESS_ACTION_TYPES,
     type AuditActionType,
     type AuditActorType,
     type AuditObjectType,
     actionTypesMatching,
     actionTypesOf,
-    EXPORT_ACTION_TYPES,
+    PRUNING_GROUPS,
+    PRUNING_RECORD_ACTION_TYPE,
 } from "./audit-action-types.js";
 import { AuditLogEntity } from "./entities/audit-log.entity.js";
 
@@ -157,8 +157,9 @@ export class AuditLogService {
      * Scheduled job that prunes old audit log entries based on environment configuration.
      *
      * AUDIT_LOG_RETENTION_DAYS — delete entries older than N days (0 = disabled).
-     * AUDIT_LOG_MAX_ENTRIES_PER_TENANT — keep only the last N entries per tenant (0 = disabled),
-     * and apart from them the last N access entries (reads, denials, failed logins).
+     * AUDIT_LOG_MAX_ENTRIES_PER_TENANT — keep only the last N entries per tenant (0 = disabled):
+     * the last N of each group in PRUNING_GROUPS, of the changes, which are all
+     * entries outside those groups, and of the records of earlier runs.
      *
      * Each tenant whose entries were deleted gets one `audit_log_pruned`
      * entry per run, so a gap in its log can be told from a quiet period.
@@ -210,7 +211,7 @@ export class AuditLogService {
         if (cutoff) {
             await this.auditLogRepository.delete({
                 tenantId,
-                actionType: "audit_log_pruned",
+                actionType: PRUNING_RECORD_ACTION_TYPE,
                 timestamp: LessThan(cutoff),
             });
             const result = await this.auditLogRepository.delete({
@@ -225,48 +226,34 @@ export class AuditLogService {
         }
 
         if (maxEntries > 0) {
-            // Access entries and exports have a budget of their own each.
-            for (const actionTypes of [
-                ACCESS_ACTION_TYPES,
-                EXPORT_ACTION_TYPES,
-            ]) {
-                const where = { tenantId, actionType: In([...actionTypes]) };
-                const count = await this.auditLogRepository.count({ where });
-                if (count > maxEntries) {
-                    deleted += await this.deleteAllButNewest(where, maxEntries);
-                    applied.maxEntriesPerTenant = maxEntries;
-                }
-            }
-
-            const changeWhere = {
-                tenantId,
-                actionType: Not(
-                    In([...ACCESS_ACTION_TYPES, ...EXPORT_ACTION_TYPES]),
-                ),
-            };
-            const count = await this.auditLogRepository.count({
-                where: changeWhere,
-            });
-            // The record of this run takes one place, so the next run finds
-            // the tenant within the limit.
-            const keep =
-                deleted > 0 || count > maxEntries ? maxEntries - 1 : maxEntries;
-            if (count > keep) {
+            const budgets = [
+                ...PRUNING_GROUPS.map((actionTypes) => In([...actionTypes])),
+                Not(In([...PRUNING_GROUPS.flat(), PRUNING_RECORD_ACTION_TYPE])),
+            ];
+            for (const actionType of budgets) {
                 const overLimit = await this.deleteAllButNewest(
-                    changeWhere,
-                    keep,
+                    { tenantId, actionType },
+                    maxEntries,
                 );
                 if (overLimit > 0) {
                     deleted += overLimit;
                     applied.maxEntriesPerTenant = maxEntries;
                 }
             }
+            // The records of earlier runs have a budget of their own: within
+            // the changes, the record of a run that pruned another group
+            // would take the place of a change. The record of this run
+            // takes one place, so the next run finds them within the limit.
+            await this.deleteAllButNewest(
+                { tenantId, actionType: PRUNING_RECORD_ACTION_TYPE },
+                deleted > 0 ? maxEntries - 1 : maxEntries,
+            );
         }
 
         if (deleted > 0) {
             await this.record({
                 tenantId,
-                actionType: "audit_log_pruned",
+                actionType: PRUNING_RECORD_ACTION_TYPE,
                 actor: { type: "system", display: "Audit log retention" },
                 after: { deletedEntries: deleted, ...applied },
             });
@@ -277,39 +264,37 @@ export class AuditLogService {
     /**
      * Delete a tenant's entries that match `where` after the newest `keep`, in batches by id: the
      * list order breaks timestamp ties by id, which a timestamp comparison
-     * cannot reproduce on SQLite. Returns the number of deleted entries that
-     * are not earlier pruning records.
+     * cannot reproduce on SQLite. Returns the number of deleted entries.
      */
     private async deleteAllButNewest(
         where: FindOptionsWhere<AuditLogEntity> & { tenantId: string },
         keep: number,
     ): Promise<number> {
         const { tenantId } = where;
-        let counted = 0;
+        let deleted = 0;
         for (;;) {
             const batch = await this.auditLogRepository.find({
-                select: { id: true, actionType: true },
+                select: { id: true },
                 where,
                 order: NEWEST_FIRST,
                 skip: keep,
                 take: PRUNE_BATCH_SIZE,
             });
-            if (batch.length === 0) return counted;
+            if (batch.length === 0) return deleted;
             const result = await this.auditLogRepository.delete({
                 tenantId,
                 id: In(batch.map((entry) => entry.id)),
             });
             // Another instance pruned these meanwhile: stop rather than loop.
-            if (result.affected === 0) return counted;
-            counted += batch.filter(
-                (entry) => entry.actionType !== "audit_log_pruned",
-            ).length;
+            if (result.affected === 0) return deleted;
+            deleted += result.affected ?? batch.length;
         }
     }
 }
 
 const NEWEST_FIRST = { timestamp: "DESC", id: "DESC" } as const;
-const PRUNE_BATCH_SIZE = 500;
+/** How many entries count-based pruning deletes in one statement. */
+export const PRUNE_BATCH_SIZE = 500;
 
 export interface AuditLogPage {
     items: AuditLogEntity[];

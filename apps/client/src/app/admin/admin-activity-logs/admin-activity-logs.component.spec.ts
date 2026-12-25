@@ -691,17 +691,33 @@ describe('AdminActivityLogsComponent', () => {
     });
   });
 
+  const groups =
+    'The groups are: reads, refused requests and presentation requests; exports of the event ' +
+    'register and the tenant; exports of configuration; all other entries.';
+
   it.each([
     [{ retentionDays: 0, maxEntriesPerTenant: 0 }, 'Entries are kept until the operator sets'],
     [{ retentionDays: 365, maxEntriesPerTenant: 0 }, 'delete entries older than 365 days every'],
     [
       { retentionDays: 30, maxEntriesPerTenant: 1000 },
-      'entries older than 30 days and all but the newest 1,000 entries',
+      `delete entries older than 30 days and all but the newest ${(1000).toLocaleString()} entries of each group ` +
+        `every night. ${groups}`,
+    ],
+    [
+      { retentionDays: 0, maxEntriesPerTenant: 500 },
+      `delete all but the newest 500 entries of each group every night. ${groups}`,
     ],
   ])('explains the retention %j', async (limits, sentence) => {
     await render();
     component.retention = limits;
     fixture.detectChanges();
     expect(text()).toContain(sentence);
+  });
+
+  it('names the groups only with an entry limit', async () => {
+    await render();
+    component.retention = { retentionDays: 365, maxEntriesPerTenant: 0 };
+    fixture.detectChanges();
+    expect(text()).not.toContain('The groups are');
   });
 });
