@@ -8,6 +8,7 @@ import {
     migrationNotes,
     needsUserSetup,
     planImageUpgrade,
+    readImageTag,
 } from "../src/services/compose-upgrade.js";
 
 const envFile = [
@@ -22,6 +23,18 @@ const envFile = [
     "LOG_LEVEL=debug",
     "",
 ].join("\n");
+
+describe("image tag", () => {
+    it.each([
+        ["ghcr.io/eudiplo/eudiplo:10.3.0", "10.3.0"],
+        ["ghcr.io/eudiplo/eudiplo:10.3.0@sha256:0a1b", "10.3.0"],
+        ["localhost:5000/eudiplo:10.3.0", "10.3.0"],
+        ["localhost:5000/eudiplo", undefined],
+        ["ghcr.io/eudiplo/eudiplo@sha256:0a1b", undefined],
+    ])("reads %s as %s", (image, tag) => {
+        expect(readImageTag(image)).toBe(tag);
+    });
+});
 
 describe("image upgrade planning", () => {
     it("changes only the managed image tags", () => {

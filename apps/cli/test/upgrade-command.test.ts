@@ -35,6 +35,24 @@ vi.mock("node:child_process", () => ({
     }),
 }));
 
+// A folder of root cannot be created here unless the tests run as root.
+const userSetup = vi.hoisted(() => ({ rootOwned: false }));
+vi.mock("../src/services/compose-user-setup.js", async (importOriginal) => {
+    const original =
+        await importOriginal<
+            typeof import("../src/services/compose-user-setup.js")
+        >();
+    return {
+        ...original,
+        planUserSetup: async (
+            ...args: Parameters<typeof original.planUserSetup>
+        ) => {
+            const setup = await original.planUserSetup(...args);
+            return userSetup.rootOwned ? { ...setup, rootOwned: true } : setup;
+        },
+    };
+});
+
 const { runUpgradeCommand } = await import("../src/commands/upgrade/action.js");
 
 const earlierTemplate = new URL(
@@ -116,6 +134,31 @@ describe("eudiplo upgrade", () => {
     beforeEach(() => {
         spawnCalls.length = 0;
         exitCodes = {};
+        userSetup.rootOwned = false;
+    });
+
+    it("changes nothing when root owns config and names the chown command", async () => {
+        userSetup.rootOwned = true;
+        const { config, context, output } = await setup();
+        const projectDirectory = join(context.cwd, "my app");
+        await mkdir(projectDirectory);
+        const envPath = join(projectDirectory, ".eudiplo.env");
+        await writeFile(envPath, envContent, "utf8");
+        config.instances.local.projectDirectory = projectDirectory;
+
+        expect(
+            await runUpgradeCommand(
+                config,
+                parsed({ "image-tag": "11.0.0", yes: true }),
+                context,
+            ),
+        ).toBe(1);
+
+        expect(output.stderr).toContain(
+            `sudo chown -R "$(id -u):$(id -g)" '${join(projectDirectory, "config")}'`,
+        );
+        expect(await readFile(envPath, "utf8")).toBe(envContent);
+        expect(spawnCalls).toEqual([]);
     });
 
     it("previews, rewrites only the tags, pulls and recreates", async () => {

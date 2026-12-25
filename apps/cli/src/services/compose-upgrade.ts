@@ -244,9 +244,29 @@ export function composeFileUsesUser(content: string): boolean {
  * not set it or sets it empty (Compose then uses its default, 1000:1000).
  */
 export function readComposeUser(envContent: string): string | undefined {
-    const match = /^EUDIPLO_USER=([^\r\n]*)\r?$/m.exec(envContent);
-    const value = match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
+    return readComposeValue(envContent, "EUDIPLO_USER");
+}
+
+/**
+ * The value Compose uses for `key`: a variable of the shell, even an empty
+ * one, takes precedence over the env file. Undefined when unset or empty.
+ */
+export function readComposeValue(
+    envContent: string,
+    key: "EUDIPLO_USER" | "EUDIPLO_IMAGE" | "EUDIPLO_CONFIG_MOUNT",
+    shellEnv: NodeJS.ProcessEnv = {},
+): string | undefined {
+    const match = new RegExp(String.raw`^${key}=([^\r\n]*)\r?$`, "m").exec(
+        envContent,
+    );
+    const value =
+        shellEnv[key] ?? match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
     return value || undefined;
+}
+
+/** The tag of an image reference, without its digest, or undefined. */
+export function readImageTag(image: string): string | undefined {
+    return /:([^:/]+)$/.exec(image.split("@")[0])?.[1];
 }
 
 /** Whether an env file has an EUDIPLO_USER line, empty or not. */
