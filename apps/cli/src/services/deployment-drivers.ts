@@ -41,7 +41,10 @@ import {
     parseContainerStates,
     summarizeContainerStates,
 } from "./container-state.js";
-import { checkConfigFolderOwner } from "./data-folder-owner.js";
+import {
+    checkConfigFolderOwner,
+    describeUnwritableConfig,
+} from "./data-folder-owner.js";
 import type { KubernetesScope } from "./kubectl.js";
 import {
     buildCanIArgs,
@@ -89,6 +92,7 @@ export const drivers: Record<DeploymentTarget, DeploymentDriver> = {
                     instance.envFile
                         ? resolve(projectDirectory, instance.envFile)
                         : undefined,
+                    context.env,
                 ),
             );
             for (const composeFile of getComposeFiles(instance)) {
@@ -108,7 +112,19 @@ export const drivers: Record<DeploymentTarget, DeploymentDriver> = {
             }
             return checks;
         },
-        up(options) {
+        async up(options) {
+            const { instance, context } = options;
+            const projectDirectory = instance.projectDirectory ?? context.cwd;
+            const unwritable = instance.envFile
+                ? await describeUnwritableConfig(
+                      resolve(projectDirectory, configDirectoryName),
+                      resolve(projectDirectory, instance.envFile),
+                      context.env,
+                  )
+                : undefined;
+            if (unwritable) {
+                context.stderr.write(`${unwritable}\n`);
+            }
             return runCompose(["up", "-d", ...options.args], options);
         },
         down(options) {
