@@ -76,7 +76,7 @@ export function builtInTenantVariables(): string[] {
     return [...declaredScopes()]
         .filter(([, scope]) => scope === "any")
         .map(([name]) => name)
-        .sort();
+        .sort((a, b) => a.localeCompare(b));
 }
 
 /** The tenant whose folder holds a file, with the prefix of its variables. */

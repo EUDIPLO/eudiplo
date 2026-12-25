@@ -52,7 +52,7 @@ export const KEEP_CALLER_FAILURE = { keepCallerFailure: true } as const;
 
 /** Whether both callers have the same subject, tenant and roles. */
 function sameCaller(a: Caller, b: Caller): boolean {
-  const roles = (caller: Caller) => [...caller.roles].sort().join('\n');
+  const roles = (caller: Caller) => [...caller.roles].sort((a, b) => a.localeCompare(b)).join('\n');
   return a.subject === b.subject && a.tenantId === b.tenantId && roles(a) === roles(b);
 }
 
