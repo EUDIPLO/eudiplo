@@ -117,6 +117,9 @@ from the same backup**. Keep it apart:
    eudiplo events export --output before-restore-<tenant>.jsonl
    ```
 
+   The export is recorded in the audit log, so it needs a database that can be
+   written to. If it fails, step 3 still saves the register.
+
 2. Stop every backend instance, so nothing is issued or revoked against the
    restored lists before they are reconciled.
 3. Save the current register table:
@@ -158,7 +161,8 @@ file, and copy the `register_event` rows over with the `sqlite3` shell
 SELECT * FROM copy.register_event`). Continue with step 6.
 
 If the register was restored from the same backup (step 5 skipped), it lacks
-the changes made after the backup. Reconcile with the export from step 1: the
+the changes made after the backup, and later exports no longer match
+[checkpoints](event-checkpoints.md) signed since. Reconcile with the export from step 1: the
 CLI sends its latest status change per entry and the indexes of the
 credentials it records as issued along, and EUDIPLO applies them like the
 register's own (role `tenant:admin`, since EUDIPLO cannot verify the export;

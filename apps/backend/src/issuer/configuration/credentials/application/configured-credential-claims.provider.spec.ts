@@ -512,6 +512,7 @@ describe("ConfiguredCredentialClaimsProvider", () => {
 
         it("records a failed call quietly and rethrows its error", async () => {
             const recorder = events();
+            const logger = { warn: vi.fn() };
             const error = new Error("Request to https://cases.example failed");
             const provider = new ConfiguredCredentialClaimsProvider(
                 config,
@@ -519,17 +520,25 @@ describe("ConfiguredCredentialClaimsProvider", () => {
                 { fetchClaims: vi.fn().mockRejectedValue(error) },
                 undefined,
                 recorder,
+                logger,
             );
+            const issuance = session();
             await expect(
                 provider.resolveClaims({
                     credentialConfigurationId: "pid",
-                    session: session(),
+                    session: issuance,
                 }),
             ).rejects.toBe(error);
+            expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+                expect.stringMatching(
+                    new RegExp(`sessionId=${issuance.id}, .*cases.example`),
+                ),
+            );
             expect(recorder.recordQuietly).toHaveBeenCalledWith(
                 expect.objectContaining({
                     outcome: "failure",
-                    reason: error.message,
+                    reason: "The claim source call failed",
+                    diagnosis: error.message,
                 }),
             );
         });

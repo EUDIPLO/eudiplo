@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    ACCESS_ACTION_TYPES,
     AUDIT_ACTION_TYPES,
     AUDIT_OBJECT_TYPES,
     actionTypesMatching,
@@ -23,6 +24,18 @@ describe("audit action catalog", () => {
                 actionTypesOf(objectType),
             ),
         ).toHaveLength(AUDIT_ACTION_TYPES.length);
+    });
+
+    it("counts every read and check of the register as an access entry", () => {
+        // Outside the access budget, reads would prune the record of changes.
+        const reads = AUDIT_ACTION_TYPES.filter((action) =>
+            /_(read|listed)$/.test(action),
+        );
+        expect(reads).toContain("event_register_read");
+        expect(reads).toContain("audit_log_read");
+        expect(ACCESS_ACTION_TYPES).toEqual(
+            expect.arrayContaining([...reads, "event_register_verified"]),
+        );
     });
 
     it("finds actions as written and as the web client labels them", () => {

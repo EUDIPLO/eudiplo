@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { CallbackContext } from "@openid4vc/oauth2";
+import { rejectionReason } from "../../../../../event-register/domain/event-reasons.js";
+import type { EventRecorder } from "../../../../../event-register/ports/event-recorder.js";
 import type { OfferClaimsRemoved } from "../../../../../session/application/offer-claims-removed.js";
-import { tokenErrorResponse } from "../../exceptions/token-error.exception.js";
+import {
+    TokenErrorException,
+    tokenErrorResponse,
+} from "../../exceptions/token-error.exception.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import {
     grantedAuthorizationDetails,
@@ -434,4 +439,50 @@ export async function issueRefreshTokenIfEnabled(
     session.refreshToken = hashRefreshToken(refreshToken);
 
     return refreshToken;
+}
+
+/** The issuance session of a token request, once its grant names it. */
+export interface TokenRequestSubject {
+    issuanceSessionId?: string;
+}
+
+/**
+ * Runs a token request of a chained or OID4VP-based server and records its
+ * refusal as `issuance.rejected`, like the built-in token endpoint. Only OAuth
+ * errors: others are not an answer to the wallet's request.
+ *
+ * @param exchange Sets the session of `subject` as soon as the grant names it,
+ * and clears it when the refusal is not to be recorded
+ */
+export async function recordingTokenRejection<T>(
+    events: EventRecorder,
+    tenantId: string,
+    authorizationServer: "chained" | "presentation",
+    exchange: (subject: TokenRequestSubject) => Promise<T>,
+): Promise<T> {
+    const subject: TokenRequestSubject = {};
+    try {
+        return await exchange(subject);
+    } catch (error) {
+        if (subject.issuanceSessionId && error instanceof TokenErrorException) {
+            const answer = error.getResponse() as {
+                error: string;
+                error_description?: string;
+            };
+            await events.recordQuietly({
+                tenantId,
+                sessionId: subject.issuanceSessionId,
+                type: "issuance.rejected",
+                outcome: "failure",
+                reason: rejectionReason(answer.error),
+                diagnosis: answer.error_description ?? answer.error,
+                details: {
+                    endpoint: "token",
+                    error: answer.error,
+                    authorizationServer,
+                },
+            });
+        }
+        throw error;
+    }
 }

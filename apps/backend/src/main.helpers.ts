@@ -339,3 +339,24 @@ export function createOpenApiDocument(
     });
     return standardSchemas.apply(cleanupOpenApiDoc(document));
 }
+
+/** How the start of the backend names the sign-in mode of the management API. */
+export function signInMode(mode: AuthSettings["mode"]): string {
+    return mode === "builtin"
+        ? "Integrated OAuth2 (Client Credentials)"
+        : `External OIDC (${mode})`;
+}
+
+/**
+ * The start of the backend in one line, for `LOG_FORMAT=json`: the banner of
+ * the default format spans many lines.
+ */
+export function startupMessage(start: {
+    version: string;
+    port: string | number;
+    baseUrl: string;
+    tlsEnabled: boolean;
+    authMode: AuthSettings["mode"];
+}): string {
+    return `EUDIPLO ${start.version} started on port ${start.port} (${start.baseUrl}), TLS: ${start.tlsEnabled ? "Enabled" : "Disabled"}, Mode: ${signInMode(start.authMode)}`;
+}

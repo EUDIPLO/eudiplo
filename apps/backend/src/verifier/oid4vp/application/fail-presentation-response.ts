@@ -9,6 +9,8 @@ import type {
 import { SessionStatus } from "../../../session/domain/session-state.js";
 import type { WebhookConfiguration } from "../../../webhook/domain/webhook-configuration.js";
 import type { PresentationResultPublisher } from "../../../webhook/ports/presentation-result-publisher.js";
+import { RecordPresentationEvidence } from "../../presentations/application/record-presentation-evidence.js";
+import { walletErrorCode } from "../../presentations/domain/presentation-evidence.js";
 
 export interface FailPresentationResponseInput {
     tenantId: string;
@@ -17,6 +19,8 @@ export interface FailPresentationResponseInput {
     requestId?: string | null;
     /** When the session was created, for the phase duration metric. */
     createdAt?: Date;
+    /** Who requested the presentation, for the event register. */
+    createdBy?: string | null;
     message: string;
     code?: string;
     /** Who decided the failure. */
@@ -39,28 +43,6 @@ export interface FailPresentationResult {
 }
 
 /**
- * Error codes a wallet may send in an authorization error response: OAuth 2.0
- * (RFC 6749, section 4.1.2.1) and OpenID4VP 1.0 (section 8.5).
- */
-const REGISTERED_WALLET_ERRORS: ReadonlySet<string> = new Set([
-    "invalid_request",
-    "unauthorized_client",
-    "access_denied",
-    "unsupported_response_type",
-    "invalid_scope",
-    "server_error",
-    "temporarily_unavailable",
-    "invalid_client",
-    "vp_formats_not_supported",
-    "invalid_request_uri_method",
-    "invalid_transaction_data",
-    "wallet_unavailable",
-]);
-
-/** Telemetry code of a wallet error the specifications do not define. */
-const UNREGISTERED_WALLET_ERROR = "wallet_other";
-
-/**
  * The failure code for telemetry. A wallet chooses its error code, so only
  * registered codes pass; others would let a wallet create metric series at
  * will. The session keeps the wallet's own code.
@@ -70,9 +52,7 @@ function telemetryFailureCode(
     code: string | undefined,
 ): string | undefined {
     if (!code || source !== "wallet") return code;
-    return REGISTERED_WALLET_ERRORS.has(code)
-        ? code
-        : UNREGISTERED_WALLET_ERROR;
+    return walletErrorCode(code);
 }
 
 /** Records a failed presentation, then reports it, preserving best-effort delivery. */
@@ -81,6 +61,10 @@ export class FailPresentationResponse {
         private readonly sessions: Pick<SessionStore, "updateIfUnconsumed">,
         private readonly state: Pick<ChangeSessionState, "announce">,
         private readonly publisher: PresentationResultPublisher,
+        private readonly evidence: Pick<
+            RecordPresentationEvidence,
+            "rejected"
+        > = new RecordPresentationEvidence(),
     ) {}
 
     async execute(
@@ -123,6 +107,14 @@ export class FailPresentationResponse {
             SessionStatus.Failed,
             telemetryFailureCode(input.source, input.code),
         );
+        await this.evidence.rejected({
+            tenantId: input.tenantId,
+            sessionId: input.sessionId,
+            createdBy: input.createdBy,
+            presentationConfigId: input.requestId,
+            source: input.source,
+            code: input.code,
+        });
 
         if (!input.publish) {
             return { failed: true, publicationFailed: false };

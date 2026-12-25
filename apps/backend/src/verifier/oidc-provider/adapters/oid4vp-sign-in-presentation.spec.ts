@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, type Mock, test, vi } from "vitest";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { SessionStatus } from "../../../session/domain/session-state.js";
 import { Oid4vpSignInPresentation } from "./oid4vp-sign-in-presentation.js";
@@ -8,9 +8,10 @@ const now = new Date("2026-01-01T10:00:00Z");
 function adapter(options: {
     session?: Record<string, unknown> | Error;
     configs?: Record<string, unknown>[] | Error;
+    createRequest?: Mock;
 }) {
     const oid4vp = {
-        createRequest: async () => ({
+        createRequest: (options.createRequest ?? vi.fn()).mockResolvedValue({
             uri: "client_id=a&request_uri=b",
             crossDeviceUri: "client_id=a&request_uri=c",
             session: "session-1",
@@ -39,13 +40,22 @@ function adapter(options: {
 
 describe("Oid4vpSignInPresentation", () => {
     test("starts a request and returns both wallet requests", async () => {
+        const createRequest = vi.fn();
         await expect(
-            adapter({}).start("t", "pid", "https://cb"),
+            adapter({ createRequest }).start("t", "pid", "https://cb", "shop"),
         ).resolves.toEqual({
             sessionId: "session-1",
             sameDeviceRequest: "openid4vp://?client_id=a&request_uri=b",
             crossDeviceRequest: "openid4vp://?client_id=a&request_uri=c",
         });
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith(
+            "pid",
+            { redirectUri: "https://cb" },
+            "t",
+            false,
+            "https://eudiplo.example",
+            { type: "oidc_client", clientId: "shop" },
+        );
     });
 
     test("refuses a missing config and one with transaction data", async () => {

@@ -61,7 +61,7 @@ export const eventRegisterControllerVerify = <ThrowOnError extends boolean = tru
 /**
  * Export events of the tenant's event register as JSON Lines
  *
- * The first line is the manifest (format, range, count, first and last sequence, `firstPrevHash` and `headHash`), each further line one event in sequence order. The export can be verified without EUDIPLO, for example with `eudiplo events verify <file>`.
+ * The first line is the manifest (format, range, count, first and last sequence, `firstPrevHash` and `headHash`), each further line one event in sequence order. The export can be verified without EUDIPLO, for example with `eudiplo events verify <file>`. Every export is recorded in the audit log before the first byte is sent.
  */
 export const eventRegisterControllerExport = <ThrowOnError extends boolean = true>(options?: Options<EventRegisterControllerExportData, ThrowOnError>): RequestResult<EventRegisterControllerExportResponses, unknown, ThrowOnError> => (options?.client ?? client).get<EventRegisterControllerExportResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

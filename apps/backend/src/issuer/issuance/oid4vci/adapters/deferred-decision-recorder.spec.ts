@@ -13,7 +13,13 @@ const base = {
 
 function recorder() {
     const auditLog = { record: vi.fn(async () => undefined) };
-    const events = { recordQuietly: vi.fn(async () => undefined) };
+    const events = {
+        recordQuietly: vi.fn(async () => undefined),
+        keyedDigest: vi.fn(
+            async (tenantId: string, value: unknown) =>
+                `keyed:${tenantId}:${value}`,
+        ),
+    };
     const transactionEvents = { publish: vi.fn(async () => undefined) };
     return {
         auditLog,
@@ -39,6 +45,7 @@ describe("DeferredDecisionRecorder", () => {
             expect.objectContaining({
                 actionType: "deferred_transaction_approved",
                 actor: base.actor,
+                after: expect.objectContaining({ datasetDigest: "digest" }),
             }),
         );
         expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith({
@@ -49,7 +56,7 @@ describe("DeferredDecisionRecorder", () => {
             details: {
                 transactionId: "t-1",
                 credentialConfigurationId: "pid",
-                datasetDigest: "digest",
+                datasetDigest: "keyed:tenant-1:digest",
                 approvalsGiven: 1,
                 approvalsRequired: 2,
             },
@@ -82,10 +89,25 @@ describe("DeferredDecisionRecorder", () => {
             details: {
                 transactionId: "t-1",
                 credentialConfigurationId: "pid",
-                datasetDigest: "digest",
+                datasetDigest: "keyed:tenant-1:digest",
                 reason: "subject_mismatch",
             },
         });
+    });
+
+    it("records the decision without the digest when it cannot be keyed", async () => {
+        const { events, log } = recorder();
+        events.keyedDigest.mockRejectedValue(new Error("no key"));
+        await log.record({ ...base, decision: "approved" });
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                type: "deferred.approved",
+                details: {
+                    transactionId: "t-1",
+                    credentialConfigurationId: "pid",
+                },
+            }),
+        );
     });
 
     it("reports each decision to the webhooks, without the actor or the free text", async () => {

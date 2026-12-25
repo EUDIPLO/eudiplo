@@ -22,6 +22,7 @@ import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { WebhookEndpointEntity } from "../../issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { OfferResponse } from "../../issuer/issuance/oid4vci/dto/offer-request.dto.js";
+import { noteForSession } from "../../platform/observability/log-context.js";
 import { CreateSession } from "../../session/application/create-session.js";
 import { SessionStore } from "../../session/application/session-store.js";
 import type { SessionData } from "../../session/domain/session-data.js";
@@ -30,13 +31,16 @@ import {
     assertSessionUsable,
     SessionNotUsable,
 } from "../../session/domain/session-usability.js";
-import { AuditLogContext } from "../../session/logging/session-audit.service.js";
-import { SessionLoggerService } from "../../session/logging/session-logger.service.js";
+import {
+    AuditLogContext,
+    SessionLoggerService,
+} from "../../session/logging/session-logger.service.js";
 import { DEFAULT_VERIFIER_SKEW_SECONDS } from "../../trust/types.js";
 import {
     storedWebhook,
     type WebhookConfiguration,
 } from "../../webhook/domain/webhook-configuration.js";
+import { RecordPresentationEvidence } from "../presentations/application/record-presentation-evidence.js";
 import {
     CredentialVerificationFailedError,
     IncompletePresentationError,
@@ -50,11 +54,18 @@ import {
 import { allowedExpectedOrigin } from "../presentations/configuration/allowed-expected-origin.js";
 import { PresentationConfigService } from "../presentations/configuration/presentation-config.service.js";
 import { PresentationRegistrationCertificateService } from "../presentations/configuration/presentation-registration-certificate.service.js";
-import { verificationFailureDetails } from "../presentations/credential/verification-failure.js";
+import {
+    isPresentationFault,
+    verificationFailureDetails,
+} from "../presentations/credential/verification-failure.js";
 import type { AuthResponseData } from "../presentations/domain/auth-response.js";
 import { UnsupportedCredentialVerifierFormat } from "../presentations/domain/credential-verifier-format.js";
 import { UnknownClaimSetReferenceError } from "../presentations/domain/dcql-claim-policy.js";
 import { resolveDcqlTenantUrl } from "../presentations/domain/dcql-tenant-url.js";
+import {
+    type PresentationRequester,
+    requesterKey,
+} from "../presentations/domain/presentation-evidence.js";
 import { TransactionDataBindingError } from "../presentations/domain/transaction-data-binding.js";
 import { uncheckableTransactionData } from "../presentations/domain/transaction-data-references.js";
 import { IncompletePresentationException } from "../presentations/exceptions/incomplete-presentation.exception.js";
@@ -120,6 +131,7 @@ export class Oid4vpService {
         private readonly verifierMetadata: VerifierMetadataService,
         @Inject(VERIFIER_FEDERATION_IDENTITY)
         private readonly federationIdentity: VerifierFederationIdentity,
+        private readonly evidence: RecordPresentationEvidence,
     ) {}
 
     private async resolveWebhookFromEndpoint(
@@ -139,6 +151,9 @@ export class Oid4vpService {
             this.logger.warn(
                 { tenantId, webhookEndpointId },
                 "Webhook endpoint configured on presentation config was not found",
+            );
+            noteForSession(
+                `Webhook endpoint ${webhookEndpointId} was not found; the result is not sent`,
             );
             return undefined;
         }
@@ -502,6 +517,10 @@ export class Oid4vpService {
      * @param requestId
      * @param values
      * @param tenantId
+     * @param requester who asked for the presentation, for the event
+     * register; required unless `values.session` names a session: the
+     * authorization of an issuance creates its own and records the
+     * presentation itself
      * @returns
      */
     async createRequest(
@@ -510,7 +529,13 @@ export class Oid4vpService {
         tenantId: string,
         useDcApi: boolean,
         expectedOrigin?: string,
+        requester?: PresentationRequester,
     ): Promise<OfferResponse> {
+        const fresh = values.session === undefined;
+        if (fresh && !requester) {
+            // Without it, the presentation would leave no evidence.
+            throw new Error("A new presentation session needs its requester");
+        }
         const presentationConfig =
             await this.presentationConfigService.getPresentationConfig(
                 requestId,
@@ -531,7 +556,6 @@ export class Oid4vpService {
                   presentationConfig.allowedOrigins,
               )
             : undefined;
-        const fresh = values.session === undefined;
         values.session = values.session || v4();
 
         // Per OID4VP spec Section 13.3: generate a separate walletNonce for
@@ -547,28 +571,11 @@ export class Oid4vpService {
             keyId: presentationConfig.accessKeyChainId ?? undefined,
         });
 
-        let clientId: string;
-        if (values.clientIdScheme === ClientIdScheme.OPENID_FEDERATION) {
-            const entity = await this.federationIdentity.forTenant(tenantId);
-            if (!entity) {
-                throw new BadRequestException(
-                    "clientIdScheme openid_federation needs federation.entityId, at least one trust anchor and openid_credential_verifier in federation.entityTypes of the issuance configuration",
-                );
-            }
-            if (entity.entityIdProblem) {
-                throw new BadRequestException(
-                    `clientIdScheme openid_federation needs a valid federation.entityId in the issuance configuration: ${entity.entityIdProblem}`,
-                );
-            }
-            clientId = federationClientId(entity.entityId);
-        } else {
-            clientId = createClientId(
-                cert,
-                this.certService,
-                values.clientIdScheme,
-                this.settings.publicUrl,
-            );
-        }
+        const clientId = await this.requestClientId(
+            tenantId,
+            values.clientIdScheme,
+            cert,
+        );
 
         const params = {
             client_id: clientId,
@@ -607,6 +614,7 @@ export class Oid4vpService {
             // Use transaction_data from options if provided, otherwise fall back to config
             const transaction_data =
                 values.transaction_data ?? presentationConfig.transaction_data;
+            const createdBy = requester && requesterKey(requester);
             const session = await this.createSession.execute({
                 id: values.session,
                 walletNonce,
@@ -623,6 +631,7 @@ export class Oid4vpService {
                 tenantId,
                 requestId,
                 reference: values.reference,
+                createdBy,
                 requestUrl: `openid4vp://?${queryString}`,
                 expiresAt,
                 useDcApi,
@@ -652,6 +661,13 @@ export class Oid4vpService {
                     },
                 );
             }
+            await this.evidence.requested({
+                tenantId,
+                sessionId: session.id,
+                createdBy,
+                protocol: "openid4vp",
+                config: presentationConfig,
+            });
         } else {
             await this.sessionStore.updateForTenant(tenantId, values.session, {
                 walletNonce,
@@ -669,6 +685,34 @@ export class Oid4vpService {
             crossDeviceUri: crossDeviceQueryString,
             session: values.session,
         };
+    }
+
+    /** The `client_id` a new request names the verifier with. */
+    private async requestClientId(
+        tenantId: string,
+        scheme: PresentationRequestOptions["clientIdScheme"],
+        cert: Awaited<ReturnType<CertService["find"]>>,
+    ): Promise<string> {
+        if (scheme !== ClientIdScheme.OPENID_FEDERATION) {
+            return createClientId(
+                cert,
+                this.certService,
+                scheme,
+                this.settings.publicUrl,
+            );
+        }
+        const entity = await this.federationIdentity.forTenant(tenantId);
+        if (!entity) {
+            throw new BadRequestException(
+                "clientIdScheme openid_federation needs federation.entityId, at least one trust anchor and openid_credential_verifier in federation.entityTypes of the issuance configuration",
+            );
+        }
+        if (entity.entityIdProblem) {
+            throw new BadRequestException(
+                `clientIdScheme openid_federation needs a valid federation.entityId in the issuance configuration: ${entity.entityIdProblem}`,
+            );
+        }
+        return federationClientId(entity.entityId);
     }
 
     /**
@@ -701,6 +745,7 @@ export class Oid4vpService {
                 errorCode: walletError.error,
                 errorDescription: walletError.error_description,
             },
+            { refused: true },
         );
 
         // The wallet's OAuth error code (e.g. `access_denied`) is already a
@@ -714,6 +759,7 @@ export class Oid4vpService {
             sessionId: session.id,
             requestId: session.requestId,
             createdAt: session.createdAt,
+            createdBy: session.createdBy,
             message: reason,
             code: walletError.error,
             source: "wallet",
@@ -794,6 +840,21 @@ export class Oid4vpService {
             "session.requestId": session.requestId ?? "",
         });
 
+        // Create audit logging context
+        const logContext: AuditLogContext = {
+            sessionId: session.id,
+            tenantId: session.tenantId,
+            flowType: "OID4VP",
+            stage: "response_processing",
+        };
+        // The session stays open for another response, so its status does not
+        // show that this one was refused.
+        const refuse = (message: string) => {
+            const error = new BadRequestException(message);
+            this.auditLogger.logRefusedRequest(logContext, error);
+            return error;
+        };
+
         // Handle wallet error responses per OID4VP 1.0 §8.2: when the wallet
         // cannot fulfill the request, it sends an OAuth 2.0 error response.
         if (isWalletErrorResponse(body)) {
@@ -802,9 +863,7 @@ export class Oid4vpService {
 
         // Ensure response field is present for success path
         if (!body.response) {
-            throw new BadRequestException(
-                "Missing response field in authorization response",
-            );
+            throw refuse("Missing response field in authorization response");
         }
 
         let decrypted: unknown;
@@ -828,7 +887,7 @@ export class Oid4vpService {
             // request did not advertise, or whose time claims are out of
             // range, is the wallet's error, not the server's.
             if (error instanceof EncryptedResponseRejectedError) {
-                throw new BadRequestException(
+                throw refuse(
                     `Could not decrypt the authorization response: ${error.message}`,
                 );
             }
@@ -856,7 +915,7 @@ export class Oid4vpService {
             res = this.parseAuthorizationResponse.execute(decrypted);
         } catch (error) {
             if (error instanceof PresentationResponseValidationError) {
-                throw new BadRequestException(error.message);
+                throw refuse(error.message);
             }
             throw error;
         }
@@ -866,14 +925,6 @@ export class Oid4vpService {
                 "[TRACE] Decrypted OID4VP authorization response",
             );
         }
-
-        // Create audit logging context
-        const logContext: AuditLogContext = {
-            sessionId: session.id,
-            tenantId: session.tenantId,
-            flowType: "OID4VP",
-            stage: "response_processing",
-        };
 
         const presentationConfig =
             await this.presentationConfigService.getPresentationConfig(
@@ -926,7 +977,7 @@ export class Oid4vpService {
                 !!credentials && credentials.length > 0,
                 {
                     credentialCount: credentials?.length || 0,
-                    nonce: session.vp_nonce,
+                    credentialIds: credentials.map(({ id }) => id).join(", "),
                 },
             );
 
@@ -934,6 +985,7 @@ export class Oid4vpService {
             const processed = await this.processVerifiedPresentation.execute({
                 response: res,
                 session,
+                presentationConfig,
                 credentials,
                 trust,
                 responseCode,
@@ -951,7 +1003,7 @@ export class Oid4vpService {
 
             this.auditLogger.logFlowComplete(logContext, {
                 credentialCount: credentials?.length || 0,
-                webhookSent: !!webhook,
+                webhookSent: !!webhook && !processed.publicationFailed,
             });
 
             //check if a redirect URI is defined and return it to the caller. If so, sendResponse is ignored
@@ -1013,6 +1065,11 @@ export class Oid4vpService {
                     action: "process_presentation_response",
                     ...(code ? { errorCode: code } : {}),
                 },
+                {
+                    refused: structured
+                        ? isPresentationFault(structured.code)
+                        : isRefusal(error),
+                },
             );
 
             // An invalid presentation is not a successfully processed response,
@@ -1030,6 +1087,7 @@ export class Oid4vpService {
                 sessionId: session.id,
                 requestId: session.requestId,
                 createdAt: session.createdAt,
+                createdBy: session.createdBy,
                 message: errorMessage,
                 code,
                 source: "verifier",
@@ -1120,10 +1178,10 @@ function presentationVerificationException(error: unknown): unknown {
         );
     }
     if (error instanceof PresentationRequestNotFetchedError) {
-        return new BadRequestException(error.message);
+        return new BadRequestException(error.message, { cause: error });
     }
     if (error instanceof UnknownPresentedCredentialError) {
-        return new ConflictException(error.message);
+        return new ConflictException(error.message, { cause: error });
     }
     if (error instanceof UnsupportedCredentialVerifierFormat) {
         return new ConflictException(
@@ -1140,7 +1198,7 @@ function presentationVerificationException(error: unknown): unknown {
         error instanceof UnknownClaimSetReferenceError ||
         error instanceof TransactionDataBindingError
     ) {
-        return new BadRequestException(error.message);
+        return new BadRequestException(error.message, { cause: error });
     }
     return error;
 }
@@ -1176,6 +1234,28 @@ function classifyVerificationFailure(error: unknown) {
     };
     return { ...details, credential };
 }
+
+/**
+ * Whether the response itself is at fault. Anything else, such as an invalid
+ * presentation configuration, counts as a failure of the verifier, although
+ * the wallet gets a 4xx for it too.
+ */
+function isRefusal(error: unknown): boolean {
+    return (
+        error instanceof PresentationResponseValidationError ||
+        error instanceof IncompletePresentationException ||
+        (error instanceof Error &&
+            RESPONSE_FAULTS.some((type) => error.cause instanceof type))
+    );
+}
+
+/** Causes set by {@link presentationVerificationException}. */
+const RESPONSE_FAULTS = [
+    PresentationRequestNotFetchedError,
+    UnknownPresentedCredentialError,
+    MultiplePresentationsNotAllowedError,
+    TransactionDataBindingError,
+];
 
 /** OAuth 2.0 Authorization Error Response sent by the wallet (OID4VP 1.0 §8.5). */
 type WalletErrorResponse = Openid4vpAuthorizationErrorResponse;

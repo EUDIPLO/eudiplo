@@ -60,10 +60,12 @@ export interface SignInPresentation {
         presentationConfigId: string,
         subject: SubjectClaim,
     ): Promise<string | undefined>;
+    /** @param clientId the relying party the presentation is for */
     start(
         tenantId: string,
         presentationConfigId: string,
         callbackUrl: string,
+        clientId: string,
     ): Promise<StartedPresentation>;
     result(
         tenantId: string,

@@ -1,8 +1,6 @@
 import { PinoLogger } from "nestjs-pino";
 import {
     type DestinationStream,
-    type Level,
-    multistream,
     symbols,
     type TransportTargetOptions,
     transport,
@@ -12,7 +10,6 @@ import {
 interface TransportStream {
     on?: (event: "error", listener: (error: unknown) => void) => unknown;
     once?: (event: "close", listener: () => void) => unknown;
-    flush?: (callback: (error?: Error) => void) => void;
     end?: () => void;
     /** Set once the worker exited. */
     closed?: boolean;
@@ -27,43 +24,6 @@ interface TransportStream {
  */
 const STOP_DEADLINE_MS = 300;
 
-/**
- * Transports whose targets may take long to close, such as an exporter to a
- * collector that does not answer: a stop does not wait for them to close.
- */
-const transportsNotWaitedFor = new WeakSet<object>();
-
-/** Let a stop terminate this transport instead of waiting for it to close. */
-export function terminateOnStop<T extends object>(transport: T): T {
-    transportsNotWaitedFor.add(transport);
-    return transport;
-}
-
-/** Where the logs go, by how a shutdown stops them. */
-export interface LogTargets {
-    /** Console and file: written completely before the backend exits. */
-    local: TransportTargetOptions[];
-    /** OpenTelemetry: the last batch may be lost when the backend exits. */
-    remote: TransportTargetOptions[];
-    /** The logger's level; each target filters by its own level too. */
-    level: Level;
-}
-
-/**
- * The logger's destination: the local targets in one worker transport and the
- * remote ones in another, so that a shutdown can wait until the local targets
- * wrote everything without waiting for a remote one to close.
- */
-export function createLogDestination(targets: LogTargets): DestinationStream {
-    const local = transport({ targets: targets.local });
-    if (targets.remote.length === 0) return local;
-    const remote = terminateOnStop(transport({ targets: targets.remote }));
-    return multistream([
-        { level: targets.level, stream: local },
-        { level: targets.level, stream: remote },
-    ]);
-}
-
 let processDestination: DestinationStream | undefined;
 
 /**
@@ -72,8 +32,10 @@ let processDestination: DestinationStream | undefined;
  * a later application in the same process (as E2E tests create them) would
  * never be written to or stopped.
  */
-export function logDestinationOnce(targets: LogTargets): DestinationStream {
-    processDestination ??= createLogDestination(targets);
+export function logDestinationOnce(
+    targets: TransportTargetOptions[],
+): DestinationStream {
+    processDestination ??= transport({ targets });
     return processDestination;
 }
 
@@ -100,22 +62,18 @@ async function within(
 }
 
 /**
- * Stop pino's transport workers once they wrote their records.
+ * Stop the logger's transport worker once it wrote its records.
  *
- * Without this, pino ends each transport on exit and waits up to 10 s for its
- * worker to close. The OpenTelemetry target closes by exporting its last
- * batch, which an unreachable collector holds for the exporter's full
- * timeout, so a stop would not fit Docker's 10 s before SIGKILL.
+ * Without this, pino ends the transport on exit and waits up to 10 s for its
+ * worker to close, as long as Docker waits before SIGKILL. The worker closes
+ * once its targets wrote everything they were given, also an asynchronous
+ * target such as `pino/file` or `pino-pretty`. Ending blocks the main thread
+ * while the targets close (thread-stream caps that at 10 s), which takes
+ * milliseconds for console and file. A worker that does not finish in time is
+ * terminated, so that pino's exit hook finds nothing to wait for.
  *
- * So a transport marked with `terminateOnStop` is flushed, which only waits
- * until its worker read the records, and then terminated: its last batch may
- * be lost. Any other transport is ended: its worker closes once its targets
- * wrote everything they were given, also an asynchronous target such as
- * `pino/file` or `pino-pretty`, whose writes a flush does not wait for.
- * Ending blocks the main thread while the targets close (thread-stream caps
- * that at 10 s), which for console and file takes milliseconds, so they stay
- * apart from the OpenTelemetry target. A worker that does not finish in time
- * is terminated anyway, so that pino's exit hook finds nothing to wait for.
+ * Logs exported via OpenTelemetry do not pass this worker: the shutdown of the
+ * SDK exports what it still holds.
  */
 export async function stopLogTransport(
     deadlineMs = STOP_DEADLINE_MS,
@@ -131,25 +89,15 @@ export async function stopLogTransport(
             // terminated worker makes the stream emit one; nothing logs
             // anymore.
             transport.on?.("error", () => undefined);
-            if (transportsNotWaitedFor.has(transport)) {
-                // A multistream does not pass flush() on: flush each
-                // transport.
-                await within(deadlineMs, (done) => {
-                    if (transport.flush) transport.flush(() => done());
-                    else done();
-                });
-            } else {
-                // end() hands over what is buffered; the transport emits
-                // close once its worker exited after closing the targets.
-                // A second stop waits for the same close.
-                await within(deadlineMs, (done) => {
-                    if (transport.closed) return done();
-                    transport.once?.("close", done);
-                    transport.end?.();
-                });
-                if (transport.closed) return;
-            }
-            await transport.worker?.terminate();
+            // end() hands over what is buffered; the transport emits close
+            // once its worker exited after closing the targets. A second stop
+            // waits for the same close.
+            await within(deadlineMs, (done) => {
+                if (transport.closed) return done();
+                transport.once?.("close", done);
+                transport.end?.();
+            });
+            if (!transport.closed) await transport.worker?.terminate();
         }),
     );
 }

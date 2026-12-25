@@ -40,7 +40,8 @@ single-active-credential policy, so the slot of a returning user is found again
 without storing their identity, and the key that encrypts [refresh tokens that
 carry the claims](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims).
 Changing the key invalidates those refresh tokens: wallets have to go through
-issuance again.
+issuance again. The key that signs the
+[event register checkpoints](event-checkpoints.md) is derived from it as well.
 
 ## Choose a key source
 
@@ -133,10 +134,13 @@ key changes, or with `env` the `MASTER_SECRET` changes:
   (they are signed with `MASTER_SECRET`),
 - OpenID Provider clients with a
   [`subject`](../presentation/openid-connect.md#stable-subject-and-top-level-claims)
-  can no longer be read, because their subject keys are encrypted with it.
+  can no longer be read, because their subject keys are encrypted with it,
+- [event register checkpoints](event-checkpoints.md) are signed with another
+  key, so whoever verifies them needs its new thumbprint besides the old one.
 
 A change of `MASTER_SECRET` alone, with a `vault`, `aws` or `azure` key source,
-leaves the subject keys and with them every `sub` as they are.
+leaves the subject keys and with them every `sub`, and the checkpoint key, as
+they are.
 
 Store the key, or `MASTER_SECRET`, in your secret manager with versioning, and
 include it in the [backup plan](production-checklist.md#backups): a database

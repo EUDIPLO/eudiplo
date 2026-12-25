@@ -7,6 +7,7 @@ import { decodeJwt, decodeProtectedHeader, JWK } from "jose";
 import { Span } from "nestjs-otel";
 import { PinoLogger } from "nestjs-pino";
 import { CryptoImplementationService } from "../../../../crypto/key/crypto-implementation/crypto-implementation.service.js";
+import { noteForSession } from "../../../../platform/observability/log-context.js";
 import type { VerificationProvenance } from "../../../../session/domain/session-outcome.js";
 import {
     CREDENTIAL_ISSUER_METADATA_TYPE,
@@ -35,6 +36,8 @@ import { ResolverService } from "../../../resolver/resolver.service.js";
 import { pidWithoutStatusProblem } from "../../domain/pid-status-requirement.js";
 import { CredentialChainValidationService } from "../credential-chain-validation.service.js";
 import {
+    type FailureLevel,
+    failureLogLevel,
     mapChainErrorToFailureType,
     shortVerificationMessage,
     statusFailureType,
@@ -171,7 +174,7 @@ export class SdjwtvcverifierService {
             // produces. The verbose reason stays in the log.
             if (failure) {
                 if (failure.reason) {
-                    this.logger.warn(
+                    this.logger[failureLogLevel(failure.failureType)](
                         `SD-JWT-VC verification failed (${failure.failureType}): ${failure.reason}`,
                     );
                 }
@@ -183,7 +186,11 @@ export class SdjwtvcverifierService {
             throw e;
         }
 
-        if (revocationPolicy.enabled) {
+        if (!revocationPolicy.enabled) {
+            noteForSession(
+                "The credential's status was not checked: the status check is disabled",
+            );
+        } else {
             await this.checkStatus(
                 result,
                 options,
@@ -289,6 +296,7 @@ export class SdjwtvcverifierService {
                 this.rejectStatus(reason);
             }
             this.logger.warn(`${reason}; accepting it in best-effort mode`);
+            noteForSession(`${reason}; accepted in best-effort mode`);
             return;
         }
 
@@ -310,18 +318,23 @@ export class SdjwtvcverifierService {
                 { error: error.message },
                 "Status list unavailable in best-effort mode, accepting the SD-JWT VC without status check",
             );
+            noteForSession(
+                `The credential's status could not be checked: ${error.message}; accepted in best-effort mode`,
+            );
         }
     }
 
     /**
-     * Reject the credential for its status, or for a status it could not be
-     * checked by.
+     * Reject the credential for its status, or for a status list it could
+     * not be checked by: that is no fault of the credential, so the caller
+     * passes `error` as the level.
      */
     private rejectStatus(
         reason: string,
         failureType: VerificationFailureType = "verification_error",
+        level: FailureLevel = failureLogLevel(failureType),
     ): never {
-        this.logger.warn(
+        this.logger[level](
             `SD-JWT-VC verification failed (${failureType}): ${reason}`,
         );
         throw new SdJwtVerificationError(failureType, reason);
@@ -372,6 +385,8 @@ export class SdjwtvcverifierService {
             }
             this.rejectStatus(
                 `Status list at ${uri} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+                "verification_error",
+                "error",
             );
         }
 
@@ -398,6 +413,7 @@ export class SdjwtvcverifierService {
                 this.rejectStatus(
                     `Status List JWT verification failed: ${message}${reason} (${uri})`,
                     failure?.failureType,
+                    "error",
                 );
             });
 
@@ -414,7 +430,11 @@ export class SdjwtvcverifierService {
             if (!(error instanceof InvalidStatusListTokenError)) {
                 throw error;
             }
-            this.rejectStatus(`${error.message} (${uri})`);
+            this.rejectStatus(
+                `${error.message} (${uri})`,
+                "verification_error",
+                "error",
+            );
         }
         if (!read.isValid) {
             // Revoked or suspended: a statement about the credential, not a
@@ -485,15 +505,18 @@ export class SdjwtvcverifierService {
             );
 
             if (!chainResult.verified) {
+                const failureType = mapChainErrorToFailureType(
+                    chainResult.error,
+                );
                 if (chainResult.errorDetails) {
-                    this.logger.warn(
+                    this.logger[failureLogLevel(failureType)](
                         `Certificate chain validation failed: ${chainResult.errorDetails}`,
                     );
                 }
                 return {
                     verified: false,
                     matchedEntity: null,
-                    failureType: mapChainErrorToFailureType(chainResult.error),
+                    failureType,
                     failureReason:
                         chainResult.errorDetails ?? chainResult.error,
                 };

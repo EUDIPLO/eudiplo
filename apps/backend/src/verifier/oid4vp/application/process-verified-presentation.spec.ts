@@ -13,6 +13,7 @@ describe("presentation completion and publication", () => {
         tenantId: "tenant",
         walletNonce: "state",
         redirectUri: "https://original.example",
+        createdBy: "client:shop",
     } as SessionData;
     const webhook = {
         url: "https://webhook.example",
@@ -20,6 +21,10 @@ describe("presentation completion and publication", () => {
     };
     const input = {
         session,
+        presentationConfig: {
+            id: "presentation",
+            dcql_query: { credentials: [{ id: "pid", format: "dc+sd-jwt" }] },
+        },
         response: { vp_token: { pid: ["raw"] }, state: "state" },
         credentials: [{ id: "pid" }],
         responseCode: "code",
@@ -32,8 +37,11 @@ describe("presentation completion and publication", () => {
             writes.push(args);
             return true;
         });
-        const publish = vi.fn().mockImplementation(async () => {
+        const accepted = vi.fn().mockImplementation(async () => {
             expect(update).toHaveBeenCalledOnce();
+        });
+        const publish = vi.fn().mockImplementation(async () => {
+            expect(accepted).toHaveBeenCalledOnce();
             return { redirectUri: "https://override.example" };
         });
         const useCase = new ProcessVerifiedPresentation(
@@ -43,8 +51,9 @@ describe("presentation completion and publication", () => {
                 { announce: vi.fn() },
             ),
             { publish },
+            { accepted },
         );
-        return { useCase, update, publish, writes };
+        return { useCase, update, accepted, publish, writes };
     }
     it("completes and clears keys before publishing raw payload only in memory", async () => {
         const f = fixture();
@@ -63,6 +72,13 @@ describe("presentation completion and publication", () => {
             }),
         );
         expect(JSON.stringify(f.writes)).not.toContain("private");
+        expect(f.accepted).toHaveBeenCalledExactlyOnceWith({
+            tenantId: "tenant",
+            sessionId: "session",
+            createdBy: "client:shop",
+            protocol: "openid4vp",
+            config: input.presentationConfig,
+        });
         expect(f.publish).toHaveBeenCalledWith({
             webhook,
             session,
@@ -138,6 +154,7 @@ describe("presentation completion and publication", () => {
     });
     it("does not publish when another response already completed the session", async () => {
         const publish = vi.fn();
+        const accepted = vi.fn();
         const useCase = new ProcessVerifiedPresentation(
             new ParseAuthorizationResponse(),
             new CompletePresentationResponse(
@@ -145,11 +162,13 @@ describe("presentation completion and publication", () => {
                 { announce: vi.fn() },
             ),
             { publish },
+            { accepted },
         );
 
         await expect(useCase.execute(input)).rejects.toBeInstanceOf(
             PresentationAlreadyConsumed,
         );
+        expect(accepted).not.toHaveBeenCalled();
         expect(publish).not.toHaveBeenCalled();
     });
 });

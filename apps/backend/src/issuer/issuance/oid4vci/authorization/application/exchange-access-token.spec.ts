@@ -13,6 +13,7 @@ import {
     exportJWK,
     generateKeyPair,
     jwtVerify,
+    UnsecuredJWT,
 } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
@@ -724,10 +725,46 @@ describe("ExchangeAccessToken", () => {
             expect(events.recordQuietly).toHaveBeenLastCalledWith(
                 expect.objectContaining({
                     outcome: "failure",
-                    reason: "Attestation expired",
+                    reason: "The client authentication was refused",
+                    diagnosis: "Attestation expired",
                     details: { endpoint: "token", error: "invalid_client" },
                 }),
             );
+        });
+
+        it("keeps the unverified issuer of a refused attestation out of the register", async () => {
+            const { execute, events } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                {
+                    ...preAuthorizedCodeRequest,
+                    clientAttestation: {
+                        clientAttestationJwt: new UnsecuredJWT({
+                            iss: "https://claimed.example",
+                        }).encode(),
+                    },
+                },
+                issuanceSession(),
+                {
+                    verifyClientAttestation: () =>
+                        Promise.reject(new Error("Not trusted")),
+                },
+            );
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_client",
+                logDetail: expect.stringContaining("claimed.example"),
+            });
+            const [{ diagnosis, ...stored }] = events.recordQuietly.mock
+                .calls[0] as [Record<string, unknown>];
+            expect(stored.details).toEqual({
+                endpoint: "token",
+                walletProvider: null,
+            });
+            expect(JSON.stringify(stored)).not.toContain("claimed.example");
+            expect(diagnosis).toContain("https://claimed.example");
         });
 
         it("records nothing for a replayed, already used offer", async () => {

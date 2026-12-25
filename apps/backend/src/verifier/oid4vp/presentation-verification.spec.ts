@@ -8,9 +8,11 @@ import { SdJwtCredentialVerifierFormat } from "../presentations/adapters/sd-jwt-
 import { CredentialVerifierFormatRegistry } from "../presentations/application/credential-verifier-format-registry.js";
 import {
     CredentialVerificationFailedError,
+    UnknownPresentedCredentialError,
     VerifyPresentationResponse,
 } from "../presentations/application/verify-presentation-response.js";
 import { SdJwtVerificationError } from "../presentations/credential/sdjwtvcverifier/sdjwtvcverifier.service.js";
+import { UnknownClaimSetReferenceError } from "../presentations/domain/dcql-claim-policy.js";
 import type { PresentationConfig } from "../presentations/entities/presentation-config.entity.js";
 import { IncompletePresentationException } from "../presentations/exceptions/incomplete-presentation.exception.js";
 import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
@@ -163,7 +165,12 @@ describe("OID4VP presentation verification", () => {
                 session,
             ),
         ).rejects.toThrow(
-            new ConflictException("other not found in the presentation config"),
+            new ConflictException(
+                "other not found in the presentation config",
+                {
+                    cause: new UnknownPresentedCredentialError("other"),
+                },
+            ),
         );
     });
 
@@ -367,6 +374,7 @@ describe("OID4VP presentation verification", () => {
         ).rejects.toThrow(
             new BadRequestException(
                 "claim_sets references unknown claim id 'missing' for credential 'pid'",
+                { cause: new UnknownClaimSetReferenceError("missing", "pid") },
             ),
         );
     });
@@ -509,7 +517,11 @@ describe("OID4VP presentation verification", () => {
                 config,
                 session,
             ),
-        ).rejects.toThrow(new BadRequestException("invalid"));
+        ).rejects.toThrow(
+            new BadRequestException("invalid", {
+                cause: new InvalidTrustedAuthoritiesError("invalid"),
+            }),
+        );
     });
     it("rejects a config without trusted_authorities as a bad request", async () => {
         const { service, config, session, sdJwt } = setup(

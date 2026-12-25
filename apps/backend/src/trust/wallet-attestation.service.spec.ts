@@ -9,6 +9,7 @@ import {
 import * as x509 from "@peculiar/x509";
 import { base64url, exportJWK } from "jose";
 import { describe, expect, it, vi } from "vitest";
+import { notesOf } from "../../test/shared/session-notes.js";
 import { acceptedSequenceNumbersFake } from "../../test/trust/accepted-trust-list-sequence-numbers.fake.js";
 import {
     certificateFailure,
@@ -1362,6 +1363,22 @@ describe("WalletAttestationService status check mode", () => {
         await expect(
             check(service, RevocationCheckMode.Strict),
         ).rejects.toThrow("Wallet attestation status check failed");
+    });
+
+    it("notes in the session log why the status was not checked", async () => {
+        const { service } = createService({ fetchError: unavailable() });
+        const notes = (mode: RevocationCheckMode, payload?: object) =>
+            notesOf(() => check(service, mode, payload as any));
+
+        expect(await notes(RevocationCheckMode.BestEffort)).toEqual([
+            "Wallet attestation status could not be checked: Failed to fetch status list from https://wp.example/status: timeout; accepted in best-effort mode",
+        ]);
+        expect(await notes(RevocationCheckMode.BestEffort, {})).toEqual([
+            "Wallet attestation status not checked: it names no status entry; accepted in best-effort mode",
+        ]);
+        expect(await notes(RevocationCheckMode.Disabled)).toEqual([
+            "Wallet attestation status not checked: the status check is disabled",
+        ]);
     });
 
     it("best_effort accepts a status list that cannot be fetched", async () => {

@@ -11,6 +11,14 @@ interface FrontendConfig {
   grafana: GrafanaConfig;
 }
 
+/** Time range of a Grafana Explore link: without a start the last hour, without an end until now. */
+function exploreRange(from?: Date, to?: Date): { from: string; to: string } {
+  return {
+    from: from ? String(from.getTime()) : 'now-1h',
+    to: to ? String(to.getTime()) : 'now',
+  };
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -62,14 +70,14 @@ export class GrafanaLinkService {
   /**
    * Build a Grafana Explore URL for viewing a trace by its ID in Tempo.
    */
-  buildTraceUrl(traceId: string): string | null {
+  buildTraceUrl(traceId: string, from?: Date, to?: Date): string | null {
     if (!this.config?.url) return null;
 
     const panes = JSON.stringify({
       x: {
         datasource: this.config.tempoUid,
         queries: [{ refId: 'A', queryType: 'traceql', query: traceId }],
-        range: { from: 'now-1h', to: 'now' },
+        range: exploreRange(from, to),
       },
     });
 
@@ -78,12 +86,11 @@ export class GrafanaLinkService {
 
   /**
    * Build a Grafana Explore URL for viewing logs filtered by session ID in Loki.
+   * The backend sends the ID as a field of each log line, which Loki stores as
+   * structured metadata, not in the text of the line.
    */
   buildSessionLogsUrl(sessionId: string, from?: Date, to?: Date): string | null {
     if (!this.config?.url) return null;
-
-    const fromStr = from ? String(from.getTime()) : 'now-1h';
-    const toStr = to ? String(to.getTime()) : 'now';
 
     const panes = JSON.stringify({
       x: {
@@ -91,10 +98,10 @@ export class GrafanaLinkService {
         queries: [
           {
             refId: 'A',
-            expr: `{service_name="eudiplo-backend"} |= "${sessionId}"`,
+            expr: `{service_name="eudiplo-backend"} | sessionId="${sessionId}"`,
           },
         ],
-        range: { from: fromStr, to: toStr },
+        range: exploreRange(from, to),
       },
     });
 
@@ -104,7 +111,7 @@ export class GrafanaLinkService {
   /**
    * Build a Grafana Explore URL for viewing traces filtered by session ID in Tempo.
    */
-  buildSessionTracesUrl(sessionId: string): string | null {
+  buildSessionTracesUrl(sessionId: string, from?: Date, to?: Date): string | null {
     if (!this.config?.url) return null;
 
     const panes = JSON.stringify({
@@ -117,7 +124,7 @@ export class GrafanaLinkService {
             query: `{span.session.id="${sessionId}"}`,
           },
         ],
-        range: { from: 'now-1h', to: 'now' },
+        range: exploreRange(from, to),
       },
     });
 

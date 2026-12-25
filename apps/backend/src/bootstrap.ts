@@ -18,6 +18,8 @@ import {
     GLOBAL_PREFIX_EXCLUSIONS,
     ROUTE_CONFLICT_POLICY,
     securityHeadersOptions,
+    signInMode,
+    startupMessage,
 } from "./main.helpers.js";
 import { loadTlsOptions } from "./platform/config/tls-options.js";
 import { ValidationErrorFilter } from "./shared/common/filters/validation-error.filter.js";
@@ -198,6 +200,21 @@ export async function bootstrap(options: BootstrapOptions = {}) {
             const protocol = isTlsEnabled ? "https" : "http";
             const baseUrl = publicUrl || `${protocol}://localhost:${port}`;
 
+            if (configService.get<string>("LOG_FORMAT") === "json") {
+                // The banner below is plain text over many lines.
+                app.get(Logger).log(
+                    startupMessage({
+                        version,
+                        port,
+                        baseUrl,
+                        tlsEnabled: isTlsEnabled,
+                        authMode: authSettings.mode,
+                    }),
+                    "Bootstrap",
+                );
+                return;
+            }
+
             logger.log("");
             logger.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
             logger.log("🚀 EUDIPLO Service Started Successfully");
@@ -224,15 +241,10 @@ export async function bootstrap(options: BootstrapOptions = {}) {
             logger.log(`   → Endpoint:     ${baseUrl}/health`);
             logger.log("");
             logger.log("🔐 Authentication:");
+            logger.log(`   → Mode:         ${signInMode(authSettings.mode)}`);
             if (authSettings.mode !== "builtin") {
-                logger.log(
-                    `   → Mode:         External OIDC (${authSettings.mode})`,
-                );
                 logger.log(`   → Provider:     ${authSettings.issuer}`);
             } else {
-                logger.log(
-                    `   → Mode:         Integrated OAuth2 (Client Credentials)`,
-                );
                 logger.log(`   → Token URL:    ${publicUrl}/api/oauth2/token`);
             }
         });

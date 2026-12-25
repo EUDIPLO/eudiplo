@@ -12,6 +12,7 @@ import {
     type RegisterEvent,
 } from "@eudiplo/config-format/event-register.js";
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepository } from "@nestjs/typeorm";
 import {
     Between,
@@ -27,10 +28,16 @@ import {
     type EncryptionKeyProvider,
 } from "../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { RegisterEventEntity } from "./entities/register-event.entity.js";
+import {
+    EVENT_REGISTER_SETTINGS,
+    type EventRegisterSettings,
+} from "./event-register-settings.js";
+import type { CheckpointRegister } from "./ports/checkpoint-register.js";
 import type { EventDetailFilter, EventReader } from "./ports/event-reader.js";
-import type {
-    EventRecorder,
-    RecordEventInput,
+import {
+    EVENT_RECORDED,
+    type EventRecorder,
+    type RecordEventInput,
 } from "./ports/event-recorder.js";
 
 /** Attempts to append when other instances take the same sequence number. */
@@ -68,7 +75,9 @@ const DETAIL_KEY = /^[A-Za-z][A-Za-z0-9]*$/;
  * delete an event.
  */
 @Injectable()
-export class EventRegisterService implements EventRecorder, EventReader {
+export class EventRegisterService
+    implements EventRecorder, EventReader, CheckpointRegister
+{
     private readonly logger = new Logger(EventRegisterService.name);
     /** Appends of this process, per tenant, run one after another. */
     private readonly tails = new Map<string, Promise<unknown>>();
@@ -80,6 +89,13 @@ export class EventRegisterService implements EventRecorder, EventReader {
         @Optional()
         @Inject(ENCRYPTION_KEY_PROVIDER)
         private readonly keyProvider?: EncryptionKeyProvider,
+        @Optional()
+        private readonly emitter?: EventEmitter2,
+        @Optional()
+        @Inject(EVENT_REGISTER_SETTINGS)
+        private readonly settings: EventRegisterSettings = {
+            storeReference: true,
+        },
     ) {}
 
     async keyedDigest(tenantId: string, value: unknown): Promise<string> {
@@ -91,7 +107,12 @@ export class EventRegisterService implements EventRecorder, EventReader {
                 Buffer.from(
                     hkdfSync("sha256", root, "", KEYED_DIGEST_INFO, 32),
                 ),
-            );
+            )
+            .catch((error) => {
+                // The next call tries again.
+                this.digestKey = undefined;
+                throw error;
+            });
         const json = canonicalJson(JSON.parse(JSON.stringify(value ?? null)));
         const mac = createHmac("sha256", await this.digestKey)
             .update(`${tenantId}|${json}`)
@@ -99,8 +120,9 @@ export class EventRegisterService implements EventRecorder, EventReader {
         return `hmac-sha-256:${mac}`;
     }
 
-    record(input: RecordEventInput): Promise<void> {
-        return this.append(input).then(() => undefined);
+    async record(input: RecordEventInput): Promise<void> {
+        await this.append(input);
+        this.emitter?.emit(EVENT_RECORDED, input);
     }
 
     async recordQuietly(input: RecordEventInput): Promise<void> {
@@ -129,7 +151,7 @@ export class EventRegisterService implements EventRecorder, EventReader {
                 );
                 return;
             }
-            await this.append(input);
+            await this.record(input);
         } catch (error) {
             this.logger.error(
                 `Could not record ${input.type} in the event register of tenant ${input.tenantId}: ${(error as Error).message}`,
@@ -163,7 +185,7 @@ export class EventRegisterService implements EventRecorder, EventReader {
     ): Promise<RegisterEvent> {
         for (let attempt = 1; ; attempt++) {
             const head = await this.head(input.tenantId);
-            const event = await buildEvent(input, head);
+            const event = await buildEvent(input, head, this.settings);
             try {
                 await this.repository.insert(
                     event as QueryDeepPartialEntity<RegisterEventEntity>,
@@ -201,6 +223,25 @@ export class EventRegisterService implements EventRecorder, EventReader {
             where: { tenantId, sequence },
         });
         return event?.hash;
+    }
+
+    /**
+     * Every tenant ID with events, also of deleted tenants. One index lookup
+     * per tenant: a `DISTINCT` would read the entry of every event.
+     */
+    async tenantIds(): Promise<string[]> {
+        const tenantIds: string[] = [];
+        for (;;) {
+            const row = await this.repository
+                .createQueryBuilder("event")
+                .select("MIN(event.tenantId)", "next")
+                .where("event.tenantId > :last", {
+                    last: tenantIds.at(-1) ?? "",
+                })
+                .getRawOne<{ next: string | null }>();
+            if (!row?.next) return tenantIds;
+            tenantIds.push(row.next);
+        }
     }
 
     /** Events of the tenant in sequence order, at most `limit`. */
@@ -426,6 +467,7 @@ export class EventRegisterService implements EventRecorder, EventReader {
 async function buildEvent(
     input: RecordEventInput,
     head: { sequence: number; hash: string } | undefined,
+    { storeReference }: EventRegisterSettings,
 ): Promise<RegisterEvent> {
     const event: Omit<RegisterEvent, "hash"> = {
         eventId: randomUUID(),
@@ -433,7 +475,7 @@ async function buildEvent(
         sequence: (head?.sequence ?? 0) + 1,
         timestamp: new Date().toISOString(),
         sessionId: input.sessionId ?? null,
-        reference: input.reference ?? null,
+        reference: storeReference ? (input.reference ?? null) : null,
         type: input.type,
         outcome: input.outcome ?? "success",
         reason: input.reason ?? null,

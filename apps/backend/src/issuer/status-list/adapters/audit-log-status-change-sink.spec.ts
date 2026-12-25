@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import {
     CREDENTIAL_STATUS_CHANGED,
@@ -54,10 +55,16 @@ describe("AuditLogStatusChangeSink", () => {
     it("still publishes the change when the audit log fails", async () => {
         const auditLog = { record: vi.fn().mockRejectedValue(new Error("x")) };
         const events = { emit: vi.fn(), emitAsync: vi.fn() };
+        const logged = vi.spyOn(Logger.prototype, "error").mockReturnValue();
 
         await new AuditLogStatusChangeSink(auditLog, events).changed([event]);
 
         expect(events.emit).toHaveBeenCalledTimes(1);
+        expect(logged).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: event.sessionId },
+            expect.any(String),
+        );
+        logged.mockRestore();
     });
 
     it("waits for the delivery of a bulk revocation's changes", async () => {

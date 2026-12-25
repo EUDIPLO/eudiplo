@@ -170,7 +170,7 @@ function refusedRequest({ lastIssuanceError: error }: ResultSession): RefusedReq
   // The backend keeps the details of an unexpected failure out of the session.
   const details =
     error.message === 'Internal error'
-      ? '. See the server log for details, or the Logs tab if this session has one.'
+      ? '. See the server log for details, or the Logs tab if this instance stores session logs.'
       : '';
   return {
     message: `${error.credentialConfigurationId}: ${error.message}${details}`,

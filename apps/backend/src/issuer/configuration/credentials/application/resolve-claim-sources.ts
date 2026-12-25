@@ -1,3 +1,4 @@
+import { EVENT_REASONS } from "../../../../event-register/domain/event-reasons.js";
 import type { EventRecorder } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type { AuthorizationIdentity } from "../domain/authorization-identity.js";
@@ -65,6 +66,11 @@ export interface ResolveClaimSourcesInput {
     credentials?: unknown[];
 }
 
+/** Takes the cause of a failed source call. */
+export interface ClaimSourceLogger {
+    warn(message: string): void;
+}
+
 /** The interface of a source call, as recorded. */
 type SourceInterface = "claims" | "retrieve" | "verify";
 
@@ -80,6 +86,7 @@ export class ResolveClaimSources {
     constructor(
         private readonly calls: ClaimSourceCalls,
         private readonly events: EventRecorder,
+        private readonly logger: ClaimSourceLogger,
         private readonly clock: () => Date = () => new Date(),
     ) {}
 
@@ -402,13 +409,20 @@ export class ResolveClaimSources {
         claims: string[] = [],
     ): Promise<void> {
         const { session } = input;
+        const cause = error instanceof Error ? error.message : String(error);
+        // The issuance can go on without the source, so no other line names
+        // the session with the cause.
+        this.logger.warn(
+            `[${session.tenantId}] Claim source ${source.type} '${source.id}' (${sourceInterface}) failed: sessionId=${session.id}, credentialConfigurationId=${input.credentialConfigurationId}, error=${JSON.stringify(cause)}`,
+        );
         await this.events.recordQuietly({
             tenantId: session.tenantId,
             type: "claim_source.called",
             outcome: "failure",
             sessionId: session.id,
             reference: session.reference ?? null,
-            reason: error instanceof Error ? error.message : String(error),
+            reason: EVENT_REASONS.claimSourceFailed,
+            diagnosis: cause,
             details: {
                 credentialConfigurationId: input.credentialConfigurationId,
                 sourceType: source.type,

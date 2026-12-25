@@ -7,7 +7,7 @@ import { CryptoKey } from "jose";
 import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import {
     PresentationRequest,
@@ -21,6 +21,7 @@ import {
     encryptVpToken,
     PresentationTestContext,
     preparePresentation,
+    registerEvents,
     setupPresentationTestApp,
     walletNonceOf,
 } from "../utils.js";
@@ -177,7 +178,7 @@ describe("Presentation - Webhook Integration", () => {
             })
             .reply(200);
 
-        const { submitRes } = await submitPresentation({
+        const { res, submitRes } = await submitPresentation({
             requestId: "pid",
             privateKey: privateIssuerKey,
             credentialId: "pid",
@@ -187,6 +188,61 @@ describe("Presentation - Webhook Integration", () => {
         expect(submitRes).toBeDefined();
         expect(submitRes.response.status).toBe(200);
         expect(nock.isDone()).toBe(true);
+
+        const events = await vi.waitFor(async () => {
+            const events = await registerEvents(app, res.body.session);
+            expect(events).toHaveLength(3);
+            return events;
+        });
+        const requestDetails = {
+            presentationConfigId: "pid",
+            configurationDigest: expect.stringMatching(/^hmac-sha-256:/),
+            protocol: "openid4vp",
+            requestedBy: { type: "client", clientId: expect.any(String) },
+            requestedClaims: [
+                {
+                    id: "pid",
+                    format: "dc+sd-jwt",
+                    types: ["<TENANT_URL>/credentials-metadata/vct/pid"],
+                    claims: ["address.locality"],
+                },
+            ],
+        };
+        expect(events).toEqual([
+            expect.objectContaining({
+                type: "presentation.requested",
+                outcome: "success",
+                details: requestDetails,
+            }),
+            expect.objectContaining({
+                type: "presentation.accepted",
+                details: {
+                    ...requestDetails,
+                    checks: {
+                        signature: "passed",
+                        trust: "passed",
+                        status: "passed",
+                        keyBinding: "passed",
+                        nonce: "passed",
+                    },
+                },
+            }),
+            expect.objectContaining({
+                type: "presentation.result_delivered",
+                details: {
+                    presentationConfigId: "pid",
+                    webhookEventId: expect.any(String),
+                    target: "endpoint",
+                    webhookEndpointId: "notification",
+                    attempts: 1,
+                },
+            }),
+        ]);
+        expect(events[1].details?.configurationDigest).toBe(
+            events[0].details?.configurationDigest,
+        );
+        // The register is never deleted, so it holds no claim value.
+        expect(JSON.stringify(events)).not.toMatch(/Berlin|1990-01-01/);
     });
 
     test("passed webhook", async () => {
@@ -302,6 +358,22 @@ describe("Presentation - Webhook Integration", () => {
             redirect_uri:
                 "https://rp.example/declined?error=access_denied&error_description=User%20declined",
         });
+
+        const events = await registerEvents(app, sessionId);
+        expect(events.map((event) => event.type)).toEqual([
+            "presentation.requested",
+            "presentation.rejected",
+        ]);
+        expect(events[1]).toMatchObject({
+            outcome: "failure",
+            reason: "The wallet returned an error",
+            details: {
+                presentationConfigId: "pid",
+                source: "wallet",
+                error: "access_denied",
+            },
+        });
+        expect(JSON.stringify(events)).not.toContain("User declined");
     });
 
     test("failed verification is reported to the webhook without credentials", async () => {
@@ -341,6 +413,20 @@ describe("Presentation - Webhook Integration", () => {
             .expect(200);
         expect(sessionRes.body.status).toBe("failed");
         expect(sessionRes.body.outcome).toEqual(received?.outcome);
+
+        const events = await registerEvents(app, res.body.session);
+        expect(events.map((event) => event.type)).toEqual([
+            "presentation.requested",
+            "presentation.rejected",
+        ]);
+        expect(events[1]).toMatchObject({
+            reason: "The presentation could not be verified",
+            details: {
+                presentationConfigId: "pid",
+                source: "verifier",
+                error: "verification_error",
+            },
+        });
     });
 
     test("sends no result to a passed webhook whose events leave out presentation.result", async () => {

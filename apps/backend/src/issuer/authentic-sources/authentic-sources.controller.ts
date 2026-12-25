@@ -111,7 +111,8 @@ export class AuthenticSourcesController {
                 // Once the wallet is known, it gets the error (RFC 6749
                 // Section 4.1.2.1); the person's browser goes back to it.
                 // The reason can hold text from the authentic source, so the
-                // wallet gets a fixed description; the event register has it.
+                // wallet gets a fixed description; the logs have it.
+                this.logger.warn(failureLogLine(tenantId, error));
                 const location = error.walletReturn
                     ? walletReturnUrl(
                           error.walletReturn,
@@ -148,4 +149,29 @@ export class AuthenticSourcesController {
                 `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization</title></head><body><p>${escapeHtml(message)}</p></body></html>`,
             );
     }
+}
+
+/**
+ * The failure for the server log. Of the cause only its message: the error
+ * of a client library can carry the request with its credentials.
+ */
+function failureLogLine(
+    tenantId: string,
+    error: AuthenticSourceAuthorizationFailed,
+): string {
+    const { authorization, cause } = error;
+    return [
+        `[${tenantId}] Sign-in at an authentic source failed: error=${JSON.stringify(error.message)}`,
+        ...(authorization
+            ? [
+                  `sessionId=${authorization.sessionId}`,
+                  `authenticSourceId=${authorization.sourceId}`,
+              ]
+            : []),
+        ...(cause
+            ? [
+                  `cause=${JSON.stringify(cause instanceof Error ? cause.message : String(cause))}`,
+              ]
+            : []),
+    ].join(", ");
 }

@@ -1,8 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { BadRequestException, INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
@@ -458,6 +464,83 @@ describe("Generic OIDC provider (e2e)", () => {
         );
 
         await as(token).get("/auth/me").expect(200);
+    });
+
+    test("names a person who requests a presentation in the audit log only", async () => {
+        const subject = "person-who-requests";
+        const person = as(
+            await sign({
+                sub: subject,
+                azp: "eudiplo-console",
+                tenant_id: TENANT,
+                eudiplo: {
+                    roles: [Role.TenantAdmin, Role.AuditRead],
+                },
+            }),
+        );
+        const { spec } = JSON.parse(
+            readFileSync(
+                resolve(__dirname, "../fixtures/haip/key-chains/access.json"),
+                "utf8",
+            ),
+        );
+        const { keySource, ...keyChain } = spec;
+        await person
+            .post("/key-chain/import", { ...keyChain, key: keySource.jwk })
+            .expect(201);
+        await person
+            .post("/verifier/config", {
+                id: "age-check",
+                description: "Age check",
+                allowUntrustedIssuers: true,
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid",
+                            format: "dc+sd-jwt",
+                            meta: { vct_values: ["urn:eudi:pid:de:1"] },
+                            claims: [{ path: ["age_equal_or_over", "18"] }],
+                        },
+                    ],
+                },
+            })
+            .expect(201);
+
+        const offer = await person
+            .post("/verifier/offer", {
+                response_type: "uri",
+                requestId: "age-check",
+            })
+            .expect(201);
+
+        const sessionId = offer.body.session;
+        const audit = await person
+            .get("/admin/audit-logs/search?actionType=presentation_requested")
+            .expect(200);
+        expect(audit.body.items).toEqual([
+            expect.objectContaining({
+                actorType: "user",
+                actorId: subject,
+                after: { sessionId, presentationConfigId: "age-check" },
+            }),
+        ]);
+        const events = await person
+            .get(`/events?sessionId=${sessionId}`)
+            .expect(200);
+        expect(events.body).toEqual([
+            expect.objectContaining({
+                type: "presentation.requested",
+                details: expect.objectContaining({
+                    requestedBy: {
+                        type: "user",
+                        clientId: "eudiplo-console",
+                    },
+                }),
+            }),
+        ]);
+        expect(JSON.stringify(events.body)).not.toContain(subject);
+        const session = await person.get(`/session/${sessionId}`).expect(200);
+        expect(session.body.createdBy).toBe("user_via:eudiplo-console");
     });
 
     test("names a bearer token that is no JWT", async () => {

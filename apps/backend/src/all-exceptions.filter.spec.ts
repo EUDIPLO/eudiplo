@@ -47,6 +47,33 @@ describe("AllExceptionsFilter", () => {
         expect(statusFor(error)).toBe(404);
     });
 
+    it("logs a refused request as a warning and a failure as an error", () => {
+        const warn = vi.spyOn(Logger.prototype, "warn").mockReturnValue();
+        const error = vi.spyOn(Logger.prototype, "error").mockReturnValue();
+        const debug = vi.spyOn(Logger.prototype, "debug").mockReturnValue();
+        try {
+            respond(new BadRequestException("bad"));
+            expect(warn).toHaveBeenCalledExactlyOnceWith(
+                '[GET] /x 400 - "bad"',
+            );
+            expect(error).not.toHaveBeenCalled();
+            expect(debug).toHaveBeenCalledExactlyOnceWith(
+                expect.stringContaining("BadRequestException: bad"),
+            );
+
+            respond(new Error("broken"));
+            expect(warn).toHaveBeenCalledOnce();
+            expect(error).toHaveBeenCalledExactlyOnceWith(
+                expect.stringContaining("500"),
+                expect.stringContaining("Error: broken"),
+            );
+        } finally {
+            debug.mockRestore();
+            warn.mockRestore();
+            error.mockRestore();
+        }
+    });
+
     it("maps a conflict to 409 and keeps its message in production", () => {
         vi.stubEnv("NODE_ENV", "production");
         try {
@@ -85,7 +112,7 @@ describe("AllExceptionsFilter", () => {
 
     it("logs the description of an OAuth error and keeps its body", () => {
         const log = vi
-            .spyOn(Logger.prototype, "error")
+            .spyOn(Logger.prototype, "warn")
             .mockImplementation(() => undefined);
         try {
             const { status, body } = respond(

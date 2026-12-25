@@ -96,6 +96,35 @@ export function eventRegisterContract(getDb: () => DataSource): void {
         });
     });
 
+    describe("the reference of the session", () => {
+        const withReference = (storeReference: boolean) =>
+            new EventRegisterService(repository, undefined, undefined, {
+                storeReference,
+            });
+        const created = {
+            tenantId: "t1",
+            sessionId: "s1",
+            reference: "case-42",
+            type: "offer.created" as const,
+        };
+
+        test("is stored by default and left out when switched off, in one valid chain", async () => {
+            await service.append(created);
+            await withReference(false).append(created);
+            await withReference(true).append(created);
+
+            const events = await service.list("t1", {}, 10);
+            expect(events.map((event) => event.reference)).toEqual([
+                "case-42",
+                null,
+                "case-42",
+            ]);
+            expect((await service.verify("t1")).valid).toBe(true);
+            const lines = await collect(service.exportLines("t1", {}));
+            expect((await verifyEventExport(lines)).valid).toBe(true);
+        });
+    });
+
     describe("verify", () => {
         test("accepts an intact register", async () => {
             await append("t1", 4);
@@ -298,6 +327,18 @@ export function eventRegisterContract(getDb: () => DataSource): void {
                 a,
             );
         });
+    });
+
+    test("tenantIds names every tenant with events once", async () => {
+        expect(await service.tenantIds()).toEqual([]);
+        await append("t2", 2);
+        await append("t1", 3);
+        await append("a-b", 1);
+        expect((await service.tenantIds()).toSorted()).toEqual([
+            "a-b",
+            "t1",
+            "t2",
+        ]);
     });
 
     describe("list", () => {

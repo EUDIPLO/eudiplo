@@ -3,6 +3,7 @@ import { APP_INTERCEPTOR } from "@nestjs/core";
 import { OpenTelemetryModule } from "nestjs-otel";
 import { AuthSettingsModule } from "../auth/auth-settings.module.js";
 import { HeapLimitMetric } from "../platform/observability/heap-limit-metric.js";
+import { SessionLoggingModule } from "../session/logging/session-logging.module.js";
 import { AppController } from "./app/app.controller.js";
 import { HealthModule } from "./health/health.module.js";
 import { TraceIdInterceptor } from "./interceptors/trace-id.interceptor.js";
@@ -32,6 +33,7 @@ import { TraceIdInterceptor } from "./interceptors/trace-id.interceptor.js";
                 hostMetrics: true,
             },
         }),
+        SessionLoggingModule,
     ],
     controllers: [AppController],
     providers: [

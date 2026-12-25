@@ -104,7 +104,7 @@ Since 9.0, an offer can expire (for the validity of the issued credentials, see 
 `reference` (optional, up to 255 characters) stores an identifier of your system with the session, for example an order or case ID. It is returned in the session list and detail, sent in the session's webhooks, and you can [find the session](../concepts/sessions.md#finding-sessions) by it later.
 
 :::warning
-The reference is stored in plaintext, unlike the claims, stays when sessions are anonymized and is kept in the [event register](../concepts/event-register.md#retention) after the session is deleted. Use an opaque identifier, never a name, email address or other personal data.
+The reference is stored in plaintext, unlike the claims, stays when sessions are anonymized and is kept in the [event register](../concepts/event-register.md#personal-data) after the session is deleted, unless the operator sets `EVENT_REGISTER_REFERENCE=false`. Use an opaque identifier, never a name, email address or other personal data.
 :::
 
 ## Restrict clients

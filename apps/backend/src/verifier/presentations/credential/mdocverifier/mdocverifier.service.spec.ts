@@ -1,6 +1,7 @@
 import { cborDecode, cborEncode, DateOnly } from "@owf/cose";
 import { DeviceResponse, VerificationError, Verifier } from "@owf/mdoc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { notesOf } from "../../../../../test/shared/session-notes.js";
 import { MalformedBase64UrlError } from "../../../../shared/utils/base64url.util.js";
 import { CertificatePathLimitExceeded } from "../../../../shared/utils/certificate-path.util.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
@@ -19,6 +20,10 @@ vi.mock("./cbor-map-keys.js", async (importOriginal) => ({
 
 describe("MdocverifierService failure classification", () => {
     let service: MdocverifierService;
+    let logger: Record<
+        "setContext" | "warn" | "error" | "debug",
+        ReturnType<typeof vi.fn>
+    >;
     let chainValidation: {
         getTrustedCertificateEntries: ReturnType<typeof vi.fn>;
         discardedTrustListsDetail: ReturnType<typeof vi.fn>;
@@ -29,7 +34,7 @@ describe("MdocverifierService failure classification", () => {
             getTrustedCertificateEntries: vi.fn().mockResolvedValue([]),
             discardedTrustListsDetail: vi.fn().mockResolvedValue(undefined),
         };
-        const logger = {
+        logger = {
             setContext: vi.fn(),
             warn: vi.fn(),
             error: vi.fn(),
@@ -42,6 +47,75 @@ describe("MdocverifierService failure classification", () => {
             logger as any,
         );
     });
+
+    const failedCheck = (check: string, reason: string) =>
+        new VerificationError(reason, {
+            status: "FAILED",
+            category: "ISSUER_AUTH",
+            check,
+            reason,
+        });
+
+    it.each([
+        [
+            "warn",
+            failedCheck(
+                "The MSO must be valid at the time of verification",
+                "Expired",
+            ),
+        ],
+        ["warn", new MalformedBase64UrlError("not base64url")],
+        [
+            "error",
+            failedCheck(
+                "Status information must be valid",
+                "The signature of the status list is not valid",
+            ),
+        ],
+        ["error", new TypeError("Cannot read properties of undefined")],
+    ] as const)("logs a failure as %s: %s", async (level, error) => {
+        await (service as any).handleVerificationError("AA", error, {
+            trustListSource: { lotes: [] },
+            policy: {},
+        });
+
+        expect(logger[level]).toHaveBeenCalledWith(
+            expect.stringContaining(
+                `mDOC verification failed: Error: ${error.message}`,
+            ),
+        );
+        expect(logger[level === "warn" ? "error" : "warn"]).not.toBeCalled();
+    });
+
+    it.each([
+        ["no CBOR", new Uint8Array([0xff])],
+        ["another structure", cborEncode(["text"])],
+        [
+            "no document",
+            cborEncode(
+                new Map([
+                    ["version", "1.0"],
+                    ["status", 0],
+                ] as [string, unknown][]),
+            ),
+        ],
+    ])("logs a wallet response with %s as a warning", async (_, bytes) => {
+        const result = await service.verify(
+            Buffer.from(bytes).toString("base64url"),
+            { protocol: "iso-18013-7", sessionTranscript: new Uint8Array() },
+            { trustListSource: { lotes: [] }, policy: {} } as never,
+        );
+
+        expect(result).toMatchObject({
+            verified: false,
+            failureType: "verification_error",
+        });
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining("mDOC verification failed"),
+        );
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
     it("writes no configured namespace, element or docType to an object prototype", () => {
         const build = (docType: string, paths: string[][]) =>
             (
@@ -515,6 +589,45 @@ describe("MdocverifierService revocation mode", () => {
         expect(secondDisableStatusValidation).toBe(true);
     });
 
+    it("notes in the session log that the status was not checked", async () => {
+        vi.spyOn(Verifier, "verifyDeviceResponse")
+            .mockImplementationOnce(fetchStatusList)
+            .mockResolvedValueOnce(undefined as any);
+
+        expect(await notesOf(verifyBestEffort)).toContainEqual(
+            expect.stringMatching(
+                /^The credential's status could not be checked: .*; accepted in best-effort mode$/,
+            ),
+        );
+    });
+
+    it("notes in the session log that the status check is disabled", async () => {
+        vi.spyOn(Verifier, "verifyDeviceResponse").mockResolvedValue(
+            undefined as any,
+        );
+
+        const notes = await notesOf(() =>
+            service.verify(
+                "AA",
+                {
+                    protocol: "iso-18013-7",
+                    sessionTranscript: {} as any,
+                },
+                {
+                    trustListSource: { lotes: [] },
+                    policy: {
+                        requireX5c: true,
+                        revocation: { enabled: false, failClosed: false },
+                    },
+                } as any,
+            ),
+        );
+
+        expect(notes).toContain(
+            "The credential's status was not checked: the status check is disabled",
+        );
+    });
+
     it("does not retry in strict mode when status list is unavailable", async () => {
         const verifyDeviceResponse = vi
             .spyOn(Verifier, "verifyDeviceResponse")
@@ -686,15 +799,16 @@ describe("MdocverifierService x5chain length limit", () => {
     it("rejects an issuer x5chain of eleven certificates with verification_error before verifying", async () => {
         vi.restoreAllMocks();
         const getTrustedCertificateEntries = vi.fn().mockResolvedValue([]);
+        const logger = {
+            setContext: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn(),
+            debug: vi.fn(),
+        };
         const service = new MdocverifierService(
             { getTrustedCertificateEntries } as any,
             {} as any,
-            {
-                setContext: vi.fn(),
-                warn: vi.fn(),
-                error: vi.fn(),
-                debug: vi.fn(),
-            } as any,
+            logger as any,
         );
         vi.spyOn(DeviceResponse, "decode").mockReturnValue({
             documents: [
@@ -730,6 +844,8 @@ describe("MdocverifierService x5chain length limit", () => {
                 "x5chain holds 11 certificates; at most 10 are accepted",
         });
         expect(verifyDeviceResponse).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledOnce();
+        expect(logger.error).not.toHaveBeenCalled();
         vi.restoreAllMocks();
     });
 });

@@ -4,6 +4,7 @@
 @include page.base;
 @include page.detail-page;
 @include page.session-status-badges;
+@include page.empty-state;
 
 .danger:not([disabled]) {
   --mat-button-outlined-label-text-color: var(--mat-sys-error);

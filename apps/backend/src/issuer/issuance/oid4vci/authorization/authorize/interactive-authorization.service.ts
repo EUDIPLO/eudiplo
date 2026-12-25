@@ -12,6 +12,7 @@ import {
 import { Jwk } from "@owf/jose";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
+import { EVENT_REASONS } from "../../../../../event-register/domain/event-reasons.js";
 import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
 import {
     EVENT_RECORDER,
@@ -26,6 +27,7 @@ import type {
     SessionUpdate,
 } from "../../../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../../../session/domain/session-state.js";
+import { SessionLoggerService } from "../../../../../session/logging/session-logger.service.js";
 import type { AuthorizationResponse } from "../../../../../verifier/oid4vp/dto/authorization-response.dto.js";
 import { Oid4vpService } from "../../../../../verifier/oid4vp/oid4vp.service.js";
 import { PresentationConfigService } from "../../../../../verifier/presentations/configuration/presentation-config.service.js";
@@ -153,6 +155,7 @@ export class InteractiveAuthorizationService {
         private readonly authSessionRepository: InteractiveAuthSessionRepository,
         @Inject(UNKNOWN_CREDENTIAL_CONFIGURATIONS)
         private readonly unknownConfigurations: UnknownCredentialConfigurations,
+        private readonly sessionLog: SessionLoggerService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
@@ -837,7 +840,9 @@ export class InteractiveAuthorizationService {
             await this.events.recordQuietly({
                 ...presentationEvent,
                 outcome: "failure",
-                reason: rejection ?? "The presentation could not be verified",
+                reason: EVENT_REASONS.presentationNotVerified,
+                // A wallet's error response is no rejection, only on the session.
+                diagnosis: rejection ?? verified?.errorReason ?? undefined,
                 details: {
                     step: "openid4vp_presentation",
                     presentationSessionId: presentation.id,
@@ -848,7 +853,6 @@ export class InteractiveAuthorizationService {
                 error_description: "The presentation could not be verified",
             };
         }
-        // The verifier accepts a presentation only when every check passed.
         await this.events.recordQuietly({
             ...presentationEvent,
             details: {
@@ -1041,6 +1045,11 @@ export class InteractiveAuthorizationService {
             );
         } catch (error) {
             this.logger.error("Failed to create OpenID4VP interaction:", error);
+            await this.logPresentationRequestFailure(
+                tenantId,
+                authSession,
+                error,
+            );
             return {
                 error: Oauth2ErrorCodes.ServerError,
                 error_description: `Failed to create presentation request: ${error instanceof Error ? error.message : "Unknown error"}`,
@@ -1105,11 +1114,35 @@ export class InteractiveAuthorizationService {
             };
         } catch (error) {
             this.logger.error("Failed to create OpenID4VP interaction:", error);
+            await this.logPresentationRequestFailure(
+                tenantId,
+                authSession,
+                error,
+            );
             return {
                 error: Oauth2ErrorCodes.ServerError,
                 error_description: `Failed to create presentation request: ${error instanceof Error ? error.message : "Unknown error"}`,
             };
         }
+    }
+
+    /**
+     * Shows in the log of the issuance session, not of the presentation the
+     * request may be bound to, why the authorization ended.
+     */
+    private async logPresentationRequestFailure(
+        tenantId: string,
+        authSession: string,
+        error: unknown,
+    ): Promise<void> {
+        const session = await this.authSessionRepository
+            .findForTenant(tenantId, authSession)
+            .catch(() => null);
+        if (!session?.issuerState) return;
+        this.sessionLog.logFailedAuthorization(
+            { sessionId: session.issuerState, tenantId },
+            `The presentation for the authorization could not be requested: ${error instanceof Error ? error.message : "Unknown error"}`,
+        );
     }
 
     /**

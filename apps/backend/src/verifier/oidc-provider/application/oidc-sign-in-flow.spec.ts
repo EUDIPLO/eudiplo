@@ -112,6 +112,7 @@ class InMemorySignIns implements OidcSignInRepository {
 class FakePresentation implements SignInPresentation {
     result_: SignInPresentationResult = { status: "open", crossDevice: false };
     callbackUrl?: string;
+    clientId?: string;
     unusable?: string;
     subjectChecks: (string | undefined)[] = [];
     async unusableReason(
@@ -126,9 +127,10 @@ class FakePresentation implements SignInPresentation {
         return undefined;
     }
     startFails = false;
-    async start(_t: string, _c: string, callbackUrl: string) {
+    async start(_t: string, _c: string, callbackUrl: string, clientId: string) {
         if (this.startFails) throw new Error("KMS unavailable");
         this.callbackUrl = callbackUrl;
+        this.clientId = clientId;
         return {
             sessionId: "presentation-1",
             sameDeviceRequest: "openid4vp://?same",
@@ -268,6 +270,7 @@ describe("OpenID Provider sign-in", () => {
         expect(presentation.callbackUrl).toBe(
             `${ISSUER}/sign-in/${signInId}/callback`,
         );
+        expect(presentation.clientId).toBe(client.id);
         expect(
             (await finish.view("tenant", signInId, browserSecret)).state,
         ).toBe("waiting");
