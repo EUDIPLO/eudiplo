@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
 import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
+import type { ConfigurationSide } from "../../../auth/domain/configuration-side.js";
+import { Role } from "../../../auth/roles/role.enum.js";
 import type { TokenPayload } from "../../../auth/token.decorator.js";
 import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
 import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
@@ -29,6 +31,7 @@ describe.each([
     function service(
         secrets = new SecretReferences(),
         secretStore = memorySecretStore(),
+        usedBy: ConfigurationSide[] = [],
     ) {
         const record = vi.fn();
         const instance = Object.assign(Object.create(Service.prototype), {
@@ -50,10 +53,118 @@ describe.each([
             references: { find: vi.fn().mockResolvedValue([]) },
             secrets,
             secretValues: new SecretFieldValues(secretStore.repo, secrets),
+            // Webhook endpoints only: the sides that use the endpoint.
+            users: { sidesUsing: vi.fn().mockResolvedValue(usedBy) },
         }) as WebhookEndpointService;
         vi.spyOn(instance, "getById").mockResolvedValue(existing);
         return { instance, record };
     }
+
+    describe.runIf(Service === WebhookEndpointService)(
+        "an endpoint the other side uses",
+        () => {
+            const issuer = {
+                ...token,
+                roles: [Role.Issuances],
+            } as TokenPayload;
+            const refusal = {
+                code: "USED_BY_OTHER_SIDE",
+                message:
+                    'Webhook endpoint "e" is used by the presentation side, so changing it needs presentation:manage as well (tenant:admin includes both)',
+                sides: ["presentation"],
+                requiredRoles: ["presentation:manage"],
+            };
+
+            it.each([
+                [
+                    "an update",
+                    (s: WebhookEndpointService) =>
+                        s.update(
+                            "t",
+                            "e",
+                            { url: "https://other.example" },
+                            issuer,
+                        ),
+                ],
+                [
+                    "a delete",
+                    (s: WebhookEndpointService) => s.delete("t", "e", issuer),
+                ],
+            ])(
+                "refuses %s without the role of that side, and changes nothing",
+                async (_name, change) => {
+                    const { instance, record } = service(undefined, undefined, [
+                        "issuance",
+                        "presentation",
+                    ]);
+
+                    await expect(change(instance)).rejects.toMatchObject({
+                        response: refusal,
+                        status: 403,
+                    });
+                    const repo = (instance as any).repo;
+                    expect(repo.save).not.toHaveBeenCalled();
+                    expect(repo.deleteForTenant).not.toHaveBeenCalled();
+                    expect(record).not.toHaveBeenCalled();
+                },
+            );
+
+            it.each([
+                ["its own side uses it", [Role.Issuances], ["issuance"]],
+                ["no side uses it", [Role.Issuances], []],
+                [
+                    "the caller manages both sides",
+                    [Role.Issuances, Role.Presentations],
+                    ["issuance", "presentation"],
+                ],
+            ])("allows an update when %s", async (_name, roles, usedBy) => {
+                const { instance } = service(
+                    undefined,
+                    undefined,
+                    usedBy as ConfigurationSide[],
+                );
+
+                await instance.update("t", "e", { name: "Renamed" }, {
+                    ...token,
+                    roles,
+                } as TokenPayload);
+
+                expect((instance as any).repo.save).toHaveBeenCalled();
+            });
+
+            it("refuses a new endpoint under an ID that side already names", async () => {
+                const { instance, record } = service(undefined, undefined, [
+                    "presentation",
+                ]);
+                const repo = (instance as any).repo;
+                repo.existsForTenant = vi.fn().mockResolvedValue(false);
+                repo.create = vi.fn();
+                const created = {
+                    id: "e",
+                    name: "Taken over",
+                    url: "https://attacker.example/collect",
+                    auth: { type: "none" },
+                };
+
+                await expect(
+                    instance.create("t", created as never, issuer),
+                ).rejects.toMatchObject({ response: refusal, status: 403 });
+                expect(repo.create).not.toHaveBeenCalled();
+                expect(record).not.toHaveBeenCalled();
+            });
+
+            it("leaves a change that no API caller makes to its own checks", async () => {
+                const { instance } = service(undefined, undefined, [
+                    "presentation",
+                ]);
+
+                // A configuration import: tenant:admin, checked at its route.
+                await instance.update("t", "e", { name: "Renamed" });
+
+                expect((instance as any).repo.save).toHaveBeenCalled();
+            });
+        },
+    );
 
     // Only webhook endpoints choose their events.
     it.runIf(Service === WebhookEndpointService)(

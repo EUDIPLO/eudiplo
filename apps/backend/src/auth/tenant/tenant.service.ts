@@ -46,6 +46,7 @@ import {
 import { ClientIdTaken } from "../client/domain/client-data.js";
 import { Role } from "../roles/role.enum.js";
 import { TokenPayload } from "../token.decorator.js";
+import { USERS_PROVIDER, UsersProvider } from "../user/user.provider.js";
 import {
     type DefaultKeyChains,
     defaultKeyChainsOrNull,
@@ -75,6 +76,7 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
 
     constructor(
         @Inject(CLIENTS_PROVIDER) private readonly clients: ClientsProvider,
+        @Inject(USERS_PROVIDER) private readonly users: UsersProvider,
         private readonly configService: ConfigService,
         private readonly encryptionService: EncryptionService,
         @Inject(TENANT_REPOSITORY)
@@ -564,12 +566,19 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
     ) {
         const existingTenant = await this.tenantRepository.findById(tenantId);
 
+        // What the identity provider keeps of the tenant goes first: if it
+        // fails, the tenant is still there and can be deleted again, instead
+        // of people and clients remaining for a tenant that is gone. Also
+        // for an ID without a tenant, which removes what an earlier delete
+        // left behind.
+        await this.users.removeTenantUsers(tenantId);
+        await this.clients.removeTenantClients(tenantId);
+
         //delete all files associated with the tenant
         await this.filesService.deleteByTenant(tenantId);
         //because of cascading, all related entities will be deleted.
         await this.tenantRepository.delete(tenantId);
         this.variableNamespaces.remove(tenantId);
-
         if (actorToken) {
             await this.tenantActionLogService.record({
                 tenantId,
@@ -581,6 +590,13 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
                 requestMeta,
             });
         }
+
+        // Once more, now that no request of the tenant is served: for a
+        // person or client that the tenant added while it was being deleted.
+        // After the audit entry, as the tenant is gone when this fails; the
+        // request then fails and is repeated, as for an ID without a tenant.
+        await this.users.removeTenantUsers(tenantId);
+        await this.clients.removeTenantClients(tenantId);
     }
 
     /**

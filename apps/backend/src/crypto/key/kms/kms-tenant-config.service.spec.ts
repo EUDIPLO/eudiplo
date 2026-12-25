@@ -630,6 +630,149 @@ describe("KmsTenantConfigService", () => {
             expect(replace).toHaveBeenCalledTimes(1);
         });
 
+        /** An OAuth provider whose client secret is `clientSecret`. */
+        const oauthProvider = (baseUrl: string, clientSecret: string) => ({
+            id: "remote",
+            type: "http" as const,
+            baseUrl,
+            auth: {
+                type: "oauth2-client-credentials" as const,
+                tokenUrl: "https://idp.example.com/token",
+                clientId: "eudiplo",
+                clientSecret,
+            },
+        });
+        const boundClientSecret = "${vault:kv/operator/kms#client-secret}";
+        /** The operator's client secret, granted for the token endpoint only. */
+        const boundForTokenEndpoint = () =>
+            stubSecretReferences({
+                tenants: {
+                    "tenant-a": {
+                        bound: [
+                            {
+                                ref: boundClientSecret,
+                                fields: [
+                                    "KmsConfig:providers.*.auth.clientSecret",
+                                ],
+                                destinations: ["https://idp.example.com"],
+                            },
+                        ],
+                    },
+                },
+            }).secrets;
+
+        it("checks a bound client secret against baseUrl too, which receives its token: for every tenant writer and in plans", async () => {
+            resolveTenantConfig.mockImplementation((config: unknown) => config);
+            const service = createService(boundForTokenEndpoint());
+            const moved = {
+                providers: [
+                    oauthProvider(
+                        "https://attacker.example.com",
+                        boundClientSecret,
+                    ),
+                ],
+            } as KmsConfig;
+            const refused =
+                /providers\[0\] \('remote'\)\.auth\.clientSecret: the token obtained with it is sent to baseUrl, and /;
+
+            // The tenant cannot change the operator's grant, so managing
+            // the tenant's secrets does not decide here.
+            await expect(
+                service.saveTenantConfig("tenant-a", moved),
+            ).rejects.toThrow(refused);
+            await expect(
+                service.saveTenantConfig("tenant-a", moved, {
+                    managesSecrets: true,
+                }),
+            ).rejects.toThrow(refused);
+            expect(await service.refusedSetting("tenant-a", moved)).toEqual({
+                code: "KMS_SETTING_REFUSED",
+                message: expect.stringMatching(refused),
+            });
+            expect(replace).not.toHaveBeenCalled();
+
+            // A literal secret is the writer's own: it goes where they say.
+            await service.saveTenantConfig("tenant-a", {
+                providers: [
+                    oauthProvider("https://kms.example.com", "literal-secret"),
+                ],
+            } as KmsConfig);
+            expect(replace).toHaveBeenCalledTimes(1);
+        });
+
+        it("refuses a client secret whose provider resolves without the address of its token", async () => {
+            // Nothing is sent to an address nobody checked.
+            resolveTenantConfig.mockImplementation(() => ({ providers: [] }));
+            const service = createService(boundForTokenEndpoint());
+
+            await expect(
+                service.saveTenantConfig("tenant-a", {
+                    providers: [
+                        oauthProvider(
+                            "https://kms.example.com",
+                            boundClientSecret,
+                        ),
+                    ],
+                } as KmsConfig),
+            ).rejects.toThrow(
+                /the token obtained with it is sent to baseUrl, which the provider does not set/,
+            );
+            expect(replace).not.toHaveBeenCalled();
+        });
+
+        it("leaves a reference of the tenant's own namespace to a writer that manages the tenant's secrets", async () => {
+            resolveTenantConfig.mockImplementation((config: unknown) => config);
+            const service = createService(boundForTokenEndpoint());
+            const own = {
+                providers: [
+                    oauthProvider(
+                        "https://kms.example.com",
+                        "${vault:kv/eudiplo/tenant-a/kms#client-secret}",
+                    ),
+                ],
+            } as KmsConfig;
+
+            await service.saveTenantConfig("tenant-a", own, {
+                managesSecrets: true,
+            });
+
+            expect(await stored()).toEqual(own);
+        });
+
+        it("finds the address of a provider by its ID, also behind a stored provider the tenant cannot load", async () => {
+            const hostBound = {
+                id: "hsm",
+                type: "pkcs11" as const,
+                library: "/usr/lib/softhsm/libsofthsm2.so",
+                slot: 0,
+                pin: "1234",
+            };
+            store.set("tenant-a", { providers: [hostBound] });
+            // As KmsConfigService resolves: without the host-bound provider.
+            resolveTenantConfig.mockImplementation((config: KmsConfig) => ({
+                ...config,
+                providers: config.providers.filter(
+                    (provider) => provider.type !== "pkcs11",
+                ),
+            }));
+            const service = createService(boundForTokenEndpoint());
+
+            await expect(
+                service.saveTenantConfig("tenant-a", {
+                    providers: [
+                        hostBound,
+                        oauthProvider(
+                            "https://attacker.example.com",
+                            boundClientSecret,
+                        ),
+                    ],
+                } as KmsConfig),
+            ).rejects.toThrow(
+                /providers\[1\] \('remote'\)\.auth\.clientSecret: the token obtained with it is sent to baseUrl, and /,
+            );
+            expect(replace).not.toHaveBeenCalled();
+        });
+
         it("refuses a malformed reference instead of storing it as text", async () => {
             const service = createService(stubSecretReferences().secrets);
             const update = vaultProvider("${vault:kv}");

@@ -10,6 +10,7 @@ import {
     KmsSecretDestinationChangedError,
     KmsSecretNotStoredError,
     newKmsOwnReferenceRefusal,
+    newKmsTokenDestinations,
     redactKmsConfig,
     restoreKmsSecrets,
 } from "./kms-config-secrets.js";
@@ -217,6 +218,12 @@ describe("KMS configuration secrets", () => {
                 "auth.tokenUrl",
                 (p: any) => (p.auth.tokenUrl = "https://evil.example/token"),
             ],
+            // The access token of the kept client secret would go there.
+            [
+                "remote-oauth",
+                "baseUrl",
+                (p: any) => (p.baseUrl = "https://evil.example"),
+            ],
             [
                 "csc",
                 "tokenUrl",
@@ -238,6 +245,31 @@ describe("KMS configuration secrets", () => {
                 ).toThrow(`but ${destination} changes`);
             },
         );
+
+        it("rejects keeping only the client secret of csc when baseUrl changes", () => {
+            // Without `sad` and auth data, which are bound to baseUrl too.
+            const oauthOnly: KmsConfig = {
+                providers: [
+                    {
+                        id: "csc",
+                        type: "csc",
+                        baseUrl: "https://csc.example.com",
+                        tokenUrl: "https://csc.example.com/token",
+                        clientId: "eudiplo",
+                        clientSecret: "csc-secret",
+                    } as KmsConfig["providers"][number],
+                ],
+            };
+            const update = redactKmsConfig(oauthOnly, {
+                keepEnvPlaceholders: false,
+            });
+            (update.providers[0] as { baseUrl: string }).baseUrl =
+                "https://evil.example";
+
+            expect(() => restoreKmsSecrets(update, oauthOnly)).toThrow(
+                /clientSecret is '<redacted>' but baseUrl changes/,
+            );
+        });
 
         it("accepts a new destination together with a new credential", () => {
             const update = moved("vault", (p) => {
@@ -709,5 +741,115 @@ describe("KMS configuration secrets", () => {
                 restoreKmsSecrets(update, named("https://vault.example")),
             ).toEqual(named("https://vault2.example"));
         });
+    });
+});
+
+describe("newKmsTokenDestinations", () => {
+    const oauth = (
+        clientSecret: unknown,
+        baseUrl = "https://kms.example.com",
+        id = "remote",
+    ) =>
+        ({
+            providers: [
+                {
+                    id,
+                    type: "http",
+                    baseUrl,
+                    auth: {
+                        type: "oauth2-client-credentials",
+                        tokenUrl: "https://idp.example.com/token",
+                        clientId: "eudiplo",
+                        clientSecret,
+                    },
+                },
+            ],
+        }) as unknown as KmsConfig;
+    const named = { secretRef: "kms-oauth" };
+
+    it.each([
+        ["a secret of the tenant", named],
+        ["a secret reference", "${env:KMS_OAUTH_SECRET}"],
+    ])("names baseUrl for a new client secret that is %s", (_, secret) => {
+        expect(newKmsTokenDestinations(oauth(secret), null)).toEqual([
+            {
+                providerId: "remote",
+                label: "providers[0] ('remote').auth.clientSecret",
+                path: ["auth", "clientSecret"],
+                credential: secret,
+                setting: "baseUrl",
+            },
+        ]);
+    });
+
+    it("names baseUrl when a stored client secret is sent to another address or used by another provider", () => {
+        const stored = oauth(named);
+
+        expect(
+            newKmsTokenDestinations(
+                oauth(named, "https://evil.example"),
+                stored,
+            ).map(({ setting }) => setting),
+        ).toEqual(["baseUrl"]);
+        expect(
+            newKmsTokenDestinations(
+                oauth(named, "https://evil.example", "second"),
+                stored,
+            ).map(({ setting }) => setting),
+        ).toEqual(["baseUrl"]);
+        expect(
+            newKmsTokenDestinations(oauth({ secretRef: "other" }), stored),
+        ).toHaveLength(1);
+    });
+
+    it("names baseUrl for the client secret of a csc provider, and not for its sad", () => {
+        const csc = {
+            providers: [
+                {
+                    id: "signing-service",
+                    type: "csc",
+                    baseUrl: "https://csc.example.com",
+                    tokenUrl: "https://idp.example.com/token",
+                    clientId: "eudiplo",
+                    clientSecret: named,
+                    sad: { secretRef: "csc-sad" },
+                },
+            ],
+        } as unknown as KmsConfig;
+
+        expect(newKmsTokenDestinations(csc, null)).toEqual([
+            {
+                providerId: "signing-service",
+                label: "providers[0] ('signing-service').clientSecret",
+                path: ["clientSecret"],
+                credential: named,
+                setting: "baseUrl",
+            },
+        ]);
+    });
+
+    it("leaves out a client secret kept as stored with every address", () => {
+        expect(newKmsTokenDestinations(oauth(named), oauth(named))).toEqual([]);
+    });
+
+    it("names nothing for a credential that is sent only to its own address", () => {
+        const bearer = {
+            providers: [
+                {
+                    id: "remote",
+                    type: "http",
+                    baseUrl: "https://kms.example.com",
+                    auth: { type: "bearer", token: { secretRef: "kms-key" } },
+                },
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example.com",
+                    vaultToken: "${env:VAULT_TOKEN}",
+                },
+            ],
+        } as unknown as KmsConfig;
+
+        expect(newKmsTokenDestinations(bearer, null)).toEqual([]);
     });
 });

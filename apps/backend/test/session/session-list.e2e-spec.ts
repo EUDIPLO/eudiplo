@@ -28,7 +28,11 @@ describe("Session list filters and search", () => {
         );
 
     beforeAll(async () => {
-        ({ app, authToken } = await setupIssuanceTestApp());
+        // tenant:admin: the retention test removes data sooner than the
+        // defaults do.
+        ({ app, authToken } = await setupIssuanceTestApp({
+            extraRoles: [Role.TenantAdmin],
+        }));
         issuance = (
             await request(app.getHttpServer())
                 .post("/issuer/offer")

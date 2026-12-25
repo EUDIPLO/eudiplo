@@ -262,6 +262,115 @@ describe("KMS credentials that name a secret of the tenant", () => {
         ).rejects.toThrow(/providers\[0\] \('hsm'\) is a pkcs11 provider/);
         expect((await store.read("acme")).config).toBeNull();
     });
+
+    describe("the address that receives the token of a client secret", () => {
+        const SECRET_FIELD = "KmsConfig:providers.*.auth.clientSecret" as const;
+        /** A provider whose OAuth client secret names `kms-oauth`. */
+        const oauth = (baseUrl: string, id = "remote"): KmsConfig =>
+            ({
+                providers: [
+                    {
+                        id,
+                        type: "http",
+                        baseUrl,
+                        auth: {
+                            type: "oauth2-client-credentials",
+                            tokenUrl: "https://idp.acme.example/token",
+                            clientId: "eudiplo",
+                            clientSecret: { secretRef: "kms-oauth" },
+                        },
+                    },
+                ],
+            }) as unknown as KmsConfig;
+        const putOauthSecret = (destinations: string[]) =>
+            secrets.put(
+                "acme",
+                "kms-oauth",
+                {
+                    source: { type: "stored" },
+                    uses: [SECRET_FIELD],
+                    destinations,
+                },
+                "oauth-secret",
+            );
+
+        it("refuses a provider that sends the token to an address the secret does not allow", async () => {
+            putOauthSecret(["https://idp.acme.example"]);
+
+            await expect(
+                service.saveTenantConfig(
+                    "acme",
+                    oauth("https://attacker.example"),
+                ),
+            ).rejects.toThrow(
+                /providers\[0\] \('remote'\)\.auth\.clientSecret: the token obtained with it is sent to baseUrl, and secret 'kms-oauth' is refused: it may be sent only to https:\/\/idp\.acme\.example, not to https:\/\/attacker\.example/,
+            );
+            expect((await store.read("acme")).config).toBeNull();
+        });
+
+        it("leaves the address to a writer that manages the tenant's secrets", async () => {
+            putOauthSecret(["https://idp.acme.example"]);
+
+            // secrets:manage decides where a secret is sent, and a bundle
+            // that tenant:admin imports applies as its plan showed.
+            await service.saveTenantConfig(
+                "acme",
+                oauth("https://kms.acme.example"),
+                { managesSecrets: true },
+            );
+
+            expect((await store.read("acme")).config).toEqual(
+                oauth("https://kms.acme.example"),
+            );
+        });
+
+        it("stores the provider when the secret allows both addresses", async () => {
+            putOauthSecret([
+                "https://idp.acme.example",
+                "https://kms.acme.example",
+            ]);
+
+            await service.saveTenantConfig(
+                "acme",
+                oauth("https://kms.acme.example"),
+            );
+
+            expect((await store.read("acme")).config).toEqual(
+                oauth("https://kms.acme.example"),
+            );
+        });
+
+        it("keeps a stored provider as it is, and refuses to move it or to copy its secret", async () => {
+            // Stored before the token's address was checked.
+            putOauthSecret(["https://idp.acme.example"]);
+            await service.saveTenantConfig(
+                "acme",
+                oauth("https://kms.acme.example"),
+                { operator: true },
+            );
+
+            await service.saveTenantConfig(
+                "acme",
+                oauth("https://kms.acme.example"),
+            );
+            await expect(
+                service.saveTenantConfig(
+                    "acme",
+                    oauth("https://attacker.example"),
+                ),
+            ).rejects.toThrow(/sent to baseUrl/);
+            await expect(
+                service.saveTenantConfig("acme", {
+                    providers: [
+                        ...oauth("https://kms.acme.example").providers,
+                        ...oauth("https://attacker.example", "copy").providers,
+                    ],
+                }),
+            ).rejects.toThrow(
+                /providers\[1\] \('copy'\)\.auth\.clientSecret: the token obtained with it is sent to baseUrl/,
+            );
+        });
+    });
 });
 
 describe("KmsTenantConfigService named secrets of an operator's file", () => {

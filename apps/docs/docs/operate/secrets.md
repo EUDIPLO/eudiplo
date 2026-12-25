@@ -152,7 +152,10 @@ reference to them
   document names: list both when they differ. For a KMS credential it is the
   origin of the setting the credential is sent to (`vaultUrl`, `baseUrl`,
   `auth.tokenUrl` or `tokenUrl`), and for `aws-kms` the regional endpoint
-  `https://kms.<region>.amazonaws.com`. A tenant cannot add a `pkcs11`
+  `https://kms.<region>.amazonaws.com`. For an OAuth client secret, list the
+  origin of the provider's `baseUrl` as well when it differs: the access token
+  goes there, and a caller without `secrets:manage` can only store the
+  provider then ([KMS](kms.md#credentials-that-name-a-secret)). A tenant cannot add a `pkcs11`
   provider (only the global `kms.json` holds one), so a PKCS#11 `pin` cannot
   name a secret. For the status list publication key it is the origin of
   `endpoint`. A client secret is sent nowhere: EUDIPLO compares it with the

@@ -157,6 +157,15 @@ export interface SessionRepository {
     /** Takes one transaction-code attempt off the count, never below zero. */
     releaseTxCodeAttempt(tenantId: string, sessionId: string): Promise<void>;
 
+    /**
+     * The types of the tenant's stored sessions that name the webhook
+     * endpoint, each once: their later events are sent to it.
+     */
+    typesNamingWebhookEndpoint(
+        tenantId: string,
+        endpointId: string,
+    ): Promise<SessionType[]>;
+
     listForTenant(
         tenantId: string,
         query: SessionListQuery,

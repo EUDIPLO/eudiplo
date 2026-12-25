@@ -11,6 +11,7 @@ import { decodeJwt } from "jose";
 import { keycloakAuthorizationRoles } from "../../keycloak-authorization-roles.js";
 import { syncEudiploRealmRoles } from "../../keycloak-realm-roles.js";
 import { ROLE_MODEL_11_MARKER } from "../../keycloak-role-model-upgrade.js";
+import { keycloakEntriesOfTenant } from "../../keycloak-tenant-query.js";
 import { allRoles, isRole, Role } from "../../roles/role.enum.js";
 import { ManagedUserDto } from "../dto/managed-user.dto.js";
 import type { CreateUser, UpdateUser } from "../schemas/create-user.schema.js";
@@ -190,6 +191,24 @@ export class KeycloakUsersProvider extends UsersProvider {
 
         this.ensureTenantOwnership(tenantId, user, "deleted");
         await this.kc.users.del({ id: userId });
+    }
+
+    /**
+     * Deletes every person Keycloak attributes to the tenant. Service
+     * accounts are deleted with their client.
+     */
+    async removeTenantUsers(tenantId: string): Promise<void> {
+        const users = await keycloakEntriesOfTenant(
+            (query) => this.kc.users.find(query),
+            (user) => this.getTenantOwnerFromKcUser(user),
+            tenantId,
+        );
+        // Listed first: a delete would shift the pages.
+        for (const user of users) {
+            if (user.id && !user.serviceAccountClientId) {
+                await this.kc.users.del({ id: user.id });
+            }
+        }
     }
 
     private getTenantOwnerFromKcUser(user: any): string | undefined {

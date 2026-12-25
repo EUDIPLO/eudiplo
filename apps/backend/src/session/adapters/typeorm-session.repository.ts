@@ -389,6 +389,23 @@ export class TypeOrmSessionRepository implements SessionRepository {
         };
     }
 
+    async typesNamingWebhookEndpoint(
+        tenantId: string,
+        endpointId: string,
+    ): Promise<SessionType[]> {
+        const named = { tenantId, webhookEndpointId: endpointId };
+        // Two lookups that stop at the first row, instead of reading the
+        // type of every session that names the endpoint.
+        const [issuance, presentation] = await Promise.all([
+            this.sessions.existsBy({ ...named, ...typeWhere("issuance") }),
+            this.sessions.existsBy({ ...named, ...typeWhere("presentation") }),
+        ]);
+        return [
+            ...(issuance ? (["issuance"] as const) : []),
+            ...(presentation ? (["presentation"] as const) : []),
+        ];
+    }
+
     async countForTenant(
         tenantId: string,
         filter: SessionCountFilter,

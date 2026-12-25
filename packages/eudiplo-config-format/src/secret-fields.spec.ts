@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     KEY_CHAIN_PRIVATE_KEY_FIELDS,
     kmsCredentialField,
+    kmsCredentialFurtherDestinations,
     kmsCredentials,
     kmsCredentialUse,
     kmsNamedSecrets,
@@ -466,6 +467,54 @@ describe("the field of a KMS credential", () => {
         expect(
             kmsCredentialUse(tenant, { type: "http" }, ["auth", "token"]).field,
         ).toBe(kmsCredentialField(["auth", "token"]));
+    });
+});
+
+describe("the addresses that receive what a KMS credential obtains", () => {
+    it("names baseUrl for an OAuth client secret, whose access token goes there", () => {
+        expect(
+            kmsCredentialFurtherDestinations({ type: "http" }, [
+                "auth",
+                "clientSecret",
+            ]),
+        ).toEqual(["baseUrl"]);
+        expect(
+            kmsCredentialFurtherDestinations({ type: "csc" }, ["clientSecret"]),
+        ).toEqual(["baseUrl"]);
+        // The credential itself still goes to the token endpoint.
+        expect(
+            kmsCredentialUse(
+                tenant,
+                {
+                    type: "csc",
+                    tokenUrl: "https://idp.example/token",
+                    baseUrl: "https://csc.example",
+                },
+                ["clientSecret"],
+            ).destination,
+        ).toBe("https://idp.example/token");
+    });
+
+    it("names none for a credential that is sent to one address only", () => {
+        expect(
+            kmsCredentialFurtherDestinations({ type: "http" }, [
+                "auth",
+                "token",
+            ]),
+        ).toEqual([]);
+        expect(
+            kmsCredentialFurtherDestinations({ type: "csc" }, ["sad"]),
+        ).toEqual([]);
+        expect(
+            kmsCredentialFurtherDestinations({ type: "csc" }, [
+                "authorizeAuthData",
+                0,
+                "value",
+            ]),
+        ).toEqual([]);
+        expect(
+            kmsCredentialFurtherDestinations({ type: "vault" }, ["vaultToken"]),
+        ).toEqual([]);
     });
 });
 

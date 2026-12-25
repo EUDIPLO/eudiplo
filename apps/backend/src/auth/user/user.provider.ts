@@ -52,4 +52,13 @@ export abstract class UsersProvider {
     ): Promise<ManagedUserDto>;
 
     abstract removeUser(tenantId: string, userId: string): Promise<void>;
+
+    /**
+     * Removes the people of a tenant that is being deleted: left behind,
+     * they would sign in to a tenant created later under the same ID, with
+     * the roles they had. Only an adapter that manages people has any.
+     */
+    async removeTenantUsers(_tenantId: string): Promise<void> {
+        // EUDIPLO keeps no people of its own.
+    }
 }

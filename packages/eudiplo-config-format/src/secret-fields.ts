@@ -40,6 +40,12 @@ export const KMS_CREDENTIAL_PATHS: readonly string[] = [
  * credential kept as `<redacted>` must keep these, and a secret reference
  * bound to origins is checked against them.
  *
+ * The first setting is where the credential itself is sent
+ * ({@link kmsCredentialUse}). A further one receives what the provider
+ * obtains with it: the access token of an OAuth client secret goes to
+ * `baseUrl`, and whoever chooses that address can use the token like the
+ * secret ({@link kmsCredentialFurtherDestinations}).
+ *
  * `aws-kms` is not listed: the secret access key only signs requests to AWS
  * and is never sent ({@link kmsCredentialUse} names the region's endpoint).
  */
@@ -51,10 +57,10 @@ export const KMS_CREDENTIAL_DESTINATIONS: Record<
     pkcs11: { pin: ["library"] },
     http: {
         "auth.token": ["baseUrl"],
-        "auth.clientSecret": ["auth.tokenUrl"],
+        "auth.clientSecret": ["auth.tokenUrl", "baseUrl"],
     },
     csc: {
-        clientSecret: ["tokenUrl"],
+        clientSecret: ["tokenUrl", "baseUrl"],
         sad: ["baseUrl"],
         "authorizeAuthData.*.value": ["baseUrl"],
     },
@@ -191,6 +197,22 @@ export function kmsSecretRefCredentials(
             found.push({ path, secretRef: value.secretRef });
     });
     return found;
+}
+
+/**
+ * The settings of `provider` that name an address which receives what the
+ * provider obtains with the credential at `path`, not the credential: every
+ * setting of {@link KMS_CREDENTIAL_DESTINATIONS} after the first.
+ */
+export function kmsCredentialFurtherDestinations(
+    provider: { readonly type: string },
+    path: (string | number)[],
+): string[] {
+    return (
+        Object.entries(KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {})
+            .find(([pattern]) => matches(pattern, path))?.[1]
+            ?.slice(1) ?? []
+    );
 }
 
 /**

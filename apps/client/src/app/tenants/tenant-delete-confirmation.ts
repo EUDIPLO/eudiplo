@@ -18,7 +18,7 @@ export function tenantDeleteQuestion(tenant: TenantToDelete): string {
     tenant.name && tenant.name !== tenant.id ? `"${tenant.name}" (${tenant.id})` : `"${tenant.id}"`;
   return [
     `Delete tenant ${name} and all its data?`,
-    'Its key chains, configurations, API clients, sessions, status lists and trust lists are deleted, and verifiers can no longer fetch the status lists of credentials it issued. This cannot be undone.',
+    'Its key chains, configurations, API clients, sessions, status lists and trust lists are deleted, and verifiers can no longer fetch the status lists of credentials it issued. With Keycloak, the accounts of its users and its clients are deleted in Keycloak as well. This cannot be undone.',
     `Type the tenant ID "${tenant.id}" to confirm.`,
   ].join('\n\n');
 }

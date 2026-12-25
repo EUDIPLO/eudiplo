@@ -26,6 +26,7 @@ import {
     ROLE_MODEL_11_MARKER,
     upgradeRealmToRoleModel11,
 } from "../../keycloak-role-model-upgrade.js";
+import { keycloakEntriesOfTenant } from "../../keycloak-tenant-query.js";
 import { allRoles, Role } from "../../roles/role.enum.js";
 import { ClientsProvider } from "../client.provider.js";
 import {
@@ -553,6 +554,7 @@ export class KeycloakClientsProvider
 
         let id: string;
         let createdNow = false;
+        let replaceSecret = false;
         try {
             const created = await this.kc.clients.create(clientPayload);
             if (!created.id) {
@@ -585,6 +587,10 @@ export class KeycloakClientsProvider
                 throw new ClientIdTaken(dto.clientId);
             }
             id = existingClient.id;
+            // A client EUDIPLO has no record of was not created for this
+            // tenant as it is now: it may be left from a deleted tenant of
+            // the same ID. Whoever holds its secret must not get in with it.
+            replaceSecret = !mirrored;
 
             await this.kc.clients.update(
                 { id },
@@ -597,14 +603,18 @@ export class KeycloakClientsProvider
                     standardFlowEnabled: false,
                     webOrigins: ["*"],
                     attributes: { tenant_id: tenantId },
+                    ...(replaceSecret && secretValue
+                        ? { secret: secretValue }
+                        : {}),
                 },
             );
         }
 
-        // 3) Generate secret once (show only on creation)
+        // 3) Generate a secret once, shown only now: for a new client, and
+        // for an adopted one that EUDIPLO had no record of.
         const secret = secretValue
             ? { value: secretValue }
-            : createdNow
+            : createdNow || replaceSecret
               ? await this.kc.clients.generateNewClientSecret({ id })
               : { value: undefined };
 
@@ -726,5 +736,24 @@ export class KeycloakClientsProvider
             await this.kc.clients.del({ id: kcClient.id });
         }
         await this.clientRepo.delete({ clientId, tenant: { id: tenantId } });
+    }
+
+    /**
+     * Deletes every client Keycloak attributes to the tenant, whether
+     * EUDIPLO has a record of it or not, with its service account. Clients
+     * without the tenant's `tenant_id`, such as the bootstrap client, the
+     * admin-API client and the web client, are never touched.
+     */
+    async removeTenantClients(tenantId: string): Promise<void> {
+        const clients = await keycloakEntriesOfTenant(
+            (query) => this.kc.clients.find(query),
+            (client) => this.getTenantOwnerFromKcClient(client),
+            tenantId,
+        );
+        // Listed first: a delete would shift the pages.
+        for (const client of clients) {
+            if (client.id) await this.kc.clients.del({ id: client.id });
+        }
+        await this.clientRepo.delete({ tenantId });
     }
 }

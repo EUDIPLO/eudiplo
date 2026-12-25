@@ -113,7 +113,11 @@ export class TenantController {
      * Deletes a tenant by ID
      * @param id The ID of the tenant to delete
      */
-    @ApiOperation({ summary: "Delete a tenant by ID" })
+    @ApiOperation({
+        summary: "Delete a tenant by ID",
+        description:
+            "Deletes the tenant with its configuration, sessions, files and clients. With Keycloak, it first deletes every Keycloak user and client whose `tenant_id` attribute is the tenant; if that fails, the tenant is kept and the request can be repeated. It removes them once more after the tenant is deleted, for what was added meanwhile; if only that fails, the request fails with the tenant deleted and can be repeated as well. For an ID without a tenant it answers 204 and removes what an earlier delete left in Keycloak. The audit log of the tenant is kept.",
+    })
     @ApiResponse({ status: 204, description: "Tenant deleted" })
     @Delete(":id")
     @HttpCode(204)

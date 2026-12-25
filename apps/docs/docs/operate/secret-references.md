@@ -324,7 +324,9 @@ define a [secret of the tenant](secrets.md) with a stored value, or use a
   access key of a status list publication target its `endpoint`. An upstream client secret is
   checked for `upstream.issuer` when it is stored and, when it is sent, also
   for the token endpoint that the issuer's discovery document names: list the
-  origins of both when they differ.
+  origins of both when they differ. The OAuth client secret of a KMS provider
+  is sent to its token endpoint and the access token to `baseUrl`: list both
+  origins too, or the tenant cannot store the provider.
 
 EUDIPLO refuses a policy whose `bound` secret is a tenant's own, which that
 tenant could send anywhere: a variable inside `EUDIPLO_<TENANT>__` of any
