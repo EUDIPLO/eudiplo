@@ -8,12 +8,14 @@ import {
     type WebhookEndpointRepository,
 } from "../issuer/configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
 import { WebhookEndpointModule } from "../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
+import { provideWebhookEndpointReferenceSource } from "../issuer/configuration/webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { SecretsModule } from "../platform/secrets/secrets.module.js";
 import { TenantSecretModule } from "../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { SessionModule } from "../session/session.module.js";
 import { PinoWebhookDeliveryReporter } from "./adapters/pino-webhook-delivery-reporter.js";
 import { RegisterWebhookDeliveryReporter } from "./adapters/register-webhook-delivery-reporter.js";
 import { TypeOrmWebhookOutboxStore } from "./adapters/typeorm-webhook-outbox-store.js";
+import { storedEventEndpointReferences } from "./adapters/webhook-event-endpoint-references.js";
 import { WebhookOutboxJob } from "./adapters/webhook-outbox.job.js";
 import { WebhookEventsService } from "./application/webhook-events.service.js";
 import { WebhookOutbox } from "./application/webhook-outbox.js";
@@ -119,6 +121,10 @@ const LEASE_MS = 3 * WEBHOOK_TIMEOUT_MS;
                     leaseMs: LEASE_MS,
                 }),
         },
+        provideWebhookEndpointReferenceSource(
+            WebhookEventEntity,
+            storedEventEndpointReferences,
+        ),
         WebhookEventsService,
         WebhookOutboxJob,
         SessionCancellationWebhookListener,

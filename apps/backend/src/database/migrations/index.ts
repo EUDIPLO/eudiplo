@@ -119,3 +119,4 @@ export { AddChainedAsSessionServer1790000000000 } from "./1790000000000-AddChain
 export { AddSessionLastIssuanceError1790100000000 } from "./1790100000000-AddSessionLastIssuanceError.js";
 export { AddDeferredClaimsValidUntil1790200000000 } from "./1790200000000-AddDeferredClaimsValidUntil.js";
 export { AddSessionRequestedConfigurationIds1790300000000 } from "./1790300000000-AddSessionRequestedConfigurationIds.js";
+export { AddWebhookEndpointOfferUse1790400000000 } from "./1790400000000-AddWebhookEndpointOfferUse.js";

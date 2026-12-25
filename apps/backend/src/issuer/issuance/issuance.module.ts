@@ -54,6 +54,11 @@ import {
     WEBHOOK_ENDPOINT_REPOSITORY,
     type WebhookEndpointRepository,
 } from "../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
+import {
+    WEBHOOK_ENDPOINT_OFFER_USE,
+    type WebhookEndpointOfferUse,
+} from "../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
+import { WebhookEndpointModule } from "../configuration/webhook-endpoint/webhook-endpoint.module.js";
 import { StatusListModule } from "../status-list/status-list.module.js";
 import { StatusListService } from "../status-list/status-list.service.js";
 import { ConfiguredEntityConfigurationSources } from "./federation-entity/adapters/configured-entity-configuration-sources.js";
@@ -202,6 +207,7 @@ interface OfferSessionResolvers {
         SecretsModule,
         CryptoModule,
         ConfigurationModule,
+        WebhookEndpointModule,
         Oid4vpModule,
         PresentationsModule,
         SessionModule,
@@ -458,6 +464,7 @@ interface OfferSessionResolvers {
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
                 OFFER_SESSION_RESOLVERS,
+                WEBHOOK_ENDPOINT_OFFER_USE,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -471,6 +478,7 @@ interface OfferSessionResolvers {
                     credentialLifetimes,
                     credentialConfigVersions,
                 }: OfferSessionResolvers,
+                webhookEndpointUse: WebhookEndpointOfferUse,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -486,6 +494,7 @@ interface OfferSessionResolvers {
                     issuancePolicies,
                     credentialLifetimes,
                     credentialConfigVersions,
+                    webhookEndpointUse,
                     events,
                 ),
         },

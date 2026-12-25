@@ -341,6 +341,7 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                     await store.requeueTarget(
                         "tenant-1",
                         "endpoint:shop",
+                        [failed.id],
                         later(1000),
                         later(2000),
                     ),
@@ -358,6 +359,67 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                         lastError: null,
                     });
                 }
+            });
+
+            test("leaves failed events that are not named failed, and names of other targets alone", async () => {
+                const fail = (id: string) =>
+                    store.markFailed(id, {
+                        attempts: 3,
+                        lastAttemptAt: t0,
+                        lastError: "down",
+                    });
+                const unnamed = await store.append(newEvent());
+                await fail(unnamed.id);
+                const other = await store.append(
+                    newEvent({
+                        target: { kind: "endpoint", endpointId: "other" },
+                        targetKey: "endpoint:other",
+                    }),
+                );
+                await fail(other.id);
+                const waiting = await store.append(newEvent());
+                await store.holdTarget("tenant-1", "endpoint:shop");
+
+                expect(
+                    await store.requeueTarget(
+                        "tenant-1",
+                        "endpoint:shop",
+                        [other.id],
+                        later(1000),
+                        later(2000),
+                    ),
+                ).toBe(1);
+                const status = async (id: string) =>
+                    (await store.get("tenant-1", id))?.delivery.status;
+                expect(await status(unnamed.id)).toBe("failed");
+                expect(await status(other.id)).toBe("failed");
+                expect(await status(waiting.id)).toBe("pending");
+            });
+
+            test("requeues named events beyond one chunk of IDs", async () => {
+                const failed = [];
+                for (let i = 0; i < 2; i++) {
+                    const event = await store.append(newEvent());
+                    await store.markFailed(event.id, {
+                        attempts: 1,
+                        lastAttemptAt: t0,
+                        lastError: "down",
+                    });
+                    failed.push(event.id);
+                }
+                const others = Array.from({ length: 600 }, () =>
+                    crypto.randomUUID(),
+                );
+
+                expect(
+                    await store.requeueTarget(
+                        "tenant-1",
+                        "endpoint:shop",
+                        [failed[0], ...others, failed[1]],
+                        later(1000),
+                        later(2000),
+                    ),
+                ).toBe(2);
             });
 
             test("requeues a delivered event for a redelivery, only for its tenant", async () => {

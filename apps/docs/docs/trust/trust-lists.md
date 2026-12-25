@@ -64,7 +64,7 @@ A publisher that numbers its list from 1 again breaks this rule, and the list st
 
 ## Publish a managed trust list
 
-Create the list in the Web Client under **Cryptographic Assets → Trust Lists**, or with `POST /api/trust-list` (role `issuance:manage` or `presentation:manage`):
+Create the list in the Web Client under **Cryptographic Assets → Trust Lists**, or with `POST /api/trust-list` (role `issuance:manage` or `presentation:manage`; creating or changing a list that a configuration names needs [the role of every side that uses it](../operate/tenants-and-access.md#resources-both-sides-use)):
 
 ```json
 {

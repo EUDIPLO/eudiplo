@@ -86,6 +86,9 @@ function toEntity(record: WebhookEventRecord): WebhookEventEntity {
     } as WebhookEventEntity;
 }
 
+/** Most event IDs in one statement. */
+const ID_CHUNK = 500;
+
 /** Longest `lastError` kept; the column is a plain varchar. */
 const MAX_ERROR_LENGTH = 500;
 const truncate = (error: string) =>
@@ -246,26 +249,34 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
     async requeueTarget(
         tenantId: string,
         targetKey: string,
+        failed: readonly string[],
         now: Date,
         retryUntil: Date,
     ): Promise<number> {
+        const requeue = {
+            status: WebhookDeliveryStatus.Pending,
+            attempts: 0,
+            nextAttemptAt: now,
+            retryUntil,
+            lastAttemptAt: null,
+            lastError: null,
+        };
+        // In chunks: databases limit the parameters of a statement.
+        for (let i = 0; i < failed.length; i += ID_CHUNK) {
+            await this.events.update(
+                {
+                    tenantId,
+                    targetKey,
+                    status: WebhookDeliveryStatus.Failed,
+                    id: In(failed.slice(i, i + ID_CHUNK)),
+                },
+                requeue,
+            );
+        }
+        // Counts the failed ones above too, which are pending by now.
         const result = await this.events.update(
-            {
-                tenantId,
-                targetKey,
-                status: In([
-                    WebhookDeliveryStatus.Pending,
-                    WebhookDeliveryStatus.Failed,
-                ]),
-            },
-            {
-                status: WebhookDeliveryStatus.Pending,
-                attempts: 0,
-                nextAttemptAt: now,
-                retryUntil,
-                lastAttemptAt: null,
-                lastError: null,
-            },
+            { tenantId, targetKey, status: WebhookDeliveryStatus.Pending },
+            requeue,
         );
         return result.affected ?? 0;
     }
