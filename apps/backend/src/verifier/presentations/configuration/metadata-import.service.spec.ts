@@ -192,6 +192,186 @@ describe("MetadataImportService", () => {
             );
         });
 
+        it("resolves a schema whose digest matches into a DCQL query", async () => {
+            const jwt = await signedSchemaMeta();
+            await expect(
+                service.resolveSchemaMetadataJwt(jwt),
+            ).resolves.toMatchObject({
+                signedJwt: jwt,
+                schema: {
+                    supportedFormats: ["dc+sd-jwt"],
+                    resolvedReferences: [
+                        { uri: SCHEMA_URL, parsedSchema: { type: "object" } },
+                    ],
+                    dcqlQuery: {
+                        credentials: [
+                            {
+                                format: "dc+sd-jwt",
+                                meta: { vct_values: ["urn:example:pid"] },
+                                claims: [{ path: ["given_name"] }],
+                            },
+                        ],
+                    },
+                },
+            });
+        });
+
+        it("returns the descriptive fields of a schema metadata response", async () => {
+            const url = "https://catalog.example/schema-metadata/pid";
+            bodies[url] = JSON.stringify({
+                signedJwt: await signedSchemaMeta(),
+                name: "PID",
+                category: 1,
+                tags: ["a", 1],
+            });
+            const { schema } = await service.resolveSchemaMetadata(url);
+            expect(schema).toMatchObject({ name: "PID", tags: ["a"] });
+            expect(schema.category).toBeUndefined();
+        });
+
+        it("accepts a response that is the bare JWT", async () => {
+            const url = "https://catalog.example/schema-metadata/pid";
+            bodies[url] = await signedSchemaMeta();
+            await expect(
+                service.resolveSchemaMetadata(url),
+            ).resolves.toMatchObject({ signedJwt: bodies[url] });
+        });
+
+        it("downloads only small schemas and refuses one beyond the limits", async () => {
+            const body = JSON.stringify({ ["a".repeat(257)]: 0 });
+            bodies[SCHEMA_URL] = body;
+            const payload = schemaMeta();
+            payload.schemaURIs[0].integrity = sri(body);
+            await expect(
+                service.resolveSchemaMetadataJwt(
+                    await signedSchemaMeta({ payload }),
+                ),
+            ).rejects.toThrow(REFUSED);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("member name longer than"),
+            );
+            expect(outbound.getFollowingRedirects).toHaveBeenCalledWith(
+                SCHEMA_URL,
+                expect.objectContaining({
+                    maxBytes: 256 * 1024,
+                    signal: expect.any(AbortSignal),
+                }),
+            );
+        });
+
+        describe("type metadata", () => {
+            const PARENT_URL = "https://catalog.example/parent.json";
+            const claim = (name: string) => ({ path: [name] });
+            const parent = JSON.stringify({
+                vct: "urn:example:parent",
+                claims: [claim("family_name")],
+            });
+            const extending = (integrity?: string) => {
+                const body = JSON.stringify({
+                    vct: "urn:example:pid",
+                    extends: PARENT_URL,
+                    ...(integrity && { "extends#integrity": integrity }),
+                    claims: [claim("given_name")],
+                });
+                bodies = { [SCHEMA_URL]: body, [PARENT_URL]: parent };
+                const payload = schemaMeta();
+                payload.schemaURIs[0].integrity = sri(body);
+                return signedSchemaMeta({ payload });
+            };
+
+            it.each([undefined, sri(parent)])(
+                "includes the claims it extends, with the digest %s",
+                async (integrity) => {
+                    const { schema } = await service.resolveSchemaMetadataJwt(
+                        await extending(integrity),
+                    );
+                    expect(schema.dcqlQuery.credentials[0].claims).toEqual([
+                        claim("family_name"),
+                        claim("given_name"),
+                    ]);
+                    expect(outbound.getFollowingRedirects).toHaveBeenCalledWith(
+                        PARENT_URL,
+                        expect.objectContaining({ maxBytes: 256 * 1024 }),
+                    );
+                },
+            );
+
+            it("refuses extended metadata that does not match its digest", async () => {
+                await expect(
+                    service.resolveSchemaMetadataJwt(
+                        await extending(sri("other")),
+                    ),
+                ).rejects.toThrow(REFUSED);
+            });
+
+            it("follows only four extensions", async () => {
+                const jwt = await extending();
+                for (let i = 0; i < 5; i++) {
+                    bodies[i ? `${PARENT_URL}?${i}` : PARENT_URL] =
+                        JSON.stringify({
+                            vct: `urn:example:${i}`,
+                            extends: `${PARENT_URL}?${i + 1}`,
+                        });
+                }
+                await expect(
+                    service.resolveSchemaMetadataJwt(jwt),
+                ).rejects.toThrow(REFUSED);
+                expect(warn).toHaveBeenCalledWith(
+                    expect.stringContaining("exceeds the maximum depth of 4"),
+                );
+            });
+        });
+
+        it("leaves out formats it does not know", async () => {
+            const jwt = await signedSchemaMeta({
+                payload: {
+                    ...schemaMeta(),
+                    supportedFormats: ["dc+sd-jwt", "unknown"],
+                },
+            });
+            const result = service.resolveSchemaMetadataJwt(jwt);
+            await expect(result).resolves.toMatchObject({
+                schema: { supportedFormats: ["dc+sd-jwt"] },
+            });
+        });
+
+        it.each([
+            [
+                "an entry that is no object",
+                { schemaURIs: [null] },
+                "does not contain any supported formats",
+            ],
+            [
+                "too many schemas",
+                {
+                    schemaURIs: new Array(17).fill(schemaMeta().schemaURIs[0]),
+                },
+                "references more than 16 schemas",
+            ],
+            [
+                "more than 256 KiB",
+                { ...schemaMeta(), rulebookURI: "a".repeat(256 * 1024) },
+                "is too large",
+            ],
+        ])("refuses a JWT with %s", async (_name, payload, message) => {
+            await expect(
+                service.resolveSchemaMetadataJwt(
+                    await signedSchemaMeta({ payload }),
+                ),
+            ).rejects.toThrow(message);
+            expect(outbound.getFollowingRedirects).not.toHaveBeenCalled();
+        });
+
+        it("refuses a schema that does not match its digest", async () => {
+            bodies[SCHEMA_URL] = `${SCHEMA_BODY} `;
+            await expect(
+                service.resolveSchemaMetadataJwt(await signedSchemaMeta()),
+            ).rejects.toThrow(REFUSED);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("integrity mismatch"),
+            );
+        });
+
         it("answers a failed schema download without its details", async () => {
             bodies = {};
             const jwt = await signedSchemaMeta();

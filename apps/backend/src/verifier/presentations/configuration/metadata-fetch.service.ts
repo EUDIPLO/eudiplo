@@ -22,17 +22,40 @@ export class MetadataFetchService {
     private readonly logger = new Logger(MetadataFetchService.name);
     private readonly timeoutMs = 5000;
     private readonly maxRedirects = 3;
+    /** Total time of one download, also when the host sends slowly. */
+    private readonly maxDurationMs = 15_000;
     private readonly maxResponseBytes = 5 * 1024 * 1024;
 
     constructor(private readonly outboundUrlPolicy: OutboundUrlPolicyService) {}
 
+    /** Downloads metadata: parsed JSON, or a bare JWT as `{ signedJwt }`. */
     async fetch(metadataUrl: string): Promise<string | object> {
+        const text = await this.fetchText(metadataUrl);
+        try {
+            return JSON.parse(text);
+        } catch {
+            if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(text)) {
+                return { signedJwt: text };
+            }
+            throw this.notLoaded(
+                metadataUrl,
+                "the response is not valid JSON or JWT",
+            );
+        }
+    }
+
+    /** Downloads a document as sent, for callers that check its digest. */
+    async fetchText(
+        metadataUrl: string,
+        maxBytes = this.maxResponseBytes,
+    ): Promise<string> {
         this.assertNoUserinfo(metadataUrl);
 
         const response = await this.outboundUrlPolicy
             .getFollowingRedirects(metadataUrl, {
                 timeoutMs: this.timeoutMs,
-                maxBytes: this.maxResponseBytes,
+                signal: AbortSignal.timeout(this.maxDurationMs),
+                maxBytes,
                 maxRedirects: this.maxRedirects,
                 sameOriginRedirects: true,
                 headers: { accept: "application/json" },
@@ -48,18 +71,7 @@ export class MetadataFetchService {
             throw this.notLoaded(metadataUrl, `HTTP ${response.status}`);
         }
 
-        const text = response.body;
-        try {
-            return JSON.parse(text);
-        } catch {
-            if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(text)) {
-                return { signedJwt: text };
-            }
-            throw this.notLoaded(
-                metadataUrl,
-                "the response is not valid JSON or JWT",
-            );
-        }
+        return response.body;
     }
 
     /** Logs `reason` and returns the exception that does not name it. */

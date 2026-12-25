@@ -6,8 +6,16 @@ import {
     Logger,
 } from "@nestjs/common";
 import * as eudiAttestationSchema from "@owf/eudi-attestation-schema";
-import { type AttestationFormat } from "@owf/eudi-attestation-schema";
+import {
+    type AttestationFormat,
+    AttestationFormatValues,
+} from "@owf/eudi-attestation-schema";
 import { base64url, decodeJwt, decodeProtectedHeader } from "jose";
+import {
+    assertWithinSchemaLimits,
+    MAX_SCHEMA_BYTES,
+    MAX_TYPE_METADATA_EXTENDS,
+} from "../domain/referenced-schema-limits.js";
 import {
     type CredentialIssuerMetadata,
     CredentialIssuerMetadataSchema,
@@ -81,6 +89,10 @@ type VerifiedSchemaMeta = {
     dcql: BuildDcqlFromSchemaMetaResult;
 };
 
+/** Limits of the JWT itself; a catalog entry has one schema per format. */
+const MAX_SCHEMA_METADATA_JWT_LENGTH = 256 * 1024;
+const MAX_SCHEMA_URIS = 16;
+
 /**
  * The installed `@owf/eudi-attestation-schema` either offers the combined
  * `verifyResolveAndBuildDcql` or the three individual steps.
@@ -92,6 +104,7 @@ type SchemaMetaSdkCompat = {
         selectedFormats: AttestationFormat[];
         resolve: (uri: string) => Promise<{ content: string | object }>;
         verifyIntegrity?: boolean;
+        maxExtendsDepth?: number;
         includeTrustedAuthorities?: boolean;
     }) => Promise<VerifiedSchemaMeta>;
     verifySchemaMeta?: (options: {
@@ -102,6 +115,7 @@ type SchemaMetaSdkCompat = {
         schemaMeta: unknown;
         selectedFormats: AttestationFormat[];
         resolve: (uri: string) => Promise<{ content: string | object }>;
+        maxExtendsDepth?: number;
     }) => Promise<ResolvedSchemaReference[]>;
     buildDcqlFromSchemaMeta?: (options: {
         schemaMeta: unknown;
@@ -250,6 +264,9 @@ export class MetadataImportService {
             "name" | "description" | "category" | "tags"
         >,
     ): Promise<ResolvedSchemaMetadata> {
+        if (signedJwt.length > MAX_SCHEMA_METADATA_JWT_LENGTH) {
+            throw new BadRequestException("Schema metadata JWT is too large");
+        }
         const allFormats = deriveSchemaMetadataFormatsFromJwt(signedJwt);
 
         if (allFormats.length === 0) {
@@ -259,14 +276,20 @@ export class MetadataImportService {
         }
 
         const verifier = buildSchemaMetadataVerifier(signedJwt);
-        const selectedFormats = allFormats as AttestationFormat[];
+        // The SDK checks the digest the JWT names over the body as sent, so it
+        // must not be parsed here.
         const resolve = async (uri: string) => ({
-            content: await this.metadataFetchService.fetch(uri),
+            content: assertWithinSchemaLimits(
+                await this.metadataFetchService.fetchText(
+                    uri,
+                    MAX_SCHEMA_BYTES,
+                ),
+            ),
         });
         const resolved = await this.verifyAndBuildDcql(
             signedJwt,
             verifier,
-            selectedFormats,
+            allFormats,
             resolve,
         );
 
@@ -329,6 +352,7 @@ export class MetadataImportService {
                       verifier,
                       selectedFormats,
                       resolve,
+                      maxExtendsDepth: MAX_TYPE_METADATA_EXTENDS,
                       includeTrustedAuthorities: true,
                   })
                 : await verifyResolveAndBuildDcqlInSteps(
@@ -339,6 +363,7 @@ export class MetadataImportService {
                       resolve,
                   );
         } catch (error) {
+            // Only of the fallback: the SDK wraps what `resolve` throws.
             if (error instanceof HttpException) throw error;
             this.logger.warn(
                 `Schema metadata is refused: ${JSON.stringify(error instanceof Error ? error.message : "unknown error").slice(0, 1000)}`,
@@ -375,6 +400,7 @@ async function verifyResolveAndBuildDcqlInSteps(
         schemaMeta: verified.payload,
         selectedFormats,
         resolve,
+        maxExtendsDepth: MAX_TYPE_METADATA_EXTENDS,
     });
     const dcql = schemaMetaSdk.buildDcqlFromSchemaMeta({
         schemaMeta: verified.payload,
@@ -386,7 +412,13 @@ async function verifyResolveAndBuildDcqlInSteps(
     return { verified, resolvedReferences, dcql };
 }
 
-function deriveSchemaMetadataFormatsFromJwt(signedJwt: string): string[] {
+/**
+ * The formats the JWT names that the SDK knows. Each becomes one credential of
+ * the query, so names it does not know are left out.
+ */
+function deriveSchemaMetadataFormatsFromJwt(
+    signedJwt: string,
+): AttestationFormat[] {
     let payload: Record<string, unknown>;
 
     try {
@@ -397,24 +429,20 @@ function deriveSchemaMetadataFormatsFromJwt(signedJwt: string): string[] {
         );
     }
 
-    const supportedFormats = Array.isArray(payload.supportedFormats)
-        ? payload.supportedFormats.filter(
-              (format): format is string => typeof format === "string",
-          )
-        : [];
+    const { supportedFormats, schemaURIs } = payload;
+    if (Array.isArray(schemaURIs) && schemaURIs.length > MAX_SCHEMA_URIS) {
+        throw new BadRequestException(
+            `Schema metadata JWT references more than ${MAX_SCHEMA_URIS} schemas`,
+        );
+    }
 
-    const schemaURIs = Array.isArray(payload.schemaURIs)
-        ? (payload.schemaURIs as Array<{
-              formatIdentifier?: string;
-              format?: string;
-          }>)
-        : [];
-
-    const schemaUriFormats = schemaURIs
-        .map((entry) => entry.formatIdentifier ?? entry.format)
-        .filter((format): format is string => typeof format === "string");
-
-    return Array.from(new Set([...supportedFormats, ...schemaUriFormats]));
+    const named = new Set<unknown>([
+        ...(Array.isArray(supportedFormats) ? supportedFormats : []),
+        ...(Array.isArray(schemaURIs) ? schemaURIs : []).map(
+            (entry) => entry?.formatIdentifier ?? entry?.format,
+        ),
+    ]);
+    return AttestationFormatValues.filter((format) => named.has(format));
 }
 
 function buildSchemaMetadataVerifier(
