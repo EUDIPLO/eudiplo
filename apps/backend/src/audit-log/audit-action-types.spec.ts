@@ -3,10 +3,13 @@ import {
     ACCESS_ACTION_TYPES,
     AUDIT_ACTION_TYPES,
     AUDIT_OBJECT_TYPES,
+    type AuditObjectType,
     actionTypesMatching,
     actionTypesOf,
     CONFIG_EXPORT_ACTION_TYPES,
     EXPORT_ACTION_TYPES,
+    KEY_EXPORT_ACTION_TYPES,
+    OPERATION_ACTION_TYPES,
     PRUNING_GROUPS,
     PRUNING_RECORD_ACTION_TYPE,
 } from "./audit-action-types.js";
@@ -58,21 +61,44 @@ describe("audit action catalog", () => {
         }
     });
 
-    it("counts the export of a key chain with the changes", () => {
-        // In a group of exports, cheaper exports could push the record of a
-        // key that left out of the log.
-        expect(PRUNING_GROUPS.flat()).not.toContain("key_chain_exported");
+    it("prunes the export of a key chain apart from every other entry", () => {
+        // With other exports, cheaper ones could push the record of a key
+        // that left out of the log; with the changes, repeated key exports
+        // would push those out.
+        expect(PRUNING_GROUPS).toContain(KEY_EXPORT_ACTION_TYPES);
+        expect(KEY_EXPORT_ACTION_TYPES).toEqual(["key_chain_exported"]);
     });
 
-    it("prunes every export that is not a key chain's apart from the changes", () => {
+    it("prunes actions on sessions, credentials and deliveries apart from the changes", () => {
+        expect(PRUNING_GROUPS).toContain(OPERATION_ACTION_TYPES);
+        const objects: AuditObjectType[] = [
+            "session",
+            "credential_status",
+            "bulk_revocation",
+            "refresh_grant",
+            "deferred_transaction",
+            "webhook_event",
+        ];
+        const operations = objects
+            .flatMap((objectType) => actionTypesOf(objectType))
+            .filter((action) => !ACCESS_ACTION_TYPES.includes(action));
+        expect([...OPERATION_ACTION_TYPES].sort()).toEqual(
+            [...operations, "webhook_endpoint_resumed"].sort(),
+        );
+    });
+
+    it("prunes every export apart from the changes", () => {
         // An export changes nothing and can be repeated at will: a new one
         // belongs in a pruning group, or here with the reason it does not.
-        const exports = AUDIT_ACTION_TYPES.filter(
-            (action) =>
-                action.endsWith("_exported") && action !== "key_chain_exported",
+        const exports = AUDIT_ACTION_TYPES.filter((action) =>
+            action.endsWith("_exported"),
         );
         expect(
-            [...EXPORT_ACTION_TYPES, ...CONFIG_EXPORT_ACTION_TYPES].sort(),
+            [
+                ...EXPORT_ACTION_TYPES,
+                ...CONFIG_EXPORT_ACTION_TYPES,
+                ...KEY_EXPORT_ACTION_TYPES,
+            ].sort(),
         ).toEqual(exports.sort());
     });
 

@@ -320,35 +320,48 @@ AUDIT_LOG_RETENTION_DAYS=365          # delete entries older than this, 0 = keep
 AUDIT_LOG_MAX_ENTRIES_PER_TENANT=10000  # keep only the newest N per tenant in each group, 0 = all
 ```
 
-`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies to four groups, each on its own:
+`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies to six groups, each on its own. The
+entries of one group share a budget of N:
 
 | Group | Entries |
 | --- | --- |
 | Access | Reads, `access_denied`, `client_authentication_failed`, `presentation_requested` |
 | Exports of the register and the tenant | `event_register_exported`, `tenant_exported` |
 | Exports of configuration | `config_resource_exported`, `config_bundle_exported` |
-| Changes | All other entries except `audit_log_pruned`, `key_chain_exported` included |
+| Exports of key chains | `key_chain_exported` |
+| Sessions, credentials and deliveries | `session_cancelled`, `session_deleted`, `credential_status_changed`, `bulk_revocation_created`, `refresh_grant_revoked`, `deferred_transaction_approved`, `deferred_transaction_rejected`, `webhook_event_redelivered`, `webhook_endpoint_resumed` |
+| Changes | All other entries except `audit_log_pruned` |
 
-A caller that causes many refused requests, reads, presentation requests or
-exports of the two export groups therefore cannot push the record of a change
-out of the log; a tenant keeps up to four times N entries, and the
-`audit_log_pruned` entries described below. The export of a key chain
-(`key_chain_exported`) counts with the changes, so that no other export can
-push it out: neither the exports `audit:read` alone allows nor the
-configuration documents, which a role that manages a kind can export, for a
-key chain `keys:export`
-([single resources](../reference/config-bundle-format.md#single-resources)).
-The changes share one budget, and every other recorded action counts as one, a
-cleared cache (`cache_cleared`) as much as a changed configuration: a caller
-whose role allows such an action, or the export of a key chain, can push older
-changes out by repeating it often enough.
+A tenant keeps up to six times N entries, and up to N of the `audit_log_pruned`
+entries described below: seven times N in total.
+
+An entry can only be pushed out by newer entries of its own group. A caller that
+causes many refused requests, reads or presentation requests, repeats an export,
+or cancels sessions, changes credential statuses or redelivers webhook events in
+a loop therefore cannot push the record of a change out of the log, and nothing
+but further key chain exports pushes out the record of a key chain export.
+
+Within a group, the oldest entries go first, whoever caused the newer ones:
+
+- A client with `issuance:offer` that cancels many sessions can push out older
+  status changes and approvals. The [event register](../concepts/event-register.md),
+  to which this limit does not apply, still shows what was changed or decided, when,
+  and the reason code, but not who did it or the comment: these are only in the audit
+  log.
+- The changes share one budget, and every action in it counts as one, a cleared
+  cache (`cache_cleared`) as much as a changed configuration. A caller whose role
+  allows such an action, for example `presentation:manage`, can push older changes
+  out by repeating it often enough.
+
+If either matters to you, limit the log by age only (`AUDIT_LOG_RETENTION_DAYS`) or
+export it as described below.
 
 Each run writes one `audit_log_pruned` entry from the `system` actor for each
 tenant whose entries it deleted. `after.deletedEntries` is the number of deleted
 entries, and `after` names the limits that deleted them: `retentionDays` with
 `olderThan`, `maxEntriesPerTenant`, or both. With
 `AUDIT_LOG_MAX_ENTRIES_PER_TENANT`, the newest N of these entries are kept,
-apart from the four groups, so that the entry of a run never takes the place of
+apart from the six groups, so that the entry of a run never takes the place of
 a change. Earlier `audit_log_pruned` entries are deleted like any other entry
 but are not counted, and a run that deletes only those writes no new entry, so a
 tenant without other activity does not get a new entry every night.

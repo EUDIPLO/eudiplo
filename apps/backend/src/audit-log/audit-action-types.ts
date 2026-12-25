@@ -160,13 +160,39 @@ export const EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
  * pruned apart from the changes: repeated exports must push out neither the
  * record of a change nor `key_chain_exported`. They are also apart from
  * `EXPORT_ACTION_TYPES`, so that `audit:read` alone cannot push them out.
- *
- * `key_chain_exported` is in neither export group: the record of a key that
- * left counts with the changes, which no export of another kind can push out.
  */
 export const CONFIG_EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
     "config_resource_exported",
     "config_bundle_exported",
+];
+
+/**
+ * Exports of a key chain, which `keys:export` allows and repeats at will.
+ * A group of its own: repeated exports must not push out the record of a
+ * change, and no other action must push out the record of a key that left.
+ */
+export const KEY_EXPORT_ACTION_TYPES: readonly AuditActionType[] = [
+    "key_chain_exported",
+];
+
+/**
+ * Actions on single sessions, issued credentials and webhook deliveries.
+ * Apart from `webhook_endpoint_resumed`, roles that change no configuration
+ * allow them (`issuance:offer`, `presentation:request`, `issuance:approve`,
+ * `credentials:status`), as often as the caller likes or once per session,
+ * and one bulk revocation records many. Pruned apart from the changes, so
+ * that such a caller cannot push the record of a change out of the log.
+ */
+export const OPERATION_ACTION_TYPES: readonly AuditActionType[] = [
+    "session_cancelled",
+    "session_deleted",
+    "credential_status_changed",
+    "bulk_revocation_created",
+    "refresh_grant_revoked",
+    "deferred_transaction_approved",
+    "deferred_transaction_rejected",
+    "webhook_event_redelivered",
+    "webhook_endpoint_resumed",
 ];
 
 /**
@@ -180,7 +206,12 @@ export const PRUNING_RECORD_ACTION_TYPE =
 /**
  * The groups count-based pruning keeps the newest N of, each on its own. All
  * entries outside them are the changes, which have a budget of N as well,
- * except `PRUNING_RECORD_ACTION_TYPE`.
+ * except `PRUNING_RECORD_ACTION_TYPE`. A new action type is therefore a change
+ * until it is added to a group; add it to one when a role that changes no
+ * configuration allows it, or when it changes nothing and can be repeated.
+ * `status_list_reconciled` stays a change although `credentials:status` allows
+ * it: it is recorded only when a list lacked what the register has, as after a
+ * restore, so a caller cannot repeat it at will.
  *
  * The groups are also named, in words, in the descriptions of
  * `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` (validation schema, `.env.example`),
@@ -192,6 +223,8 @@ export const PRUNING_GROUPS: readonly (readonly AuditActionType[])[] = [
     ACCESS_ACTION_TYPES,
     EXPORT_ACTION_TYPES,
     CONFIG_EXPORT_ACTION_TYPES,
+    KEY_EXPORT_ACTION_TYPES,
+    OPERATION_ACTION_TYPES,
 ];
 
 export const AUDIT_ACTOR_TYPES = ["user", "client", "system"] as const;
