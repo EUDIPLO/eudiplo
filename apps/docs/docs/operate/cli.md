@@ -182,10 +182,10 @@ Compose file starts the backend as `EUDIPLO_USER`. On Windows, and when root
 owns `config/`, nothing is written and the backend runs as `1000:1000`. Files it only reads,
 such as a PKCS#11 library or mTLS keys, must be readable by that user, and
 `eudiplo doctor` reports files of root in `config/`
-([Non-root user](docker-compose.md#non-root-user)). When `config/`
-is mounted writable, as `init` sets it up, and holds files of root,
-`eudiplo up`, `demo` and `init --start` print the `chown` command and then
-start the containers. With rootless Podman, see
+([Non-root user](docker-compose.md#non-root-user)). With an image of 11.0 or
+later that does not run as root, `eudiplo up`, `demo` and `init --start` print
+the `chown` command when `config/` is mounted writable, as `init` sets it up,
+and holds files of root. They then start the containers. With rootless Podman, see
 [Rootless Podman](docker-compose.md#non-root-user) there.
 
 ### Upgrade the application

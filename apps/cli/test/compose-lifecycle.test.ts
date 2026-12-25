@@ -40,7 +40,11 @@ vi.mock("node:child_process", () => ({
 
 const describeUnwritableConfig = vi.hoisted(() =>
     vi.fn<
-        (configPath: string, envPath: string) => Promise<string | undefined>
+        (
+            configPath: string,
+            envPath: string,
+            shellEnv: NodeJS.ProcessEnv,
+        ) => Promise<string | undefined>
     >(),
 );
 
@@ -132,6 +136,7 @@ describe.each(["docker", "podman"] as const)(
             expect(describeUnwritableConfig).toHaveBeenLastCalledWith(
                 join(cwd, "config"),
                 join(cwd, ".eudiplo.env"),
+                options.context.env,
             );
             expect(output.stderr).toBe("sudo chown -R\n");
             expect(subcommand(spawnCalls[0])).toEqual(["up", "-d"]);

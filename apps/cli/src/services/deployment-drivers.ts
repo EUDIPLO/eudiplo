@@ -92,6 +92,7 @@ export const drivers: Record<DeploymentTarget, DeploymentDriver> = {
                     instance.envFile
                         ? resolve(projectDirectory, instance.envFile)
                         : undefined,
+                    context.env,
                 ),
             );
             for (const composeFile of getComposeFiles(instance)) {
@@ -118,6 +119,7 @@ export const drivers: Record<DeploymentTarget, DeploymentDriver> = {
                 ? await describeUnwritableConfig(
                       resolve(projectDirectory, configDirectoryName),
                       resolve(projectDirectory, instance.envFile),
+                      context.env,
                   )
                 : undefined;
             if (unwritable) {
