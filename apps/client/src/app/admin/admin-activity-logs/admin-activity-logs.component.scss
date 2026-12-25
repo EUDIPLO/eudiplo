@@ -41,13 +41,16 @@
 
 .retention-note {
   display: flex;
-  align-items: center;
+  // The note can run over several lines: the icon marks its first.
+  align-items: flex-start;
   gap: 6px;
   margin-top: 4px;
   font: var(--mat-sys-body-small);
   color: var(--mat-sys-on-surface-variant);
 
   mat-icon {
+    // Keeps its size when the note wraps.
+    flex-shrink: 0;
     font-size: 18px;
     width: 18px;
     height: 18px;
