@@ -473,6 +473,232 @@ describe('SessionConfigComponent', () => {
     expect(requests).not.toContain('DELETE /api/session-config');
   });
 
+  describe('without tenant:admin', () => {
+    const inEffect = {
+      ttlSeconds: 604800,
+      cleanupMode: 'anonymize',
+      evidenceRetentionSeconds: 1209600,
+      logRetentionSeconds: null as number | null,
+      keepIssuanceRecords: true,
+    };
+
+    function fullDeleteOption(): HTMLElement {
+      const select = fixture.debugElement.query(By.directive(MatSelect))
+        .componentInstance as MatSelect;
+      select.open();
+      fixture.detectChanges();
+      return [...document.querySelectorAll<HTMLElement>('.cdk-overlay-container mat-option')].find(
+        (option) => option.textContent?.includes('Full Delete')
+      )!;
+    }
+
+    function control(field: string) {
+      return fixture.componentInstance.configForm.get(field)!;
+    }
+
+    /** Renders, and waits for the retention in effect, which the form does not wait for. */
+    async function renderSettled(): Promise<HTMLElement> {
+      const element = await render();
+      await settle();
+      return element;
+    }
+
+    async function settle(): Promise<void> {
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+    }
+
+    beforeEach(() => {
+      grantRoles(['presentation:manage']);
+      vi.stubGlobal('confirm', () => true);
+      responses['GET /api/session-config'] = { status: 200, body: {} };
+      responses['GET /api/session/stats'] = { status: 200, body: { retention: inEffect } };
+    });
+
+    it('compares with the retention in effect, also where the tenant stores nothing', async () => {
+      const element = await renderSettled();
+      expect(element.querySelector('.admin-only')?.textContent).toContain('tenant:admin');
+
+      button(element, '1 hour').click();
+      control('evidenceRetentionSeconds').setValue(1209599);
+      control('logRetentionSeconds').setValue(3153600000);
+      button(element, 'Save Configuration').click();
+      fixture.detectChanges();
+
+      const errors = [...element.querySelectorAll('mat-error')].map((e) => e.textContent?.trim());
+      expect(errors).toEqual([
+        'Now kept for 7 days. Only a tenant administrator (tenant:admin) can shorten this',
+        'Now kept for 14 days. Only a tenant administrator (tenant:admin) can shorten this',
+        'Now kept as long as their session. Only a tenant administrator (tenant:admin) can shorten this',
+      ]);
+      expect(putBodies).toEqual([]);
+    });
+
+    it('explains a refused TTL preset at once', async () => {
+      const element = await renderSettled();
+      button(element, '24 hours').click();
+      fixture.detectChanges();
+      expect(element.querySelector('mat-error')?.textContent).toContain('Now kept for 7 days.');
+    });
+
+    it('locks Full Delete with the reason while sessions are anonymized', async () => {
+      await renderSettled();
+      const option = fullDeleteOption();
+      expect(option.getAttribute('aria-disabled')).toBe('true');
+      expect(option.textContent).toContain('Only a tenant administrator (tenant:admin)');
+    });
+
+    it('offers Full Delete while it is already in effect', async () => {
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, cleanupMode: 'full' } },
+      };
+      await renderSettled();
+      expect(fullDeleteOption().getAttribute('aria-disabled')).toBe('false');
+    });
+
+    it('does not ask when Full Delete is stored while it is in effect already', async () => {
+      const confirm = vi.fn<(message?: string) => boolean>(() => false);
+      vi.stubGlobal('confirm', confirm);
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, cleanupMode: 'full' } },
+      };
+      responses['PUT /api/session-config'] = { status: 200, body: { cleanupMode: 'full' } };
+      const element = await renderSettled();
+      control('cleanupMode').setValue('full');
+      await clickAndWait(element, 'Save Configuration');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(putBodies).toEqual([{ cleanupMode: 'full' }]);
+    });
+
+    it('saves longer periods and then compares with the new ones', async () => {
+      responses['PUT /api/session-config'] = { status: 200, body: { ttlSeconds: 2592000 } };
+      const element = await renderSettled();
+      control('ttlSeconds').setValue(2592000);
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, ttlSeconds: 2592000 } },
+      };
+      await clickAndWait(element, 'Save Configuration');
+      await settle();
+      expect(putBodies).toEqual([{ ttlSeconds: 2592000 }]);
+
+      control('ttlSeconds').setValue(604800);
+      expect(control('ttlSeconds').hasError('shortened')).toBe(true);
+    });
+
+    it('compares with the stored settings when the retention in effect cannot be loaded', async () => {
+      responses['GET /api/session/stats'] = { status: 500 };
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 3600 } };
+      await renderSettled();
+      control('ttlSeconds').setValue(600);
+      expect(control('ttlSeconds').hasError('shortened')).toBe(true);
+      control('evidenceRetentionSeconds').setValue(600);
+      expect(control('evidenceRetentionSeconds').valid).toBe(true);
+    });
+
+    it('does not wait for the retention in effect and checks what was entered meanwhile', async () => {
+      responses['GET /api/session/stats'] = { status: 200, body: { retention: inEffect } };
+      const element = await render();
+      button(element, '1 hour').click();
+      await settle();
+      expect(element.querySelector('mat-error')?.textContent).toContain('Now kept for 7 days.');
+    });
+
+    it('does not warn about data removed sooner for a first, longer period', async () => {
+      const confirm = vi.fn<(message?: string) => boolean>(() => false);
+      vi.stubGlobal('confirm', confirm);
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, cleanupMode: 'full' } },
+      };
+      responses['PUT /api/session-config'] = { status: 200, body: {} };
+      const element = await renderSettled();
+      control('ttlSeconds').setValue(2592000);
+      control('evidenceRetentionSeconds').setValue(2592000);
+      await clickAndWait(element, 'Save Configuration');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(putBodies).toHaveLength(1);
+    });
+
+    it('forgets the retention before a save until the new one has arrived', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 604800 } };
+      responses['PUT /api/session-config'] = { status: 200, body: {} };
+      const element = await renderSettled();
+      control('ttlSeconds').setValue(null);
+      responses['GET /api/session/stats'] = { status: 500 };
+      await clickAndWait(element, 'Save Configuration');
+      await settle();
+      expect(element.querySelector('.summary')?.textContent).not.toContain('now 7 days');
+    });
+
+    it('does not warn about Full Delete while the global default anonymizes', async () => {
+      const element = await renderSettled();
+      expect(element.querySelector('.info-box.warning')).toBeNull();
+    });
+
+    it('names the global defaults in effect, as the field errors do', async () => {
+      const element = await renderSettled();
+      const summary = element.querySelector('.summary')?.textContent;
+      expect(summary).toContain('SESSION_TTL of this instance): now 7 days');
+      expect(summary).toContain('SESSION_CLEANUP_MODE of this instance): now Anonymize');
+    });
+
+    it('compares with the global defaults after a reset', async () => {
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 604800 } };
+      responses['DELETE /api/session-config'] = { status: 204 };
+      const element = await renderSettled();
+      responses['GET /api/session/stats'] = {
+        status: 200,
+        body: { retention: { ...inEffect, ttlSeconds: 2592000 } },
+      };
+      await clickAndWait(element, 'Reset to Defaults');
+      await settle();
+      control('ttlSeconds').setValue(604800);
+      expect(control('ttlSeconds').hasError('shortened')).toBe(true);
+    });
+
+    it('keeps the stored settings when the backend refuses a reset', async () => {
+      const message = 'Shortening a retention period requires the tenant:admin role';
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 604800 } };
+      responses['DELETE /api/session-config'] = {
+        status: 403,
+        body: { statusCode: 403, message },
+      };
+      const element = await renderSettled();
+      await clickAndWait(element, 'Reset to Defaults');
+      expect(snackBar.open.mock.lastCall?.[0]).toContain(message);
+      expect(control('ttlSeconds').value).toBe(604800);
+      expect(fixture.componentInstance.hasStoredOverride).toBe(true);
+    });
+
+    it('shows why the backend refuses to empty a field', async () => {
+      const message = 'Shortening a retention period requires the tenant:admin role';
+      responses['GET /api/session-config'] = { status: 200, body: { ttlSeconds: 604800 } };
+      responses['PUT /api/session-config'] = { status: 403, body: { statusCode: 403, message } };
+      const element = await renderSettled();
+      button(element, 'Use default').click();
+      await clickAndWait(element, 'Save Configuration');
+      expect(snackBar.open.mock.lastCall?.[0]).toContain(message);
+      expect(fixture.componentInstance.hasUnsavedChanges()).toBe(true);
+    });
+  });
+
+  it('lets a tenant administrator shorten retention', async () => {
+    responses['GET /api/session-config'] = {
+      status: 200,
+      body: { ttlSeconds: 604800, cleanupMode: 'anonymize' },
+    };
+    const element = await render();
+    expect(element.querySelector('.admin-only')).toBeNull();
+    expect(requests).toEqual(['GET /api/session-config']);
+    fixture.componentInstance.configForm.patchValue({ ttlSeconds: 3600, cleanupMode: 'full' });
+    expect(fixture.componentInstance.configForm.valid).toBe(true);
+    expect(fixture.componentInstance.fullDeleteLocked).toBe(false);
+  });
+
   it('offers Reset when only a retention setting is stored and lists everything it removes', async () => {
     const confirm = vi.fn<(message?: string) => boolean>(() => false);
     vi.stubGlobal('confirm', confirm);

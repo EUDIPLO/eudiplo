@@ -104,19 +104,54 @@ describe("SessionConfigService", () => {
             },
         );
 
-        await expect(
-            service.updateConfig("tenant", {
-                logRetentionSeconds: null,
-                evidenceRetentionSeconds: 7200,
-            }),
-        ).resolves.toEqual({
+        const change = await service.planUpdate("tenant", {
+            logRetentionSeconds: null,
+            evidenceRetentionSeconds: 7200,
+        });
+        expect(change.stored).toEqual(stored);
+        expect(change.next).toEqual({
             ttlSeconds: 3600,
             evidenceRetentionSeconds: 7200,
             keepIssuanceRecords: false,
         });
-        await expect(
-            service.updateConfig("tenant", { keepIssuanceRecords: null }),
-        ).resolves.toEqual({ ttlSeconds: 3600, logRetentionSeconds: 600 });
-        expect(update).toHaveBeenCalledTimes(2);
+        expect(
+            (await service.planUpdate("tenant", { keepIssuanceRecords: null }))
+                .next,
+        ).toEqual({ ttlSeconds: 3600, logRetentionSeconds: 600 });
+        // Planning stores nothing, applying stores what was planned.
+        expect(update).not.toHaveBeenCalled();
+        await service.applyChange("tenant", change);
+        expect(update).toHaveBeenCalledExactlyOnceWith(
+            { id: "tenant" },
+            { sessionConfig: change.next },
+        );
+    });
+
+    it("compares effective values: a removed override counts by its default", async () => {
+        const service = new SessionConfigService(
+            {
+                findOneByOrFail: vi.fn(async () => ({
+                    sessionConfig: { ttlSeconds: 604800 },
+                })),
+            } as never,
+            {
+                defaultTtlSeconds: 3600,
+                defaultCleanupMode: SessionCleanupMode.Full,
+                defaultEvidenceRetentionSeconds: null,
+                defaultLogRetentionSeconds: null,
+                defaultKeepIssuanceRecords: true,
+            },
+        );
+        const kept = { ttlSeconds: 604800, evidenceRetentionSeconds: 604800 };
+        const defaults = { ttlSeconds: 3600, evidenceRetentionSeconds: 3600 };
+
+        for (const change of [
+            await service.planUpdate("tenant", { ttlSeconds: null }),
+            await service.planReset("tenant"),
+        ]) {
+            expect(change.before).toMatchObject(kept);
+            expect(change.after).toMatchObject(defaults);
+        }
+        expect((await service.planReset("tenant")).next).toBeNull();
     });
 });

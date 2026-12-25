@@ -8,13 +8,23 @@ import {
     Put,
 } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
-import { Audited } from "../audit-log/audited.decorator.js";
+import type { AuditLogRequestMeta } from "../audit-log/audit-log.service.js";
+import { AuditLogService } from "../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    getChangedFields,
+    resolveAuditActor,
+} from "../audit-log/audit-log-context.util.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { SessionStorageConfig } from "../auth/tenant/entities/session-storage-config.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
+import { settingsNeedingTenantAdmin } from "./domain/session-retention.js";
 import { UpdateSessionConfigDto } from "./dto/update-session-config.dto.js";
-import { SessionConfigService } from "./session-config.service.js";
+import {
+    type SessionConfigChange,
+    SessionConfigService,
+} from "./session-config.service.js";
 
 /**
  * Controller for managing session storage configuration.
@@ -24,7 +34,10 @@ import { SessionConfigService } from "./session-config.service.js";
 @Secured([Role.Issuances, Role.Presentations])
 @Controller("session-config")
 export class SessionConfigController {
-    constructor(private readonly sessionConfigService: SessionConfigService) {}
+    constructor(
+        private readonly sessionConfigService: SessionConfigService,
+        private readonly auditLog: AuditLogService,
+    ) {}
 
     /**
      * Get the current session storage configuration for the authenticated tenant.
@@ -51,16 +64,15 @@ export class SessionConfigController {
      * Update the session storage configuration for the authenticated tenant.
      */
     @Put()
-    @Audited("session_config_updated", { bodyFields: true })
     @ApiOperation({
         summary: "Update session storage configuration",
         description:
-            "Updates the session storage configuration for the current tenant. Changing `keepIssuanceRecords` needs `tenant:admin`, since it decides whether issuance records can be deleted.",
+            "Updates the session storage configuration for the current tenant. The settings apply to the issuance and the presentation sessions of the tenant, so a change that loses data earlier needs `tenant:admin`: a shorter `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds`, or `cleanupMode` `full` instead of `anonymize`. The effective values are compared, so removing an override with `null` needs it when the global default is shorter. Changing `keepIssuanceRecords` needs `tenant:admin` as well, since it decides whether issuance records can be deleted. The audit log records the effective values before and after.",
     })
     @ApiResponse({
         status: 403,
         description:
-            "The request changes `keepIssuanceRecords` without `tenant:admin`",
+            "The request shortens a retention period, switches `cleanupMode` to `full` or changes `keepIssuanceRecords` without `tenant:admin`; nothing is changed",
     })
     @ApiResponse({
         status: 200,
@@ -70,52 +82,82 @@ export class SessionConfigController {
     async updateConfig(
         @Token() token: TokenPayload,
         @Body() config: UpdateSessionConfigDto,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ): Promise<SessionStorageConfig> {
-        const tenantId = token.entity!.id;
-        if (config.keepIssuanceRecords !== undefined) {
-            const stored = await this.sessionConfigService.getConfig(tenantId);
-            if (
-                (config.keepIssuanceRecords ?? undefined) !==
-                stored?.keepIssuanceRecords
-            )
-                this.requireTenantAdmin(token);
-        }
-        return this.sessionConfigService.updateConfig(tenantId, config);
-    }
-
-    /** Whether issuance records are kept is the tenant administrator's decision. */
-    private requireTenantAdmin(token: TokenPayload): void {
-        if (!token.roles?.includes(Role.TenantAdmin))
-            throw new ForbiddenException(
-                "Changing keepIssuanceRecords requires the tenant:admin role",
-            );
+        const change = await this.sessionConfigService.planUpdate(
+            token.entity!.id,
+            config,
+        );
+        await this.apply("session_config_updated", change, token, requestMeta);
+        return change.next ?? {};
     }
 
     /**
      * Reset the session storage configuration to defaults.
      */
     @Delete()
-    @Audited("session_config_reset")
     @ApiOperation({
         summary: "Reset session storage configuration",
         description:
-            "Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored.",
+            "Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored, and when a global default loses data earlier than the stored settings: a shorter period, or `full` instead of `anonymize`. The audit log records the effective values before and after.",
     })
     @ApiResponse({
         status: 403,
         description:
-            "`keepIssuanceRecords` is stored and the caller lacks `tenant:admin`",
+            "`keepIssuanceRecords` is stored, or a global default is shorter or deletes sessions the stored settings anonymize, and the caller lacks `tenant:admin`; nothing is changed",
     })
     @ApiResponse({
         status: 204,
         description: "Configuration reset successfully",
     })
     @HttpCode(204)
-    async resetConfig(@Token() token: TokenPayload): Promise<void> {
+    async resetConfig(
+        @Token() token: TokenPayload,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
+    ): Promise<void> {
+        const change = await this.sessionConfigService.planReset(
+            token.entity!.id,
+        );
+        await this.apply("session_config_reset", change, token, requestMeta);
+    }
+
+    /**
+     * Stores the change if the caller may make it, and records it with the
+     * effective values, which decide what the retention job deletes.
+     */
+    private async apply(
+        actionType: "session_config_updated" | "session_config_reset",
+        change: SessionConfigChange,
+        token: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ): Promise<void> {
         const tenantId = token.entity!.id;
-        const stored = await this.sessionConfigService.getConfig(tenantId);
-        if (stored?.keepIssuanceRecords !== undefined)
-            this.requireTenantAdmin(token);
-        await this.sessionConfigService.resetConfig(tenantId);
+        const restricted = settingsNeedingTenantAdmin(change);
+        if (restricted.length > 0 && !token.roles?.includes(Role.TenantAdmin))
+            throw new ForbiddenException(
+                `Shortening retention, switching cleanupMode to full or changing keepIssuanceRecords requires the tenant:admin role; this request does so for ${restricted.join(", ")}`,
+            );
+        await this.sessionConfigService.applyChange(tenantId, change);
+        const before = { ...change.before };
+        const after = { ...change.after };
+        await this.auditLog.recordSafely({
+            tenantId,
+            actionType,
+            actor: resolveAuditActor(token),
+            // Also an override that is stored or removed with the value of
+            // the default, and evidence that follows a new TTL.
+            changedFields: [
+                ...new Set([
+                    ...getChangedFields(
+                        { ...change.stored },
+                        { ...change.next },
+                    ),
+                    ...getChangedFields(before, after),
+                ]),
+            ],
+            before,
+            after,
+            requestMeta,
+        });
     }
 }
