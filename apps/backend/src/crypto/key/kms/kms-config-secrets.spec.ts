@@ -54,6 +54,7 @@ const config: KmsConfig = {
                 tokenUrl: "https://idp.example.com/token",
                 clientId: "eudiplo",
                 clientSecret: "oauth-secret",
+                scope: "kms:sign",
             },
         },
         {
@@ -73,6 +74,7 @@ const config: KmsConfig = {
             tokenUrl: "https://csc.example.com/token",
             clientId: "eudiplo",
             clientSecret: "csc-secret",
+            scope: "service",
             sad: "static-sad",
             authorizeAuthData: [{ id: "PIN", value: "4321" }],
         },
@@ -217,6 +219,18 @@ describe("KMS configuration secrets", () => {
                 "auth.tokenUrl",
                 (p: any) => (p.auth.tokenUrl = "https://evil.example/token"),
             ],
+            // The token obtained with the secret goes to baseUrl.
+            [
+                "remote-oauth",
+                "baseUrl",
+                (p: any) => (p.baseUrl = "https://evil.example"),
+            ],
+            [
+                "remote-oauth",
+                "auth.scope",
+                (p: any) => (p.auth.scope = "kms:sign kms:admin"),
+            ],
+            ["remote-oauth", "auth.scope", (p: any) => delete p.auth.scope],
             [
                 "csc",
                 "tokenUrl",
@@ -238,6 +252,69 @@ describe("KMS configuration secrets", () => {
                 ).toThrow(`but ${destination} changes`);
             },
         );
+
+        it.each([
+            ["baseUrl", { baseUrl: "https://evil.example" }],
+            ["scope", { scope: "service credential" }],
+        ])(
+            "rejects keeping only the client secret of csc when %s changes",
+            (setting, change) => {
+                // Without sad and authorizeAuthData, which baseUrl binds too.
+                const update = moved("csc", (p) => {
+                    delete p.sad;
+                    delete p.authorizeAuthData;
+                    Object.assign(p, change);
+                });
+                expect(() => restoreKmsSecrets(update, config)).toThrow(
+                    `clientSecret is '<redacted>' but ${setting} changes`,
+                );
+            },
+        );
+
+        it("keeps an OAuth client secret when other settings change", () => {
+            const update = moved("remote-oauth", (p) => {
+                p.description = "renamed";
+                p.healthPath = "/ready";
+            });
+            Object.assign(
+                update.providers.find(({ id }) => id === "csc") as object,
+                { credentialId: "seal", userId: "eudiplo" },
+            );
+
+            expect(restoreKmsSecrets(update, config).providers).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({
+                        id: "remote-oauth",
+                        healthPath: "/ready",
+                        auth: expect.objectContaining({
+                            clientSecret: "oauth-secret",
+                        }),
+                    }),
+                    expect.objectContaining({
+                        id: "csc",
+                        credentialId: "seal",
+                        clientSecret: "csc-secret",
+                    }),
+                ]),
+            );
+        });
+
+        it("accepts a new baseUrl and scope together with a new client secret", () => {
+            const update = moved("remote-oauth", (p) => {
+                p.baseUrl = "https://kms-2.example.com";
+                p.auth.scope = "kms:admin";
+                p.auth.clientSecret = "new-secret";
+            });
+
+            expect(
+                restoreKmsSecrets(update, config).providers.find(
+                    ({ id }) => id === "remote-oauth",
+                ),
+            ).toMatchObject({
+                baseUrl: "https://kms-2.example.com",
+                auth: { scope: "kms:admin", clientSecret: "new-secret" },
+            });
+        });
 
         it("accepts a new destination together with a new credential", () => {
             const update = moved("vault", (p) => {
@@ -460,6 +537,25 @@ describe("KMS configuration secrets", () => {
                 ),
             ).toThrow(/keysPath keeps a stored .* but baseUrl changes/);
         });
+
+        it("does not use a stored placeholder of a client secret for another scope", () => {
+            const oauth = (scope: string) =>
+                withProvider("remote-oauth", {
+                    auth: {
+                        type: "oauth2-client-credentials",
+                        tokenUrl: "https://idp.example.com/token",
+                        clientId: "eudiplo",
+                        clientSecret: "x${OAUTH_SECRET}",
+                        scope,
+                    },
+                });
+            expect(() =>
+                assertNoNewKmsPlaceholders(
+                    oauth("kms:admin"),
+                    oauth("kms:sign"),
+                ),
+            ).toThrow(/clientSecret keeps a stored .* but auth\.scope changes/);
+        });
     });
 
     describe("the tenant's own references in an update", () => {
@@ -487,9 +583,17 @@ describe("KMS configuration secrets", () => {
                     tokenUrl: "https://idp.example.com/token",
                     clientId: "eudiplo",
                     clientSecret: "${vault:kv/eudiplo/acme/kms#oauth}",
+                    scope: "kms:sign",
                 },
             },
-            withProvider("vault", { vaultToken: VAULT_TOKEN }),
+            withProvider(
+                "csc",
+                {
+                    clientSecret: "${env:EUDIPLO_ACME__CSC_SECRET}",
+                    sad: "${env:EUDIPLO_ACME__SAD}",
+                },
+                withProvider("vault", { vaultToken: VAULT_TOKEN }),
+            ),
         );
 
         it("accepts values, and references that are not the tenant's own", () => {
@@ -662,6 +766,38 @@ describe("KMS configuration secrets", () => {
             );
         });
 
+        it("does not use a stored client secret reference for another scope", () => {
+            const oauth = stored.providers.find(
+                ({ id }) => id === "remote-oauth",
+            ) as { auth: object };
+            expect(
+                newKmsOwnReferenceRefusal(
+                    withProvider(
+                        "remote-oauth",
+                        { auth: { ...oauth.auth, scope: "kms:admin" } },
+                        stored,
+                    ),
+                    stored,
+                    isOwn,
+                ),
+            ).toMatch(
+                /auth\.clientSecret keeps a stored secret reference but auth\.scope changes/,
+            );
+            const csc = (change: Record<string, unknown>) =>
+                newKmsOwnReferenceRefusal(
+                    withProvider("csc", change, stored),
+                    stored,
+                    isOwn,
+                );
+            expect(csc({ scope: "credential" })).toMatch(
+                /\)\.clientSecret keeps a stored secret reference but scope changes/,
+            );
+            // The scope says nothing about where the SAD goes.
+            expect(
+                csc({ scope: "credential", clientSecret: "new-secret" }),
+            ).toBeUndefined();
+        });
+
         it("skips a provider of another shape, which the schema refuses", () => {
             expect(
                 newKmsOwnReferenceRefusal(
@@ -708,6 +844,37 @@ describe("KMS configuration secrets", () => {
             expect(
                 restoreKmsSecrets(update, named("https://vault.example")),
             ).toEqual(named("https://vault2.example"));
+        });
+
+        it("is kept for <redacted> when baseUrl and scope of an OAuth provider change", () => {
+            const oauth = (
+                baseUrl: string,
+                scope: string,
+                clientSecret: unknown,
+            ) =>
+                ({
+                    providers: [
+                        {
+                            id: "remote",
+                            type: "http",
+                            baseUrl,
+                            auth: {
+                                type: "oauth2-client-credentials",
+                                tokenUrl: "https://idp.example/token",
+                                clientId: "eudiplo",
+                                clientSecret,
+                                scope,
+                            },
+                        },
+                    ],
+                }) as never;
+            const secret = { secretRef: "oauth" };
+            expect(
+                restoreKmsSecrets(
+                    oauth("https://b.example", "admin", KMS_REDACTED_SECRET),
+                    oauth("https://a.example", "sign", secret),
+                ),
+            ).toEqual(oauth("https://b.example", "admin", secret));
         });
     });
 });
