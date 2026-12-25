@@ -4174,6 +4174,17 @@ export type ResolveSchemaMetadataDto = {
     schemaMetadataUrl: string;
 };
 
+export type ResolvedSchemaMetadataSignerDto = {
+    /**
+     * Subject of the certificate whose key signed the JWT (first entry of its x5c header), empty when the certificate has none. The JWT brings this certificate itself, so anyone can choose the name while verified is false.
+     */
+    subject: string;
+    /**
+     * Whether the certificate was verified against a trust anchor. Always false: EUDIPLO has no trust anchor for schema metadata.
+     */
+    verified: boolean;
+};
+
 export type ResolvedSchemaMetadataSchemaUriDto = {
     /**
      * Optional format identifier
@@ -4281,12 +4292,16 @@ export type ResolvedSchemaMetadataResponseDto = {
      * Signed JWT returned by the resolver
      */
     signedJwt: string;
+    /**
+     * Who signed the JWT, as stated by the JWT itself
+     */
+    signer: ResolvedSchemaMetadataSignerDto;
     schema: ResolvedSchemaMetadataSchemaDto;
 };
 
 export type ResolveSchemaMetadataJwtDto = {
     /**
-     * Signed schema metadata JWT to resolve server-side. The JWT will be verified, resolved, and converted to DCQL.
+     * Signed schema metadata JWT to resolve server-side. Its signature is checked with the certificate in its own x5c header, which is not verified; then it is resolved and converted to DCQL.
      */
     signedJwt: string;
 };

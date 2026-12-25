@@ -87,7 +87,7 @@ export class PresentationManagementController {
     @ApiOperation({
         summary: "Resolve external schema metadata",
         description:
-            "Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import. A redirect to another origin is refused.",
+            "Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import. A redirect to another origin is refused. The signature is checked with the certificate in the x5c header of the JWT only: that certificate is not verified, so the response does not show who published the schema.",
     })
     @ApiBody({ type: ResolveSchemaMetadataDto })
     @ApiResponse({
@@ -116,7 +116,7 @@ export class PresentationManagementController {
     @ApiOperation({
         summary: "Resolve schema metadata JWT",
         description:
-            "Validates and resolves a signed schema metadata JWT directly, building DCQL and resolving schema references. Useful for resolving catalog entries without requiring external URL accessibility.",
+            "Resolves a signed schema metadata JWT directly, building DCQL and resolving schema references. Useful for resolving catalog entries without requiring external URL accessibility. The signature is checked with the certificate in the x5c header of the JWT only: that certificate is not verified, so the response does not show who published the schema.",
     })
     @ApiBody({ type: ResolveSchemaMetadataJwtDto })
     @ApiResponse({

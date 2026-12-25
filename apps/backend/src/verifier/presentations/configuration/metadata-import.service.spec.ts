@@ -36,7 +36,9 @@ const schemaMeta = () => ({
 
 /** A schema metadata JWT signed by a self-signed certificate of its own. */
 async function signedSchemaMeta({
-    algorithm = ES256,
+    algorithm = ES256 as
+        | webcrypto.EcKeyGenParams
+        | webcrypto.RsaHashedKeyGenParams,
     header = {} as Record<string, unknown>,
     payload = schemaMeta() as object,
 } = {}): Promise<string> {
@@ -198,6 +200,10 @@ describe("MetadataImportService", () => {
                 service.resolveSchemaMetadataJwt(jwt),
             ).resolves.toMatchObject({
                 signedJwt: jwt,
+                signer: {
+                    subject: "CN=Example Catalog, O=Example",
+                    verified: false,
+                },
                 schema: {
                     supportedFormats: ["dc+sd-jwt"],
                     resolvedReferences: [
@@ -369,6 +375,89 @@ describe("MetadataImportService", () => {
             ).rejects.toThrow(REFUSED);
             expect(warn).toHaveBeenCalledWith(
                 expect.stringContaining("integrity mismatch"),
+            );
+        });
+
+        it.each([
+            ["P-384", "SHA-384", "ES384"],
+            ["P-521", "SHA-512", "ES512"],
+        ])("accepts a %s signature", async (namedCurve, hash, alg) => {
+            const jwt = await signedSchemaMeta({
+                algorithm: { name: "ECDSA", namedCurve, hash },
+                header: { alg },
+            });
+            await expect(
+                service.resolveSchemaMetadataJwt(jwt),
+            ).resolves.toMatchObject({ signer: { verified: false } });
+        });
+
+        it("accepts an RS256 signature", async () => {
+            const jwt = await signedSchemaMeta({
+                algorithm: {
+                    name: "RSASSA-PKCS1-v1_5",
+                    modulusLength: 2048,
+                    publicExponent: new Uint8Array([1, 0, 1]),
+                    hash: "SHA-256",
+                },
+                header: { alg: "RS256" },
+            });
+            await expect(
+                service.resolveSchemaMetadataJwt(jwt),
+            ).resolves.toMatchObject({ signer: { verified: false } });
+        });
+
+        it.each(["none", "HS256", "toString", undefined])(
+            "refuses the alg %s",
+            async (alg) => {
+                await expect(
+                    service.resolveSchemaMetadataJwt(
+                        await signedSchemaMeta({ header: { alg } }),
+                    ),
+                ).rejects.toThrow(
+                    new BadRequestException(
+                        "Schema metadata JWT must be signed with one of ES256, ES384, ES512, RS256",
+                    ),
+                );
+                expect(outbound.getFollowingRedirects).not.toHaveBeenCalled();
+            },
+        );
+
+        it.each(["ES384", "RS256"])(
+            "refuses the alg %s with a P-256 certificate",
+            async (alg) => {
+                await expect(
+                    service.resolveSchemaMetadataJwt(
+                        await signedSchemaMeta({ header: { alg } }),
+                    ),
+                ).rejects.toThrow("does not match the key of its certificate");
+            },
+        );
+
+        it.each([
+            ["no x5c", undefined, "does not contain x5c"],
+            ["an empty x5c", [], "does not contain x5c"],
+            ["an x5c that is no array", "AAAA", "does not contain x5c"],
+            ["an x5c without a certificate", ["AAAA"], "does not start with"],
+        ])("refuses %s", async (_name, x5c, message) => {
+            await expect(
+                service.resolveSchemaMetadataJwt(
+                    await signedSchemaMeta({ header: { x5c } }),
+                ),
+            ).rejects.toThrow(message);
+        });
+
+        it("refuses a changed payload", async () => {
+            const [header, , signature] = (await signedSchemaMeta()).split(".");
+            const payload = base64url.encode(
+                JSON.stringify({ ...schemaMeta(), version: "2.0.0" }),
+            );
+            await expect(
+                service.resolveSchemaMetadataJwt(
+                    `${header}.${payload}.${signature}`,
+                ),
+            ).rejects.toThrow(REFUSED);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("Invalid signature"),
             );
         });
 

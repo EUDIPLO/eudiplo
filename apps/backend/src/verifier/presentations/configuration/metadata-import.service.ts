@@ -1,4 +1,3 @@
-import { createVerify, X509Certificate } from "node:crypto";
 import {
     BadRequestException,
     HttpException,
@@ -10,12 +9,17 @@ import {
     type AttestationFormat,
     AttestationFormatValues,
 } from "@owf/eudi-attestation-schema";
-import { base64url, decodeJwt, decodeProtectedHeader } from "jose";
+import { decodeJwt } from "jose";
 import {
     assertWithinSchemaLimits,
     MAX_SCHEMA_BYTES,
     MAX_TYPE_METADATA_EXTENDS,
 } from "../domain/referenced-schema-limits.js";
+import {
+    readSchemaMetadataSignature,
+    type SchemaMetadataSignature,
+    SchemaMetadataSignatureError,
+} from "../domain/schema-metadata-signature.js";
 import {
     type CredentialIssuerMetadata,
     CredentialIssuerMetadataSchema,
@@ -56,6 +60,7 @@ type ResolvedSchemaMetadataPayload = {
 
 type ResolvedSchemaMetadata = {
     signedJwt: string;
+    signer: { subject: string; verified: boolean };
     schema: ResolvedSchemaMetadataPayload;
 };
 
@@ -184,7 +189,8 @@ export class MetadataImportService {
     }
 
     /**
-     * Resolve schema metadata from a URL and verify its signed JWT.
+     * Resolve schema metadata from a URL and check its signed JWT, whose
+     * signer stays unverified (see {@link readSchemaMetadataSignature}).
      * Returns normalized fields that can be used to build a DCQL query.
      */
     async resolveSchemaMetadata(
@@ -254,8 +260,10 @@ export class MetadataImportService {
     }
 
     /**
-     * Verify the schema metadata JWT against its x5c leaf certificate, resolve
-     * the referenced schemas and build the DCQL query.
+     * Check the signature of the schema metadata JWT with the certificate it
+     * carries, resolve the referenced schemas and build the DCQL query. No
+     * trust anchor is configured for schema catalogs, so the result names the
+     * signer as unverified.
      */
     private async verifyAndResolve(
         signedJwt: string,
@@ -275,7 +283,7 @@ export class MetadataImportService {
             );
         }
 
-        const verifier = buildSchemaMetadataVerifier(signedJwt);
+        const { signerSubject, verify } = readSignature(signedJwt);
         // The SDK checks the digest the JWT names over the body as sent, so it
         // must not be parsed here.
         const resolve = async (uri: string) => ({
@@ -288,7 +296,7 @@ export class MetadataImportService {
         });
         const resolved = await this.verifyAndBuildDcql(
             signedJwt,
-            verifier,
+            verify,
             allFormats,
             resolve,
         );
@@ -303,6 +311,7 @@ export class MetadataImportService {
 
         return {
             signedJwt,
+            signer: { subject: signerSubject, verified: false },
             schema: {
                 id,
                 version: payload.version,
@@ -445,41 +454,14 @@ function deriveSchemaMetadataFormatsFromJwt(
     return AttestationFormatValues.filter((format) => named.has(format));
 }
 
-function buildSchemaMetadataVerifier(
-    signedJwt: string,
-): SchemaMetadataVerifier {
-    const header = decodeProtectedHeader(signedJwt);
-    const x5c = Array.isArray(header.x5c)
-        ? header.x5c.filter((cert): cert is string => typeof cert === "string")
-        : [];
-
-    if (x5c.length === 0) {
-        throw new BadRequestException(
-            "Schema metadata JWT does not contain x5c certificate chain in header",
-        );
-    }
-
-    const leafCert = new X509Certificate(Buffer.from(x5c[0], "base64"));
-    const key = leafCert.publicKey;
-    const alg = typeof header.alg === "string" ? header.alg : "ES256";
-
-    return async (data: string, signature: string) => {
-        try {
-            const verifier = createVerify("SHA256");
-            verifier.update(data);
-            verifier.end();
-
-            const signatureBytes = Buffer.from(base64url.decode(signature));
-            if (alg.startsWith("ES")) {
-                return verifier.verify(
-                    { key, dsaEncoding: "ieee-p1363" },
-                    signatureBytes,
-                );
-            }
-
-            return verifier.verify(key, signatureBytes);
-        } catch {
-            return false;
+/** {@link readSchemaMetadataSignature}, with its refusals as HTTP 400. */
+function readSignature(signedJwt: string): SchemaMetadataSignature {
+    try {
+        return readSchemaMetadataSignature(signedJwt);
+    } catch (error) {
+        if (error instanceof SchemaMetadataSignatureError) {
+            throw new BadRequestException(error.message);
         }
-    };
+        throw error;
+    }
 }

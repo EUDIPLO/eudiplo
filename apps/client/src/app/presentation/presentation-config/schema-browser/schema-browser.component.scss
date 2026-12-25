@@ -46,3 +46,22 @@
 .error-card {
   border-left: 4px solid var(--eudiplo-danger);
 }
+
+.origin code {
+  overflow-wrap: anywhere;
+}
+
+.unverified-signer {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--eudiplo-warning);
+  background: var(--eudiplo-warning-subtle);
+
+  mat-icon {
+    flex: none;
+    color: var(--eudiplo-warning);
+  }
+}

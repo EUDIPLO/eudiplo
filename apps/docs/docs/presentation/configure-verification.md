@@ -22,6 +22,10 @@ Open **Credential Verification → Verification Configs** and choose **Create co
 
 **Import from Issuer** and **Import from Schema** load the URL through the EUDIPLO server, under the [outbound URL policy](../operate/outbound-requests.md). A redirect to another origin (scheme, host or port) is refused, so enter the final URL. **Import from Issuer** also refuses metadata whose `credential_issuer` is not the issuer you entered. When a download fails, the dialog names no details; the server log has the reason.
 
+Schema metadata is a signed JWT that brings the certificate of its signer. EUDIPLO checks the signature (ES256, ES384, ES512 or RS256, matching the key of the certificate) and the digest of each schema the JWT references (of the type metadata a schema `extends` only when it carries `extends#integrity`), but not the certificate: no trust anchor is configured for schema catalogs. The dialog of **Import from Schema** therefore shows the subject of the certificate as **Signer not verified**, and the API returns it as `signer.subject` with `signer.verified: false`. Import only from a URL you trust, and check which issuers the query accepts before you save: **Issuer trust** of each credential, or its `trusted_authorities` in the DCQL JSON.
+
+A trust list that the schema names (`etsi_tl`) arrives as a plain URL, and a path into an array may contain `null`. A query with either opens as JSON and cannot be saved as it is: replace the URL with a [trust list reference](dcql.md#accept-only-trusted-issuers), and end the path before `null`. Trusted authorities of the type `x509` are not imported. A schema larger than 256 KiB, nested deeper than 64 levels or with more than 10,000 values is refused.
+
 **Switch to editor** shows all sections at once; existing configurations open in this mode. **Use guided setup** returns to the steps. Both modes edit the same form.
 
 ### Visual query builder and JSON
