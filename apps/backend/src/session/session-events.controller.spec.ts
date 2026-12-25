@@ -150,7 +150,7 @@ describe("SessionEventsController", () => {
         expect(events.getSessionEvents).not.toHaveBeenCalled();
     });
 
-    it("takes a slot before the session is read and until the signal aborts", async () => {
+    it("takes a slot before the session is read", async () => {
         const { controller, sessions, slots } = createController();
         const take = vi.spyOn(slots, "take");
         const caller = token([Role.IssuanceOffer]);

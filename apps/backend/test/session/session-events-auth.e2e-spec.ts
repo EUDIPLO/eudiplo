@@ -8,6 +8,7 @@ import type {
     InternalTokenPayload,
     TokenPayload,
 } from "../../src/auth/token.decorator.js";
+import { SessionStore } from "../../src/session/application/session-store.js";
 import { SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS } from "../../src/session/session-events.service.js";
 import {
     MAX_SESSION_STREAMS_PER_CLIENT,
@@ -349,7 +350,8 @@ describe("Session events authorization", () => {
         const token = await ctx.app
             .get(JwtService, { strict: false })
             .generateToken(claims as InternalTokenPayload, {
-                expiresInSeconds: 5,
+                // Long enough to open the stream on a slow machine.
+                expiresInSeconds: 8,
                 subject: claims.sub!,
             });
 
@@ -378,13 +380,18 @@ describe("Session events authorization", () => {
         } finally {
             others.abort();
         }
-    });
+    }, 30_000);
 
     test("ends the stream of a deleted client at the next access check", async () => {
         const clientId = "events-deleted";
         const token = await clientToken(ctx.app, ctx.authToken, clientId, [
             Role.IssuanceOffer,
         ]);
+        // Read when the stream opens and at the end of each access check.
+        const reads = vi.spyOn(
+            ctx.app.get(SessionStore, { strict: false }),
+            "getForReader",
+        );
         // The server runs in this process; only intervals are faked.
         vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
         try {
@@ -396,6 +403,14 @@ describe("Session events authorization", () => {
             await vi.advanceTimersByTimeAsync(
                 SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
             );
+            await vi.waitFor(
+                () =>
+                    expect(
+                        reads.mock.settledResults.map(({ type }) => type),
+                    ).toEqual(["fulfilled", "fulfilled"]),
+                5_000,
+            );
+            // Time for the end of the stream to arrive, if there were one.
             await new Promise((resolve) => setTimeout(resolve, 200));
             expect(ended).toBe(false);
 
@@ -410,6 +425,7 @@ describe("Session events authorization", () => {
             expect(await stream.ended).toContain('"status":"active"');
         } finally {
             vi.useRealTimers();
+            reads.mockRestore();
         }
     });
 });

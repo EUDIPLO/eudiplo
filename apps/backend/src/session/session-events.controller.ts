@@ -88,8 +88,9 @@ export class SessionEventsController {
      * - cancelled: Session cancelled through the API
      *
      * After a terminal status (completed, expired, failed, cancelled) the
-     * stream ends. It also ends when the access token expires and, within
-     * half a minute, when the token no longer gives access to the session.
+     * stream ends. It also ends when the session is deleted, when the access
+     * token expires and, within half a minute, when the token no longer
+     * gives access to the session.
      * Changes processed by another backend instance arrive within a few
      * seconds.
      *
@@ -106,7 +107,7 @@ export class SessionEventsController {
             "Server-Sent Events endpoint for real-time session status updates. " +
             "The first event carries the current status; the stream ends after " +
             "a terminal status (completed, expired, failed, cancelled), when the " +
-            "access token expires, and within 30 seconds after the token is no " +
+            "session is deleted, when the access token expires, and within 30 seconds after the token is no " +
             "longer accepted or no longer covers the session. " +
             "Authorized like GET /session/{id}: send the token in the Authorization header.",
     })

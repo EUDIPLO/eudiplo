@@ -1325,7 +1325,7 @@ export const sessionConfigControllerUpdateConfig = <ThrowOnError extends boolean
 /**
  * Subscribe to session status updates
  *
- * Server-Sent Events endpoint for real-time session status updates. The first event carries the current status; the stream ends after a terminal status (completed, expired, failed, cancelled), when the access token expires, and within 30 seconds after the token is no longer accepted or no longer covers the session. Authorized like GET /session/{id}: send the token in the Authorization header.
+ * Server-Sent Events endpoint for real-time session status updates. The first event carries the current status; the stream ends after a terminal status (completed, expired, failed, cancelled), when the session is deleted, when the access token expires, and within 30 seconds after the token is no longer accepted or no longer covers the session. Authorized like GET /session/{id}: send the token in the Authorization header.
  */
 export const sessionEventsControllerSubscribeToSessionEvents = <ThrowOnError extends boolean = true>(options: Options<SessionEventsControllerSubscribeToSessionEventsData, ThrowOnError, SessionEventsControllerSubscribeToSessionEventsResponse>): Promise<ServerSentEventsResult<SessionEventsControllerSubscribeToSessionEventsResponses>> => (options.client ?? client).sse.get<SessionEventsControllerSubscribeToSessionEventsResponses, SessionEventsControllerSubscribeToSessionEventsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
