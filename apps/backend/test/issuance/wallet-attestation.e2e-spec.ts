@@ -13,7 +13,11 @@ import {
     SignatureAlgorithm,
 } from "@owf/mdoc";
 import { BitsPerStatus, StatusList } from "@owf/token-status-list";
-import { X509Certificate } from "@peculiar/x509";
+import {
+    BasicConstraintsExtension,
+    X509Certificate,
+    X509CertificateGenerator,
+} from "@peculiar/x509";
 import {
     exportJWK,
     generateKeyPair,
@@ -42,6 +46,7 @@ import { TrustStoreService } from "../../src/trust/trust-store.service.js";
 import { mdocContext } from "../../src/verifier/presentations/mdoc-context.js";
 import {
     certificateFailure,
+    currentPeriod,
     outsideStates,
     periodsOutside,
 } from "../trust/attestation-certificate-periods.fixture.js";
@@ -1053,6 +1058,190 @@ describe("Issuance - Wallet Attestation", () => {
             nock.cleanAll();
         },
     );
+
+    test("should accept a wallet attestation at the token endpoint when x5c goes past a listed intermediate CA to an unlisted expired root", async () => {
+        const generateKeys = () =>
+            globalThis.crypto.subtle.generateKey(
+                { name: "ECDSA", namedCurve: "P-256" },
+                true,
+                ["sign", "verify"],
+            ) as Promise<CryptoKeyPair>;
+        const rootKeys = await generateKeys();
+        const unlistedRoot = await X509CertificateGenerator.createSelfSigned(
+            {
+                serialNumber: "01",
+                name: "CN=Unlisted Wallet Root CA",
+                ...periodsOutside.expired(),
+                keys: rootKeys,
+                signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+                extensions: [new BasicConstraintsExtension(true, 0, true)],
+            },
+            globalThis.crypto,
+        );
+        const intermediateKeys = await generateKeys();
+        const listedIntermediate = await X509CertificateGenerator.create(
+            {
+                serialNumber: "02",
+                subject: "CN=Listed Wallet Intermediate CA",
+                issuer: unlistedRoot.subject,
+                ...currentPeriod(),
+                publicKey: intermediateKeys.publicKey,
+                signingKey: rootKeys.privateKey,
+                signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+                extensions: [
+                    new BasicConstraintsExtension(true, undefined, true),
+                ],
+            },
+            globalThis.crypto,
+        );
+        const signerKeys = await generateKeys();
+        const signerLeaf = await X509CertificateGenerator.create(
+            {
+                serialNumber: "03",
+                subject: "CN=Wallet Attestation Signer",
+                issuer: listedIntermediate.subject,
+                ...currentPeriod(),
+                publicKey: signerKeys.publicKey,
+                signingKey: intermediateKeys.privateKey,
+                signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+                extensions: [
+                    new BasicConstraintsExtension(false, undefined, true),
+                ],
+            },
+            globalThis.crypto,
+        );
+
+        const trustListUrl =
+            "http://localhost:8787/wallet-providers-intermediate-ca";
+        const currentConfig = await request(app.getHttpServer())
+            .get("/issuer/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        const walletProviderTrustLists = [
+            {
+                url: trustListUrl,
+                verifierX509Der:
+                    trustListSigningCert.certificate.toString("base64"),
+            },
+        ];
+
+        try {
+            await request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    ...currentConfig.body,
+                    walletAttestationRequired: true,
+                    walletProviderTrustLists,
+                    authorizationServers:
+                        currentConfig.body.authorizationServers.map(
+                            (server: { type: string }) => ({
+                                ...server,
+                                ...(server.type === "built-in"
+                                    ? {
+                                          walletAttestationRequired: true,
+                                          walletProviderTrustLists,
+                                      }
+                                    : {}),
+                            }),
+                        ),
+                } as IssuanceDto)
+                .expect(201);
+
+            const trustListJwt = await createMockTrustListJwt(
+                trustListSigningCert,
+                listedIntermediate,
+                "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance",
+            );
+            const nockScope = nock("http://localhost:8787")
+                .get("/wallet-providers-intermediate-ca")
+                .reply(200, trustListJwt, {
+                    "Content-Type": "application/jwt",
+                });
+
+            const offerResponse = await request(app.getHttpServer())
+                .post("/issuer/offer")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    response_type: "uri",
+                    credentialConfigurationIds: ["pid-no-key"],
+                    flow: "pre_authorized_code",
+                })
+                .expect(201);
+
+            const holderKeyPair = await generateKeyPair("ES256", {
+                extractable: true,
+            });
+            const holderPrivateKeyJwk = await exportJWK(
+                holderKeyPair.privateKey,
+            );
+            const holderPublicKeyJwk = await exportJWK(holderKeyPair.publicKey);
+            holderPublicKeyJwk.alg = "ES256";
+            holderPublicKeyJwk.use = "sig";
+
+            const anonymousClient = new Openid4vciClient({
+                callbacks: {
+                    ...callbacks,
+                    clientAuthentication: clientAuthenticationAnonymous(),
+                    signJws: getSignJwsCallback([holderPrivateKeyJwk as Jwk]),
+                },
+            });
+            const credentialOffer = await anonymousClient.resolveCredentialOffer(
+                offerResponse.body.uri,
+            );
+            const issuerMetadata = await anonymousClient.resolveIssuerMetadata(
+                credentialOffer.credential_issuer,
+            );
+            const authServerUrl =
+                issuerMetadata.authorizationServers?.[0]?.issuer ||
+                credentialOffer.credential_issuer;
+
+            const clientAttestationJwt = await createWalletAttestationJwt({
+                walletProviderCert: signerLeaf,
+                walletProviderKey: signerKeys.privateKey,
+                holderPublicKey: holderPublicKeyJwk as Jwk,
+                authorizationServer: authServerUrl,
+                chain: [signerLeaf, listedIntermediate, unlistedRoot],
+            });
+            const clientWithAttestation = new Openid4vciClient({
+                callbacks: {
+                    ...callbacks,
+                    clientAuthentication:
+                        clientAuthenticationClientAttestationJwt({
+                            clientAttestationJwt,
+                            callbacks: {
+                                signJws: getSignJwsCallback([
+                                    holderPrivateKeyJwk as Jwk,
+                                ]),
+                                generateRandom: callbacks.generateRandom,
+                            },
+                        }),
+                    signJws: getSignJwsCallback([holderPrivateKeyJwk as Jwk]),
+                },
+            });
+
+            const tokenResult =
+                await clientWithAttestation.retrievePreAuthorizedCodeAccessTokenFromOffer(
+                    {
+                        credentialOffer,
+                        issuerMetadata,
+                    },
+                );
+
+            expect(tokenResult.accessTokenResponse.access_token).toBeDefined();
+            expect(nockScope.isDone()).toBe(true);
+        } finally {
+            await request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send(currentConfig.body)
+                .expect(201);
+        }
+    }, 30000);
 
     describe("wallet-provider lists read by the rules of their LoTEType", () => {
         const walletProvidersList =
