@@ -15,6 +15,7 @@ import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialE
 import { isConfigAllowListLimited } from "../../auth/client/domain/config-allow-list.js";
 import { hashAuthorizationCode } from "../../issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 import { StatusMapping } from "../../issuer/status-list/entities/status-mapping.entity.js";
+import { uuidTextExpression } from "../../shared/utils/uuid-text.js";
 import type {
     ExternalAuthorization,
     NewSession,
@@ -63,7 +64,11 @@ import type {
  * A legal hold names the session `s` or its reference. Identifiers are quoted
  * for PostgreSQL; `id` is a uuid there, the hold's `sessionId` a varchar.
  */
-const NOT_HELD = `NOT EXISTS (SELECT 1 FROM "legal_hold" "h" WHERE "h"."tenantId" = s.tenantId AND ("h"."sessionId" = CAST(s.id AS varchar) OR "h"."reference" = s.reference))`;
+function notHeld(postgres: boolean): string {
+    const holdId = uuidTextExpression('"h"."sessionId"', postgres);
+    // Separate anti-joins let PostgreSQL hash normalized IDs once per hold.
+    return `NOT EXISTS (SELECT 1 FROM "legal_hold" "h" WHERE "h"."tenantId" = s.tenantId AND ${holdId} = CAST(s.id AS varchar)) AND NOT EXISTS (SELECT 1 FROM "legal_hold" "h" WHERE "h"."tenantId" = s.tenantId AND "h"."reference" = s.reference)`;
+}
 
 /** The session `s` is an issuance session with status entries. */
 const IS_ISSUANCE_RECORD = `s.requestId IS NULL AND EXISTS (SELECT 1 FROM "status_mapping" "m" WHERE "m"."tenantId" = s.tenantId AND "m"."sessionId" = CAST(s.id AS varchar))`;
@@ -134,6 +139,10 @@ function typeWhere(type?: SessionType): FindOptionsWhere<Session> {
 @Injectable()
 export class TypeOrmSessionRepository implements SessionRepository {
     private readonly logger = new Logger(TypeOrmSessionRepository.name);
+
+    private get postgres(): boolean {
+        return this.sessions.manager.connection.options.type === "postgres";
+    }
 
     constructor(
         @InjectRepository(Session)
@@ -620,7 +629,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             .select("s.id")
             .where("s.tenantId = :tenantId", { tenantId })
             .andWhere("s.id = :sessionId", { sessionId })
-            .andWhere(NOT_HELD);
+            .andWhere(notHeld(this.postgres));
         if (type === "issuance") session.andWhere("s.requestId IS NULL");
         else if (type === "presentation")
             session.andWhere("s.requestId IS NOT NULL");
@@ -731,7 +740,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             .createQueryBuilder("s")
             .select("s.id")
             .where("s.claimsExpireAt < :now", { now })
-            .andWhere(NOT_HELD);
+            .andWhere(notHeld(this.postgres));
         // The end is cleared too, so a session is selected only once.
         const affected = await this.clearColumnsOf(due, [
             ...CLAIM_COLUMNS,
@@ -778,7 +787,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             .createQueryBuilder("s")
             .select("s.id")
             .where("s.tenantId = :tenantId", { tenantId })
-            .andWhere(NOT_HELD);
+            .andWhere(notHeld(this.postgres));
         const result = await this.sessions.manager
             .getRepository(SessionLogEntry)
             .createQueryBuilder()
@@ -810,17 +819,26 @@ export class TypeOrmSessionRepository implements SessionRepository {
                     .filter((reference): reference is string => !!reference),
             ),
         ];
-        const holds = await this.sessions.manager
+        const holdId = uuidTextExpression("h.sessionId", this.postgres);
+        const held = this.sessions.manager
             .getRepository(LegalHold)
-            .find({
-                where: [
-                    { tenantId, sessionId: In(ids) },
-                    ...(references.length > 0
-                        ? [{ tenantId, reference: In(references) }]
-                        : []),
-                ],
-                select: { id: true, sessionId: true, reference: true },
-            });
+            .createQueryBuilder("h")
+            .select(holdId, "sessionId")
+            .addSelect("h.reference", "reference")
+            .where("h.tenantId = :tenantId", { tenantId })
+            .andWhere(
+                new Brackets((qb) => {
+                    qb.where(`${holdId} IN (:...ids)`, { ids });
+                    if (references.length > 0)
+                        qb.orWhere("h.reference IN (:...references)", {
+                            references,
+                        });
+                }),
+            );
+        const holds = await held.getRawMany<{
+            sessionId: string | null;
+            reference: string | null;
+        }>();
         const heldIds = new Set(holds.map((hold) => hold.sessionId));
         const heldReferences = new Set(holds.map((hold) => hold.reference));
         const issuanceIds = sessions
@@ -869,7 +887,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
             .select("s.id")
             .where("s.tenantId = :tenantId", { tenantId })
             .andWhere("s.createdAt < :cutoff", { cutoff })
-            .andWhere(NOT_HELD);
+            .andWhere(notHeld(this.postgres));
     }
 
     /** Set the columns to NULL on the retention candidates that still have a value in one. */

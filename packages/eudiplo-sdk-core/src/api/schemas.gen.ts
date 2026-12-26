@@ -13883,9 +13883,8 @@ export const CreateLegalHoldDtoSchema = {
     properties: {
         sessionId: {
             type: 'string',
-            minLength: 1,
-            maxLength: 255,
-            description: 'The session to hold. Name exactly one of sessionId or reference.'
+            pattern: '^\\s*([0-9a-fA-F]{4}(-?[0-9a-fA-F]{4}){7}|[{][0-9a-fA-F]{4}(-?[0-9a-fA-F]{4}){7}[}])\\s*$',
+            description: 'The UUID of a stored session to hold. PostgreSQL UUID spellings are accepted; SQLite requires the exact stored ID. Name exactly one of sessionId or reference.'
         },
         reference: {
             type: 'string',
