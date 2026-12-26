@@ -1,8 +1,29 @@
-import { createVerify, X509Certificate } from "node:crypto";
-import { BadRequestException, Injectable } from "@nestjs/common";
+import {
+    BadRequestException,
+    HttpException,
+    Injectable,
+    Logger,
+} from "@nestjs/common";
 import * as eudiAttestationSchema from "@owf/eudi-attestation-schema";
-import { type AttestationFormat } from "@owf/eudi-attestation-schema";
-import { base64url, decodeJwt, decodeProtectedHeader } from "jose";
+import {
+    type AttestationFormat,
+    AttestationFormatValues,
+} from "@owf/eudi-attestation-schema";
+import { decodeJwt } from "jose";
+import {
+    createSchemaLimiter,
+    MAX_SCHEMA_BYTES,
+    MAX_TYPE_METADATA_EXTENDS,
+} from "../domain/referenced-schema-limits.js";
+import {
+    readSchemaMetadataSignature,
+    type SchemaMetadataSignature,
+    SchemaMetadataSignatureError,
+} from "../domain/schema-metadata-signature.js";
+import {
+    type CredentialIssuerMetadata,
+    CredentialIssuerMetadataSchema,
+} from "../schemas/credential-issuer-metadata.schema.js";
 import { MetadataFetchService } from "./metadata-fetch.service.js";
 
 type BuildDcqlFromSchemaMetaResult = {
@@ -39,6 +60,7 @@ type ResolvedSchemaMetadataPayload = {
 
 type ResolvedSchemaMetadata = {
     signedJwt: string;
+    signer: { subject: string; verified: boolean };
     schema: ResolvedSchemaMetadataPayload;
 };
 
@@ -72,6 +94,10 @@ type VerifiedSchemaMeta = {
     dcql: BuildDcqlFromSchemaMetaResult;
 };
 
+/** Limits of the JWT itself; a catalog entry has one schema per format. */
+const MAX_SCHEMA_METADATA_JWT_LENGTH = 256 * 1024;
+const MAX_SCHEMA_URIS = 16;
+
 /**
  * The installed `@owf/eudi-attestation-schema` either offers the combined
  * `verifyResolveAndBuildDcql` or the three individual steps.
@@ -83,6 +109,7 @@ type SchemaMetaSdkCompat = {
         selectedFormats: AttestationFormat[];
         resolve: (uri: string) => Promise<{ content: string | object }>;
         verifyIntegrity?: boolean;
+        maxExtendsDepth?: number;
         includeTrustedAuthorities?: boolean;
     }) => Promise<VerifiedSchemaMeta>;
     verifySchemaMeta?: (options: {
@@ -93,6 +120,7 @@ type SchemaMetaSdkCompat = {
         schemaMeta: unknown;
         selectedFormats: AttestationFormat[];
         resolve: (uri: string) => Promise<{ content: string | object }>;
+        maxExtendsDepth?: number;
     }) => Promise<ResolvedSchemaReference[]>;
     buildDcqlFromSchemaMeta?: (options: {
         schemaMeta: unknown;
@@ -109,30 +137,60 @@ type SchemaMetaSdkCompat = {
  */
 @Injectable()
 export class MetadataImportService {
+    private readonly logger = new Logger(MetadataImportService.name);
+
     constructor(private readonly metadataFetchService: MetadataFetchService) {}
 
     /**
      * Resolve OID4VCI credential issuer metadata server-side.
      * This is used by the web client to avoid browser CORS restrictions.
+     * Only the known members are returned, and only when the document names
+     * the requested issuer, so the route does not read other JSON resources.
      */
-    async resolveCredentialIssuerMetadata(issuerUrl: string) {
+    async resolveCredentialIssuerMetadata(
+        issuerUrl: string,
+    ): Promise<CredentialIssuerMetadata> {
         const metadataUrl =
             this.metadataFetchService.buildCredentialIssuerMetadataUrl(
                 issuerUrl,
             );
-        const metadata = await this.metadataFetchService.fetch(metadataUrl);
+        const result = CredentialIssuerMetadataSchema.safeParse(
+            await this.metadataFetchService.fetch(metadataUrl),
+        );
 
-        if (!metadata || typeof metadata !== "object") {
+        if (!result.success) {
+            const members = result.error.issues.map(({ path }) =>
+                path.length ? path.join(".") : "document",
+            );
+            this.logger.warn(
+                `Metadata from ${metadataUrl} is no credential issuer metadata, invalid: ${JSON.stringify(members).slice(0, 500)}`,
+            );
             throw new BadRequestException(
-                `Issuer metadata response from ${metadataUrl} is invalid`,
+                "The response is not valid credential issuer metadata",
             );
         }
 
-        return metadata;
+        const { credential_issuer: credentialIssuer } = result.data;
+        if (
+            !this.metadataFetchService.isRequestedIssuer(
+                issuerUrl,
+                credentialIssuer,
+            )
+        ) {
+            this.logger.warn(
+                `Metadata from ${metadataUrl} names another credential_issuer: ${JSON.stringify(credentialIssuer).slice(0, 500)}`,
+            );
+            throw new BadRequestException(
+                "The credential_issuer of the metadata is not the requested issuer. Enter the URL the issuer publishes as its credential_issuer.",
+            );
+        }
+
+        return result.data;
     }
 
     /**
-     * Resolve schema metadata from a URL and verify its signed JWT.
+     * Resolve schema metadata from a URL and check its signed JWT, whose
+     * signer stays unverified (see {@link readSchemaMetadataSignature}).
      * Returns normalized fields that can be used to build a DCQL query.
      */
     async resolveSchemaMetadata(
@@ -143,7 +201,7 @@ export class MetadataImportService {
 
         if (!response || typeof response !== "object") {
             throw new BadRequestException(
-                `Schema metadata response from ${schemaMetadataUrl} is invalid`,
+                "The schema metadata response is invalid",
             );
         }
 
@@ -202,8 +260,10 @@ export class MetadataImportService {
     }
 
     /**
-     * Verify the schema metadata JWT against its x5c leaf certificate, resolve
-     * the referenced schemas and build the DCQL query.
+     * Check the signature of the schema metadata JWT with the certificate it
+     * carries, resolve the referenced schemas and build the DCQL query. No
+     * trust anchor is configured for schema catalogs, so the result names the
+     * signer as unverified.
      */
     private async verifyAndResolve(
         signedJwt: string,
@@ -212,6 +272,9 @@ export class MetadataImportService {
             "name" | "description" | "category" | "tags"
         >,
     ): Promise<ResolvedSchemaMetadata> {
+        if (signedJwt.length > MAX_SCHEMA_METADATA_JWT_LENGTH) {
+            throw new BadRequestException("Schema metadata JWT is too large");
+        }
         const allFormats = deriveSchemaMetadataFormatsFromJwt(signedJwt);
 
         if (allFormats.length === 0) {
@@ -220,29 +283,24 @@ export class MetadataImportService {
             );
         }
 
-        const verifier = buildSchemaMetadataVerifier(signedJwt);
-        const selectedFormats = allFormats as AttestationFormat[];
+        const { signerSubject, verify } = readSignature(signedJwt);
+        // The SDK checks the digest the JWT names over the body as sent, so it
+        // must not be parsed here.
+        const withinLimits = createSchemaLimiter();
         const resolve = async (uri: string) => ({
-            content: await this.metadataFetchService.fetch(uri),
+            content: withinLimits(
+                await this.metadataFetchService.fetchText(
+                    uri,
+                    MAX_SCHEMA_BYTES,
+                ),
+            ),
         });
-        const schemaMetaSdk =
-            eudiAttestationSchema as unknown as SchemaMetaSdkCompat;
-        const resolved =
-            typeof schemaMetaSdk.verifyResolveAndBuildDcql === "function"
-                ? await schemaMetaSdk.verifyResolveAndBuildDcql({
-                      jws: signedJwt,
-                      verifier,
-                      selectedFormats,
-                      resolve,
-                      includeTrustedAuthorities: true,
-                  })
-                : await verifyResolveAndBuildDcqlInSteps(
-                      schemaMetaSdk,
-                      signedJwt,
-                      verifier,
-                      selectedFormats,
-                      resolve,
-                  );
+        const resolved = await this.verifyAndBuildDcql(
+            signedJwt,
+            verify,
+            allFormats,
+            resolve,
+        );
 
         const payload = resolved.verified.payload;
         const id = typeof payload.id === "string" ? payload.id : undefined;
@@ -254,6 +312,7 @@ export class MetadataImportService {
 
         return {
             signedJwt,
+            signer: { subject: signerSubject, verified: false },
             schema: {
                 id,
                 version: payload.version,
@@ -283,6 +342,47 @@ export class MetadataImportService {
             },
         };
     }
+
+    /**
+     * Runs the SDK, whose errors quote the referenced documents: they are
+     * logged, and the caller only learns that the metadata is invalid.
+     */
+    private async verifyAndBuildDcql(
+        signedJwt: string,
+        verifier: SchemaMetadataVerifier,
+        selectedFormats: AttestationFormat[],
+        resolve: (uri: string) => Promise<{ content: string | object }>,
+    ): Promise<VerifiedSchemaMeta> {
+        const schemaMetaSdk =
+            eudiAttestationSchema as unknown as SchemaMetaSdkCompat;
+        try {
+            return typeof schemaMetaSdk.verifyResolveAndBuildDcql === "function"
+                ? await schemaMetaSdk.verifyResolveAndBuildDcql({
+                      jws: signedJwt,
+                      verifier,
+                      selectedFormats,
+                      resolve,
+                      maxExtendsDepth: MAX_TYPE_METADATA_EXTENDS,
+                      includeTrustedAuthorities: true,
+                  })
+                : await verifyResolveAndBuildDcqlInSteps(
+                      schemaMetaSdk,
+                      signedJwt,
+                      verifier,
+                      selectedFormats,
+                      resolve,
+                  );
+        } catch (error) {
+            // Only of the fallback: the SDK wraps what `resolve` throws.
+            if (error instanceof HttpException) throw error;
+            this.logger.warn(
+                `Schema metadata is refused: ${JSON.stringify(error instanceof Error ? error.message : "unknown error").slice(0, 1000)}`,
+            );
+            throw new BadRequestException(
+                "The schema metadata JWT is invalid, or a schema it references could not be loaded or is invalid. The server log has the reason.",
+            );
+        }
+    }
 }
 
 async function verifyResolveAndBuildDcqlInSteps(
@@ -310,6 +410,7 @@ async function verifyResolveAndBuildDcqlInSteps(
         schemaMeta: verified.payload,
         selectedFormats,
         resolve,
+        maxExtendsDepth: MAX_TYPE_METADATA_EXTENDS,
     });
     const dcql = schemaMetaSdk.buildDcqlFromSchemaMeta({
         schemaMeta: verified.payload,
@@ -321,7 +422,13 @@ async function verifyResolveAndBuildDcqlInSteps(
     return { verified, resolvedReferences, dcql };
 }
 
-function deriveSchemaMetadataFormatsFromJwt(signedJwt: string): string[] {
+/**
+ * The formats the JWT names that the SDK knows. Each becomes one credential of
+ * the query, so names it does not know are left out.
+ */
+function deriveSchemaMetadataFormatsFromJwt(
+    signedJwt: string,
+): AttestationFormat[] {
     let payload: Record<string, unknown>;
 
     try {
@@ -332,61 +439,30 @@ function deriveSchemaMetadataFormatsFromJwt(signedJwt: string): string[] {
         );
     }
 
-    const supportedFormats = Array.isArray(payload.supportedFormats)
-        ? payload.supportedFormats.filter(
-              (format): format is string => typeof format === "string",
-          )
-        : [];
-
-    const schemaURIs = Array.isArray(payload.schemaURIs)
-        ? (payload.schemaURIs as Array<{
-              formatIdentifier?: string;
-              format?: string;
-          }>)
-        : [];
-
-    const schemaUriFormats = schemaURIs
-        .map((entry) => entry.formatIdentifier ?? entry.format)
-        .filter((format): format is string => typeof format === "string");
-
-    return Array.from(new Set([...supportedFormats, ...schemaUriFormats]));
-}
-
-function buildSchemaMetadataVerifier(
-    signedJwt: string,
-): SchemaMetadataVerifier {
-    const header = decodeProtectedHeader(signedJwt);
-    const x5c = Array.isArray(header.x5c)
-        ? header.x5c.filter((cert): cert is string => typeof cert === "string")
-        : [];
-
-    if (x5c.length === 0) {
+    const { supportedFormats, schemaURIs } = payload;
+    if (Array.isArray(schemaURIs) && schemaURIs.length > MAX_SCHEMA_URIS) {
         throw new BadRequestException(
-            "Schema metadata JWT does not contain x5c certificate chain in header",
+            `Schema metadata JWT references more than ${MAX_SCHEMA_URIS} schemas`,
         );
     }
 
-    const leafCert = new X509Certificate(Buffer.from(x5c[0], "base64"));
-    const key = leafCert.publicKey;
-    const alg = typeof header.alg === "string" ? header.alg : "ES256";
+    const named = new Set<unknown>([
+        ...(Array.isArray(supportedFormats) ? supportedFormats : []),
+        ...(Array.isArray(schemaURIs) ? schemaURIs : []).map(
+            (entry) => entry?.formatIdentifier ?? entry?.format,
+        ),
+    ]);
+    return AttestationFormatValues.filter((format) => named.has(format));
+}
 
-    return async (data: string, signature: string) => {
-        try {
-            const verifier = createVerify("SHA256");
-            verifier.update(data);
-            verifier.end();
-
-            const signatureBytes = Buffer.from(base64url.decode(signature));
-            if (alg.startsWith("ES")) {
-                return verifier.verify(
-                    { key, dsaEncoding: "ieee-p1363" },
-                    signatureBytes,
-                );
-            }
-
-            return verifier.verify(key, signatureBytes);
-        } catch {
-            return false;
+/** {@link readSchemaMetadataSignature}, with its refusals as HTTP 400. */
+function readSignature(signedJwt: string): SchemaMetadataSignature {
+    try {
+        return readSchemaMetadataSignature(signedJwt);
+    } catch (error) {
+        if (error instanceof SchemaMetadataSignatureError) {
+            throw new BadRequestException(error.message);
         }
-    };
+        throw error;
+    }
 }

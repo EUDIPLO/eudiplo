@@ -53,12 +53,12 @@ export class PresentationManagementController {
      * Resolve external OID4VCI issuer metadata server-side.
      * This avoids browser CORS limitations when browsing issuer metadata.
      */
-    @Secured([Role.PresentationRequest])
+    @Secured([Role.Presentations])
     @Post("issuer-metadata/resolve")
     @ApiOperation({
         summary: "Resolve external issuer metadata",
         description:
-            "Fetches OpenID4VCI credential issuer metadata from an external issuer URL on the server side.",
+            "Fetches OpenID4VCI credential issuer metadata from an external issuer URL on the server side. The response is limited to the members listed here, and its credential_issuer is the requested issuer. A redirect to another origin is refused.",
     })
     @ApiBody({ type: ResolveIssuerMetadataDto })
     @ApiResponse({
@@ -68,7 +68,8 @@ export class PresentationManagementController {
     })
     @ApiResponse({
         status: 400,
-        description: "Invalid issuer URL or metadata could not be resolved",
+        description:
+            "Invalid issuer URL, the metadata could not be loaded or is invalid, or its credential_issuer is not the requested issuer. The server log has the reason of a failed download.",
     })
     async resolveIssuerMetadata(@Body() body: ResolveIssuerMetadataDto) {
         return this.metadataImportService.resolveCredentialIssuerMetadata(
@@ -81,12 +82,12 @@ export class PresentationManagementController {
      * This avoids browser CORS limitations when importing schema metadata
      * directly from registrar URLs.
      */
-    @Secured([Role.PresentationRequest])
+    @Secured([Role.Presentations])
     @Post("schema-metadata/resolve")
     @ApiOperation({
         summary: "Resolve external schema metadata",
         description:
-            "Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import.",
+            "Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import. A redirect to another origin is refused. The signature is checked with the certificate in the x5c header of the JWT only: that certificate is not verified, so the response does not show who published the schema.",
     })
     @ApiBody({ type: ResolveSchemaMetadataDto })
     @ApiResponse({
@@ -110,12 +111,12 @@ export class PresentationManagementController {
      * This endpoint accepts a signed JWT and resolves it into DCQL and references
      * without requiring a URL fetch. Useful for resolving catalog entries.
      */
-    @Secured([Role.PresentationRequest])
+    @Secured([Role.Presentations])
     @Post("schema-metadata/resolve-jwt")
     @ApiOperation({
         summary: "Resolve schema metadata JWT",
         description:
-            "Validates and resolves a signed schema metadata JWT directly, building DCQL and resolving schema references. Useful for resolving catalog entries without requiring external URL accessibility.",
+            "Resolves a signed schema metadata JWT directly, building DCQL and resolving schema references. Useful for resolving catalog entries without requiring external URL accessibility. The signature is checked with the certificate in the x5c header of the JWT only: that certificate is not verified, so the response does not show who published the schema.",
     })
     @ApiBody({ type: ResolveSchemaMetadataJwtDto })
     @ApiResponse({
