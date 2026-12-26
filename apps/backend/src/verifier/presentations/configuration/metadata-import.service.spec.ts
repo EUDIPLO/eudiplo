@@ -131,6 +131,26 @@ describe("MetadataImportService", () => {
             ).resolves.toEqual(metadata);
         });
 
+        it("keeps every optional member of the response", async () => {
+            const complete = {
+                ...metadata,
+                authorization_servers: ["https://as.example"],
+                authorization_server: "https://as.example",
+                notification_endpoint: `${ISSUER}/notification`,
+                batch_credential_issuance: { batch_size: 10 },
+                status_list_aggregation_endpoint: `${ISSUER}/status-lists`,
+                credential_response_encryption: {
+                    alg_values_supported: ["ECDH-ES"],
+                    enc_values_supported: ["A256GCM"],
+                    encryption_required: false,
+                },
+            };
+            bodies[METADATA_URL] = JSON.stringify(complete);
+            await expect(
+                service.resolveCredentialIssuerMetadata(ISSUER),
+            ).resolves.toEqual(complete);
+        });
+
         it("drops an optional member of the wrong shape", async () => {
             bodies[METADATA_URL] = JSON.stringify({
                 ...metadata,
@@ -222,6 +242,70 @@ describe("MetadataImportService", () => {
             });
         });
 
+        it("resolves an mDOC schema into namespace and element paths", async () => {
+            const body = JSON.stringify({
+                type: "object",
+                properties: {
+                    "org.example.1": {
+                        type: "object",
+                        properties: { given_name: { type: "string" } },
+                    },
+                },
+            });
+            bodies[SCHEMA_URL] = body;
+            const jwt = await signedSchemaMeta({
+                payload: {
+                    ...schemaMeta(),
+                    schemaURIs: [
+                        {
+                            formatIdentifier: "mso_mdoc",
+                            uri: SCHEMA_URL,
+                            integrity: sri(body),
+                            meta: { doctype_value: "org.example.pid.1" },
+                        },
+                    ],
+                },
+            });
+            const { schema } = await service.resolveSchemaMetadataJwt(jwt);
+            expect(schema.supportedFormats).toEqual(["mso_mdoc"]);
+            expect(schema.dcqlQuery.credentials).toEqual([
+                {
+                    id: "credential-1",
+                    format: "mso_mdoc",
+                    meta: { doctype_value: "org.example.pid.1" },
+                    claims: [{ path: ["org.example.1", "given_name"] }],
+                },
+            ]);
+        });
+
+        // The documentation of the import describes both.
+        it("puts etsi_tl authorities into the query as URLs, and leaves out x509", async () => {
+            const trustList = "https://trust.example/list";
+            const jwt = await signedSchemaMeta({
+                payload: {
+                    ...schemaMeta(),
+                    trustedAuthorities: [
+                        {
+                            frameworkType: "etsi_tl",
+                            value: trustList,
+                            verificationMethod: {
+                                type: "X509Certificate",
+                                x509Certificate: "AAAA",
+                            },
+                        },
+                        { frameworkType: "x509", value: "AAAA" },
+                    ],
+                },
+            });
+            const { schema } = await service.resolveSchemaMetadataJwt(jwt);
+            expect(
+                schema.trustedAuthorities.map((entry) => entry.frameworkType),
+            ).toEqual(["etsi_tl", "x509"]);
+            expect(schema.dcqlQuery.credentials[0].trusted_authorities).toEqual(
+                [{ type: "etsi_tl", values: [trustList] }],
+            );
+        });
+
         it("returns the descriptive fields of a schema metadata response", async () => {
             const url = "https://catalog.example/schema-metadata/pid";
             bodies[url] = JSON.stringify({
@@ -308,6 +392,28 @@ describe("MetadataImportService", () => {
                         await extending(sri("other")),
                     ),
                 ).rejects.toThrow(REFUSED);
+            });
+
+            it("limits the schemas of one import together, with what they extend", async () => {
+                const jwt = await extending();
+                // Alone within the limits, but the chain is not.
+                const values = new Array(6_000).fill(0);
+                for (const [url, next] of [
+                    [PARENT_URL, `${PARENT_URL}?1`],
+                    [`${PARENT_URL}?1`, undefined],
+                ] as const) {
+                    bodies[url] = JSON.stringify({
+                        vct: "urn:example:parent",
+                        extends: next,
+                        values,
+                    });
+                }
+                await expect(
+                    service.resolveSchemaMetadataJwt(jwt),
+                ).rejects.toThrow(REFUSED);
+                expect(warn).toHaveBeenCalledWith(
+                    expect.stringContaining("more than 10000 values"),
+                );
             });
 
             it("follows only four extensions", async () => {

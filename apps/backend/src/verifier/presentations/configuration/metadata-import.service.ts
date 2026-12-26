@@ -11,7 +11,7 @@ import {
 } from "@owf/eudi-attestation-schema";
 import { decodeJwt } from "jose";
 import {
-    assertWithinSchemaLimits,
+    createSchemaLimiter,
     MAX_SCHEMA_BYTES,
     MAX_TYPE_METADATA_EXTENDS,
 } from "../domain/referenced-schema-limits.js";
@@ -286,8 +286,9 @@ export class MetadataImportService {
         const { signerSubject, verify } = readSignature(signedJwt);
         // The SDK checks the digest the JWT names over the body as sent, so it
         // must not be parsed here.
+        const withinLimits = createSchemaLimiter();
         const resolve = async (uri: string) => ({
-            content: assertWithinSchemaLimits(
+            content: withinLimits(
                 await this.metadataFetchService.fetchText(
                     uri,
                     MAX_SCHEMA_BYTES,

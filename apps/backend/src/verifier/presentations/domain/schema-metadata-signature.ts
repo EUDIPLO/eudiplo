@@ -41,10 +41,9 @@ export function readSchemaMetadataSignature(
         );
     }
 
-    const certificate = readCertificate(
+    const { certificate, publicKey } = readCertificate(
         Array.isArray(x5c) ? x5c[0] : undefined,
     );
-    const { publicKey } = certificate;
     if (keyName(publicKey) !== KEY_OF_ALGORITHM[alg]) {
         throw new SchemaMetadataSignatureError(
             "The alg header of the schema metadata JWT does not match the key of its certificate",
@@ -53,7 +52,7 @@ export function readSchemaMetadataSignature(
 
     return {
         // Node puts one attribute on each line.
-        signerSubject: (certificate.subject ?? "").split("\n").join(", "),
+        signerSubject: (certificate.subject ?? "").replaceAll("\n", ", "),
         verify: async (data, signature) => {
             try {
                 await compactVerify(`${data}.${signature}`, publicKey, {
@@ -77,17 +76,22 @@ function readHeader(signedJwt: string): { alg?: unknown; x5c?: unknown } {
     }
 }
 
-function readCertificate(encoded: unknown): X509Certificate {
+function readCertificate(encoded: unknown): {
+    certificate: X509Certificate;
+    publicKey: KeyObject;
+} {
     if (typeof encoded !== "string") {
         throw new SchemaMetadataSignatureError(
             "Schema metadata JWT does not contain x5c certificate chain in header",
         );
     }
     try {
-        return new X509Certificate(Buffer.from(encoded, "base64"));
+        const certificate = new X509Certificate(Buffer.from(encoded, "base64"));
+        // The getter decodes the key, and throws when it cannot.
+        return { certificate, publicKey: certificate.publicKey };
     } catch {
         throw new SchemaMetadataSignatureError(
-            "The x5c header of the schema metadata JWT does not start with a certificate",
+            "The x5c header of the schema metadata JWT does not start with a certificate that has a readable key",
         );
     }
 }
