@@ -277,10 +277,12 @@ export class X509ValidationService {
 
     /**
      * Match the `x5c` chain of a wallet or key attestation against
-     * wallet-provider entities: the path must end at a certificate listed as
-     * a service that signs attestations
+     * wallet-provider entities: the path ends at the topmost certificate
+     * listed as a service that signs attestations
      * ({@link walletAttestationSignerServiceTypes}), not at one that only
-     * signs status lists.
+     * signs status lists. A listed CA ends the path even when `x5c` continues
+     * past it to a root the list does not name; certificates above it are not
+     * checked, though they still count toward the path size limits.
      *
      * The chain builder takes the first certificate whose subject matches
      * the issuer and whose key verifies the signature, so the order of its
@@ -360,7 +362,10 @@ export class X509ValidationService {
      * its `x5c`, with the chain builder's pool in the order that
      * {@link matchAttestationSigner} explains: the certificates the path
      * should end at (`signers`), those valid at `now` first; then the
-     * presented chain; then the other listed certificates.
+     * presented chain; then the other listed certificates. After building
+     * the path, trims it to the topmost CA in `signers` so certificates above
+     * a listed CA are not checked (they still count toward the path size
+     * limits while building).
      * @throws CertificateChainTooLong, before parsing, if `x5c` holds more
      * certificates than `MAX_CERTIFICATE_CHAIN_LENGTH`
      * @throws CertificatePathLimitExceeded if the path is longer than
@@ -368,18 +373,20 @@ export class X509ValidationService {
      * `MAX_PATH_SIGNATURE_CHECKS` signature checks
      * @throws if no certificate path can be built
      */
-    private buildAttestationPath(
+    private async buildAttestationPath(
         x5c: X5cInput,
         signers: Array<{ certValue: string }>,
         others: Array<{ certValue: string }>,
         now: Date,
     ): Promise<x509.X509Certificate[]> {
         const chain = this.parseX5c(x5c);
-        return new CertificatePathBuilder([
-            ...this.validFirst(this.parseTrustAnchors(signers), now),
+        const listedSigners = this.parseTrustAnchors(signers);
+        const path = await new CertificatePathBuilder([
+            ...this.validFirst(listedSigners, now),
             ...chain,
             ...this.parseTrustAnchors(others),
         ]).build(chain[0]);
+        return this.trimPathToListedCa(path, listedSigners);
     }
 
     /**
@@ -576,7 +583,8 @@ export class X509ValidationService {
      * @param matched The provider the attestation matched
      * @param entities All entities of the trust store, for path building
      * @param options.now The time to check at; default: the current time
-     * @returns The path, signing certificate first, and whether it matched
+     * @returns The path, signing certificate first (ending at the topmost
+     * listed signer CA when `x5c` continues past it), and whether it matched
      * one of the provider's status list signers
      * @throws CertificateChainTooLong if `x5c` holds more certificates than
      * `MAX_CERTIFICATE_CHAIN_LENGTH`
