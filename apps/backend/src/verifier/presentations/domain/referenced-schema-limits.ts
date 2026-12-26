@@ -12,7 +12,7 @@ export const MAX_SCHEMA_BYTES = 256 * 1024;
 export const MAX_SCHEMA_DEPTH = 32;
 export const MAX_SCHEMA_NAME_LENGTH = 256;
 export const MAX_IMPORT_VALUES = 10_000;
-export const MAX_IMPORT_PATH_BYTES = 1024 * 1024;
+const MAX_IMPORT_PATH_BYTES = 1024 * 1024;
 export const MAX_TYPE_METADATA_EXTENDS = 4;
 
 /** Bytes counted for an array position, which a claim path has as index or `null`. */
