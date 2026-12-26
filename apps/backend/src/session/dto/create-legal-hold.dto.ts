@@ -28,7 +28,7 @@ export class CreateLegalHoldDto extends createZodDto(CreateLegalHoldSchema) {
     @ApiPropertyOptional({
         description:
             "The UUID of a stored session to hold. PostgreSQL UUID spellings are accepted; SQLite requires the exact stored ID. Name exactly one of sessionId or reference.",
-        pattern: `^\\s*${UUID_TEXT_PATTERN.slice(1, -1)}\\s*$`,
+        pattern: String.raw`^\s*${UUID_TEXT_PATTERN.slice(1, -1)}\s*$`,
     })
     sessionId?: string;
 
