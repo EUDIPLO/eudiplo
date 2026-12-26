@@ -123,7 +123,7 @@ export async function verifiedIdTokenClaims(
 /**
  * Claims of the upstream access token, whose format is up to the provider.
  * They count only if it is a JWT that the provider signed for the user of the
- * ID token and for this client.
+ * ID token and that names no other client. One that names no client counts too.
  *
  * @returns `claims`, else the reason why a JWT is not used; neither for an
  * opaque token

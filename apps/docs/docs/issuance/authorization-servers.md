@@ -133,7 +133,7 @@ Otherwise the authorization ends: the wallet is redirected with `server_error`, 
 
 The claims of the upstream access token are added only if it is a JWT that passes the same check of signature, issuer and `exp`, names the `sub` of the ID token, and carries no `azp` or `client_id` of another client. Otherwise the sign-in continues with the ID token claims alone. For a JWT, the same logs then say why; an opaque token adds nothing. Keycloak's access tokens pass. Microsoft Entra ID issues access tokens for Microsoft Graph that only Graph can verify, so configure the claims you need for the ID token.
 
-EUDIPLO keeps the signing keys for up to 10 minutes and fetches them again when a token names an unknown key, at most every 30 seconds. After a key rotation at the provider, sign-ins continue without a change in EUDIPLO.
+EUDIPLO keeps the signing keys for up to 10 minutes and fetches them again when a token names an unknown key, at most every 30 seconds. If the provider gives every key its own `kid`, sign-ins continue after a key rotation without a change in EUDIPLO. Without that, a new key that replaces the old one can cause refused sign-ins for up to 10 minutes. If the provider publishes several keys for the token's algorithm that the `kid` does not tell apart, sign-ins are refused for as long as it does.
 
 ### Start a chained flow
 
