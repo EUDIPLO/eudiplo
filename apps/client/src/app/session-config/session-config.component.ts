@@ -7,7 +7,13 @@ import {
   OnInit,
   ViewChild,
 } from '@angular/core';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import {
+  FormBuilder,
+  FormGroup,
+  ReactiveFormsModule,
+  type ValidatorFn,
+  Validators,
+} from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -18,7 +24,11 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { SessionConfigService, SessionCleanupMode, cleanupModes } from './session-config.service';
-import { SessionStorageConfig, UpdateSessionConfigDto } from '@eudiplo/sdk-core';
+import {
+  SessionRetentionDto,
+  SessionStorageConfig,
+  UpdateSessionConfigDto,
+} from '@eudiplo/sdk-core';
 import { ConfigOwnershipDirective } from '../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../config-portability/config-ownership-notice.component';
 import { focusAfterRenderIfLost } from '../common/focus-if-lost.util';
@@ -51,6 +61,9 @@ const RETENTION_FIELDS = [
   'keepIssuanceRecords',
 ] as const;
 type RetentionField = (typeof RETENTION_FIELDS)[number];
+/** The retention periods, in seconds. */
+const PERIOD_FIELDS = ['ttlSeconds', 'evidenceRetentionSeconds', 'logRetentionSeconds'] as const;
+type PeriodField = (typeof PERIOD_FIELDS)[number];
 
 @Component({
   selector: 'app-session-config',
@@ -129,7 +142,12 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     this.configForm = this.fb.group({
       ttlSeconds: [
         null as number | null,
-        [Validators.min(60), Validators.max(MAX_RETENTION_SECONDS), wholeNumberValidator],
+        [
+          Validators.min(60),
+          Validators.max(MAX_RETENTION_SECONDS),
+          wholeNumberValidator,
+          this.notShortened('ttlSeconds'),
+        ],
       ],
       // null follows the instance's SESSION_CLEANUP_MODE.
       cleanupMode: [null as SessionCleanupMode | null],
@@ -137,23 +155,114 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
       // and SESSION_KEEP_ISSUANCE_RECORDS.
       evidenceRetentionSeconds: [
         null as number | null,
-        [Validators.min(60), Validators.max(MAX_RETENTION_SECONDS), wholeNumberValidator],
+        [
+          Validators.min(60),
+          Validators.max(MAX_RETENTION_SECONDS),
+          wholeNumberValidator,
+          this.notShortened('evidenceRetentionSeconds'),
+        ],
       ],
       logRetentionSeconds: [
         null as number | null,
-        [Validators.min(60), Validators.max(MAX_RETENTION_SECONDS), wholeNumberValidator],
+        [
+          Validators.min(60),
+          Validators.max(MAX_RETENTION_SECONDS),
+          wholeNumberValidator,
+          this.notShortened('logRetentionSeconds'),
+        ],
       ],
       keepIssuanceRecords: [null as boolean | null],
     });
   }
 
-  /** Whether issuance records are kept is the tenant administrator's decision. */
-  readonly canChangeIssuanceRecords = this.jwtService.hasRole(['tenant:admin']);
+  /**
+   * The settings cover the sessions of both sides, so only a tenant administrator may shorten
+   * retention, switch to Full Delete or change whether issuance records are kept.
+   */
+  readonly isTenantAdmin = this.jwtService.hasRole(['tenant:admin']);
+
+  /**
+   * The retention in effect, global defaults included, for a caller who may only lengthen it.
+   * Undefined while it is not needed or could not be loaded; then only the stored settings are
+   * compared, and the backend decides about the rest.
+   */
+  private inEffect?: SessionRetentionDto;
+  private inEffectRequest = 0;
+
+  /** Refuses a period shorter than the one in effect, unless a tenant administrator sets it. */
+  private notShortened(field: PeriodField): ValidatorFn {
+    return (control) => {
+      const value = control.value as number | '' | null;
+      if (this.isTenantAdmin || value === '' || value == null) return null;
+      const current = this.periodInEffect(field);
+      return current !== undefined && value < current ? { shortened: true } : null;
+    };
+  }
+
+  /** Seconds, Infinity for logs kept with their session, undefined when the default is unknown. */
+  private periodInEffect(field: PeriodField): number | undefined {
+    if (this.inEffect) return this.inEffect[field] ?? Infinity;
+    return this.currentConfig?.[field] ?? undefined;
+  }
+
+  /** What an error of a shortened period says, with the period in effect. */
+  shortenedMessage(field: PeriodField): string {
+    const current = this.periodInEffect(field);
+    const kept =
+      current === undefined || current === Infinity
+        ? 'as long as their session'
+        : `for ${this.formatTtl(current)}`;
+    return `Now kept ${kept}. Only a tenant administrator (tenant:admin) can shorten this`;
+  }
+
+  /** Whether this caller cannot choose Full Delete, because sessions are anonymized now. */
+  get fullDeleteLocked(): boolean {
+    const mode = this.inEffect?.cleanupMode ?? this.currentConfig?.cleanupMode;
+    return !this.isTenantAdmin && mode === 'anonymize';
+  }
+
+  /** Whether the global cleanup mode deletes sessions, or may because it is not known here. */
+  get defaultMayDelete(): boolean {
+    return this.hasStoredCleanupMode || this.inEffect?.cleanupMode !== 'anonymize';
+  }
+
+  /** Sets the TTL from a preset and shows at once when this caller may not use it. */
+  applyTtlPreset(seconds: number | null): void {
+    this.configForm.patchValue({ ttlSeconds: seconds });
+    this.configForm.get('ttlSeconds')?.markAsTouched();
+  }
+
+  /** What the global default the tenant follows for a setting is now, where it is known. */
+  defaultInEffect(field: PeriodField | 'cleanupMode'): string {
+    const value = this.inEffect?.[field];
+    if (value == null || this.currentConfig?.[field] != null) return '';
+    return `: now ${typeof value === 'number' ? this.formatTtl(value) : this.cleanupModeLabel(value)}`;
+  }
+
+  /** The form does not wait for it: it comes with counts of all sessions. */
+  private async loadInEffect(): Promise<void> {
+    if (this.readOnly || this.isTenantAdmin) return;
+    // What was in effect before a save or reset no longer counts, also if its answer comes late.
+    this.inEffect = undefined;
+    const request = ++this.inEffectRequest;
+    try {
+      const retention = await this.sessionConfigService.getRetentionInEffect();
+      if (request !== this.inEffectRequest) return;
+      this.inEffect = retention;
+    } catch (error) {
+      console.error('Could not load the retention in effect:', error);
+      return;
+    }
+    // Values entered before it arrived.
+    for (const field of PERIOD_FIELDS) {
+      this.configForm.get(field)?.updateValueAndValidity();
+    }
+  }
 
   ngOnInit() {
     // Disabled controls keep their values, so nothing counts as an unsaved change.
     if (this.readOnly) this.configForm.disable();
-    else if (!this.canChangeIssuanceRecords) this.configForm.get('keepIssuanceRecords')?.disable();
+    else if (!this.isTenantAdmin) this.configForm.get('keepIssuanceRecords')?.disable();
     void this.loadConfig();
   }
 
@@ -171,6 +280,7 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
       this.isLoading = false;
     }
     this.patchForm(this.currentConfig);
+    void this.loadInEffect();
     if (retrying && !this.loadError) {
       focusAfterRenderIfLost(this.injector, () => this.settingsTitle?.nativeElement);
     }
@@ -229,7 +339,7 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
 
   /** Reset also removes a stored issuance record setting, which only tenant:admin may change. */
   get resetNeedsTenantAdmin(): boolean {
-    return this.currentConfig?.keepIssuanceRecords != null && !this.canChangeIssuanceRecords;
+    return this.currentConfig?.keepIssuanceRecords != null && !this.isTenantAdmin;
   }
 
   get resetTooltip(): string {
@@ -287,6 +397,7 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
       focusAfterRenderIfLost(this.injector, () => this.saveButton?.nativeElement);
     }
     this.patchForm(this.currentConfig);
+    void this.loadInEffect();
     this.snackBar.open('Session configuration saved successfully', 'Close', {
       duration: 3000,
     });
@@ -316,6 +427,7 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     // The same state a fresh load of a tenant without overrides returns.
     this.currentConfig = {};
     this.patchForm(this.currentConfig);
+    void this.loadInEffect();
     this.snackBar.open('Session configuration reset to defaults', 'Close', {
       duration: 3000,
     });
@@ -324,8 +436,8 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
   /**
    * What to confirm before a save that lets cleanup delete sessions sooner or completely:
    * switching to Full Delete, or a TTL that may be shorter than the one in effect while cleanup
-   * may delete. The global SESSION_TTL is not known here, so a first TTL and a cleared one count
-   * as possibly shorter. Anonymize keeps the sessions, so their credentials can still be revoked.
+   * may delete. The global SESSION_TTL is only known while it is in effect (`inEffect`), so a
+   * cleared TTL, and without it a first one, count as possibly shorter. Anonymize keeps the sessions, so their credentials can still be revoked.
    * Undefined when the save needs no confirmation.
    */
   private saveConfirmation(update: UpdateSessionConfigDto): string | undefined {
@@ -347,35 +459,47 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
 
   /**
    * Switching to Full Delete, or a TTL that may be shorter than the one in effect while cleanup
-   * may delete. The global SESSION_TTL is not known here, so a first TTL and a cleared one count
-   * as possibly shorter. Anonymize keeps the sessions. Empty when neither applies.
+   * may delete. The global SESSION_TTL is only known while it is in effect (`inEffect`), so a
+   * cleared TTL, and without it a first one, count as possibly shorter. Anonymize keeps the sessions. Empty when neither applies.
    */
   private sessionDeletionConsequence(update: UpdateSessionConfigDto): string {
     const storedMode = this.currentConfig?.cleanupMode;
     const mode = update.cleanupMode ?? storedMode;
-    if (mode === 'anonymize') return '';
+    if (mode === 'anonymize' || (!mode && this.inEffect?.cleanupMode === 'anonymize')) return '';
     // Undefined stands for the global SESSION_TTL.
     const storedTtl = this.currentConfig?.ttlSeconds || undefined;
     // The TTL in effect after the save: an omitted field keeps the stored one, null clears it.
     const ttl = update.ttlSeconds === undefined ? storedTtl : (update.ttlSeconds ?? undefined);
-    const toFullDelete = update.cleanupMode === 'full' && storedMode !== 'full';
+    const toFullDelete =
+      update.cleanupMode === 'full' &&
+      storedMode !== 'full' &&
+      this.inEffect?.cleanupMode !== 'full';
     const maybeShorterTtl =
-      ttl !== storedTtl && (ttl === undefined || storedTtl === undefined || ttl < storedTtl);
+      !this.knownNotShorter('ttlSeconds', update) &&
+      ttl !== storedTtl &&
+      (ttl === undefined || storedTtl === undefined || ttl < storedTtl);
     if (!toFullDelete && !maybeShorterTtl) return '';
     return this.cleanupConsequence(ttl, mode, update.keepIssuanceRecords);
   }
 
   /**
    * Whether the save may shorten a retention period: a new value below the stored one, or a first
-   * or cleared one, since the global default is not known here.
+   * or cleared one, unless `inEffect` shows that the new one is not shorter.
    */
   private shorterPeriod(
     update: UpdateSessionConfigDto,
     field: 'evidenceRetentionSeconds' | 'logRetentionSeconds'
   ): boolean {
     const stored = this.currentConfig?.[field] ?? undefined;
+    if (this.knownNotShorter(field, update)) return false;
     const next = update[field] === undefined ? stored : (update[field] ?? undefined);
     return next !== stored && (next === undefined || stored === undefined || next < stored);
+  }
+
+  /** Whether a new period is at least the one in effect, where that is known. */
+  private knownNotShorter(field: PeriodField, update: UpdateSessionConfigDto): boolean {
+    const value = update[field];
+    return !!this.inEffect && value != null && value >= (this.inEffect[field] ?? Infinity);
   }
 
   private resetConfirmation(): string {

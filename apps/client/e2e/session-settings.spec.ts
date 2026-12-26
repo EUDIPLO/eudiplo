@@ -27,9 +27,7 @@ test.describe('a tenant of its own', () => {
       !hasRootCredentials,
       'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
     );
-    const tenant = await createTenant('session-settings', 'Session Settings', [
-      'presentation:manage',
-    ]);
+    const tenant = await createTenant('session-settings', 'Session Settings', ['tenant:admin']);
     await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
     await page.goto('/session-management/config');
     await expect(page.getByRole('heading', { name: 'Session Settings', level: 1 })).toBeVisible();
@@ -61,7 +59,7 @@ test.describe('a tenant of its own', () => {
 
     const inEffect = page.getByRole('region', { name: 'In effect' });
     await expect(inEffect.getByText('1 day')).toBeVisible();
-    await expect(inEffect.getByText(/^Anonymize/)).toBeVisible();
+    await expect(inEffect.getByText('Anonymize', { exact: true })).toBeVisible();
     await expect(page.getByText('No changes')).toBeVisible();
 
     const stored = await tenantRequest(tenant, 'GET', '/session-config');
@@ -78,6 +76,54 @@ test.describe('a tenant of its own', () => {
     await expect(ttl).toHaveValue('3600');
     await expect(page.getByRole('combobox', { name: 'Cleanup mode' })).toHaveText(/Anonymize/);
   });
+
+  test('a manage role lengthens retention and is told why it cannot shorten it', async ({
+    page,
+  }) => {
+    test.skip(
+      !hasRootCredentials,
+      'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
+    );
+    const tenant = await createTenant('session-longer', 'Session Longer', ['presentation:manage']);
+    const stored = await tenantRequest(tenant, 'PUT', '/session-config', {
+      ttlSeconds: 604_800,
+      cleanupMode: 'anonymize',
+    });
+    expect(stored.ok, await stored.clone().text()).toBe(true);
+    await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+    await page.goto('/session-management/config');
+    const presets = page.getByRole('group', { name: 'TTL presets' });
+    const save = page.getByRole('button', { name: 'Save Configuration' });
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    const writes = recordSettingsWrites(page);
+
+    await presets.getByRole('button', { name: '1 hour' }).click();
+    await expect(
+      page.getByText(/^Now kept for 7 days\. Only a tenant administrator/)
+    ).toBeVisible();
+    await save.click();
+
+    await page.getByRole('combobox', { name: 'Cleanup mode' }).click();
+    await expect(page.getByRole('option', { name: /^Full Delete/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    // The global default is shorter; only the backend knows it, and its answer says why.
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.getByRole('button', { name: 'Reset to Defaults' }).click();
+    await expect(page.getByText(/requires the tenant:admin role/)).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'In effect' }).getByText('7 days', { exact: true })
+    ).toBeVisible();
+
+    await presets.getByRole('button', { name: '30 days' }).click();
+    await save.click();
+    await expect(page.getByText('Session configuration saved successfully')).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'In effect' }).getByText('30 days', { exact: true })
+    ).toBeVisible();
+    // The save with the shorter TTL sent nothing.
+    expect(writes.map((write) => write.split(' ')[0])).toEqual(['DELETE', 'PUT']);
+  });
 });
 
 test('Enter in a field of a file-managed tenant sends nothing', async ({ page }) => {
@@ -91,7 +137,8 @@ test('Enter in a field of a file-managed tenant sends nothing', async ({ page })
   await expect(save).toHaveAttribute('aria-disabled', 'true');
 
   const ttl = page.getByRole('spinbutton', { name: 'TTL in seconds' });
-  await ttl.fill('7200');
+  // Longer than the default, so that only the lock on Save keeps it from being sent.
+  await ttl.fill('172800');
   const sent = page.waitForRequest(
     (request) => request.method() !== 'GET' && request.url().endsWith('/api/session-config'),
     { timeout: 2_000 }

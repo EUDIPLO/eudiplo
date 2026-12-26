@@ -14,7 +14,7 @@ test.describe('Session Settings of a tenant of its own', () => {
     page,
   }) => {
     test.skip(!hasRootCredentials, 'Needs the root credentials to create a tenant.');
-    const tenant = await createTenant('session-delete', 'Session Delete', ['presentation:manage']);
+    const tenant = await createTenant('session-delete', 'Session Delete', ['tenant:admin']);
     await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
     await page.goto('/session-management/config');
     await expect(page.getByRole('heading', { name: 'Session Settings', level: 1 })).toBeVisible();

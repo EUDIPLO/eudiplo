@@ -25,7 +25,7 @@ test('resets stored session settings to the global defaults after asking', async
     !hasRootCredentials,
     'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
   );
-  const tenant = await createTenant('session-reset', 'Session Reset', ['presentation:manage']);
+  const tenant = await createTenant('session-reset', 'Session Reset', ['tenant:admin']);
   const stored = await tenantRequest(tenant, 'PUT', '/session-config', {
     ttlSeconds: 86_400,
     cleanupMode: 'anonymize',

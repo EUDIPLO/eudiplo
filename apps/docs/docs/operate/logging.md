@@ -192,7 +192,7 @@ recorded with them, since it is the one request that can hand out a private key:
 | Trust lists | `trust_list_created`, `trust_list_updated`, `trust_list_deleted` |
 | API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
 | Users | `user_created`, `user_updated`, `user_deleted` |
-| Session retention settings | `session_config_updated`, `session_config_reset` |
+| Session retention settings | `session_config_updated`, `session_config_reset`, both with the settings that changed as changed fields and the effective values of all settings before and after ([Data Retention](data-retention.md#change-the-settings)) |
 | Sessions | `session_deleted` |
 | Sealed refresh grants | `refresh_grant_revoked` with the grant ID as `after.id` and the session named in the request as `after.sessionId` ([revoke a single grant](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
 | Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |

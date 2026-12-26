@@ -1288,7 +1288,7 @@ export const legalHoldControllerLift = <ThrowOnError extends boolean = true>(opt
 /**
  * Reset session storage configuration
  *
- * Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored.
+ * Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored, and when a global default loses data earlier than the stored settings: a shorter period, or `full` instead of `anonymize`. The audit log records the effective values before and after.
  */
 export const sessionConfigControllerResetConfig = <ThrowOnError extends boolean = true>(options?: Options<SessionConfigControllerResetConfigData, ThrowOnError>): RequestResult<SessionConfigControllerResetConfigResponses, SessionConfigControllerResetConfigErrors, ThrowOnError> => (options?.client ?? client).delete<SessionConfigControllerResetConfigResponses, SessionConfigControllerResetConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1310,7 +1310,7 @@ export const sessionConfigControllerGetConfig = <ThrowOnError extends boolean = 
 /**
  * Update session storage configuration
  *
- * Updates the session storage configuration for the current tenant. Changing `keepIssuanceRecords` needs `tenant:admin`, since it decides whether issuance records can be deleted.
+ * Updates the session storage configuration for the current tenant. The settings apply to the issuance and the presentation sessions of the tenant, so a change that loses data earlier needs `tenant:admin`: a shorter `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds`, or `cleanupMode` `full` instead of `anonymize`. The effective values are compared, so removing an override with `null` needs it when the global default is shorter. Changing `keepIssuanceRecords` needs `tenant:admin` as well, since it decides whether issuance records can be deleted. The audit log records the effective values before and after.
  */
 export const sessionConfigControllerUpdateConfig = <ThrowOnError extends boolean = true>(options: Options<SessionConfigControllerUpdateConfigData, ThrowOnError>): RequestResult<SessionConfigControllerUpdateConfigResponses, SessionConfigControllerUpdateConfigErrors, ThrowOnError> => (options.client ?? client).put<SessionConfigControllerUpdateConfigResponses, SessionConfigControllerUpdateConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

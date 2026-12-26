@@ -28,7 +28,10 @@ describe("Session list filters and search", () => {
         );
 
     beforeAll(async () => {
-        ({ app, authToken } = await setupIssuanceTestApp());
+        // Shortening the session retention needs tenant:admin.
+        ({ app, authToken } = await setupIssuanceTestApp({
+            extraRoles: [Role.TenantAdmin],
+        }));
         issuance = (
             await request(app.getHttpServer())
                 .post("/issuer/offer")

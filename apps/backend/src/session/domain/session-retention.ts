@@ -65,6 +65,65 @@ export function retentionForTenant(
 }
 
 /**
+ * The settings with which `after` loses session data earlier than `before`: a
+ * shorter period, or sessions that are deleted instead of anonymized. Takes
+ * effective settings, so that a removed override counts by its default.
+ * `keepIssuanceRecords` is not a period, see {@link settingsNeedingTenantAdmin}.
+ */
+export function shortenedRetention(
+    before: SessionRetentionSettings,
+    after: SessionRetentionSettings,
+): (keyof SessionRetentionSettings)[] {
+    const shortened: (keyof SessionRetentionSettings)[] = [];
+    if (after.ttlSeconds < before.ttlSeconds) shortened.push("ttlSeconds");
+    if (
+        after.cleanupMode === SessionCleanupMode.Full &&
+        before.cleanupMode !== SessionCleanupMode.Full
+    )
+        shortened.push("cleanupMode");
+    if (after.evidenceRetentionSeconds < before.evidenceRetentionSeconds)
+        shortened.push("evidenceRetentionSeconds");
+    // Null keeps the entries as long as their session: the longest period.
+    if (
+        (after.logRetentionSeconds ?? Number.POSITIVE_INFINITY) <
+        (before.logRetentionSeconds ?? Number.POSITIVE_INFINITY)
+    )
+        shortened.push("logRetentionSeconds");
+    return shortened;
+}
+
+/** A change of a tenant's settings, as stored overrides and as effective values. */
+export interface SessionRetentionChange {
+    stored: Pick<TenantSessionRetention, "keepIssuanceRecords"> | null;
+    next: Pick<TenantSessionRetention, "keepIssuanceRecords"> | null;
+    /** The effective retention now and after the change, defaults applied. */
+    before: SessionRetentionSettings;
+    after: SessionRetentionSettings;
+}
+
+/**
+ * The settings of a change that only a tenant administrator may make. They
+ * cover both sides of the tenant, so a role of one side must not make the
+ * other side's data disappear earlier; and whether issuance records are kept
+ * is the administrator's decision, also when it is stored or removed with the
+ * value of the default.
+ */
+export function settingsNeedingTenantAdmin({
+    stored,
+    next,
+    before,
+    after,
+}: SessionRetentionChange): (keyof SessionRetentionSettings)[] {
+    const settings = shortenedRetention(before, after);
+    if (
+        (next?.keepIssuanceRecords ?? undefined) !==
+        (stored?.keepIssuanceRecords ?? undefined)
+    )
+        settings.push("keepIssuanceRecords");
+    return settings;
+}
+
+/**
  * Sessions created before this instant have their claims due for removal,
  * unless a legal hold names them.
  */

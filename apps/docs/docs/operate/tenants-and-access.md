@@ -254,7 +254,7 @@ provider credentials and decides where the tenant's keys are held, needs
 chain leaves the API only when the operator sets
 `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 ([key chain export](../trust/keys-and-certificates.md#export-a-key-chain)). Configuration bundles need
-`tenant:admin`.
+`tenant:admin`, and so does [shortening session retention](data-retention.md#change-the-settings).
 
 A caller hands out only roles it has, including those its roles include, so
 `tenant:admin` hands out every role except `tenants:manage` and
