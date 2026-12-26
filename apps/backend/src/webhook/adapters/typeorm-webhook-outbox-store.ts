@@ -3,6 +3,7 @@ import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
 import { DataSource, In, IsNull, Not, Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 import type { SessionType } from "../../session/domain/session-list.js";
+import { uuidTextExpression } from "../../shared/utils/uuid-text.js";
 import {
     HELD_UNTIL,
     type NewWebhookEvent,
@@ -96,7 +97,12 @@ const truncate = (error: string) =>
  * (read from the session, which a hold keeps). Identifiers are quoted for
  * PostgreSQL, where the session ID is a uuid.
  */
-const NOT_HELD_EVENT = `NOT EXISTS (SELECT 1 FROM "legal_hold" "h" LEFT JOIN "session" "hs" ON CAST("hs"."id" AS varchar) = "webhook_event"."sessionId" AND "hs"."tenantId" = "h"."tenantId" WHERE "h"."tenantId" = "webhook_event"."tenantId" AND ("h"."sessionId" = "webhook_event"."sessionId" OR "h"."reference" = "hs"."reference"))`;
+function notHeldEvent(postgres: boolean): string {
+    const holdId = uuidTextExpression('"h"."sessionId"', postgres);
+    const eventId = uuidTextExpression('"webhook_event"."sessionId"', postgres);
+    // Separate anti-joins let PostgreSQL hash normalized IDs once per hold.
+    return `NOT EXISTS (SELECT 1 FROM "legal_hold" "h" WHERE "h"."tenantId" = "webhook_event"."tenantId" AND ${holdId} = ${eventId}) AND NOT EXISTS (SELECT 1 FROM "legal_hold" "h" JOIN "session" "hs" ON "hs"."tenantId" = "h"."tenantId" AND "h"."reference" = "hs"."reference" WHERE "h"."tenantId" = "webhook_event"."tenantId" AND CAST("hs"."id" AS varchar) = ${eventId})`;
+}
 
 @Injectable()
 export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
@@ -436,7 +442,7 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
             .where(`"expiresAt" < :now`, { now: now.getTime() })
             // Events of a session under legal hold stay until it is lifted:
             // their bodies can hold presented credentials, which are evidence.
-            .andWhere(NOT_HELD_EVENT)
+            .andWhere(notHeldEvent(this.dataSource.options.type === "postgres"))
             .execute();
         return result.affected ?? 0;
     }

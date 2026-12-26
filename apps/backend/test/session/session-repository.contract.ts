@@ -12,8 +12,11 @@ import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authori
 import { ChainedAsSessionEntity } from "../../src/issuer/issuance/oid4vci/authorization/shared/entities/chained-as-session.entity.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { StatusMapping } from "../../src/issuer/status-list/entities/status-mapping.entity.js";
+import { TypeOrmLegalHoldRepository } from "../../src/session/adapters/typeorm-legal-hold.repository.js";
 import { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
 import { TypeOrmSessionRetentionPolicies } from "../../src/session/adapters/typeorm-session-retention-policies.js";
+import { LegalHolds } from "../../src/session/application/legal-holds.js";
+import { SessionStore } from "../../src/session/application/session-store.js";
 import type { SessionUpdate } from "../../src/session/domain/session-data.js";
 import type { SessionListQuery } from "../../src/session/domain/session-list.js";
 import { SessionCleanupMode } from "../../src/session/domain/session-retention.js";
@@ -2298,6 +2301,30 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             const old = new Date("2025-01-01T12:00:00Z");
             const cutoff = new Date("2025-01-02T12:00:00Z");
 
+            it("stores the resolved session ID when setting a hold", async () => {
+                const db = getDataSource();
+                const id = "abcdefab-cdef-4123-8567-89abcdef0130";
+                const requested =
+                    db.options.type === "postgres" ? id.toUpperCase() : id;
+                const sessions = db.getRepository(Session);
+                await sessions.save({ id, tenantId: "tenant-a" });
+                const repository = db.getRepository(LegalHold);
+                const holds = new LegalHolds(
+                    new TypeOrmLegalHoldRepository(repository),
+                    new SessionStore(adapter),
+                    async () => undefined,
+                );
+                const held = await holds.set({
+                    tenantId: "tenant-a",
+                    target: { sessionId: requested },
+                    reason: "case 1",
+                    actor: { type: "client", id: "admin" },
+                });
+                expect(held.sessionId).toBe(id);
+                const saved = await repository.findOneByOrFail({ id: held.id });
+                expect(saved.sessionId).toBe(id);
+            });
+
             async function hold(
                 tenantId: string,
                 target: { sessionId?: string; reference?: string },
@@ -2335,20 +2362,26 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 });
             }
 
-            it("leaves sessions a legal hold names, by ID or reference within the tenant, out of every retention step", async () => {
+            async function checkRetentionProtection(
+                _name: string,
+                spelling: (id: string) => string,
+            ) {
                 const repository = getDataSource().getRepository(Session);
-                const [byId, byReference, free, otherTenant] = [
-                    randomUUID(),
-                    randomUUID(),
-                    randomUUID(),
-                    randomUUID(),
-                ];
+                const postgres = getDataSource().options.type === "postgres";
+                const canonical = "abcdefab-cdef-4123-8567-89abcdef0123";
+                const legacyId = spelling(canonical);
+                // SQLite stores distinct spellings as distinct, exact IDs.
+                const byId = postgres ? canonical : legacyId;
+                const free =
+                    postgres || byId === canonical ? randomUUID() : canonical;
+                const [byReference, otherTenant] = [randomUUID(), randomUUID()];
                 await repository.delete({ id: sessionId });
                 await repository.save([
                     {
                         id: byId,
                         tenantId: "tenant-a",
                         createdAt: old,
+                        claimsExpireAt: old,
                         offer,
                         credentials: [],
                     },
@@ -2357,10 +2390,17 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                         tenantId: "tenant-a",
                         reference: "case-1",
                         createdAt: old,
+                        claimsExpireAt: old,
                         offer,
                         credentials: [],
                     },
-                    { id: free, tenantId: "tenant-a", createdAt: old, offer },
+                    {
+                        id: free,
+                        tenantId: "tenant-a",
+                        createdAt: old,
+                        claimsExpireAt: old,
+                        offer,
+                    },
                     {
                         id: otherTenant,
                         tenantId: "tenant-b",
@@ -2368,14 +2408,42 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                         createdAt: old,
                     },
                 ]);
-                await hold("tenant-a", { sessionId: byId });
+                await hold("tenant-a", { sessionId: legacyId });
                 await hold("tenant-a", { reference: "case-1" });
+                await hold("tenant-b", {
+                    sessionId: postgres ? free.toUpperCase() : free,
+                });
+                for (const sessionId of [
+                    "not-a-uuid",
+                    `{${free}`,
+                    `${free}-`,
+                    free.replace("-", "--"),
+                ])
+                    await hold("tenant-a", { sessionId });
+                const logs = getDataSource().getRepository(SessionLogEntry);
+                for (const sessionId of [byId, free])
+                    await logs.save({
+                        sessionId,
+                        timestamp: old,
+                        level: "info",
+                        message: "old",
+                    });
 
+                await expect(
+                    adapter.sessionsWithClaimsDue("tenant-a", cutoff, [
+                        byId,
+                        byReference,
+                        free,
+                    ]),
+                ).resolves.toEqual([free]);
                 await expect(
                     adapter.removeClaimsOfSessionsCreatedBefore(
                         "tenant-a",
                         cutoff,
                     ),
+                ).resolves.toBe(1);
+                await expect(
+                    adapter.removeClaimsExpiredBefore(cutoff),
                 ).resolves.toBe(1);
                 await expect(
                     adapter.removeEvidenceOfSessionsCreatedBefore(
@@ -2387,7 +2455,12 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     const stored = await repository.findOneByOrFail({ id });
                     expect(stored.offer).toEqual(offer);
                     expect(stored.credentials).toEqual([]);
+                    expect(stored.claimsExpireAt).toEqual(old);
                 }
+                await expect(
+                    adapter.deleteSessionLogsBefore("tenant-a", cutoff),
+                ).resolves.toBe(1);
+                expect(await logs.countBy({ sessionId: byId })).toBe(1);
                 await expect(
                     adapter.deleteForTenant(
                         "tenant-a",
@@ -2435,7 +2508,33 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     [byReference]: ["legal_hold"],
                     [free]: [],
                 });
-            });
+                const single = await adapter.deletionProtectionFor(
+                    "tenant-a",
+                    [{ id: byId, reference: null, requestId: null }],
+                    KEEP_NONE,
+                );
+                expect(single.get(byId)).toEqual(["legal_hold"]);
+                expect(
+                    (
+                        await getDataSource()
+                            .getRepository(LegalHold)
+                            .findOneByOrFail({
+                                tenantId: "tenant-a",
+                                sessionId: legacyId,
+                            })
+                    ).sessionId,
+                ).toBe(legacyId);
+            }
+
+            it.each([
+                ["exact", (id: string) => id],
+                ["uppercase", (id: string) => id.toUpperCase()],
+                ["braced", (id: string) => `{${id.toUpperCase()}}`],
+                ["hyphenless", (id: string) => id.replaceAll("-", "")],
+            ] as const)(
+                "leaves sessions a legal hold names (%s), by ID or reference within the tenant, out of every retention step",
+                checkRetentionProtection,
+            );
 
             it("keeps issuance sessions with status entries only while issuance records are kept", async () => {
                 const repository = getDataSource().getRepository(Session);

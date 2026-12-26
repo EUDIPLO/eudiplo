@@ -233,6 +233,11 @@ describe("Session retention: issuance records and legal holds", () => {
         await api()
             .post("/legal-hold")
             .set("Authorization", auth())
+            .send({ sessionId: "not-a-uuid", reason: "x" })
+            .expect(400);
+        await api()
+            .post("/legal-hold")
+            .set("Authorization", auth())
             .send({
                 sessionId: "00000000-0000-4000-8000-000000000000",
                 reason: "x",
@@ -243,11 +248,16 @@ describe("Session retention: issuance records and legal holds", () => {
             .set("Authorization", auth())
             .send({ sessionId, reference: "both", reason: "x" })
             .expect(400);
-        await api()
+        const requestedId =
+            app.get(DataSource).options.type === "postgres"
+                ? sessionId.toUpperCase()
+                : sessionId;
+        const { body: hold } = await api()
             .post("/legal-hold")
             .set("Authorization", auth())
-            .send({ sessionId, reason: "x" })
+            .send({ sessionId: requestedId, reason: "x" })
             .expect(201);
+        expect(hold.sessionId).toBe(sessionId);
         const detail = await api()
             .get(`/session/${sessionId}`)
             .set("Authorization", auth())

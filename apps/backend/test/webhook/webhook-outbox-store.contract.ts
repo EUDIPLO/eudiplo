@@ -541,11 +541,27 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                 ).toHaveLength(1);
             });
 
-            withDb(
-                "keeps events of a session under legal hold, by ID or reference, after their retention",
-                async () => {
+            withDb.each([
+                ["exact", (id: string) => id],
+                ["uppercase", (id: string) => id.toUpperCase()],
+                ["braced", (id: string) => `{${id.toUpperCase()}}`],
+                ["hyphenless", (id: string) => id.replaceAll("-", "")],
+                [
+                    "four-digit groups",
+                    (id: string) =>
+                        id.replaceAll("-", "").match(/.{4}/g)!.join("-"),
+                ],
+            ] as const)(
+                "keeps events under legal hold (%s), by orphan session ID or reference, after their retention",
+                async (_name, spelling) => {
                     const source = db!();
-                    const referenced = "11111111-1111-4111-8111-111111111111";
+                    const referenced = "abcdefab-cdef-4123-8567-89abcdef0120";
+                    const orphan = "abcdefab-cdef-4123-8567-89abcdef0123";
+                    const reverse = "abcdefab-cdef-4123-8567-89abcdef0124";
+                    const unheld = "abcdefab-cdef-4123-8567-89abcdef0125";
+                    const matches =
+                        source.options.type === "postgres" ||
+                        spelling(orphan) === orphan;
                     await source.getRepository(Session).insert({
                         id: referenced,
                         tenantId: "tenant-1",
@@ -554,6 +570,16 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                     for (const hold of [
                         { sessionId: "session-held", reference: null },
                         { sessionId: null, reference: "case-7" },
+                        { sessionId: spelling(orphan), reference: null },
+                        { sessionId: reverse, reference: null },
+                        { sessionId: "not-a-uuid", reference: null },
+                        { sessionId: `{${unheld}`, reference: null },
+                        { sessionId: `${unheld}-`, reference: null },
+                        { sessionId: `${unheld}\n`, reference: null },
+                        {
+                            sessionId: unheld.replace("-", "--"),
+                            reference: null,
+                        },
                     ])
                         await source.getRepository(LegalHold).insert({
                             id: crypto.randomUUID(),
@@ -562,16 +588,59 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                             reason: "case",
                             createdBy: { type: "client", id: "admin" },
                         });
+                    await source.getRepository(LegalHold).insert({
+                        id: crypto.randomUUID(),
+                        tenantId: "tenant-2",
+                        sessionId:
+                            source.options.type === "postgres"
+                                ? unheld.toUpperCase()
+                                : unheld,
+                        reason: "case",
+                        createdBy: { type: "client", id: "admin" },
+                    });
                     const expired = { expiresAt: later(1000) };
                     await store.append(
                         newEvent({ ...expired, sessionId: "session-held" }),
                     );
                     await store.append(
-                        newEvent({ ...expired, sessionId: referenced }),
+                        newEvent({
+                            ...expired,
+                            sessionId: spelling(referenced),
+                        }),
                     );
-                    await store.append(newEvent(expired));
+                    for (const sessionId of [
+                        orphan,
+                        spelling(reverse),
+                        "SESSION-HELD",
+                        unheld,
+                        `{${reverse}`,
+                        `${reverse}-`,
+                        `${reverse}\n`,
+                        reverse.replace("-", "--"),
+                    ])
+                        await store.append(newEvent({ ...expired, sessionId }));
+                    await store.append(
+                        newEvent({ ...expired, sessionId: spelling(orphan) }),
+                    );
+                    await store.append(
+                        newEvent({
+                            ...expired,
+                            sessionId: orphan,
+                            tenantId: "tenant-2",
+                        }),
+                    );
+                    await store.append(
+                        newEvent({
+                            ...expired,
+                            sessionId: spelling(referenced),
+                            tenantId: "tenant-2",
+                        }),
+                    );
 
-                    expect(await store.deleteExpired(later(2000))).toBe(1);
+                    expect(await source.getRepository(Session).count()).toBe(1);
+                    expect(await store.deleteExpired(later(2000))).toBe(
+                        matches ? 8 : 11,
+                    );
                     expect(
                         (
                             await store.list("tenant-1", {
@@ -579,7 +648,21 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                                 limit: 10,
                             })
                         ).events.map((event) => event.sessionId),
-                    ).toEqual(["session-held", referenced]);
+                    ).toEqual([
+                        "session-held",
+                        ...(matches
+                            ? [spelling(referenced), orphan, spelling(reverse)]
+                            : []),
+                        spelling(orphan),
+                    ]);
+                    expect(
+                        (
+                            await store.list("tenant-2", {
+                                after: 0,
+                                limit: 10,
+                            })
+                        ).events,
+                    ).toEqual([]);
                 },
             );
 

@@ -6582,7 +6582,7 @@ export type LegalHold = {
 
 export type CreateLegalHoldDto = {
     /**
-     * The session to hold. Name exactly one of sessionId or reference.
+     * The UUID of a stored session to hold. PostgreSQL UUID spellings are accepted; SQLite requires the exact stored ID. Name exactly one of sessionId or reference.
      */
     sessionId?: string;
     /**
@@ -12179,6 +12179,10 @@ export type LegalHoldControllerCreateData = {
 };
 
 export type LegalHoldControllerCreateErrors = {
+    /**
+     * Invalid session UUID or legal hold body
+     */
+    400: unknown;
     /**
      * No session with this sessionId in the tenant
      */

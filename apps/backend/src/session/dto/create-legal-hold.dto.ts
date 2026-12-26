@@ -1,10 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
+import { UUID_TEXT_PATTERN } from "../../shared/utils/uuid-text.js";
 
 const CreateLegalHoldSchema = z
     .object({
-        sessionId: z.string().trim().min(1).max(255).optional(),
+        sessionId: z
+            .string()
+            .trim()
+            .regex(new RegExp(UUID_TEXT_PATTERN), "Invalid session UUID")
+            .optional(),
         reference: z.string().trim().min(1).max(255).optional(),
         reason: z.string().trim().min(1).max(500),
     })
@@ -22,7 +27,8 @@ const CreateLegalHoldSchema = z
 export class CreateLegalHoldDto extends createZodDto(CreateLegalHoldSchema) {
     @ApiPropertyOptional({
         description:
-            "The session to hold. Name exactly one of sessionId or reference.",
+            "The UUID of a stored session to hold. PostgreSQL UUID spellings are accepted; SQLite requires the exact stored ID. Name exactly one of sessionId or reference.",
+        pattern: `^\\s*${UUID_TEXT_PATTERN.slice(1, -1)}\\s*$`,
     })
     sessionId?: string;
 
