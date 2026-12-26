@@ -204,6 +204,7 @@ The same offer through the API is `POST /api/issuer/offer` with:
 | `invalid_dpop_proof` at the token endpoint                | The wallet signs the token request with a different DPoP key            | Use a wallet with consistent DPoP support.                                                                  |
 | Credential request fails, attribute provider logs nothing | The outbound URL policy blocks the provider, or the host is unreachable | Set the two `OUTBOUND_URL_*` variables, run `eudiplo up --instance cookbook`, and check the provider URL.   |
 | Attribute provider logs a different username or none      | The ID token lacks `preferred_username`                                 | Check the client scopes in Keycloak; `profile` must be assigned to `eudiplo-chained-as`.                    |
+| The wallet gets `server_error` before or after the Keycloak login | The upstream issuer URL is not identical to `issuer` in Keycloak's metadata, or the ID token failed another check | Read the reason in the server log, and compare the URL with the checkpoint of step 2. See [Checks of the upstream sign-in](../issuance/authorization-servers.md#checks-of-the-upstream-sign-in). |
 
 General problems are covered in [Troubleshooting](../troubleshooting.md).
 

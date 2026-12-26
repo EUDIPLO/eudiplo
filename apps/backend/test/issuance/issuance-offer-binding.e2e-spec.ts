@@ -14,6 +14,7 @@ import {
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
 import { setupIssuanceTestApp } from "../utils.js";
+import { UpstreamOidcProvider } from "./upstream-oidc-provider.js";
 
 const UPSTREAM = "http://mock-keycloak:8080/realms/test";
 const CONFIG_ID = "pid-no-key";
@@ -49,11 +50,14 @@ const SERVER_IDS = Object.keys(SERVERS) as ServerId[];
  */
 describe("Issuance - offers are bound to their grant and server", () => {
     let app: INestApplication<App>;
+    let upstream: UpstreamOidcProvider;
     let authToken: string;
 
     beforeAll(async () => {
         const ctx = await setupIssuanceTestApp({ exceptionFilter: true });
         app = ctx.app;
+        upstream = await UpstreamOidcProvider.create(UPSTREAM, "eudiplo");
+        upstream.watch(app.getHttpServer());
         authToken = ctx.authToken;
         const common = {
             walletAttestationRequired: false,
@@ -87,29 +91,8 @@ describe("Issuance - offers are bound to their grant and server", () => {
 
     beforeEach(() => {
         nock.cleanAll();
-        const idToken = [{ alg: "none" }, { iss: UPSTREAM, sub: "attacker" }]
-            .map((part) =>
-                Buffer.from(JSON.stringify(part)).toString("base64url"),
-            )
-            .join(".");
-        nock(UPSTREAM)
-            .get("/.well-known/openid-configuration")
-            .reply(200, {
-                issuer: UPSTREAM,
-                authorization_endpoint: `${UPSTREAM}/auth`,
-                token_endpoint: `${UPSTREAM}/token`,
-                jwks_uri: `${UPSTREAM}/certs`,
-                response_types_supported: ["code"],
-            })
-            .persist()
-            .post("/token")
-            .reply(200, {
-                access_token: "upstream-access-token",
-                token_type: "Bearer",
-                expires_in: 3600,
-                id_token: `${idToken}.`,
-            })
-            .persist();
+        upstream.mockMetadata();
+        upstream.mockTokens({ sub: "attacker" });
     });
 
     afterAll(async () => {

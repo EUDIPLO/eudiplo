@@ -25,6 +25,7 @@ import {
     type SessionRepository,
 } from "../../src/session/ports/session.repository.js";
 import { createScopedConfiguration, setupIssuanceTestApp } from "../utils.js";
+import { UpstreamOidcProvider } from "./upstream-oidc-provider.js";
 
 const UPSTREAM = "http://mock-keycloak:8080/realms/test";
 const CONFIG_ID = "pid-no-key";
@@ -41,12 +42,15 @@ const CODE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
  */
 describe("Issuance - wallet-initiated on hosted authorization servers", () => {
     let app: INestApplication<App>;
+    let upstream: UpstreamOidcProvider;
     let authToken: string;
     let tenantId: string;
 
     beforeAll(async () => {
         const ctx = await setupIssuanceTestApp({ exceptionFilter: true });
         app = ctx.app;
+        upstream = await UpstreamOidcProvider.create(UPSTREAM, "eudiplo");
+        upstream.watch(app.getHttpServer());
         authToken = ctx.authToken;
         tenantId = "root";
         await createScopedConfiguration(app, authToken, OTHER_ID);
@@ -54,29 +58,8 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
 
     beforeEach(() => {
         nock.cleanAll();
-        const idToken = [{ alg: "none" }, { iss: UPSTREAM, sub: "user-1" }]
-            .map((part) =>
-                Buffer.from(JSON.stringify(part)).toString("base64url"),
-            )
-            .join(".");
-        nock(UPSTREAM)
-            .get("/.well-known/openid-configuration")
-            .reply(200, {
-                issuer: UPSTREAM,
-                authorization_endpoint: `${UPSTREAM}/auth`,
-                token_endpoint: `${UPSTREAM}/token`,
-                jwks_uri: `${UPSTREAM}/certs`,
-                response_types_supported: ["code"],
-            })
-            .persist()
-            .post("/token")
-            .reply(200, {
-                access_token: "upstream-access-token",
-                token_type: "Bearer",
-                expires_in: 3600,
-                id_token: `${idToken}.`,
-            })
-            .persist();
+        upstream.mockMetadata();
+        upstream.mockTokens({ sub: "user-1" });
     });
 
     afterAll(async () => {

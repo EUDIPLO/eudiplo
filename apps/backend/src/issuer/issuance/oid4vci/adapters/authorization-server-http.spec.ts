@@ -52,6 +52,12 @@ describe("authorization server requests", () => {
                     response.end();
                     return;
                 }
+                if (request.url === "/trickle") {
+                    // Never idle, and never done.
+                    const timer = setInterval(() => response.write(" "), 10);
+                    response.on("close", () => clearInterval(timer));
+                    return;
+                }
                 if (request.url === "/empty") {
                     response.writeHead(204);
                     response.end();
@@ -160,6 +166,24 @@ describe("authorization server requests", () => {
                     trustedOrigins: [localhost],
                 }),
             ).resolves.toMatchObject({ accept: "application/json" });
+        });
+
+        it("limits the total time, also of an answer that keeps arriving", async () => {
+            const deadline = new AbortController();
+            const timeout = vi
+                .spyOn(AbortSignal, "timeout")
+                .mockReturnValue(deadline.signal);
+            try {
+                const answer = getAuthorizationServerJson(
+                    permissive(),
+                    `${localhost}/trickle`,
+                );
+                setTimeout(() => deadline.abort(), 100);
+                await expect(answer).rejects.toThrow();
+                expect(timeout).toHaveBeenCalledWith(10_000);
+            } finally {
+                timeout.mockRestore();
+            }
         });
 
         it("rejects error responses", async () => {
