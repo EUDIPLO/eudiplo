@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/test';
 import { hasRootCredentials } from './support/e2e-config';
@@ -6,17 +6,30 @@ import { loginWithClientCredentials } from './support/login';
 import { createTenant, tenantRequest, type TestTenant } from './support/tenants';
 import { createTrustList } from './support/trust-lists';
 
-// A trust list and a webhook endpoint that a verification config uses, opened by clients that
-// manage only the issuance side. With presentation:read the trust list pages see the reference:
-// they say before a change that it needs presentation:manage as well, and Save says so instead
-// of sending. Without it, and on the webhook endpoint page, the backend's
-// 403 USED_BY_OTHER_SIDE is worded with the side and the role and stays on the page.
+// A trust list, a federation trust anchor and a webhook endpoint that verification configs
+// use, opened by clients that manage only the issuance side. With presentation:read the trust
+// list and trust anchor pages see the reference: they say before a change that it needs
+// presentation:manage as well, and Save says so instead of sending. Without it, and on the
+// webhook endpoint page, the backend's 403 REFERENCED_BY_OTHER_SIDE, which names the missing
+// role, is shown and stays on the page.
 
 test.use({ storageState: { cookies: [], origins: [] } });
 test.describe.configure({ mode: 'default' });
 
 const NEEDS_PRESENTATION =
   'also needs the presentation:manage role, which you do not have. tenant:admin includes it.';
+/** The sentences of the backend's refusals, which name the resource and the missing role. */
+const TRUST_LIST_REFUSED =
+  'Trust list "door-issuers" is used for presentations, so this also needs the role presentation:manage.';
+const WEBHOOK_REFUSED =
+  'Webhook endpoint "door-results" is used for presentations, so this also needs the role presentation:manage.';
+
+const ANCHOR_ENTITY_ID = 'https://ta.doors.example.org';
+// No trust anchor is resolved here, so the key need not belong to a live federation.
+const jwk = {
+  ...generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' }),
+  kid: 'door-ta',
+};
 
 let tenant: TestTenant;
 /** Manages the issuance side and reads the presentation side. */
@@ -61,6 +74,28 @@ test.beforeAll(async () => {
     },
   });
   expect(config.status, await config.clone().text()).toBe(201);
+  const anchor = await tenantRequest(tenant, 'POST', '/federation-trust-anchor', {
+    id: 'door-federation',
+    entityId: ANCHOR_ENTITY_ID,
+    jwks: { keys: [jwk] },
+  });
+  expect(anchor.status, await anchor.clone().text()).toBe(201);
+  const federated = await tenantRequest(tenant, 'POST', '/verifier/config', {
+    id: 'door-federation-check',
+    description: 'Door federation check',
+    dcql_query: {
+      credentials: [
+        {
+          id: 'badge',
+          format: 'dc+sd-jwt',
+          meta: { vct_values: ['urn:example:badge:1'] },
+          claims: [{ path: ['given_name'] }],
+          trusted_authorities: [{ type: 'openid_federation', values: [ANCHOR_ENTITY_ID] }],
+        },
+      ],
+    },
+  });
+  expect(federated.status, await federated.clone().text()).toBe(201);
   for (const [client, roles] of [
     [issuer, ['issuance:manage', 'presentation:read']],
     [issuerOnly, ['issuance:manage']],
@@ -89,8 +124,8 @@ function recordTrustListWrites(page: Page): string[] {
 test('says on a trust list that the presentation side uses it, before and instead of the save', async ({
   page,
 }) => {
-  const notice = page.getByRole('status').filter({ hasText: 'uses this trust list' });
-  const seen = `The presentation side uses this trust list (1 verification config), so changing it ${NEEDS_PRESENTATION}`;
+  const notice = page.getByRole('status').filter({ hasText: 'is used for presentations' });
+  const seen = `This trust list is used for presentations (1 verification config), so changing it ${NEEDS_PRESENTATION}`;
 
   await loginWithClientCredentials(page, issuer.clientId, issuer.clientSecret);
   await page.goto('/trust-list/door-issuers');
@@ -115,10 +150,10 @@ test('says on a trust list that the presentation side uses it, before and instea
   expect(writes).toEqual([]);
 });
 
-test('words the refused save of a trust list for a client that cannot see who uses it', async ({
+test('keeps the refused save of a trust list on the form for a client that cannot see who uses it', async ({
   page,
 }) => {
-  const notice = page.getByRole('status').filter({ hasText: 'uses this trust list' });
+  const notice = page.getByRole('status').filter({ hasText: 'is used for presentations' });
   const before = await (await tenantRequest(tenant, 'GET', '/trust-list/door-issuers')).json();
 
   await loginWithClientCredentials(page, issuerOnly.clientId, issuerOnly.clientSecret);
@@ -141,26 +176,48 @@ test('words the refused save of a trust list for a client that cannot see who us
   await expect(save).not.toHaveAttribute('aria-disabled', 'true');
   await save.click();
 
-  // The backend's 403, worded; from now on the form says it too.
-  await expect(
-    page.getByText(
-      `Failed to save trust list: the presentation side uses this trust list, so changing it ${NEEDS_PRESENTATION}`
-    )
-  ).toBeVisible();
+  // The backend's 403 names the role; from now on the form says it too.
+  await expect(page.getByText(`Failed to save trust list: ${TRUST_LIST_REFUSED}`)).toBeVisible();
   expect(writes).toEqual(['PUT']);
-  await expect(notice).toContainText(
-    `The presentation side uses this trust list, so changing it ${NEEDS_PRESENTATION}`
-  );
-  await expect(save).toHaveAttribute('aria-disabled', 'true');
+  await expect(notice).toContainText(TRUST_LIST_REFUSED);
+  // The role may be granted meanwhile, so Save sends again.
+  await expect(save).not.toHaveAttribute('aria-disabled', 'true');
 
   const after = await (await tenantRequest(tenant, 'GET', '/trust-list/door-issuers')).json();
   expect(after.description).toBe(before.description);
 });
 
-test('words the refused delete of a webhook endpoint and keeps saying why on its page', async ({
+test('says on a federation trust anchor that presentations use it, before and instead of the save', async ({
   page,
 }) => {
-  const notice = page.getByRole('status').filter({ hasText: 'uses this webhook endpoint' });
+  const notice = page.getByRole('status').filter({ hasText: 'is used for presentations' });
+  const seen = `This trust anchor is used for presentations (1 verification config), so changing it ${NEEDS_PRESENTATION}`;
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'GET' && request.url().includes('/api/federation-trust-anchor')) {
+      writes.push(request.method());
+    }
+  });
+
+  await loginWithClientCredentials(page, issuer.clientId, issuer.clientSecret);
+  await page.goto('/federation-trust-anchor/door-federation');
+  await expect(page.getByText(ANCHOR_ENTITY_ID, { exact: true })).toBeVisible();
+  await expect(notice).toContainText(seen);
+
+  await page.getByRole('link', { name: 'Edit trust anchor' }).click();
+  await expect(page).toHaveURL(/\/federation-trust-anchor\/door-federation\/edit$/);
+  await expect(notice).toContainText(seen);
+  await page.getByRole('textbox', { name: 'Description (optional)' }).fill('Doors, renamed');
+  const save = page.getByRole('button', { name: 'Save Changes' });
+  await expect(save).toHaveAttribute('aria-disabled', 'true');
+  await expect(save).toHaveAccessibleDescription(seen);
+  await save.click({ force: true });
+  await expect(page.locator('mat-snack-bar-container').getByText(seen)).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('keeps the reason of a refused webhook endpoint delete on its page', async ({ page }) => {
+  const notice = page.getByRole('status').filter({ hasText: 'is used for presentations' });
 
   await loginWithClientCredentials(page, issuer.clientId, issuer.clientSecret);
   await page.goto('/webhook-endpoints/door-results');
@@ -173,14 +230,10 @@ test('words the refused delete of a webhook endpoint and keeps saying why on its
   page.once('dialog', (dialog) => void dialog.accept());
   await remove.click();
   await expect(
-    page.getByText(
-      `Failed to delete webhook endpoint: the presentation side uses this webhook endpoint, so deleting it ${NEEDS_PRESENTATION}`
-    )
+    page.getByText(`Failed to delete webhook endpoint: ${WEBHOOK_REFUSED}`)
   ).toBeVisible();
   await expect(page).toHaveURL(/\/webhook-endpoints\/door-results$/);
-  await expect(notice).toContainText(
-    `The presentation side uses this webhook endpoint, so changing it ${NEEDS_PRESENTATION}`
-  );
+  await expect(notice).toContainText(WEBHOOK_REFUSED);
 
   const kept = await tenantRequest(tenant, 'GET', '/issuer/webhook-endpoints/door-results');
   expect(kept.status).toBe(200);

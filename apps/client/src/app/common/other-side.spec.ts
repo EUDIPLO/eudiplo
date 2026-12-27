@@ -1,66 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import {
-  changeErrorMessage,
-  otherSideReason,
-  otherSideRefusal,
-  otherSideUsesOf,
-  otherSideUsesSeen,
-} from './other-side';
-import { effectiveRoles } from '../services/role-grants';
+import { otherSideReason, otherSideUsesSeen, referencedByOtherSide } from './other-side';
+import { effectiveRoles, type Role } from '../services/role-grants';
 
-/** The 403 the backend answers when a side the caller does not manage uses the resource. */
-const refusal = {
+/** The body of the 403, as the SDK client throws it. */
+const refused = {
   statusCode: 403,
-  errorCode: 'USED_BY_OTHER_SIDE',
-  code: 'USED_BY_OTHER_SIDE',
   message:
-    'Webhook endpoint "hook" is used by the presentation side, so changing it needs presentation:manage as well (tenant:admin includes both)',
-  sides: ['presentation'],
-  requiredRoles: ['presentation:manage'],
+    'Trust list "issuers" is used for presentations, so this also needs the role presentation:manage.',
+  errorCode: 'REFERENCED_BY_OTHER_SIDE',
+  code: 'REFERENCED_BY_OTHER_SIDE',
 };
 
-const holds = (roles: string[]) => (role: string) => effectiveRoles(roles).includes(role);
+function roleCheck(...roles: Role[]): (role: Role) => boolean {
+  const held = effectiveRoles(roles);
+  return (role) => held.includes(role);
+}
 
-describe('otherSideUsesOf', () => {
-  it('reads the sides and roles of a USED_BY_OTHER_SIDE answer', () => {
-    expect(otherSideUsesOf(refusal)).toEqual([
-      { side: 'presentation', role: 'presentation:manage' },
-    ]);
+describe('referencedByOtherSide', () => {
+  it('returns the sentence of the refusal, which names the resource and the missing role', () => {
+    expect(referencedByOtherSide(refused)).toBe(refused.message);
   });
 
-  it('reads an answer of a backend that sends the code as `code` alone', () => {
-    const older: Record<string, unknown> = { ...refusal };
+  it('reads the code under its name until 12.0 as well', () => {
+    const older: Record<string, unknown> = { ...refused };
     delete older['errorCode'];
-    expect(otherSideUsesOf(older)).toHaveLength(1);
+
+    expect(referencedByOtherSide(older)).toBe(refused.message);
   });
 
-  it('falls back to the manage role of a side the answer names no role for', () => {
-    expect(otherSideUsesOf({ ...refusal, sides: ['issuance'], requiredRoles: undefined })).toEqual([
-      { side: 'issuance', role: 'issuance:manage' },
-    ]);
+  it('is undefined for any other error', () => {
+    expect(
+      referencedByOtherSide({ statusCode: 403, message: 'Forbidden resource' })
+    ).toBeUndefined();
+    expect(
+      referencedByOtherSide({ statusCode: 409, message: 'In use', errorCode: 'TRUST_LIST_IN_USE' })
+    ).toBeUndefined();
+    expect(referencedByOtherSide(new TypeError('Failed to fetch'))).toBeUndefined();
   });
 
-  it('is empty for another refusal, an unknown side and an error without a body', () => {
-    expect(otherSideUsesOf({ statusCode: 403, message: 'Forbidden' })).toEqual([]);
-    expect(otherSideUsesOf({ ...refusal, sides: ['wallet'] })).toEqual([]);
-    expect(otherSideUsesOf(new TypeError('Failed to fetch'))).toEqual([]);
-    expect(otherSideUsesOf(undefined)).toEqual([]);
+  it('still says why when the refusal carries no message', () => {
+    expect(referencedByOtherSide({ statusCode: 403, errorCode: 'REFERENCED_BY_OTHER_SIDE' })).toBe(
+      'A side you do not manage uses this, so changing it needs its role.'
+    );
   });
 });
 
 describe('otherSideUsesSeen', () => {
   const seen = { issuance: '1 credential config', presentation: '2 verification configs' };
 
-  it('keeps the uses of the side the caller does not manage', () => {
-    expect(otherSideUsesSeen(holds(['issuance:manage', 'presentation:read']), seen)).toEqual([
+  it('keeps the sides the caller does not manage, with what the page found', () => {
+    expect(otherSideUsesSeen(roleCheck('issuance:manage', 'presentation:read'), seen)).toEqual([
       { side: 'presentation', role: 'presentation:manage', by: '2 verification configs' },
     ]);
   });
 
-  it('is empty when the caller manages every side that uses it, or none uses it', () => {
-    expect(otherSideUsesSeen(holds(['tenant:admin']), seen)).toEqual([]);
+  it('is empty for a caller who manages every side that uses the resource', () => {
+    expect(otherSideUsesSeen(roleCheck('tenant:admin'), seen)).toEqual([]);
     expect(
-      otherSideUsesSeen(holds(['issuance:manage']), {
+      otherSideUsesSeen(roleCheck('issuance:manage'), {
         issuance: '1 credential config',
         presentation: '',
       })
@@ -69,58 +66,28 @@ describe('otherSideUsesSeen', () => {
 });
 
 describe('otherSideReason', () => {
-  it('names the side, what uses the resource and the role the change needs', () => {
+  it('names the use, what the page found and the role, in the terms of the refusal', () => {
     expect(
-      otherSideReason('this trust list', [
+      otherSideReason('This trust list', [
         { side: 'presentation', role: 'presentation:manage', by: '2 verification configs' },
       ])
     ).toBe(
-      'The presentation side uses this trust list (2 verification configs), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+      'This trust list is used for presentations (2 verification configs), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 
-  it('names both sides and another action', () => {
+  it('names both sides for a caller who manages neither', () => {
     expect(
-      otherSideReason(
-        'this webhook endpoint',
-        [
-          { side: 'issuance', role: 'issuance:manage' },
-          { side: 'presentation', role: 'presentation:manage' },
-        ],
-        'deleting it'
-      )
+      otherSideReason('This trust anchor', [
+        { side: 'issuance', role: 'issuance:manage', by: 'the issuance configuration' },
+        { side: 'presentation', role: 'presentation:manage', by: '1 verification config' },
+      ])
     ).toBe(
-      'The issuance and presentation sides use this webhook endpoint, so deleting it also needs the issuance:manage and presentation:manage roles, which you do not have. tenant:admin includes them.'
+      'This trust anchor is used for issuance (the issuance configuration) and presentations (1 verification config), so changing it also needs the issuance:manage and presentation:manage roles, which you do not have. tenant:admin includes them.'
     );
   });
 
   it('is empty without uses', () => {
-    expect(otherSideReason('this trust list', [])).toBe('');
-  });
-});
-
-describe('otherSideRefusal and changeErrorMessage', () => {
-  it('words a USED_BY_OTHER_SIDE answer from its sides and roles, not from its message', () => {
-    const message = otherSideRefusal(
-      refusal,
-      'Failed to delete webhook endpoint',
-      'this webhook endpoint',
-      'deleting it'
-    );
-    expect(message).toBe(
-      'Failed to delete webhook endpoint: the presentation side uses this webhook endpoint, so deleting it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
-    );
-    expect(message).not.toContain('"hook"');
-  });
-
-  it('leaves any other error to the usual message', () => {
-    const conflict = { statusCode: 409, message: 'Still referenced' };
-    expect(otherSideRefusal(conflict, 'Failed to save', 'this trust list')).toBeUndefined();
-    expect(changeErrorMessage(conflict, 'Failed to save', 'this trust list')).toBe(
-      'Failed to save: Still referenced'
-    );
-    expect(changeErrorMessage(refusal, 'Failed to save', 'this trust list')).toContain(
-      'the presentation side uses this trust list'
-    );
+    expect(otherSideReason('This trust list', [])).toBe('');
   });
 });

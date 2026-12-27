@@ -60,9 +60,10 @@ import { ConfigOwnershipDirective } from '../../config-portability/config-owners
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
-import { otherSideReason, otherSideRefusal, otherSideUsesOf } from '../../common/other-side';
+import { referencedByOtherSide } from '../../common/other-side';
 import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
-import { trustListOtherSideNotice } from '../trust-list-other-side';
+import type { ConfigurationSide } from '../../services/resource-roles';
+import { trustListOtherSideReason, trustListUsesSeen } from '../trust-list-other-side';
 import {
   type WalletProviderTrustListSource,
   issuanceConfigReferencesTrustList,
@@ -610,21 +611,40 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     );
   }
 
+  /** What the form found referencing the list on the sides the caller reads without managing. */
+  private usesSeen: Record<ConfigurationSide, string> = { issuance: '', presentation: '' };
+
+  /** The sentence of a save the backend refused because a side the caller does not manage uses the list. */
+  private refusedByOtherSide = '';
+
   /**
-   * Says above the form that a side the caller does not manage references the list, as far as
-   * the caller's read roles show it: the backend then refuses the save.
+   * Why the backend refuses the save, as far as the caller's read roles show it: a side the
+   * caller does not manage references the list. Judged by the caller's roles as they are now,
+   * so it goes once the missing role is granted. Save then says so instead of sending.
    */
-  otherSideNotice = '';
+  get saveBlockedByOtherSide(): string {
+    const jwt = this.injector.get(JwtService);
+    return trustListOtherSideReason((role) => jwt.hasRole(role), this.usesSeen);
+  }
+
+  /**
+   * Shown above the form: {@link saveBlockedByOtherSide}, else what the backend said when it
+   * refused a save for a reference the form could not see. Save stays available then, for
+   * when the role was granted or the reference removed.
+   */
+  get otherSideNotice(): string {
+    return this.saveBlockedByOtherSide || this.refusedByOtherSide;
+  }
 
   /** Why Save is not available right now; '' while it is. */
   get saveTooltip(): string {
-    return this.saving ? 'Saving the trust list…' : this.otherSideNotice;
+    return this.saving ? 'Saving the trust list…' : this.saveBlockedByOtherSide;
   }
 
-  private async loadOtherSideNotice(): Promise<void> {
+  private async loadUsesSeen(): Promise<void> {
     const list = this.trustList;
     if (!list) return;
-    this.otherSideNotice = await trustListOtherSideNotice(this.injector, list);
+    this.usesSeen = await trustListUsesSeen(this.injector, list);
   }
 
   /**
@@ -1027,7 +1047,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       this.syncPolicyControls();
       this.syncProfileControls();
       void this.loadWalletReferences();
-      void this.loadOtherSideNotice();
+      void this.loadUsesSeen();
       this.showStoredAddressGaps();
       this.showUpgradeGaps();
       this.revalidateSigningKeyChain();
@@ -1254,15 +1274,30 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     return `${this.getEntityType(index) === 'internal' ? 'Internal' : 'External'} Entity #${index + 1}`;
   }
 
+  /**
+   * Says, and returns true, when a side the caller does not manage still references the list.
+   * That side may have removed its reference since the form loaded, so the form looks again
+   * before it refuses; Save is busy meanwhile.
+   */
+  private async blockedByOtherSide(): Promise<boolean> {
+    if (!this.saveBlockedByOtherSide) return false;
+    this.saving = true;
+    try {
+      await this.loadUsesSeen();
+    } finally {
+      this.saving = false;
+    }
+    const reason = this.saveBlockedByOtherSide;
+    if (reason) openErrorSnackBar(this.snackBar, reason);
+    return !!reason;
+  }
+
   async onSubmit(): Promise<void> {
     if (this.saving) return;
+    // What no field can fix comes first, as the tooltip of Save says it.
+    if (this.saveBlockedByOtherSide && (await this.blockedByOtherSide())) return;
     if (this.form.invalid || this.entitiesArray.length === 0) {
       this.showWhatBlocksSaving();
-      return;
-    }
-    // A side the caller does not manage references the list: Save says so, as does its tooltip.
-    if (this.otherSideNotice) {
-      openErrorSnackBar(this.snackBar, this.otherSideNotice);
       return;
     }
     if (this.saveRefused) {
@@ -1301,24 +1336,15 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     } catch (error) {
       console.error('Failed to save trust list:', error);
       const failed = 'Failed to save trust list';
-      // The form did not see the reference, for want of a read role: it says so from now on.
+      // A side the caller does not manage references the list and the form did not see it,
+      // for want of a read role: it says so from now on, also when a later save fails for
+      // another reason. Not for a new list, whose ID can change.
       if (this.trustListId) {
-        const uses = otherSideUsesOf(error);
-        if (uses.length) this.otherSideNotice = otherSideReason('this trust list', uses);
+        this.refusedByOtherSide = referencedByOtherSide(error) ?? this.refusedByOtherSide;
       }
       openErrorSnackBar(
         this.snackBar,
-        // A list that a side the caller does not manage references, or a new one
-        // under an ID such a side already references.
-        (this.trustListId
-          ? otherSideRefusal(error, failed, 'this trust list')
-          : otherSideRefusal(
-              error,
-              failed,
-              'a trust list with this ID',
-              'creating it',
-              'Or choose another ID.'
-            )) ?? showIssuesAtFields(this.form, error, failed, trustListControlPath)
+        showIssuesAtFields(this.form, error, failed, trustListControlPath)
       );
       for (const entity of this.entitiesArray.controls as FormGroup[]) {
         if (Object.values(entity.controls).some((control) => control.hasError('server'))) {

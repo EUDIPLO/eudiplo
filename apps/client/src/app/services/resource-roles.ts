@@ -37,10 +37,16 @@ export const SIDE_MANAGE_ROLE: Record<ConfigurationSide, Role> = {
   presentation: 'presentation:manage',
 };
 
+/** The role that reads the configurations of each side. */
+export const SIDE_READ_ROLE: Record<ConfigurationSide, Role> = {
+  issuance: 'issuance:read',
+  presentation: 'presentation:read',
+};
+
 /**
  * The sides among `sides` that the caller does not manage, each once. The
  * backend refuses a change of a trust list, federation trust anchor or webhook
- * endpoint that such a side uses (`USED_BY_OTHER_SIDE`). `hasRole` knows the
+ * endpoint that such a side uses (`REFERENCED_BY_OTHER_SIDE`). `hasRole` knows the
  * roles a role includes, so `tenant:admin` manages both.
  */
 export function sidesNotManaged(

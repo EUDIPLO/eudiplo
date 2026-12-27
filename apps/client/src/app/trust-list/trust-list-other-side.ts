@@ -5,7 +5,12 @@ import { IssuanceConfigService } from '../issuance/issuance-config/issuance-conf
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../services/jwt.service';
 import type { Role } from '../services/role-grants';
-import { type ConfigurationSide, SIDE_MANAGE_ROLE } from '../services/resource-roles';
+import {
+  type ConfigurationSide,
+  SIDE_MANAGE_ROLE,
+  SIDE_READ_ROLE,
+} from '../services/resource-roles';
+import { joinList } from '../utils/join-list';
 import {
   type ManagedTrustList,
   type WalletProviderTrustListSource,
@@ -13,11 +18,6 @@ import {
   issuanceConfigReferencesTrustList,
   presentationConfigReferencesTrustList,
 } from './trust-list-reference';
-
-const SIDE_READ_ROLE = {
-  issuance: 'issuance:read',
-  presentation: 'presentation:read',
-} as const satisfies Record<ConfigurationSide, string>;
 
 function counted(count: number, noun: string): string {
   return count ? `${count} ${noun}${count === 1 ? '' : 's'}` : '';
@@ -31,22 +31,32 @@ export interface TrustListReferencesFound {
   verificationConfigs: number;
 }
 
-/**
- * The references by the side they belong to, as a sentence names them, such as
- * "1 credential config and the issuance configuration"; '' for a side without any.
- */
-export function trustListUsesBySide(
-  found: TrustListReferencesFound
-): Record<ConfigurationSide, string> {
+/** The references as a sentence names them, by the side they belong to. */
+function referenceNames(found: TrustListReferencesFound): Record<ConfigurationSide, string[]> {
   return {
     issuance: [
       counted(found.credentialConfigs, 'credential config'),
       found.issuanceConfig ? 'the issuance configuration' : '',
-    ]
-      .filter(Boolean)
-      .join(' and '),
-    presentation: counted(found.verificationConfigs, 'verification config'),
+    ].filter(Boolean),
+    presentation: [counted(found.verificationConfigs, 'verification config')].filter(Boolean),
   };
+}
+
+/**
+ * The references by the side they belong to, such as "1 credential config and the issuance
+ * configuration"; '' for a side without any.
+ */
+export function trustListUsesBySide(
+  found: TrustListReferencesFound
+): Record<ConfigurationSide, string> {
+  const names = referenceNames(found);
+  return { issuance: joinList(names.issuance), presentation: joinList(names.presentation) };
+}
+
+/** All of them in one list, such as "1 credential config, the issuance configuration and 2 verification configs". */
+export function trustListUses(found: TrustListReferencesFound): string {
+  const names = referenceNames(found);
+  return joinList([...names.issuance, ...names.presentation]);
 }
 
 /**
@@ -57,19 +67,24 @@ export function trustListOtherSideReason(
   hasRole: (role: Role) => boolean,
   uses: Record<ConfigurationSide, string>
 ): string {
-  return otherSideReason('this trust list', otherSideUsesSeen(hasRole, uses));
+  return otherSideReason('This trust list', otherSideUsesSeen(hasRole, uses));
 }
 
-/** What the issuance side holds that references the list. */
+/** What the issuance side holds that references the list; a request that fails finds nothing. */
 async function issuanceReferences(
   injector: Injector,
   list: ManagedTrustList
 ): Promise<Partial<TrustListReferencesFound>> {
   const [configs, issuanceConfig] = await Promise.all([
-    injector.get(CredentialConfigService).loadConfigurations(),
-    injector.get(IssuanceConfigService).getConfig() as Promise<
-      WalletProviderTrustListSource | undefined
-    >,
+    injector
+      .get(CredentialConfigService)
+      .loadConfigurations()
+      .catch(() => []),
+    (
+      injector.get(IssuanceConfigService).getConfig() as Promise<
+        WalletProviderTrustListSource | undefined
+      >
+    ).catch(() => undefined),
   ]);
   return {
     credentialConfigs: configs.filter((config) => credentialConfigReferencesTrustList(config, list))
@@ -78,12 +93,15 @@ async function issuanceReferences(
   };
 }
 
-/** What the presentation side holds that references the list. */
+/** What the presentation side holds that references the list; a request that fails finds nothing. */
 async function presentationReferences(
   injector: Injector,
   list: ManagedTrustList
 ): Promise<Partial<TrustListReferencesFound>> {
-  const configs = await injector.get(PresentationManagementService).loadConfigurations();
+  const configs = await injector
+    .get(PresentationManagementService)
+    .loadConfigurations()
+    .catch(() => []);
   return {
     verificationConfigs: configs.filter((config) =>
       presentationConfigReferencesTrustList(config, list)
@@ -92,18 +110,18 @@ async function presentationReferences(
 }
 
 /**
- * For the form of a stored trust list: the sentence that says which side the caller does not
- * manage references the list, so that the backend refuses the save; '' when none is found.
+ * For the form of a stored trust list: what references the list on the sides the caller reads
+ * without managing, by side, for {@link trustListOtherSideReason}.
  *
- * Only a side the caller reads without managing is looked up, so a caller who manages both
- * sides sends no request, and none reads the issuance configuration with `issuance:manage`,
- * which would store the default one. A lookup that fails counts as nothing found: the backend
- * still refuses such a save and says why.
+ * Only such a side is looked up, so a caller who manages both sides sends no request, and none
+ * reads the issuance configuration with `issuance:manage`, which would store the default one.
+ * A request that fails counts as nothing found: the backend still refuses such a save and says
+ * why.
  */
-export async function trustListOtherSideNotice(
+export async function trustListUsesSeen(
   injector: Injector,
   list: ManagedTrustList
-): Promise<string> {
+): Promise<Record<ConfigurationSide, string>> {
   const jwt = injector.get(JwtService);
   const lookups: Record<ConfigurationSide, typeof issuanceReferences> = {
     issuance: issuanceReferences,
@@ -118,8 +136,8 @@ export async function trustListOtherSideNotice(
     (Object.keys(lookups) as ConfigurationSide[])
       .filter((side) => !jwt.hasRole(SIDE_MANAGE_ROLE[side]) && jwt.hasRole(SIDE_READ_ROLE[side]))
       .map(async (side) => {
-        Object.assign(found, await lookups[side](injector, list).catch(() => ({})));
+        Object.assign(found, await lookups[side](injector, list));
       })
   );
-  return trustListOtherSideReason((role) => jwt.hasRole(role), trustListUsesBySide(found));
+  return trustListUsesBySide(found);
 }

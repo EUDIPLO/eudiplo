@@ -15,7 +15,10 @@ import RoleReference from "@site/src/components/RoleReference";
 ## How the role check works
 
 - A caller passes the role check if it has **any** of an endpoint's roles;
-  where the roles are joined with "and", it needs **all** of them.
+  where the roles are joined with "and", it needs **all** of them. Changing a
+  webhook endpoint, trust list or federation trust anchor that is in use also
+  needs the role of each side that uses it
+  ([resources both sides use](../operate/tenants-and-access.md#resources-both-sides-use)).
 - With the built-in OAuth2 server these are the client's current roles
   ([revoke access](../operate/tenants-and-access.md#revoke-access)), with an
   external provider the roles in the token. In both cases a role brings the
@@ -39,11 +42,6 @@ that tenant ([which entries](../trust/trust-lists.md#caching)).
 `GET /api/config-bundles/resources/:kind` and
 `GET /api/config-bundles/resources/:kind/:id/document` also check the kind
 ([which roles](config-bundle-format.md#management-api)).
-Changing a webhook endpoint, a trust list or a federation trust anchor that the
-other side uses needs that side's manage role as well
-([shared resources](../operate/tenants-and-access.md#api-clients-with-least-privilege)).
-`PUT` and `DELETE /api/session-config` need `tenant:admin` when they remove data
-sooner ([session retention](../operate/data-retention.md#change-the-settings)).
 
 ## How roles include each other
 

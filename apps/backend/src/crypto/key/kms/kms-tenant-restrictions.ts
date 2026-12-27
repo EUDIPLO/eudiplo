@@ -152,7 +152,7 @@ export const KMS_TENANT_RESTRICTION_CODES: readonly string[] = [
  * The settings of a provider that name a server the backend sends requests
  * and the provider's credentials to, as paths relative to the provider.
  */
-function kmsServerUrlFields(provider: KmsProviderConfig): string[] {
+export function kmsServerUrlFields(provider: KmsProviderConfig): string[] {
     if (provider.type === "vault") return ["vaultUrl"];
     if (provider.type === "http") {
         return provider.auth?.type === "oauth2-client-credentials"

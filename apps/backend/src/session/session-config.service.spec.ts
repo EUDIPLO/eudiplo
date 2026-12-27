@@ -104,49 +104,36 @@ describe("SessionConfigService", () => {
             },
         );
 
-        const allow = vi.fn();
-
-        expect(
-            (
-                await service.applyChange(
-                    "tenant",
-                    {
-                        logRetentionSeconds: null,
-                        evidenceRetentionSeconds: 7200,
-                    },
-                    allow,
-                )
-            ).after,
-        ).toEqual({
+        const change = await service.planUpdate("tenant", {
+            logRetentionSeconds: null,
+            evidenceRetentionSeconds: 7200,
+        });
+        expect(change.stored).toEqual(stored);
+        expect(change.next).toEqual({
             ttlSeconds: 3600,
             evidenceRetentionSeconds: 7200,
             keepIssuanceRecords: false,
         });
         expect(
-            (
-                await service.applyChange(
-                    "tenant",
-                    { keepIssuanceRecords: null },
-                    allow,
-                )
-            ).after,
+            (await service.planUpdate("tenant", { keepIssuanceRecords: null }))
+                .next,
         ).toEqual({ ttlSeconds: 3600, logRetentionSeconds: 600 });
-        expect(update).toHaveBeenCalledTimes(2);
-        expect(update).toHaveBeenLastCalledWith(
+        // Planning stores nothing, applying stores what was planned.
+        expect(update).not.toHaveBeenCalled();
+        await service.applyChange("tenant", change);
+        expect(update).toHaveBeenCalledExactlyOnceWith(
             { id: "tenant" },
-            { sessionConfig: { ttlSeconds: 3600, logRetentionSeconds: 600 } },
+            { sessionConfig: change.next },
         );
     });
 
-    it("judges a change and stores it from one read, and stores nothing when it is refused", async () => {
-        // What two requests could do otherwise: each passes on the stored
-        // configuration, and the second is merged into what the first wrote.
-        const findOneByOrFail = vi.fn(async () => ({
-            sessionConfig: { evidenceRetentionSeconds: 31536000 },
-        }));
-        const update = vi.fn();
+    it("compares effective values: a removed override counts by its default", async () => {
         const service = new SessionConfigService(
-            { findOneByOrFail, update } as never,
+            {
+                findOneByOrFail: vi.fn(async () => ({
+                    sessionConfig: { ttlSeconds: 604800 },
+                })),
+            } as never,
             {
                 defaultTtlSeconds: 3600,
                 defaultCleanupMode: SessionCleanupMode.Full,
@@ -155,103 +142,16 @@ describe("SessionConfigService", () => {
                 defaultKeepIssuanceRecords: true,
             },
         );
-        const judged: unknown[] = [];
+        const kept = { ttlSeconds: 604800, evidenceRetentionSeconds: 604800 };
+        const defaults = { ttlSeconds: 3600, evidenceRetentionSeconds: 3600 };
 
-        const change = await service.applyChange(
-            "tenant",
-            { ttlSeconds: 63072000 },
-            (seen) => judged.push(seen),
-        );
-
-        expect(findOneByOrFail).toHaveBeenCalledTimes(1);
-        expect(judged).toEqual([change]);
-        expect(update).toHaveBeenCalledWith(
-            { id: "tenant" },
-            { sessionConfig: change.after },
-        );
-
-        const refused = new Error("refused");
-        await expect(
-            service.applyChange("tenant", null, (seen) => {
-                expect(seen).toMatchObject({
-                    after: null,
-                    removesSooner: ["evidenceRetentionSeconds"],
-                });
-                throw refused;
-            }),
-        ).rejects.toBe(refused);
-        expect(update).toHaveBeenCalledTimes(1);
-    });
-
-    describe("the change an update or a reset makes", () => {
-        const preview = (
-            stored: object | null,
-            config: Parameters<SessionConfigService["applyChange"]>[1],
-        ) =>
-            new SessionConfigService(
-                {
-                    findOneByOrFail: vi
-                        .fn()
-                        .mockResolvedValue({ sessionConfig: stored }),
-                    update: vi.fn(),
-                } as never,
-                {
-                    defaultTtlSeconds: 3600,
-                    defaultCleanupMode: SessionCleanupMode.Full,
-                    defaultEvidenceRetentionSeconds: null,
-                    defaultLogRetentionSeconds: null,
-                    defaultKeepIssuanceRecords: true,
-                },
-            ).applyChange("acme", config, () => undefined);
-
-        it("applies the update to the stored configuration", async () => {
-            expect(
-                await preview(
-                    { ttlSeconds: 7200, logRetentionSeconds: 600 },
-                    { ttlSeconds: 14400, logRetentionSeconds: null },
-                ),
-            ).toEqual({
-                before: { ttlSeconds: 7200, logRetentionSeconds: 600 },
-                after: { ttlSeconds: 14400 },
-                removesSooner: [],
-            });
-        });
-
-        it("compares the settings in effect: evidence follows a shorter TTL", async () => {
-            expect(
-                (await preview(null, { ttlSeconds: 60 })).removesSooner,
-            ).toEqual(["ttlSeconds", "evidenceRetentionSeconds"]);
-        });
-
-        it("counts a removed value with the default that replaces it", async () => {
-            expect(
-                (await preview({ ttlSeconds: 7200 }, { ttlSeconds: null }))
-                    .removesSooner,
-            ).toEqual(["ttlSeconds", "evidenceRetentionSeconds"]);
-            expect(
-                (await preview({ ttlSeconds: 600 }, { ttlSeconds: null }))
-                    .removesSooner,
-            ).toEqual([]);
-        });
-
-        it("treats a reset as an update that removes every stored value", async () => {
-            expect(
-                await preview(
-                    {
-                        cleanupMode: SessionCleanupMode.Anonymize,
-                        evidenceRetentionSeconds: 31536000,
-                    },
-                    null,
-                ),
-            ).toEqual({
-                before: {
-                    cleanupMode: SessionCleanupMode.Anonymize,
-                    evidenceRetentionSeconds: 31536000,
-                },
-                after: null,
-                removesSooner: ["cleanupMode", "evidenceRetentionSeconds"],
-            });
-            expect((await preview(null, null)).removesSooner).toEqual([]);
-        });
+        for (const change of [
+            await service.planUpdate("tenant", { ttlSeconds: null }),
+            await service.planReset("tenant"),
+        ]) {
+            expect(change.before).toMatchObject(kept);
+            expect(change.after).toMatchObject(defaults);
+        }
+        expect((await service.planReset("tenant")).next).toBeNull();
     });
 });

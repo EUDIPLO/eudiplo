@@ -14,12 +14,17 @@ import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { AuditLogRequestMeta } from "../../audit-log/audit-log.service.js";
 import { AuditMeta } from "../../audit-log/audit-log-context.util.js";
 import { Role } from "../../auth/roles/role.enum.js";
-import { throwUsedByOtherSide } from "../../auth/roles/used-by-other-side.exception.js";
+import {
+    assertMayChangeSharedResource,
+    REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+} from "../../auth/roles/shared-resource-access.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import { ConflictError } from "../../shared/domain/conflict-error.js";
+import { FederationTrustAnchorReferences } from "./application/federation-trust-anchor-references.js";
 import { FederationTrustAnchorNotFound } from "./domain/federation-trust-anchor-errors.js";
 import {
+    FEDERATION_TRUST_ANCHOR_REFERENCE_SIDES,
     FederationTrustAnchorInUseError,
     type FederationTrustAnchorReferenceKind,
     federationTrustAnchorInUseMessage,
@@ -38,9 +43,6 @@ const readRoles: Record<FederationTrustAnchorReferenceKind, Role[]> = {
     PresentationConfig: [Role.PresentationRead],
     IssuanceConfig: [Role.IssuanceRead],
 };
-
-const USED_BY_OTHER_SIDE =
-    "(code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles";
 
 /**
  * Maps the service's errors to their HTTP status. Configurations naming an
@@ -72,7 +74,7 @@ function httpError(error: unknown, token: TokenPayload): never {
     if (error instanceof ConflictError) {
         throw new ConflictException(error.message);
     }
-    return throwUsedByOtherSide(error);
+    throw error;
 }
 
 /**
@@ -84,7 +86,28 @@ function httpError(error: unknown, token: TokenPayload): never {
 @Secured([Role.Issuances, Role.Presentations])
 @Controller("federation-trust-anchor")
 export class FederationTrustAnchorController {
-    constructor(private readonly service: FederationTrustAnchorService) {}
+    constructor(
+        private readonly service: FederationTrustAnchorService,
+        private readonly references: FederationTrustAnchorReferences,
+    ) {}
+
+    /**
+     * Refuses to change the registration of an entity ID that a side the
+     * caller does not manage names. Not atomic, like the delete check.
+     */
+    private async assertMayChange(user: TokenPayload, entityId: string) {
+        const references = await this.references.find(
+            user.entity!.id,
+            entityId,
+        );
+        assertMayChangeSharedResource(
+            user.roles,
+            `Federation trust anchor ${entityId}`,
+            references.map(
+                ({ kind }) => FEDERATION_TRUST_ANCHOR_REFERENCE_SIDES[kind],
+            ),
+        );
+    }
 
     @Secured([Role.IssuanceRead, Role.PresentationRead])
     @Get()
@@ -120,17 +143,22 @@ export class FederationTrustAnchorController {
         description: "Trust anchor registered",
         type: FederationTrustAnchorResponseDto,
     })
-    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({
         status: 409,
         description: "The ID or entity ID is already registered",
     })
     @ApiBody({ type: CreateFederationTrustAnchorDto })
-    create(
+    async create(
         @Body() dto: CreateFederationTrustAnchorDto,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {
+        // Configurations may still name an entity ID without registration.
+        await this.assertMayChange(user, dto.entityId);
         return this.service
             .create(user.entity!.id, dto, user, requestMeta)
             .catch((error) => httpError(error, user));
@@ -143,7 +171,10 @@ export class FederationTrustAnchorController {
         description: "Trust anchor updated",
         type: FederationTrustAnchorResponseDto,
     })
-    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({ status: 404, description: "Trust anchor not found" })
     @ApiResponse({
         status: 409,
@@ -151,12 +182,19 @@ export class FederationTrustAnchorController {
             "The entity ID is already registered (body with `message` only), or the update changes the entity ID while presentation configs or the issuance configuration of the tenant still name the old one (body as for DELETE, with code FEDERATION_TRUST_ANCHOR_IN_USE and `references`)",
     })
     @ApiBody({ type: UpdateFederationTrustAnchorDto })
-    update(
+    async update(
         @Param("id") id: string,
         @Body() dto: UpdateFederationTrustAnchorDto,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {
+        const anchor = await this.service
+            .getById(user.entity!.id, id)
+            .catch((error) => httpError(error, user));
+        await this.assertMayChange(user, anchor.entityId);
+        if (dto.entityId !== undefined && dto.entityId !== anchor.entityId) {
+            await this.assertMayChange(user, dto.entityId);
+        }
         return this.service
             .update(user.entity!.id, id, dto, user, requestMeta)
             .catch((error) => httpError(error, user));

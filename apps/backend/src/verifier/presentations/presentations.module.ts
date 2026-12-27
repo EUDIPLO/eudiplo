@@ -8,8 +8,9 @@ import {
     EVENT_RECORDER,
     type EventRecorder,
 } from "../../event-register/ports/event-recorder.js";
+import { configurationsOf } from "../../issuer/configuration/webhook-endpoint/adapters/configuration-webhook-endpoint-references.js";
 import { WebhookEndpointModule } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
-import { provideWebhookEndpointUserSource } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint-user-source.provider.js";
+import { provideWebhookEndpointReferenceSource } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { provideTrustListReferenceSource } from "../../issuer/trust-list/trust-list-reference-source.provider.js";
 import { TrustListModule } from "../../issuer/trust-list/trustlist.module.js";
 import { provideFederationTrustAnchorReferenceSource } from "../../trust/federation-trust-anchor/adapters/federation-trust-anchor-reference-source.provider.js";
@@ -22,7 +23,6 @@ import { SdJwtCredentialVerifierFormat } from "./adapters/sd-jwt-credential-veri
 import { TypeOrmPresentationConfigFederationTrustAnchorReferences } from "./adapters/typeorm-presentation-config-federation-trust-anchor-references.js";
 import { TypeOrmPresentationConfigKeyChainReferences } from "./adapters/typeorm-presentation-config-key-chain-references.js";
 import { TypeOrmPresentationConfigTrustListReferences } from "./adapters/typeorm-presentation-config-trust-list-references.js";
-import { TypeOrmPresentationConfigWebhookEndpointUsers } from "./adapters/typeorm-presentation-config-webhook-endpoint-users.js";
 import { CredentialVerifierFormatRegistry } from "./application/credential-verifier-format-registry.js";
 import { RecordPresentationEvidence } from "./application/record-presentation-evidence.js";
 import { VerifyPresentationResponse } from "./application/verify-presentation-response.js";
@@ -62,10 +62,10 @@ export const verifyPresentationResponseProvider: Provider = {
         TypeOrmModule.forFeature([PresentationConfig]),
         AuditLogModule,
         TrustListModule,
+        WebhookEndpointModule,
         TrustModule,
         FederationTrustAnchorModule,
         WebhookModule,
-        WebhookEndpointModule,
     ],
     controllers: [PresentationManagementController],
     providers: [
@@ -77,13 +77,13 @@ export const verifyPresentationResponseProvider: Provider = {
             TypeOrmPresentationConfigTrustListReferences,
             PresentationConfig,
         ),
-        provideWebhookEndpointUserSource(
-            TypeOrmPresentationConfigWebhookEndpointUsers,
-            PresentationConfig,
-        ),
         provideFederationTrustAnchorReferenceSource(
             TypeOrmPresentationConfigFederationTrustAnchorReferences,
             PresentationConfig,
+        ),
+        provideWebhookEndpointReferenceSource(
+            PresentationConfig,
+            configurationsOf("presentation"),
         ),
         provideKeyChainReferenceSource(
             TypeOrmPresentationConfigKeyChainReferences,

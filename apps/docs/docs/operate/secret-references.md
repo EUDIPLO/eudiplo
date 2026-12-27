@@ -324,9 +324,7 @@ define a [secret of the tenant](secrets.md) with a stored value, or use a
   access key of a status list publication target its `endpoint`. An upstream client secret is
   checked for `upstream.issuer` when it is stored and, when it is sent, also
   for the token endpoint that the issuer's discovery document names: list the
-  origins of both when they differ. The OAuth client secret of a KMS provider
-  is sent to its token endpoint and the access token to `baseUrl`: list both
-  origins too, or the tenant cannot store the provider.
+  origins of both when they differ.
 
 EUDIPLO refuses a policy whose `bound` secret is a tenant's own, which that
 tenant could send anywhere: a variable inside `EUDIPLO_<TENANT>__` of any
@@ -455,7 +453,7 @@ A tenant can also define secrets as resources of their own:
 A reference is no secret. Responses of the webhook endpoint, attribute
 provider, issuance configuration and tenant KMS configuration API show it as
 written, and so do the audit log entries of the first three (the audit log
-records only the field names of a KMS configuration, see
+records only the field names and the servers of a KMS configuration, see
 [Audit log](logging.md#audit-log)); a literal API key stays
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A

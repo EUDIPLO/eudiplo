@@ -28,7 +28,7 @@ import type { CreateFederationTrustAnchorDto } from '@eudiplo/sdk-core';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
-import { otherSideRefusal } from '../../common/other-side';
+import { referencedByOtherSide } from '../../common/other-side';
 import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { type CreatedForForm, openedFromForm } from '../../common/return-to-form';
 import { ReturnToFormComponent } from '../../common/return-to-form.component';
@@ -186,13 +186,44 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
     return this.saving ? 'Saving the trust anchor…' : this.references.otherSideNotice();
   }
 
+  /** The sentence of a save the backend refused because a side the caller does not manage names the entity ID. */
+  private refusedByOtherSide = '';
+
+  /**
+   * Shown above the form: what the page sees of such a side, which keeps Save from sending,
+   * else what the backend said when it refused a save for a reference the page could not see.
+   */
+  get otherSideNotice(): string {
+    return this.references.otherSideNotice() || this.refusedByOtherSide;
+  }
+
   hasUnsavedChanges(): boolean {
     return this.form.dirty;
+  }
+
+  /**
+   * Says, and returns true, when a side the caller does not manage still names the trust
+   * anchor. That side may have removed its reference since the page loaded, so the page looks
+   * again before it refuses; Save is busy meanwhile.
+   */
+  private async blockedByOtherSide(): Promise<boolean> {
+    if (!this.references.otherSideNotice()) return false;
+    this.saving = true;
+    try {
+      await this.references.load(this.storedEntityId);
+    } finally {
+      this.saving = false;
+    }
+    const reason = this.references.otherSideNotice();
+    if (reason) openErrorSnackBar(this.snackBar, reason);
+    return !!reason;
   }
 
   async onSubmit(): Promise<void> {
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving) return;
+    // What no field can fix comes first, as the tooltip of Save says it.
+    if (this.references.otherSideNotice() && (await this.blockedByOtherSide())) return;
     if (this.form.invalid) {
       const { id, entityId, description, jwks } = this.form.controls;
       showFieldsToFix(this.form, {
@@ -204,11 +235,6 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
           { name: 'Federation Keys', controls: [jwks] },
         ],
       });
-      return;
-    }
-    const otherSide = this.references.otherSideNotice();
-    if (otherSide) {
-      openErrorSnackBar(this.snackBar, otherSide);
       return;
     }
     // The backend refuses an entity ID change while configurations name the stored one.
@@ -250,36 +276,22 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
       );
       await this.router.navigate(['/federation-trust-anchor', saved.id]);
     } catch (error) {
-      const failed = this.anchorId
-        ? 'Failed to update the trust anchor'
-        : 'Failed to register the trust anchor';
+      // Kept for a stored trust anchor, also when a later save fails for another reason; a
+      // new one can take another entity ID.
+      if (this.anchorId) {
+        this.refusedByOtherSide = referencedByOtherSide(error) ?? this.refusedByOtherSide;
+      }
       openErrorSnackBar(
         this.snackBar,
-        // A configuration of a side the caller does not manage names the entity ID: the stored
-        // one or, after a change, the new one, which the form can undo.
-        (this.anchorId
-          ? this.entityIdChanged
-            ? otherSideRefusal(
-                error,
-                failed,
-                'this trust anchor or its new entity ID',
-                'changing it',
-                'If only the new entity ID is in use, keeping the stored one lets the other changes save.'
-              )
-            : otherSideRefusal(error, failed, 'this trust anchor')
-          : otherSideRefusal(
-              error,
-              failed,
-              'a trust anchor with this entity ID',
-              'registering it'
-            )) ??
-          showIssuesAtFields(
-            this.form,
-            error,
-            failed,
-            // The JWK set is one editor, so its issues are shown there.
-            (path) => (path.startsWith('jwks.') ? 'jwks' : path)
-          )
+        showIssuesAtFields(
+          this.form,
+          error,
+          this.anchorId
+            ? 'Failed to update the trust anchor'
+            : 'Failed to register the trust anchor',
+          // The JWK set is one editor, so its issues are shown there.
+          (path) => (path.startsWith('jwks.') ? 'jwks' : path)
+        )
       );
       // The backend found configurations naming the stored entity ID; show its current state.
       if (hasHttpStatus(error, 409) && this.storedEntityId)

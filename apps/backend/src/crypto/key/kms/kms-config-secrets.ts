@@ -5,10 +5,9 @@ import {
 } from "../schemas/kms-config.schema.js";
 import {
     KMS_CREDENTIAL_DESTINATIONS,
+    KMS_CREDENTIAL_TOKEN_SETTINGS,
     kmsCredentialField,
-    kmsCredentialFurtherDestinations,
     kmsCredentials,
-    kmsSecretRefCredentials,
     matches,
     valueAt,
 } from "./kms-credential-references.js";
@@ -32,11 +31,15 @@ export class KmsSecretNotStoredError extends Error {
     }
 }
 
-/** A redacted credential was sent for a provider whose destination changes. */
+/**
+ * A redacted credential was sent for a provider that would send it, or the
+ * access token obtained with it, to another address, or that would request
+ * another scope with it.
+ */
 export class KmsSecretDestinationChangedError extends Error {
-    constructor(path: string, destination: string) {
+    constructor(path: string, setting: string) {
         super(
-            `${path} is '${KMS_REDACTED_SECRET}' but ${destination} changes; send the credential again, a stored credential is not sent to a new address`,
+            `${path} is '${KMS_REDACTED_SECRET}' but ${setting} changes; send the credential again, a stored credential is not used for a new address or scope`,
         );
         this.name = "KmsSecretDestinationChangedError";
     }
@@ -50,27 +53,32 @@ export class KmsPlaceholderRefusedError extends Error {
     }
 }
 
+/** The settings `table` lists for the credential at `fieldPath` of a provider. */
+function settingsOf(
+    table: Record<string, Record<string, string[]>>,
+    type: string,
+    fieldPath: (string | number)[],
+): string[] {
+    return (
+        Object.entries(table[type] ?? {}).find(([pattern]) =>
+            matches(pattern, fieldPath),
+        )?.[1] ?? []
+    );
+}
+
 /**
- * The first setting that names where the credentials of `provider` are sent
- * ({@link KMS_CREDENTIAL_DESTINATIONS}, every one of its type) and differs
- * from the stored provider's, or undefined when all are the same.
+ * The first of `settings` in which `provider` differs from the stored
+ * provider, or undefined when all are the same.
  */
-function changedDestination(
-    provider: { type: string },
+function changedSetting(
+    settings: string[],
+    provider: unknown,
     storedProvider: unknown,
 ): string | undefined {
-    const destinations = new Set(
-        Object.values(KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {}).flat(),
-    );
-    for (const destination of destinations) {
-        const destinationPath = destination.split(".");
-        if (
-            valueAt(provider, destinationPath) !==
-            valueAt(storedProvider, destinationPath)
-        )
-            return destination;
-    }
-    return undefined;
+    return settings.find((setting) => {
+        const path = setting.split(".");
+        return valueAt(provider, path) !== valueAt(storedProvider, path);
+    });
 }
 
 /**
@@ -78,7 +86,9 @@ function changedDestination(
  * configuration holds: `"new"` when the stored provider with the same `id`
  * has another `type` or another value there, the setting that changed when
  * it holds the value but the provider's credentials would go to another
- * address ({@link changedDestination}), and undefined when it is kept as
+ * address ({@link KMS_CREDENTIAL_DESTINATIONS}, every one of its type) or
+ * the token of an OAuth client secret would be used for something else
+ * ({@link KMS_CREDENTIAL_TOKEN_SETTINGS}), and undefined when it is kept as
  * stored.
  */
 function notKeptAsStored(
@@ -86,14 +96,27 @@ function notKeptAsStored(
     storedProvider: { type: string } | undefined,
     fieldPath: (string | number)[],
     value: string,
-): "new" | { destination: string } | undefined {
+): "new" | { setting: string } | undefined {
     if (
         storedProvider?.type !== provider.type ||
         valueAt(storedProvider, fieldPath) !== value
     )
         return "new";
-    const destination = changedDestination(provider, storedProvider);
-    return destination === undefined ? undefined : { destination };
+    const setting = changedSetting(
+        [
+            ...Object.values(
+                KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {},
+            ).flat(),
+            ...settingsOf(
+                KMS_CREDENTIAL_TOKEN_SETTINGS,
+                provider.type,
+                fieldPath,
+            ),
+        ],
+        provider,
+        storedProvider,
+    );
+    return setting === undefined ? undefined : { setting };
 }
 
 function isSecretPath(path: (string | number)[]): boolean {
@@ -162,8 +185,10 @@ export function redactKmsConfig(
  *
  * @throws KmsSecretNotStoredError when there is no stored credential.
  * @throws KmsSecretDestinationChangedError when the setting that names where
- * the credential is sent changes ({@link KMS_CREDENTIAL_DESTINATIONS}). A
- * stored credential that names a secret of the tenant is kept regardless:
+ * the credential is sent changes ({@link KMS_CREDENTIAL_DESTINATIONS}) or,
+ * for an OAuth client secret, where the access token obtained with it is
+ * sent or its scope ({@link KMS_CREDENTIAL_TOKEN_SETTINGS}). A stored
+ * credential that names a secret of the tenant is kept regardless:
  * the secret's `destinations` decide where it may go.
  */
 export function restoreKmsSecrets(
@@ -193,18 +218,15 @@ export function restoreKmsSecrets(
         // A named secret holds no value here: its destinations are checked
         // when the configuration is stored, wherever it is sent.
         if (isSecretRef(storedSecret)) return storedSecret;
-        const destinations = Object.entries(
-            KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {},
-        ).find(([pattern]) => matches(pattern, fieldPath))?.[1];
-        for (const destination of destinations ?? []) {
-            const destinationPath = destination.split(".");
-            if (
-                valueAt(provider, destinationPath) !==
-                valueAt(storedProvider, destinationPath)
-            ) {
-                throw new KmsSecretDestinationChangedError(label, destination);
-            }
-        }
+        const changed = changedSetting(
+            [
+                KMS_CREDENTIAL_DESTINATIONS,
+                KMS_CREDENTIAL_TOKEN_SETTINGS,
+            ].flatMap((table) => settingsOf(table, provider.type, fieldPath)),
+            provider,
+            storedProvider,
+        );
+        if (changed) throw new KmsSecretDestinationChangedError(label, changed);
         return storedSecret;
     }) as KmsConfig;
 }
@@ -218,7 +240,8 @@ export function restoreKmsSecrets(
  * A value the stored configuration already holds at the same place of the
  * provider with the same `id` and `type` is kept, as long as every setting
  * that names where the provider's credentials are sent
- * ({@link KMS_CREDENTIAL_DESTINATIONS}) stays the same.
+ * ({@link KMS_CREDENTIAL_DESTINATIONS}) stays the same and, in an OAuth
+ * client secret, the {@link KMS_CREDENTIAL_TOKEN_SETTINGS} do too.
  *
  * @throws KmsPlaceholderRefusedError
  */
@@ -266,82 +289,11 @@ export function assertNoNewKmsPlaceholders(
         if (change === "new") return refuse(label);
         if (change) {
             throw new KmsPlaceholderRefusedError(
-                `${label} keeps a stored \${VAR} placeholder but ${change.destination} changes; send the value, a stored placeholder is not sent to a new address`,
+                `${label} keeps a stored \${VAR} placeholder but ${change.setting} changes; send the value, a stored placeholder is not used for a new address or scope`,
             );
         }
     };
     visit(update, []);
-}
-
-/** A credential that names a secret, and an address its token would go to. */
-export interface KmsTokenDestination {
-    /** The `id` of the provider. */
-    providerId: string;
-    /** The credential, for messages. */
-    label: string;
-    path: (string | number)[];
-    /** The credential as written: a string or `{ "secretRef": … }`. */
-    credential: string | { secretRef: string };
-    /** The setting of the provider that names the address. */
-    setting: string;
-}
-
-/** The ID of the secret `value` names, or `value` itself. */
-const namedBy = (value: unknown) =>
-    isSecretRef(value) ? `secretRef:${value.secretRef}` : value;
-
-/**
- * The addresses that would receive what a provider obtains with a
- * credential of `update`, for the credentials an update brings in or sends
- * to another address ({@link kmsCredentialFurtherDestinations}): the access
- * token of an OAuth client secret goes to the provider's `baseUrl`. The
- * caller checks each against the policy and the secret's `destinations`,
- * as it does for the address the credential itself is sent to.
- *
- * A credential the stored configuration holds at the same place of the
- * provider with the same `id` and `type` is left out while every address of
- * the provider stays the same ({@link changedDestination}): it was stored
- * before these addresses were checked, and keeping it sends nothing
- * anywhere new.
- */
-export function newKmsTokenDestinations(
-    update: Pick<KmsConfig, "providers">,
-    stored: Pick<KmsConfig, "providers"> | null,
-): KmsTokenDestination[] {
-    const storedProviders = new Map(
-        (stored?.providers ?? []).map((provider) => [provider.id, provider]),
-    );
-    return update.providers.flatMap((provider, index) => {
-        const storedProvider = storedProviders.get(provider.id);
-        const credentials = [
-            ...kmsCredentials(provider).map(({ path, value }) => ({
-                path,
-                credential: value as string | { secretRef: string },
-            })),
-            ...kmsSecretRefCredentials(provider).map(({ path, secretRef }) => ({
-                path,
-                credential: { secretRef },
-            })),
-        ];
-        return credentials.flatMap(({ path, credential }) => {
-            const kept =
-                storedProvider?.type === provider.type &&
-                namedBy(valueAt(storedProvider, path)) ===
-                    namedBy(credential) &&
-                changedDestination(provider, storedProvider) === undefined;
-            return kept
-                ? []
-                : kmsCredentialFurtherDestinations(provider, path).map(
-                      (setting) => ({
-                          providerId: provider.id,
-                          label: `providers[${index}] ('${provider.id}').${path.join(".")}`,
-                          path,
-                          credential,
-                          setting,
-                      }),
-                  );
-        });
-    });
 }
 
 /**
@@ -362,7 +314,8 @@ export function newKmsTokenDestinations(
  * A reference the stored configuration already holds at the same place of
  * the provider with the same `id` and `type` is kept, as long as every
  * setting that names where the provider's credentials are sent
- * ({@link KMS_CREDENTIAL_DESTINATIONS}) stays the same.
+ * ({@link KMS_CREDENTIAL_DESTINATIONS}) stays the same and, for an OAuth
+ * client secret, the {@link KMS_CREDENTIAL_TOKEN_SETTINGS} do too.
  *
  * @param isOwn whether a credential is one of the tenant's own references
  */
@@ -389,7 +342,7 @@ export function newKmsOwnReferenceRefusal(
             if (change === "new")
                 return `${label} names one of the tenant's own secret references, which only a caller with the secrets:manage role brings into a KMS provider credential. Name a secret of the tenant that lists ${kmsCredentialField(path)} in its uses and the origin of the address the credential is sent to in its destinations ({ "secretRef": "<id>" }), or send the request with a client that has secrets:manage`;
             if (change)
-                return `${label} keeps a stored secret reference but ${change.destination} changes; only a caller with the secrets:manage role sends a secret reference of the tenant to a new address`;
+                return `${label} keeps a stored secret reference but ${change.setting} changes; only a caller with the secrets:manage role uses a secret reference of the tenant for a new address or scope`;
         }
     }
     return undefined;

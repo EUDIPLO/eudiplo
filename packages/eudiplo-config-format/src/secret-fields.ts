@@ -40,14 +40,11 @@ export const KMS_CREDENTIAL_PATHS: readonly string[] = [
  * credential kept as `<redacted>` must keep these, and a secret reference
  * bound to origins is checked against them.
  *
- * The first setting is where the credential itself is sent
- * ({@link kmsCredentialUse}). A further one receives what the provider
- * obtains with it: the access token of an OAuth client secret goes to
- * `baseUrl`, and whoever chooses that address can use the token like the
- * secret ({@link kmsCredentialFurtherDestinations}).
- *
  * `aws-kms` is not listed: the secret access key only signs requests to AWS
  * and is never sent ({@link kmsCredentialUse} names the region's endpoint).
+ *
+ * The access token obtained with an OAuth client secret goes elsewhere: see
+ * {@link KMS_CREDENTIAL_TOKEN_SETTINGS}.
  */
 export const KMS_CREDENTIAL_DESTINATIONS: Record<
     string,
@@ -57,13 +54,32 @@ export const KMS_CREDENTIAL_DESTINATIONS: Record<
     pkcs11: { pin: ["library"] },
     http: {
         "auth.token": ["baseUrl"],
-        "auth.clientSecret": ["auth.tokenUrl", "baseUrl"],
+        "auth.clientSecret": ["auth.tokenUrl"],
     },
     csc: {
-        clientSecret: ["tokenUrl", "baseUrl"],
+        clientSecret: ["tokenUrl"],
         sad: ["baseUrl"],
         "authorizeAuthData.*.value": ["baseUrl"],
     },
+};
+
+/**
+ * Settings that decide where the access token obtained with an OAuth client
+ * secret is sent, and what it allows, by provider type and credential path
+ * as in {@link KMS_CREDENTIAL_DESTINATIONS}. A stored client secret is kept
+ * only while these stay the same too: whoever gets the token can sign at the
+ * tenant's KMS as with the secret.
+ *
+ * They are no destinations, because the secret itself is not sent there: the
+ * `destinations` of a secret and the grants of the secret policy are checked
+ * against the token endpoint only ({@link kmsCredentialUse}).
+ */
+export const KMS_CREDENTIAL_TOKEN_SETTINGS: Record<
+    string,
+    Record<string, string[]>
+> = {
+    http: { "auth.clientSecret": ["baseUrl", "auth.scope"] },
+    csc: { clientSecret: ["baseUrl", "scope"] },
 };
 
 /** The field of a client secret in grants of the secret policy. */
@@ -197,22 +213,6 @@ export function kmsSecretRefCredentials(
             found.push({ path, secretRef: value.secretRef });
     });
     return found;
-}
-
-/**
- * The settings of `provider` that name an address which receives what the
- * provider obtains with the credential at `path`, not the credential: every
- * setting of {@link KMS_CREDENTIAL_DESTINATIONS} after the first.
- */
-export function kmsCredentialFurtherDestinations(
-    provider: { readonly type: string },
-    path: (string | number)[],
-): string[] {
-    return (
-        Object.entries(KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {})
-            .find(([pattern]) => matches(pattern, path))?.[1]
-            ?.slice(1) ?? []
-    );
 }
 
 /**

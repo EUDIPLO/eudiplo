@@ -23,8 +23,18 @@
   } @else {
     @if (readOnly) {
       <app-read-only-notice subject="these settings" [roles]="writeRoles" />
+    } @else if (!isTenantAdmin) {
+      <div class="info-box admin-only">
+        <mat-icon aria-hidden="true">info</mat-icon>
+        <span>
+          These settings apply to the issuance and the presentation sessions of this tenant. Only a
+          tenant administrator (tenant:admin) can shorten a period, switch from Anonymize to Full
+          Delete or change the issuance record setting, also to undo a longer period saved before.
+          Emptying a field or Reset to Defaults is refused when the global default keeps data for a
+          shorter time.
+        </span>
+      </div>
     }
-    <app-restriction-notice [message]="needsAdminToShorten ? roleLimitNotice : ''" />
     <form #formElement [formGroup]="configForm" (ngSubmit)="onSave()">
       <!-- Each section: what it is for on the left, its fields on the right -->
       <section class="form-section" aria-labelledby="session-ttl-heading">
@@ -48,9 +58,6 @@
               <mat-hint>
                 Current:
                 {{ formatTtl($safeNavigationMigration(configForm.get('ttlSeconds')?.value)) }}
-                @if (needsAdminHint('ttlSeconds'); as needsAdmin) {
-                  <span class="needs-admin">{{ needsAdmin }}</span>
-                }
               </mat-hint>
               @if (configForm.get('ttlSeconds')?.hasError('integer')) {
                 <mat-error>Enter a whole number of seconds</mat-error>
@@ -58,6 +65,8 @@
                 <mat-error>TTL must be at least 60 seconds</mat-error>
               } @else if (configForm.get('ttlSeconds')?.hasError('max')) {
                 <mat-error>TTL must be at most 100 years (3153600000 seconds)</mat-error>
+              } @else if (configForm.get('ttlSeconds')?.hasError('shortened')) {
+                <mat-error>{{ shortenedMessage('ttlSeconds') }}</mat-error>
               }
             </mat-form-field>
 
@@ -69,7 +78,7 @@
                   [class.selected]="isTtlPreset(preset.seconds)"
                   [attr.aria-pressed]="isTtlPreset(preset.seconds)"
                   [disabled]="readOnly"
-                  (click)="configForm.patchValue({ ttlSeconds: preset.seconds })"
+                  (click)="applyTtlPreset(preset.seconds)"
                 >
                   {{ preset.label }}
                 </button>
@@ -115,7 +124,7 @@
                 @for (mode of cleanupModes; track mode.value) {
                   <mat-option
                     [value]="mode.value"
-                    [disabled]="mode.value === 'full' && fullDeleteNeedsAdmin"
+                    [disabled]="mode.value === 'full' && fullDeleteLocked"
                   >
                     <span class="mode-option">
                       <mat-icon>{{
@@ -123,7 +132,14 @@
                       }}</mat-icon>
                       <span>
                         <strong>{{ mode.label }}</strong>
-                        <span class="option-description">{{ cleanupModeDescription(mode) }}</span>
+                        <span class="option-description">
+                          @if (mode.value === 'full' && fullDeleteLocked) {
+                            Only a tenant administrator (tenant:admin) can switch from Anonymize to
+                            Full Delete
+                          } @else {
+                            {{ mode.description }}
+                          }
+                        </span>
                       </span>
                     </span>
                   </mat-option>
@@ -131,8 +147,13 @@
               </mat-select>
               @if (!hasStoredCleanupMode && configForm.get('cleanupMode')?.value) {
                 <mat-hint>
-                  Once saved, only Reset to Defaults returns the mode to the global default, and it
-                  also clears the TTL and the evidence, log and issuance record settings.
+                  @if (!isTenantAdmin && configForm.get('cleanupMode')?.value === 'anonymize') {
+                    Once saved, only a tenant administrator (tenant:admin) can switch back to Full
+                    Delete.
+                  } @else {
+                    Once saved, only Reset to Defaults returns the mode to the global default, and
+                    it also clears the TTL and the evidence, log and issuance record settings.
+                  }
                 </mat-hint>
               }
             </mat-form-field>
@@ -145,20 +166,12 @@
                   records while they are kept. {{ deletedSessionCredentials }}
                 </span>
               </div>
-            } @else if (
-              !configForm.get('cleanupMode')?.value && defaultCleanupWarning !== 'anonymize'
-            ) {
+            } @else if (!configForm.get('cleanupMode')?.value && defaultMayDelete) {
               <div class="info-box warning">
                 <mat-icon aria-hidden="true">warning</mat-icon>
                 <span>
-                  @if (defaultCleanupWarning === 'full') {
-                    The <strong>global default</strong> is Full Delete: cleanup removes the whole
-                    session record.
-                  } @else {
-                    The <strong>global default</strong> may be Full Delete; then cleanup removes the
-                    whole session record.
-                  }
-                  {{ deletedSessionCredentials }}
+                  The <strong>global default</strong> may be Full Delete; then cleanup removes the
+                  whole session record. {{ deletedSessionCredentials }}
                 </span>
               </div>
             }
@@ -203,9 +216,6 @@
                     'SESSION_EVIDENCE_RETENTION of this instance, or the TTL'
                   )
                 }}
-                @if (needsAdminHint('evidenceRetentionSeconds'); as needsAdmin) {
-                  <span class="needs-admin">{{ needsAdmin }}</span>
-                }
               </mat-hint>
               @if (configForm.get('evidenceRetentionSeconds')?.hasError('integer')) {
                 <mat-error>Enter a whole number of seconds</mat-error>
@@ -215,6 +225,8 @@
                 <mat-error
                   >Evidence retention must be at most 100 years (3153600000 seconds)</mat-error
                 >
+              } @else if (configForm.get('evidenceRetentionSeconds')?.hasError('shortened')) {
+                <mat-error>{{ shortenedMessage('evidenceRetentionSeconds') }}</mat-error>
               }
             </mat-form-field>
 
@@ -234,9 +246,6 @@
                     'SESSION_LOG_RETENTION of this instance, or until the session is deleted'
                   )
                 }}
-                @if (needsAdminHint('logRetentionSeconds'); as needsAdmin) {
-                  <span class="needs-admin">{{ needsAdmin }}</span>
-                }
               </mat-hint>
               @if (configForm.get('logRetentionSeconds')?.hasError('integer')) {
                 <mat-error>Enter a whole number of seconds</mat-error>
@@ -244,6 +253,8 @@
                 <mat-error>Log retention must be at least 60 seconds</mat-error>
               } @else if (configForm.get('logRetentionSeconds')?.hasError('max')) {
                 <mat-error>Log retention must be at most 100 years (3153600000 seconds)</mat-error>
+              } @else if (configForm.get('logRetentionSeconds')?.hasError('shortened')) {
+                <mat-error>{{ shortenedMessage('logRetentionSeconds') }}</mat-error>
               }
             </mat-form-field>
 
@@ -257,7 +268,7 @@
               <mat-hint>
                 Kept issuance sessions whose credentials carry a status cannot be deleted; cleanup
                 only anonymizes them, so their credentials stay revocable.
-                @if (!readOnly && !canChangeIssuanceRecords) {
+                @if (!readOnly && !isTenantAdmin) {
                   Only a tenant administrator (tenant:admin) can change this.
                 }
               </mat-hint>
@@ -337,7 +348,7 @@
           type="button"
           class="danger"
           (click)="onReset()"
-          [disabled]="isSaving || !hasStoredOverride || resetBlocked"
+          [disabled]="isSaving || !hasStoredOverride || resetNeedsTenantAdmin"
           disabledInteractive
           [appRequiresRole]="writeRoles"
           appConfigManaged

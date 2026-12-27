@@ -5,8 +5,8 @@ import { MatIconModule } from '@angular/material/icon';
  * Says above a page or form what the caller's roles do not let them change
  * there, although they may change the rest: a trust list, federation trust
  * anchor or webhook endpoint that the other side uses (the sentence of
- * `otherSideReason`), or session settings that remove data sooner. Shows
- * nothing while `message` is empty. It can appear after the page, once a
+ * `otherSideReason`, or of the backend's refusal). Shows nothing while
+ * `message` is empty. It can appear after the page, once a
  * lookup or a refused request tells, so it is announced (`role="status"`).
  */
 @Component({

@@ -14,14 +14,14 @@ import { TrustListModule } from "../../trust-list/trustlist.module.js";
 import { AttributeProviderModule } from "../attribute-provider/attribute-provider.module.js";
 import { provideAttributeProviderReferenceSource } from "../attribute-provider/attribute-provider-reference-source.provider.js";
 import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
+import { configurationsOf } from "../webhook-endpoint/adapters/configuration-webhook-endpoint-references.js";
 import { WebhookEndpointModule } from "../webhook-endpoint/webhook-endpoint.module.js";
-import { provideWebhookEndpointUserSource } from "../webhook-endpoint/webhook-endpoint-user-source.provider.js";
+import { provideWebhookEndpointReferenceSource } from "../webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { StatusListIssuedCredentialRevocation } from "./adapters/status-list-issued-credential-revocation.js";
 import { TypeOrmCredentialConfigAttributeProviderReferences } from "./adapters/typeorm-credential-config-attribute-provider-references.js";
 import { TypeOrmCredentialConfigKeyChainReferences } from "./adapters/typeorm-credential-config-key-chain-references.js";
 import { TypeOrmCredentialConfigSignedLifetimes } from "./adapters/typeorm-credential-config-signed-lifetimes.js";
 import { TypeOrmCredentialConfigTrustListReferences } from "./adapters/typeorm-credential-config-trust-list-references.js";
-import { TypeOrmCredentialConfigWebhookEndpointUsers } from "./adapters/typeorm-credential-config-webhook-endpoint-users.js";
 import { TypeOrmCredentialConfigurationRepository } from "./adapters/typeorm-credential-configuration.repository.js";
 import { CredentialConfigService } from "./credential-config/credential-config.service.js";
 import { CredentialConfigController } from "./credential-config.controller.js";
@@ -76,6 +76,10 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
             TypeOrmCredentialConfigTrustListReferences,
             CredentialConfig,
         ),
+        provideWebhookEndpointReferenceSource(
+            CredentialConfig,
+            configurationsOf("issuance"),
+        ),
         provideKeyChainReferenceSource(
             TypeOrmCredentialConfigKeyChainReferences,
             CredentialConfig,
@@ -86,10 +90,6 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
         ),
         provideAttributeProviderReferenceSource(
             TypeOrmCredentialConfigAttributeProviderReferences,
-            CredentialConfig,
-        ),
-        provideWebhookEndpointUserSource(
-            TypeOrmCredentialConfigWebhookEndpointUsers,
             CredentialConfig,
         ),
     ],

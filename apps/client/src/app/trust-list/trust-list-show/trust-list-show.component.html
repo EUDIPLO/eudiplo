@@ -254,7 +254,16 @@
           } @else if (!issuanceConfigReferences) {
             <p class="url-description">No credential configs reference this trust list.</p>
           }
-          @if (issuanceConfigLoading) {
+          @if (!canReadCredentialConfigs) {
+            <!-- The hint above covers the issuance configuration too. -->
+          } @else if (!looksUpIssuanceConfig) {
+            <!-- Reading it with issuance:manage would store the default configuration. -->
+            <p class="url-description">
+              This page does not read the issuance configuration for a role that manages it. Open
+              the <a routerLink="/issuance-config">issuance configuration</a> to see whether it
+              checks wallet attestations against this list.
+            </p>
+          } @else if (issuanceConfigLoading) {
             <p class="url-description"><output>Loading the issuance configuration…</output></p>
           } @else if (issuanceConfigFailed) {
             <p class="url-description" role="alert">
@@ -275,6 +284,10 @@
                 </a>
               </div>
             </div>
+          } @else {
+            <p class="url-description">
+              The issuance configuration does not check wallet attestations against this list.
+            </p>
           }
         </mat-card-content>
       </mat-card>

@@ -12,16 +12,21 @@ import {
 import { ApiResponse, ApiTags } from "@nestjs/swagger";
 import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
-import { throwUsedByOtherSide } from "../../auth/roles/used-by-other-side.exception.js";
+import {
+    assertMayChangeSharedResource,
+    REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+} from "../../auth/roles/shared-resource-access.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import {
     createConfigBodyPipe,
     createValidationException,
 } from "../../shared/common/zod/zod-schema.util.js";
+import { TrustListReferences } from "./application/trust-list-references.js";
 import { TrustListInputError } from "./domain/trust-list-input.js";
 import {
     referencesVisibleTo,
+    TRUST_LIST_REFERENCE_SIDES,
     TrustListInUseError,
     TrustListProfileInUseError,
     type TrustListReferenceKind,
@@ -65,14 +70,12 @@ function saveError(error: unknown): never {
     if (error instanceof TrustListInputError) {
         throw createValidationException(error.issues);
     }
-    return throwUsedByOtherSide(error);
+    throw error;
 }
 
 const BAD_REQUEST =
     "The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field";
 const LIST_NOT_FOUND = "The tenant has no trust list with this ID";
-const USED_BY_OTHER_SIDE =
-    "(code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles";
 
 /**
  * Controller for managing trust lists.
@@ -81,7 +84,27 @@ const USED_BY_OTHER_SIDE =
 @ApiTags("Issuer")
 @Controller("trust-list")
 export class TrustListController {
-    constructor(private readonly trustListService: TrustListService) {}
+    constructor(
+        private readonly trustListService: TrustListService,
+        private readonly references: TrustListReferences,
+    ) {}
+
+    /**
+     * Refuses a change of a list that a side the caller does not manage
+     * references. Not atomic, like the delete check: a configuration saved
+     * meanwhile chose the list as it was.
+     */
+    private async assertMayChange(token: TokenPayload, id: string) {
+        const references = await this.references.find({
+            tenantId: token.entity!.id,
+            id,
+        });
+        assertMayChangeSharedResource(
+            token.roles,
+            `Trust list ${JSON.stringify(id)}`,
+            references.map(({ kind }) => TRUST_LIST_REFERENCE_SIDES[kind]),
+        );
+    }
 
     /**
      * Creates a new trust list for the tenant
@@ -94,19 +117,24 @@ export class TrustListController {
         bodyFields: true,
     })
     @ApiResponse({ status: 400, description: BAD_REQUEST })
-    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({
         status: 409,
         description:
             "The tenant already has a trust list with the ID in the body (change it with PUT), or the body sets no keyChainId, and the tenant has no trustList key chain or the one EUDIPLO picks has no valid certificate",
     })
-    createTrustList(
+    async createTrustList(
         @Body(createConfigBodyPipe(TrustListCreateSchema, { readOnly }))
         body: TrustListCreateDto,
         @Token() token: TokenPayload,
     ) {
+        // Configurations may still name a list that no longer exists.
+        if (body.id) await this.assertMayChange(token, body.id);
         return this.trustListService
-            .create(body, token.entity!, token.roles ?? [])
+            .create(body, token.entity!)
             .catch(saveError);
     }
 
@@ -203,21 +231,25 @@ export class TrustListController {
         status: 400,
         description: `${BAD_REQUEST}. An entity key chain of another usage type that the stored list already names in the same field is accepted`,
     })
-    @ApiResponse({ status: 403, description: USED_BY_OTHER_SIDE })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({ status: 404, description: LIST_NOT_FOUND })
     @ApiResponse({
         status: 409,
         description:
             "Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId; or (code TRUST_LIST_PROFILE_IN_USE) the list publishes wallet providers that the issuance configuration checks wallet and key attestations against, and the body sets another profile than wallet-providers",
     })
-    updateTrustList(
+    async updateTrustList(
         @Param("id") id: string,
         @Body(createConfigBodyPipe(TrustListCreateSchema, { readOnly }))
         body: TrustListCreateDto,
         @Token() token: TokenPayload,
     ) {
+        await this.assertMayChange(token, id);
         return this.trustListService
-            .update(token.entity!.id, id, body, token.roles ?? [])
+            .update(token.entity!.id, id, body)
             .catch((error: unknown) => {
                 if (error instanceof TrustListProfileInUseError) {
                     // Configurations the caller may not read are only counted.

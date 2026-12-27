@@ -402,7 +402,7 @@ describe('TrustListShowComponent references', () => {
     });
 
     expect(await otherSideNotice(fixture)).toBe(
-      'The presentation side uses this trust list (2 verification configs), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+      'This trust list is used for presentations (2 verification configs), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 
@@ -412,7 +412,7 @@ describe('TrustListShowComponent references', () => {
     });
 
     expect(await otherSideNotice(fixture)).toBe(
-      'The issuance side uses this trust list (1 credential config), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+      'This trust list is used for issuance (1 credential config), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 
@@ -421,7 +421,7 @@ describe('TrustListShowComponent references', () => {
       issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: trustList.id }] }),
     });
     expect(await otherSideNotice(byId.fixture)).toBe(
-      'The issuance side uses this trust list (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+      'This trust list is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
     );
     TestBed.resetTestingModule();
 
@@ -496,6 +496,10 @@ describe('TrustListShowComponent references', () => {
     expect(text.replace(/\s+/g, ' ')).toContain(
       'to see which credential configs reference this trust list, and whether the issuance configuration does. If one does, changing the list also needs the issuance:manage role.'
     );
+    // Said once, and without a link to a page this role cannot open.
+    expect(text).not.toContain('does not read the issuance configuration');
+    const card = await referencesCard(fixture, 'You need the issuance:read role');
+    expect(card.querySelector('a')).toBeNull();
   });
 
   it('does not tell a reader what a change would need', async () => {
@@ -532,6 +536,25 @@ describe('TrustListShowComponent references', () => {
     );
   });
 
+  it('names every kind of reference in one list when Delete is kept from asking', async () => {
+    const { fixture } = await render(['presentation:manage', 'issuance:read'], {
+      credentialConfigs: async () => [referencing],
+      presentationConfigs: async () => [checkById],
+      issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: trustList.id }] }),
+    });
+    await referencesCard(fixture, 'Issuance configuration (wallet attestations)');
+    await referencesCard(fixture, 'Door check', presentationsTitle);
+
+    const snackBar = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+    fixture.componentInstance.delete();
+
+    expect(snackBar.mock.lastCall?.[0]).toBe(
+      'Trust list "Membership issuers" (membership-issuers) is still referenced by' +
+        ' 1 credential config, the issuance configuration and 1 verification config.' +
+        ' Remove these references before deleting it.'
+    );
+  });
+
   // GET /api/issuance-config stores the default configuration for a caller with issuance:manage.
   it('does not read the issuance configuration for a caller who manages the issuance side', async () => {
     const issuanceConfig = vi.fn(async () => ({
@@ -541,6 +564,10 @@ describe('TrustListShowComponent references', () => {
       const { fixture } = await render(roles, { issuanceConfig });
       const text = await referencesText(fixture, 'No credential configs');
       expect(text).not.toContain('Issuance configuration');
+      // The page says what it leaves out, and where to look.
+      expect(text.replace(/\s+/g, ' ')).toContain(
+        'This page does not read the issuance configuration for a role that manages it. Open the issuance configuration to see whether it checks wallet attestations against this list.'
+      );
       TestBed.resetTestingModule();
     }
 

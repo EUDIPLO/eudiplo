@@ -56,9 +56,7 @@ Keycloak only those mapped directly to it, see
 [Keycloak SSO](keycloak.md#4-give-people-access)); with the built-in server it
 also returns a new secret.
 `DELETE /api/tenant/:id` removes the tenant with its data and files, except its
-[event register](../concepts/event-register.md#retention) and its audit log,
-which stay; with Keycloak it also deletes the tenant's people and clients
-there ([Revoke access](#revoke-access)). Tenants can
+[event register](../concepts/event-register.md#retention), which stays. Tenants can
 also be created from a config folder with an `info.json`
 ([configuration as code](configuration-as-code.md)).
 
@@ -117,9 +115,8 @@ To set the secret yourself, add `"secret": "<value>"`; without it, EUDIPLO
 generates a random one. The response contains the secret once and EUDIPLO
 cannot show it again; the built-in server stores only a bcrypt hash, Keycloak
 keeps the secret in the realm. When EUDIPLO takes over an existing Keycloak
-client that it has no record of ([Keycloak](keycloak.md#4-give-people-access)),
-the client gets a new secret, or the `secret` of the request, and the response
-shows it once. Rotate it with `POST /api/client/:id/rotate-secret`;
+client ([Keycloak](keycloak.md)) without `secret`, the client keeps its
+secret and the response contains none. Rotate it with `POST /api/client/:id/rotate-secret`;
 with the built-in server, tokens issued with the old secret stop working at
 once ([revoke access](#revoke-access)).
 Client IDs may contain letters, digits, `.`, `_`, `:` and `-`, and are unique
@@ -174,7 +171,10 @@ Completing, failing, approving or rejecting a deferred credential
 `/reject`) or reading it (`GET /api/issuer/deferred/:transactionId`) for a
 configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
 transaction pending; the list (`GET /api/issuer/deferred`) leaves such
-transactions out. The lists do not limit reading the configurations
+transactions out. Completing the web step of an
+[interactive authorization](../issuance/interactive-authorization.md) that
+grants a configuration outside `allowedIssuanceConfigs`, or none, answers
+`{"error": "not_found"}` with HTTP 200 and leaves the step open. The lists do not limit reading the configurations
 themselves.
 
 The lists limit what the client does with its own token, not what it can hand
@@ -245,35 +245,6 @@ which includes `issuance:read`, and so on
 ([how roles include each other](../reference/roles.md#how-roles-include-each-other)).
 `keys:manage` creates, imports, rotates and deletes key chains;
 `issuance:manage` and `presentation:manage` only read and select them.
-Both set the tenant's [session retention](data-retention.md#change-the-settings),
-but only to keep data longer: removing it sooner needs `tenant:admin`,
-because the settings apply to the sessions of both sides.
-
-Some resources belong to both sides: `issuance:manage` and
-`presentation:manage` each create and read webhook endpoints, trust lists and
-federation trust anchors. Changing one
-that the other side uses needs that side's manage role as well, so that one
-side cannot change what the other sends. Such a request answers `403` with
-code `USED_BY_OTHER_SIDE` and names the missing role:
-
-- a [webhook endpoint](../reference/webhooks.md#webhook-endpoints) that a
-  configuration, a stored session or an undelivered event of the other side
-  names: changing or deleting it, generating its signing secret and resuming
-  it, and creating one under an ID they still name after its delete.
-- a trust list or federation trust anchor that a configuration of the other
-  side references: updating it, and creating one under the ID or entity ID
-  such a configuration already names. A presentation configuration counts for the
-  presentation side, the issuance configuration for the issuance side, and
-  for a trust list also a credential configuration.
-
-The Web Client names the side and the role when such a request is refused.
-The pages of a trust list and of a federation trust anchor say it before you
-edit, when your roles let the page read the other side's configurations;
-without that read role the details pages say that a configuration they cannot
-see may reference the resource. Where a form sees the reference, **Save
-Changes** says so instead of sending. A webhook endpoint's page says it once a
-request was refused.
-
 Exporting a key chain with its private key (`GET /api/key-chain/{id}/export`
 or its configuration document) needs `keys:export`, and the tenant KMS
 provider configuration (`/api/key-chain/providers/config`), which contains
@@ -283,13 +254,49 @@ provider credentials and decides where the tenant's keys are held, needs
 chain leaves the API only when the operator sets
 `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 ([key chain export](../trust/keys-and-certificates.md#export-a-key-chain)). Configuration bundles need
-`tenant:admin`.
+`tenant:admin`, and so does [shortening session retention](data-retention.md#change-the-settings).
 
 A caller hands out only roles it has, including those its roles include, so
 `tenant:admin` hands out every role except `tenants:manage` and
 `tenant:admin`. It cannot change or take over a
 client or user with more rights than its own
 ([granting roles](../reference/roles.md#granting-roles)).
+
+### Resources both sides use
+
+`issuance:manage` and `presentation:manage` both manage
+[webhook endpoints](../reference/webhooks.md#who-may-change-an-endpoint),
+[trust lists](../trust/trust-lists.md#publish-a-managed-trust-list) and
+[federation trust anchors](../trust/federation.md#register-trust-anchors). Once
+one of them is in use, changing it needs the role of every side that uses it:
+`issuance:manage` when issuance does, `presentation:manage` when presentations
+do, and both when both do. `tenant:admin` includes both roles. So a client of
+one side cannot redirect the events of the other side or decide whom the other
+side trusts. A resource that neither side uses is open to either role.
+
+| Resource | Used by issuance | Used by presentations |
+| --- | --- | --- |
+| Webhook endpoint | A credential configuration or an offer named it, or a stored session or event of issuance does ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it |
+| Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
+| Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
+
+Other requests answer `403` with `errorCode: "REFERENCED_BY_OTHER_SIDE"` and
+name the missing role, but not what uses the resource. The rule also covers
+creating a resource under an ID, or a trust anchor with an entity ID, that is
+still named although it was deleted. A trust list or trust anchor in use cannot
+be deleted by any role (`409`). Configuration bundles need `tenant:admin` and
+therefore both roles.
+
+In the Web Client, the pages of a trust list and of a federation trust anchor
+say it before you edit, when your roles let the page read the configurations
+of the side you do not manage: the details page and the form name that side,
+how many of its configurations use the resource and the missing role, and
+**Save Changes** says so instead of sending. The details page also lists those
+configurations. Without that read role, the details page says that a
+configuration it cannot see may use the resource, and the form of a stored
+resource keeps the refusal above its fields once a save was refused. A webhook
+endpoint's pages cannot see who uses the endpoint: its details page keeps a
+refusal on screen, its form and the list show it once.
 
 ### Revoke access
 
@@ -331,12 +338,8 @@ also deletes it in Keycloak, which then issues no new tokens to it. Without
 accepts only tokens of the clients it manages
 ([details](keycloak.md#2-configure-eudiplo)); creating a client with the same
 ID again makes those that have not expired valid again. Deleting a tenant
-deletes its people and clients in Keycloak as well: every user and client
-whose `tenant_id` attribute is that tenant. If Keycloak cannot be reached, the
-tenant is not deleted and the request can be repeated; for an ID without a
-tenant it removes what an earlier delete left in Keycloak. The audit log of a
-deleted tenant is kept under its ID, so do not reuse the ID for another
-organization. With `OIDC_AUDIENCE` set, the tokens of a
+leaves its clients in Keycloak, but without `OIDC_AUDIENCE` their tokens get
+`401` too; delete them in Keycloak. With `OIDC_AUDIENCE` set, the tokens of a
 deleted client stay valid until they expire (the realm's access token
 lifespan, 5 minutes by default), without the client's config limits. After a new secret, the tokens
 a client already has stay valid until they expire in both cases. Keep that

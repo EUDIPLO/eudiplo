@@ -303,7 +303,12 @@ describe('WebhookEndpointShowComponent', () => {
     const getDelivery = vi
       .fn()
       .mockResolvedValueOnce(paused)
-      .mockResolvedValue({ ...paused, pausedAt: null, pauseReason: null });
+      .mockResolvedValue({
+        ...paused,
+        pausedAt: null,
+        pauseReason: null,
+        events: { pending: 3, delivered: 7, failed: 0 },
+      });
     const resume = vi.fn().mockResolvedValue({ resumed: true, pending: 3 });
     const { fixture, element, snackBar } = render({
       getById: async () => endpoint as never,
@@ -344,7 +349,10 @@ describe('WebhookEndpointShowComponent', () => {
     const resume = vi.fn().mockResolvedValue({ resumed: false, pending: 1 });
     const { fixture, element, snackBar } = render({
       getById: async () => endpoint as never,
-      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed: 1 } }),
+      getDelivery: vi
+        .fn()
+        .mockResolvedValueOnce({ ...active, events: { pending: 0, delivered: 3, failed: 1 } })
+        .mockResolvedValue({ ...active, events: { pending: 1, delivered: 3, failed: 0 } }),
       resume,
     });
     await loaded(fixture);
@@ -362,6 +370,75 @@ describe('WebhookEndpointShowComponent', () => {
       )
     );
   });
+
+  it('confirms a resume also when the delivery state cannot be loaded again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { fixture, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery: vi.fn().mockResolvedValueOnce(active).mockRejectedValue(new Error('down')),
+      resume: vi.fn().mockResolvedValue({ resumed: true, pending: 2 }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.resume();
+    await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      'Deliveries resumed. 2 events are pending again.',
+      'Close',
+      expect.anything()
+    );
+    expect(fixture.componentInstance.deliveryError).toBeTruthy();
+  });
+
+  it('says which failed events a resume left out', async () => {
+    const { fixture, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed: 2 } }),
+      resume: vi.fn().mockResolvedValue({ resumed: false, pending: 0 }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.resume();
+    await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      '0 events are pending again. 2 events stay failed. An account limited to some configurations resends only their events.',
+      'Close',
+      expect.anything()
+    );
+  });
+
+  it.each([
+    ['resume', 'resume', 'Failed to resume deliveries'],
+    ['rotateSigningSecret', 'rotateSigningSecret', 'Failed to generate a signing secret'],
+    ['deleteEndpoint', 'delete', 'Failed to delete webhook endpoint'],
+  ] as const)(
+    'names the missing role when %s is refused for the other side',
+    async (action, call, failed) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const message =
+        'Webhook endpoint "hook" is used for presentations, so this also needs the role presentation:manage.';
+      const { fixture, snackBar, navigate } = render({
+        getById: async () => endpoint as never,
+        [call]: vi.fn().mockRejectedValue({ statusCode: 403, message }),
+      });
+      await loaded(fixture);
+
+      fixture.componentInstance[action]();
+
+      await vi.waitFor(() =>
+        expect(snackBar.open).toHaveBeenCalledWith(
+          `${failed}: ${message}`,
+          'Close',
+          expect.anything()
+        )
+      );
+      expect(navigate).not.toHaveBeenCalled();
+      expect(fixture.componentInstance.endpoint).toBeDefined();
+    }
+  );
 
   it('says when the delivery state could not be loaded and keeps the endpoint on the page', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -557,40 +634,34 @@ describe('WebhookEndpointShowComponent', () => {
   });
 
   /** The 403 for an endpoint that a side the caller does not manage uses. */
-  const usedByPresentation = {
+  const usedForPresentations = {
     statusCode: 403,
-    errorCode: 'USED_BY_OTHER_SIDE',
-    code: 'USED_BY_OTHER_SIDE',
+    errorCode: 'REFERENCED_BY_OTHER_SIDE',
+    code: 'REFERENCED_BY_OTHER_SIDE',
     message:
-      'Webhook endpoint "hook" is used by the presentation side, so changing it needs presentation:manage as well (tenant:admin includes both)',
-    sides: ['presentation'],
-    requiredRoles: ['presentation:manage'],
+      'Webhook endpoint "hook" is used for presentations, so this also needs the role presentation:manage.',
   };
 
   it.each([
     [
       'delete',
-      'Failed to delete webhook endpoint: the presentation side uses this webhook endpoint, so deleting it also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+      'Failed to delete webhook endpoint',
       (c: WebhookEndpointShowComponent) => c.deleteEndpoint(),
     ],
-    [
-      'resume',
-      'Failed to resume deliveries: the presentation side uses this webhook endpoint, so sending its events again also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
-      (c: WebhookEndpointShowComponent) => c.resume(),
-    ],
+    ['resume', 'Failed to resume deliveries', (c: WebhookEndpointShowComponent) => c.resume()],
     [
       'rotateSigningSecret',
-      'Failed to generate a signing secret: the presentation side uses this webhook endpoint, so a new signing secret also needs the presentation:manage role, which you do not have. tenant:admin includes it.',
+      'Failed to generate a signing secret',
       (c: WebhookEndpointShowComponent) => c.rotateSigningSecret(),
     ],
   ])(
-    'names the side and the role when %s is refused because the other side uses the endpoint',
-    async (method, message, act) => {
+    'keeps the reason on the page when %s is refused because the other side uses the endpoint',
+    async (method, failed, act) => {
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
       vi.spyOn(window, 'confirm').mockReturnValue(true);
       const { fixture, element, snackBar, navigate } = render({
         getById: async () => endpoint as never,
-        [method]: vi.fn().mockRejectedValue(usedByPresentation),
+        [method]: vi.fn().mockRejectedValue(usedForPresentations),
       });
       await loaded(fixture);
       // Nothing says so before: the page cannot look up which sessions and events use it.
@@ -600,15 +671,39 @@ describe('WebhookEndpointShowComponent', () => {
       await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
       fixture.detectChanges();
 
-      expect(snackBar.open.mock.lastCall?.[0]).toBe(message);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(`${failed}: ${usedForPresentations.message}`);
       expect(navigate).not.toHaveBeenCalled();
       // The refusal holds for the other actions too, so it stays on the page.
       const notice = element.querySelector('app-restriction-notice [role="status"] span');
-      expect(notice?.textContent?.trim()).toBe(
-        'The presentation side uses this webhook endpoint, so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
-      );
+      expect(notice?.textContent?.trim()).toBe(usedForPresentations.message);
     }
   );
+
+  it('drops the notice once a change succeeds, since the caller manages that side now', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const rotateSigningSecret = vi
+      .fn()
+      .mockRejectedValueOnce(usedForPresentations)
+      .mockResolvedValue('whsec_new');
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.rotateSigningSecret();
+    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+    fixture.detectChanges();
+    expect(element.querySelector('app-restriction-notice [role="status"]')).not.toBeNull();
+
+    fixture.componentInstance.rotateSigningSecret();
+    await vi.waitFor(() => expect(rotateSigningSecret).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(element.querySelector('app-restriction-notice [role="status"]')).toBeNull();
+    });
+  });
 
   it('shows no notice about another side after a change failed for another reason', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

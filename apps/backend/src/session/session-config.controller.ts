@@ -8,26 +8,23 @@ import {
     Put,
 } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
-import {
-    type AuditLogRequestMeta,
-    AuditLogService,
-} from "../audit-log/audit-log.service.js";
+import type { AuditLogRequestMeta } from "../audit-log/audit-log.service.js";
+import { AuditLogService } from "../audit-log/audit-log.service.js";
 import {
     AuditMeta,
+    getChangedFields,
     resolveAuditActor,
 } from "../audit-log/audit-log-context.util.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { SessionStorageConfig } from "../auth/tenant/entities/session-storage-config.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
+import { settingsNeedingTenantAdmin } from "./domain/session-retention.js";
 import { UpdateSessionConfigDto } from "./dto/update-session-config.dto.js";
 import {
     type SessionConfigChange,
     SessionConfigService,
 } from "./session-config.service.js";
-
-const NEEDS_TENANT_ADMIN =
-    "Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do";
 
 /**
  * Controller for managing session storage configuration.
@@ -70,9 +67,13 @@ export class SessionConfigController {
     @ApiOperation({
         summary: "Update session storage configuration",
         description:
-            "Updates the session storage configuration for the current tenant. The settings apply to the sessions of both sides, so a change by which data is removed sooner needs `tenant:admin`: a shorter `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds` than the one in effect (a value removed with `null` counts with the default that replaces it), or `cleanupMode` `full` instead of `anonymize`. Changing `keepIssuanceRecords` needs `tenant:admin` as well, since it decides whether issuance records can be deleted. Longer periods and `anonymize` stay with `issuance:manage` and `presentation:manage`.",
+            "Updates the session storage configuration for the current tenant. The settings apply to the issuance and the presentation sessions of the tenant, so a change that loses data earlier needs `tenant:admin`: a shorter `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds`, or `cleanupMode` `full` instead of `anonymize`. The effective values are compared, so removing an override with `null` needs it when the global default is shorter. Changing `keepIssuanceRecords` needs `tenant:admin` as well, since it decides whether issuance records can be deleted. The audit log records the effective values before and after.",
     })
-    @ApiResponse({ status: 403, description: NEEDS_TENANT_ADMIN })
+    @ApiResponse({
+        status: 403,
+        description:
+            "The request shortens a retention period, switches `cleanupMode` to `full` or changes `keepIssuanceRecords` without `tenant:admin`; nothing is changed",
+    })
     @ApiResponse({
         status: 200,
         description: "The updated session storage configuration",
@@ -81,23 +82,14 @@ export class SessionConfigController {
     async updateConfig(
         @Token() token: TokenPayload,
         @Body() config: UpdateSessionConfigDto,
-        @AuditMeta() requestMeta: AuditLogRequestMeta,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ): Promise<SessionStorageConfig> {
-        const tenantId = token.entity!.id;
-        const change = await this.sessionConfigService.applyChange(
-            tenantId,
-            config,
-            (judged) => this.assertMayChange(token, judged),
-        );
-        await this.recordChange(
-            "session_config_updated",
-            token,
-            change.before,
-            change.after,
-            requestMeta,
+        const change = await this.sessionConfigService.planUpdate(
+            token.entity!.id,
             config,
         );
-        return change.after!;
+        await this.apply("session_config_updated", change, token, requestMeta);
+        return change.next ?? {};
     }
 
     /**
@@ -107,9 +99,13 @@ export class SessionConfigController {
     @ApiOperation({
         summary: "Reset session storage configuration",
         description:
-            "Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored, or when a default removes data sooner than the stored setting it replaces.",
+            "Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored, and when a global default loses data earlier than the stored settings: a shorter period, or `full` instead of `anonymize`. The audit log records the effective values before and after.",
     })
-    @ApiResponse({ status: 403, description: NEEDS_TENANT_ADMIN })
+    @ApiResponse({
+        status: 403,
+        description:
+            "`keepIssuanceRecords` is stored, or a global default is shorter or deletes sessions the stored settings anonymize, and the caller lacks `tenant:admin`; nothing is changed",
+    })
     @ApiResponse({
         status: 204,
         description: "Configuration reset successfully",
@@ -117,73 +113,50 @@ export class SessionConfigController {
     @HttpCode(204)
     async resetConfig(
         @Token() token: TokenPayload,
-        @AuditMeta() requestMeta: AuditLogRequestMeta,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
+    ): Promise<void> {
+        const change = await this.sessionConfigService.planReset(
+            token.entity!.id,
+        );
+        await this.apply("session_config_reset", change, token, requestMeta);
+    }
+
+    /**
+     * Stores the change if the caller may make it, and records it with the
+     * effective values, which decide what the retention job deletes.
+     */
+    private async apply(
+        actionType: "session_config_updated" | "session_config_reset",
+        change: SessionConfigChange,
+        token: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
     ): Promise<void> {
         const tenantId = token.entity!.id;
-        const change = await this.sessionConfigService.applyChange(
-            tenantId,
-            null,
-            (judged) => this.assertMayChange(token, judged),
-        );
-        await this.recordChange(
-            "session_config_reset",
-            token,
-            change.before,
-            null,
-            requestMeta,
-        );
-    }
-
-    /**
-     * The settings apply to every session of the tenant. Whether issuance
-     * records are kept, and a change that removes sessions, evidence or
-     * logs sooner, are the tenant administrator's decision: a manage role
-     * of one side would otherwise delete data of the other side that it can
-     * neither read nor delete.
-     */
-    private assertMayChange(
-        token: TokenPayload,
-        change: SessionConfigChange,
-    ): void {
-        if (token.roles?.includes(Role.TenantAdmin)) return;
-        if (
-            change.before?.keepIssuanceRecords !==
-            change.after?.keepIssuanceRecords
-        )
+        const restricted = settingsNeedingTenantAdmin(change);
+        if (restricted.length > 0 && !token.roles?.includes(Role.TenantAdmin))
             throw new ForbiddenException(
-                "Changing keepIssuanceRecords requires the tenant:admin role",
+                `Shortening retention, switching cleanupMode to full or changing keepIssuanceRecords requires the tenant:admin role; this request does so for ${restricted.join(", ")}`,
             );
-        if (change.removesSooner.length > 0)
-            throw new ForbiddenException({
-                code: "RETENTION_SHORTENED",
-                message: `Removing data sooner (${change.removesSooner.join(", ")}) requires the tenant:admin role: the retention settings apply to the sessions of both sides`,
-                settings: change.removesSooner,
-            });
-    }
-
-    /**
-     * With the settings before and after: they decide what is deleted, and
-     * when. The changed fields stay the fields the request sent, as for the
-     * other objects of the management API.
-     */
-    private recordChange(
-        actionType: "session_config_updated" | "session_config_reset",
-        token: TokenPayload,
-        before: SessionStorageConfig | null,
-        after: SessionStorageConfig | null,
-        requestMeta: AuditLogRequestMeta,
-        sent?: UpdateSessionConfigDto,
-    ): Promise<void> {
-        // The change is done: a failed write must not answer it with 500.
-        return this.auditLog.recordSafely({
-            tenantId: token.entity!.id,
+        await this.sessionConfigService.applyChange(tenantId, change);
+        const before = { ...change.before };
+        const after = { ...change.after };
+        await this.auditLog.recordSafely({
+            tenantId,
             actionType,
             actor: resolveAuditActor(token),
-            changedFields: sent
-                ? Object.keys(sent).sort((a, b) => a.localeCompare(b))
-                : undefined,
-            before: { ...before },
-            after: { ...after },
+            // Also an override that is stored or removed with the value of
+            // the default, and evidence that follows a new TTL.
+            changedFields: [
+                ...new Set([
+                    ...getChangedFields(
+                        { ...change.stored },
+                        { ...change.next },
+                    ),
+                    ...getChangedFields(before, after),
+                ]),
+            ],
+            before,
+            after,
             requestMeta,
         });
     }

@@ -289,7 +289,7 @@ describe('FederationTrustAnchorShowComponent', () => {
     expect(
       element.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim()
     ).toBe(
-      'The presentation side uses this trust anchor (1 verification config), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+      'This trust anchor is used for presentations (1 verification config), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 

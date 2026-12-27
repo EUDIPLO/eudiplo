@@ -4,10 +4,9 @@ import { Repository } from "typeorm";
 import { SessionStorageConfig } from "../auth/tenant/entities/session-storage-config.js";
 import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
 import {
-    type RetentionPeriodSetting,
     retentionForTenant,
-    retentionShortenedBy,
     SessionCleanupMode,
+    type SessionRetentionChange,
     type SessionRetentionSettings,
 } from "./domain/session-retention.js";
 import { UpdateSessionConfigDto } from "./dto/update-session-config.dto.js";
@@ -16,6 +15,13 @@ import {
     SESSION_SETTINGS,
     type SessionSettings,
 } from "./session-settings.js";
+
+/** A change of a tenant's settings that is not stored yet. */
+export interface SessionConfigChange extends SessionRetentionChange {
+    /** The overrides stored now and those the change stores; null for none. */
+    stored: SessionStorageConfig | null;
+    next: SessionStorageConfig | null;
+}
 
 /**
  * Service for managing session storage configuration per tenant.
@@ -84,90 +90,71 @@ export class SessionConfigService {
     }
 
     /**
-     * Makes an update, or a reset when `config` is null, that `allow`
-     * accepts. The change is judged and stored from one read of the stored
-     * configuration: judged on an earlier read, two requests that each
-     * remove nothing sooner could together store a configuration that does.
-     *
-     * @param allow throws to refuse the change; nothing is stored then
-     * @returns the change as it was made
+     * What an update of the settings would store and change. Nothing is
+     * written, so the caller can check the change before it stores it with
+     * {@link applyChange}.
      */
-    async applyChange(
+    async planUpdate(
         tenantId: string,
-        config: UpdateSessionConfigDto | null,
-        allow: (change: SessionConfigChange) => void,
+        config: UpdateSessionConfigDto,
     ): Promise<SessionConfigChange> {
-        const tenant = await this.tenantRepository.findOneByOrFail({
-            id: tenantId,
-        });
-        const change = this.changeOf(
-            tenantId,
-            tenant.sessionConfig ?? null,
-            config,
-        );
-        allow(change);
-        await this.tenantRepository.update(
-            { id: tenantId },
-            { sessionConfig: change.after },
-        );
-        return change;
+        const stored = await this.getConfig(tenantId);
+        const next: SessionStorageConfig = { ...stored };
+
+        // Handle cleanupMode
+        if (config.cleanupMode !== undefined) {
+            next.cleanupMode = config.cleanupMode;
+        }
+
+        // null resets to the default, a value sets it.
+        for (const field of [
+            "ttlSeconds",
+            "evidenceRetentionSeconds",
+            "logRetentionSeconds",
+            "keepIssuanceRecords",
+        ] as const) {
+            const value = config[field];
+            if (value === null) {
+                delete next[field];
+            } else if (value !== undefined) {
+                (next as Record<typeof field, unknown>)[field] = value;
+            }
+        }
+        return this.changeOf(tenantId, stored, next);
+    }
+
+    /** What a reset to the global defaults would change; see {@link planUpdate}. */
+    async planReset(tenantId: string): Promise<SessionConfigChange> {
+        return this.changeOf(tenantId, await this.getConfig(tenantId), null);
     }
 
     /**
-     * What an update of `before` would do, or a reset when `config` is
-     * null: the stored configuration before and after it, and the settings
-     * by which the tenant's data would be removed sooner than now.
+     * Store a planned change. Nothing else writes the settings since they
+     * were read for the plan: requests that change the tenant hold its
+     * configuration lock (ConfigGenerationInterceptor), and a second one
+     * answers 409.
      */
+    async applyChange(
+        tenantId: string,
+        change: SessionConfigChange,
+    ): Promise<void> {
+        await this.tenantRepository.update(
+            { id: tenantId },
+            { sessionConfig: change.next },
+        );
+    }
+
     private changeOf(
         tenantId: string,
-        before: SessionStorageConfig | null,
-        config: UpdateSessionConfigDto | null,
+        stored: SessionStorageConfig | null,
+        next: SessionStorageConfig | null,
     ): SessionConfigChange {
-        const after = config ? withUpdate(before, config) : null;
         const defaults = retentionDefaults(this.settings);
         return {
-            before,
-            after,
-            removesSooner: retentionShortenedBy(
-                retentionForTenant({ tenantId, ...before }, defaults),
-                retentionForTenant({ tenantId, ...after }, defaults),
-            ),
+            stored,
+            next,
+            before: retentionForTenant({ tenantId, ...stored }, defaults),
+            after: retentionForTenant({ tenantId, ...next }, defaults),
         };
     }
-}
-
-/** A change of a tenant's session storage configuration. */
-export interface SessionConfigChange {
-    /** The stored configuration; null when the tenant follows the defaults. */
-    before: SessionStorageConfig | null;
-    /** The configuration the change stores; null for a reset. */
-    after: SessionStorageConfig | null;
-    /** The settings in effect by which data would be removed sooner. */
-    removesSooner: RetentionPeriodSetting[];
-}
-
-/** The stored configuration with an update applied. */
-function withUpdate(
-    stored: SessionStorageConfig | null | undefined,
-    config: UpdateSessionConfigDto,
-): SessionStorageConfig {
-    const updated: SessionStorageConfig = { ...stored };
-    if (config.cleanupMode !== undefined) {
-        updated.cleanupMode = config.cleanupMode;
-    }
-    // null resets to the default, a value sets it.
-    for (const field of [
-        "ttlSeconds",
-        "evidenceRetentionSeconds",
-        "logRetentionSeconds",
-        "keepIssuanceRecords",
-    ] as const) {
-        const value = config[field];
-        if (value === null) {
-            delete updated[field];
-        } else if (value !== undefined) {
-            (updated as Record<typeof field, unknown>)[field] = value;
-        }
-    }
-    return updated;
 }

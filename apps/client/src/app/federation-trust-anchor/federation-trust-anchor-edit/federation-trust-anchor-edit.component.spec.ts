@@ -396,17 +396,6 @@ describe('FederationTrustAnchorEditComponent', () => {
     );
   });
 
-  /** The 403 for a trust anchor that a configuration of the other side names. */
-  const usedByIssuance = {
-    statusCode: 403,
-    errorCode: 'USED_BY_OTHER_SIDE',
-    code: 'USED_BY_OTHER_SIDE',
-    message:
-      'Trust anchor "eu-federation" is used by the issuance side, so changing it needs issuance:manage as well (tenant:admin includes both)',
-    sides: ['issuance'],
-    requiredRoles: ['issuance:manage'],
-  };
-
   it('says before the edit that the issuance configuration, which the caller does not manage, names the trust anchor', async () => {
     const { component, fixture } = render(
       { id: 'eu-federation' },
@@ -422,7 +411,7 @@ describe('FederationTrustAnchorEditComponent', () => {
         .querySelector('app-restriction-notice [role="status"] span')
         ?.textContent?.trim()
     ).toBe(
-      'The issuance side uses this trust anchor (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+      'This trust anchor is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 
@@ -441,41 +430,6 @@ describe('FederationTrustAnchorEditComponent', () => {
     ).toBeNull();
   });
 
-  it('names the side and the role when an update is refused because the other side names the trust anchor', async () => {
-    const update = vi.fn().mockRejectedValue(usedByIssuance);
-    const { component, navigate, snackBar } = render(
-      { id: 'eu-federation' },
-      { getById: vi.fn().mockResolvedValue(anchor), update }
-    );
-    await vi.waitFor(() => expect(component.loading).toBe(false));
-
-    await component.onSubmit();
-
-    expect(snackBar.open.mock.calls[0][0]).toBe(
-      'Failed to update the trust anchor: the issuance side uses this trust anchor, so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
-    );
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
-  it('says that the new entity ID may be the reason when an update that changes it is refused', async () => {
-    const update = vi.fn().mockRejectedValue(usedByIssuance);
-    // No configuration names the stored entity ID, so the page shows no notice.
-    const { component, snackBar } = render(
-      { id: 'eu-federation' },
-      { getById: vi.fn().mockResolvedValue(anchor), update },
-      []
-    );
-    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
-    component.form.controls.entityId.setValue('https://other-ta.example');
-
-    await component.onSubmit();
-
-    expect(update).toHaveBeenCalledOnce();
-    expect(snackBar.open.mock.calls[0][0]).toBe(
-      'Failed to update the trust anchor: the issuance side uses this trust anchor or its new entity ID, so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it. If only the new entity ID is in use, keeping the stored one lets the other changes save.'
-    );
-  });
-
   it('keeps Save unavailable with the reason while the page sees that the other side names the trust anchor', async () => {
     const update = vi.fn();
     const { component, fixture, snackBar } = render(
@@ -487,7 +441,7 @@ describe('FederationTrustAnchorEditComponent', () => {
     await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
     fixture.detectChanges();
     const reason =
-      'The issuance side uses this trust anchor (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.';
+      'This trust anchor is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.';
 
     const save = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
       'button[type="submit"]'
@@ -502,20 +456,88 @@ describe('FederationTrustAnchorEditComponent', () => {
     expect(snackBar.open.mock.calls[0][0]).toBe(reason);
   });
 
-  it('names the side and the role when registering an entity ID that the other side names is refused', async () => {
-    const create = vi.fn().mockRejectedValue(usedByIssuance);
-    const { component, snackBar } = render({}, { create });
-    component.form.setValue({
-      id: 'eu-federation',
-      entityId: 'https://ta.example',
-      description: '',
-      jwks: jwks as never,
-    });
+  it('looks again at Save, and sends once the other side no longer names the trust anchor', async () => {
+    const update = vi.fn().mockResolvedValue(anchor);
+    const named = ['https://ta.example'];
+    const { component } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      named,
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    await component.onSubmit();
+    expect(update).not.toHaveBeenCalled();
 
+    // A colleague takes the trust anchor out of the issuance configuration meanwhile.
+    named.length = 0;
     await component.onSubmit();
 
-    expect(snackBar.open.mock.calls[0][0]).toBe(
-      'Failed to register the trust anchor: the issuance side uses a trust anchor with this entity ID, so registering it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    expect(component.otherSideNotice).toBe('');
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not keep the refusal of a new trust anchor, whose entity ID can still change', async () => {
+    const create = vi.fn().mockRejectedValue({
+      statusCode: 403,
+      errorCode: 'REFERENCED_BY_OTHER_SIDE',
+      code: 'REFERENCED_BY_OTHER_SIDE',
+      message:
+        'Federation trust anchor https://ta.example is used for presentations, so this also needs the role presentation:manage.',
+    });
+    const { component, fixture, snackBar } = render({}, { create }, [], ['issuance:manage']);
+    component.form.patchValue({ id: 'ta', entityId: 'https://ta.example', jwks });
+
+    await component.onSubmit();
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.calls[0][0]).toContain('is used for presentations');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('app-restriction-notice [role="status"]')
+    ).toBeNull();
+  });
+
+  it('keeps a refusal for a reference it cannot see above the form, with Save still available', async () => {
+    const refused = {
+      statusCode: 403,
+      errorCode: 'REFERENCED_BY_OTHER_SIDE',
+      code: 'REFERENCED_BY_OTHER_SIDE',
+      message:
+        'Federation trust anchor https://ta.example is used for presentations, so this also needs the role presentation:manage.',
+    };
+    const update = vi.fn().mockRejectedValue(refused);
+    // Without presentation:read the page cannot see the verification config that names it.
+    const { component, fixture, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      [],
+      ['issuance:manage']
     );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('app-restriction-notice [role="status"]')).toBeNull();
+
+    await component.onSubmit();
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.calls[0][0]).toBe(
+      `Failed to update the trust anchor: ${refused.message}`
+    );
+    expect(
+      element.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim()
+    ).toBe(refused.message);
+    // The role may have been granted meanwhile, so Save sends again.
+    expect(element.querySelector('button[type="submit"]')?.getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
+
+    // The reason still holds when the next save fails for another reason.
+    update.mockRejectedValue({ statusCode: 500, message: 'Internal server error' });
+    await component.onSubmit();
+    fixture.detectChanges();
+    expect(
+      element.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim()
+    ).toBe(refused.message);
   });
 });

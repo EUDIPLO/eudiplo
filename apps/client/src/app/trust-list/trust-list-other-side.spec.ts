@@ -5,7 +5,12 @@ import { IssuanceConfigService } from '../issuance/issuance-config/issuance-conf
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../services/jwt.service';
 import { effectiveRoles } from '../services/role-grants';
-import { trustListOtherSideNotice } from './trust-list-other-side';
+import type { Role } from '../services/role-grants';
+import {
+  trustListOtherSideReason,
+  trustListUses,
+  trustListUsesSeen,
+} from './trust-list-other-side';
 
 const list = { id: 'membership-issuers', tenantId: 'membership-demo' };
 
@@ -55,7 +60,16 @@ function setup(
   return { injector, credentialConfigs, issuance, presentationConfigs };
 }
 
-describe('trustListOtherSideNotice', () => {
+/** The notice the form shows for what `trustListUsesSeen` found, as the form builds it. */
+async function trustListOtherSideNotice(injector: Injector, trustList: typeof list) {
+  const jwt = injector.get(JwtService);
+  return trustListOtherSideReason(
+    (role: Role) => jwt.hasRole(role),
+    await trustListUsesSeen(injector, trustList)
+  );
+}
+
+describe('trustListUsesSeen', () => {
   it('names the verification configs of a side the caller reads but does not manage', async () => {
     const { injector, credentialConfigs, issuance } = setup(
       ['issuance:manage', 'presentation:read'],
@@ -63,7 +77,7 @@ describe('trustListOtherSideNotice', () => {
     );
 
     expect(await trustListOtherSideNotice(injector, list)).toBe(
-      'The presentation side uses this trust list (1 verification config), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
+      'This trust list is used for presentations (1 verification config), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.'
     );
     // The caller's own side is not looked up.
     expect(credentialConfigs).not.toHaveBeenCalled();
@@ -77,7 +91,7 @@ describe('trustListOtherSideNotice', () => {
     });
 
     expect(await trustListOtherSideNotice(injector, list)).toBe(
-      'The issuance side uses this trust list (1 credential config and the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+      'This trust list is used for issuance (1 credential config and the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
     );
   });
 
@@ -106,5 +120,30 @@ describe('trustListOtherSideNotice', () => {
       },
     });
     expect(await trustListOtherSideNotice(failed.injector, list)).toBe('');
+  });
+
+  it('keeps what one request of a side found when the other request of that side fails', async () => {
+    const { injector } = setup(['presentation:manage', 'issuance:read'], {
+      credentialConfigs: async () => [credentialConfig],
+      issuanceConfig: async () => {
+        throw new Error('503');
+      },
+    });
+
+    expect(await trustListUsesSeen(injector, list)).toEqual({
+      issuance: '1 credential config',
+      presentation: '',
+    });
+  });
+});
+
+describe('trustListUses', () => {
+  it('names every kind of reference in one list', () => {
+    expect(
+      trustListUses({ credentialConfigs: 1, issuanceConfig: true, verificationConfigs: 2 })
+    ).toBe('1 credential config, the issuance configuration and 2 verification configs');
+    expect(
+      trustListUses({ credentialConfigs: 0, issuanceConfig: false, verificationConfigs: 0 })
+    ).toBe('');
   });
 });

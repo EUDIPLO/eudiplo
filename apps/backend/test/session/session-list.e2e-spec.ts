@@ -28,8 +28,7 @@ describe("Session list filters and search", () => {
         );
 
     beforeAll(async () => {
-        // tenant:admin: the retention test removes data sooner than the
-        // defaults do.
+        // Shortening the session retention needs tenant:admin.
         ({ app, authToken } = await setupIssuanceTestApp({
             extraRoles: [Role.TenantAdmin],
         }));

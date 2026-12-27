@@ -46,7 +46,6 @@ type SessionStoreRepository = Pick<
     | "updateUnconsumedForTenant"
     | "consumeRequestUri"
     | "listForTenant"
-    | "typesNamingWebhookEndpoint"
     | "countForTenant"
     | "topFailureCodesForTenant"
     | "lastUpdatedForTenant"
@@ -228,17 +227,6 @@ export class SessionStore {
             expiresAt,
             now,
         );
-    }
-
-    /**
-     * The types of the tenant's stored sessions that name the webhook
-     * endpoint, each once.
-     */
-    typesNamingWebhookEndpoint(
-        tenantId: string,
-        endpointId: string,
-    ): Promise<SessionType[]> {
-        return this.sessions.typesNamingWebhookEndpoint(tenantId, endpointId);
     }
 
     async listForTenant(

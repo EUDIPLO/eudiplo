@@ -274,39 +274,20 @@ describe("Session retention: issuance records and legal holds", () => {
         const manager = await clientToken(app, authToken, "retention-manager", [
             Role.Issuances,
         ]);
-        const refused = await api()
+        await api()
             .put("/session-config")
             .set("Authorization", auth(manager))
             .send({ keepIssuanceRecords: false })
             .expect(403);
-        // The rule of this setting, not the one for removing data sooner.
-        expect(refused.body.message).toContain("keepIssuanceRecords");
-        expect(refused.body.code).toBeUndefined();
-        // Longer retention stays with the configuration managers, and
-        // sending the value in effect changes nothing.
+        // Longer retention stays with the configuration managers, and sending
+        // the value in effect changes nothing.
         await api()
             .put("/session-config")
             .set("Authorization", auth(manager))
-            .send({
-                evidenceRetentionSeconds: 31536000,
-                keepIssuanceRecords: null,
-            })
+            .send({ cleanupMode: "full", keepIssuanceRecords: null })
             .expect(200);
-        const sooner = await api()
-            .put("/session-config")
-            .set("Authorization", auth(manager))
-            .send({ evidenceRetentionSeconds: null })
-            .expect(403);
-        expect(sooner.body).toMatchObject({
-            code: "RETENTION_SHORTENED",
-            settings: ["evidenceRetentionSeconds"],
-        });
-        await api()
-            .put("/session-config")
-            .set("Authorization", auth())
-            .send({ evidenceRetentionSeconds: null })
-            .expect(200);
-        // Nothing is stored that a reset would shorten: a manager may reset.
+        // Nothing about issuance records is stored and no default is shorter:
+        // a manager may reset.
         await api()
             .delete("/session-config")
             .set("Authorization", auth(manager))
@@ -361,102 +342,117 @@ describe("Session retention: issuance records and legal holds", () => {
         );
     });
 
-    test("a manage role of one side extends retention, but only a tenant admin removes data sooner", async () => {
-        const verifier = await clientToken(
-            app,
-            authToken,
-            "retention-verifier",
-            [Role.Presentations],
-        );
-        const put = (token: string | undefined, body: object) =>
-            api()
-                .put("/session-config")
-                .set("Authorization", auth(token))
-                .send(body);
-        const storedConfig = async () =>
-            (
-                await api()
-                    .get("/session-config")
-                    .set("Authorization", auth())
-                    .expect(200)
-            ).body;
-        try {
-            // Every session of the tenant would be deleted a minute after
-            // its creation, the issuance sessions included.
-            const wipe = await put(verifier, {
-                ttlSeconds: 60,
-                evidenceRetentionSeconds: 60,
-                logRetentionSeconds: 60,
+    test.each([Role.Issuances, Role.Presentations])(
+        "%s lengthens retention but only tenant admins shorten it; the audit log holds the values",
+        async (role) => {
+            const manager = await clientToken(
+                app,
+                authToken,
+                `retention-${role.split(":")[0]}`,
+                [role],
+            );
+            const put = (body: object, token = manager) =>
+                api()
+                    .put("/session-config")
+                    .set("Authorization", auth(token))
+                    .send(body);
+            const reset = (token = manager) =>
+                api()
+                    .delete("/session-config")
+                    .set("Authorization", auth(token));
+            const entries = async (): Promise<{ id: string }[]> =>
+                (
+                    await api()
+                        .get("/admin/audit-logs?objectType=session_config")
+                        .set("Authorization", auth())
+                        .expect(200)
+                ).body;
+            const earlier = new Set((await entries()).map(({ id }) => id));
+            /** An entry of this test: within a second, their order is not defined. */
+            const expectRecorded = async (entry: object) =>
+                expect(
+                    (await entries()).filter(({ id }) => !earlier.has(id)),
+                ).toContainEqual(expect.objectContaining(entry));
+            const defaults = {
+                ttlSeconds: 86400,
                 cleanupMode: "full",
-            }).expect(403);
-            expect(wipe.body).toMatchObject({
-                code: "RETENTION_SHORTENED",
-                message:
-                    "Removing data sooner (ttlSeconds, evidenceRetentionSeconds, logRetentionSeconds) requires the tenant:admin role: the retention settings apply to the sessions of both sides",
-                settings: [
-                    "ttlSeconds",
-                    "evidenceRetentionSeconds",
-                    "logRetentionSeconds",
-                ],
-            });
-            expect(await storedConfig()).toEqual({});
-
-            await put(verifier, {
-                ttlSeconds: 172800,
+                evidenceRetentionSeconds: 86400,
+                logRetentionSeconds: null,
+                keepIssuanceRecords: true,
+            };
+            const longer = {
+                ttlSeconds: 604800,
                 cleanupMode: "anonymize",
-            }).expect(200);
-            // Back to what was in effect is sooner again.
-            for (const body of [
-                { cleanupMode: "full" },
-                { ttlSeconds: 86400 },
-                { ttlSeconds: null },
-            ]) {
-                await put(verifier, body).expect(403);
-            }
-            const reset = await api()
-                .delete("/session-config")
-                .set("Authorization", auth(verifier))
-                .expect(403);
-            expect(reset.body.settings).toEqual([
-                "ttlSeconds",
-                "cleanupMode",
-                "evidenceRetentionSeconds",
-            ]);
-            expect(await storedConfig()).toEqual({
-                ttlSeconds: 172800,
-                cleanupMode: "anonymize",
-            });
+                evidenceRetentionSeconds: 1209600,
+            };
+            try {
+                // Nothing stored: the global defaults are what counts.
+                const refused = await put({ ttlSeconds: 60 }).expect(403);
+                expect(refused.body.message).toContain("tenant:admin");
+                // Evidence follows the TTL while it has no period of its own.
+                expect(refused.body.message).toContain(
+                    "ttlSeconds, evidenceRetentionSeconds",
+                );
+                await put({ logRetentionSeconds: 86400 }).expect(403);
 
-            await put(undefined, { ttlSeconds: 3600 }).expect(200);
-        } finally {
-            await api()
-                .delete("/session-config")
-                .set("Authorization", auth())
-                .expect(204);
-        }
+                // An override with the value of the default is a change as well.
+                await put({ ttlSeconds: 86400 })
+                    .set("X-Request-Id", `pin-${role}`)
+                    .expect(200);
+                await expectRecorded({
+                    actionType: "session_config_updated",
+                    requestId: `pin-${role}`,
+                    changedFields: ["ttlSeconds"],
+                    before: defaults,
+                    after: defaults,
+                });
+                await put(longer).expect(200);
+                await expectRecorded({
+                    actionType: "session_config_updated",
+                    actorId: expect.stringContaining("retention-"),
+                    changedFields: expect.arrayContaining(Object.keys(longer)),
+                    before: defaults,
+                    after: { ...defaults, ...longer },
+                });
+                // Unchanged values can be sent again.
+                await put(longer).expect(200);
 
-        const audit = await api()
-            .get("/admin/audit-logs?objectType=session_config")
-            .set("Authorization", auth())
-            .expect(200);
-        // The entries hold the settings before and after, next to the
-        // fields the request sent.
-        expect(audit.body).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining({
+                for (const change of [
+                    { ttlSeconds: 604799 },
+                    { evidenceRetentionSeconds: 1209599 },
+                    { logRetentionSeconds: 3153600000 },
+                    { cleanupMode: "full" },
+                    // The global default is shorter than the stored value.
+                    { ttlSeconds: null },
+                    { evidenceRetentionSeconds: null },
+                    // One longer period does not cover for a shorter one.
+                    { ttlSeconds: 1209600, evidenceRetentionSeconds: 60 },
+                ])
+                    await put(change).expect(403);
+                await reset().expect(403);
+                const stored = await api()
+                    .get("/session-config")
+                    .set("Authorization", auth(manager))
+                    .expect(200);
+                expect(stored.body).toEqual(longer);
+
+                await put({ ttlSeconds: 86400 }, adminToken).expect(200);
+                await expectRecorded({
                     actionType: "session_config_updated",
                     changedFields: ["ttlSeconds"],
-                    before: { ttlSeconds: 172800, cleanupMode: "anonymize" },
-                    after: { ttlSeconds: 3600, cleanupMode: "anonymize" },
-                }),
-                expect.objectContaining({
-                    actionType: "session_config_reset",
-                    before: { ttlSeconds: 3600, cleanupMode: "anonymize" },
-                    after: {},
-                }),
-            ]),
-        );
-    });
+                    before: { ...defaults, ...longer },
+                    after: { ...defaults, ...longer, ttlSeconds: 86400 },
+                });
+            } finally {
+                await reset(adminToken).expect(204);
+            }
+            await expectRecorded({
+                actionType: "session_config_reset",
+                before: { ...defaults, ...longer, ttlSeconds: 86400 },
+                after: defaults,
+            });
+        },
+    );
 
     test("credentials stay revocable after their session is deleted, by session ID and by reference", async () => {
         /** An issued session with one status entry; returns the entry's index. */

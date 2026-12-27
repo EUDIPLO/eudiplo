@@ -755,7 +755,7 @@
           #saveButton
           matButton="filled"
           type="submit"
-          [disabled]="saving || !!otherSideNotice"
+          [disabled]="saving || !!saveBlockedByOtherSide"
           disabledInteractive
           [matTooltip]="saveTooltip"
           appConfigManaged

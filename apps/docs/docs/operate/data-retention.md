@@ -119,28 +119,28 @@ is exported without them. Exporting deletes no data and changes no retention; it
 A tenant changes its settings with `PUT /api/session-config` (roles
 `issuance:manage` or `presentation:manage`), or under
 **Sessions → Session Settings** in the Web Client. The settings apply to the
-sessions of both sides, so a change that removes data sooner needs
-`tenant:admin`: a `ttlSeconds`, `evidenceRetentionSeconds` or
-`logRetentionSeconds` shorter than the one in effect, or `cleanupMode` `full`
-instead of `anonymize`. The setting in effect is the tenant's value or else
-the global default, so removing a longer tenant value with `null` or with
-`DELETE /api/session-config` counts as well, and so does a
-`logRetentionSeconds` where logs were kept until their session is deleted. Without `tenant:admin` such a
-request answers `403` with code `RETENTION_SHORTENED` and the `settings`
-concerned; longer periods and `anonymize` stay with the two manage roles.
-For a user without `tenant:admin` the Web Client says so on the page, shows the
-value in effect next to a global default, does not offer Full Delete where
-sessions are anonymized, and does not send a period shorter than the one in
-effect. It does not know the global default of a setting the tenant stores, so
-a cleared field and **Reset to Defaults** are sent, and the refusal names the
-settings concerned.
-Changing `keepIssuanceRecords`, and `DELETE /api/session-config` while it is
-stored, needs `tenant:admin` too. Every change is recorded in the audit log
-(`session_config_updated`, `session_config_reset`) with the stored settings
-before and after it. This example needs `tenant:admin`: it stores
-`keepIssuanceRecords`, which counts as changing it where none is stored (that
-refusal carries no code), and with the default settings its `ttlSeconds` and
-`logRetentionSeconds` are shorter:
+issuance and the presentation sessions of the tenant, so these roles can only
+keep data longer. `tenant:admin` is needed to:
+
+- shorten `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds`;
+- switch `cleanupMode` from `anonymize` to `full`;
+- store, change or remove `keepIssuanceRecords`, also with the value of the
+  default, or reset the settings while it is stored.
+
+Without it, such a request answers `403` and changes nothing. For the periods
+and `cleanupMode`, the effective values are compared: a field that is not set
+counts with its global default, and evidence follows the TTL while neither
+`evidenceRetentionSeconds` nor `SESSION_EVIDENCE_RETENTION` is set. Removing
+an override with `null`, or all of them with `DELETE /api/session-config`,
+therefore also needs `tenant:admin` when a global default is shorter or
+deletes sessions that are anonymized now. Without `logRetentionSeconds` and
+`SESSION_LOG_RETENTION`, log entries are kept as long as their session, so
+setting any log period counts as shorter. Sending the stored values again is
+always allowed.
+
+Every change is recorded in the audit log (`session_config_updated`,
+`session_config_reset`) with the effective values of all five settings
+before and after. A request body looks like this:
 
 ```json
 {

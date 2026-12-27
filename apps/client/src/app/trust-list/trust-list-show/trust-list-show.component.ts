@@ -52,12 +52,13 @@ import {
 } from '../trust-list-reference';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
+import { SHARED_WRITE_ROLES, SIDE_MANAGE_ROLE } from '../../services/resource-roles';
 import {
-  type ConfigurationSide,
-  SHARED_WRITE_ROLES,
-  SIDE_MANAGE_ROLE,
-} from '../../services/resource-roles';
-import { trustListOtherSideReason, trustListUsesBySide } from '../trust-list-other-side';
+  type TrustListReferencesFound,
+  trustListOtherSideReason,
+  trustListUses,
+  trustListUsesBySide,
+} from '../trust-list-other-side';
 import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
 
@@ -388,10 +389,10 @@ export class TrustListShowComponent implements OnInit {
   }
 
   /**
-   * What this page sees referencing the list, by side and as a sentence names it. Kinds the
+   * What this page sees referencing the list. Kinds the
    * caller cannot read, or that are still loading or failed to load, count as none.
    */
-  private usesBySide(): Record<ConfigurationSide, string> {
+  private referencesFound(): TrustListReferencesFound {
     const credentialConfigsKnown =
       this.canReadCredentialConfigs &&
       !this.relatedCredentialConfigsLoading &&
@@ -400,11 +401,11 @@ export class TrustListShowComponent implements OnInit {
       this.canReadPresentationConfigs &&
       !this.relatedPresentationConfigsLoading &&
       !this.relatedPresentationConfigsFailed;
-    return trustListUsesBySide({
+    return {
       credentialConfigs: credentialConfigsKnown ? this.relatedCredentialConfigs.length : 0,
       issuanceConfig: this.issuanceConfigReferences,
       verificationConfigs: verificationConfigsKnown ? this.relatedPresentationConfigs.length : 0,
-    });
+    };
   }
 
   /** Whether the caller changes trust lists at all; a reader's Edit is locked. */
@@ -420,7 +421,10 @@ export class TrustListShowComponent implements OnInit {
    */
   get otherSideNotice(): string {
     return this.canChange
-      ? trustListOtherSideReason((role) => this.jwtService.hasRole(role), this.usesBySide())
+      ? trustListOtherSideReason(
+          (role) => this.jwtService.hasRole(role),
+          trustListUsesBySide(this.referencesFound())
+        )
       : '';
   }
 
@@ -435,10 +439,10 @@ export class TrustListShowComponent implements OnInit {
    * the list; undefined otherwise.
    */
   deleteBlockedReason(): string | undefined {
-    const counts = Object.values(this.usesBySide()).filter(Boolean);
-    if (!counts.length) return undefined;
+    const uses = trustListUses(this.referencesFound());
+    if (!uses) return undefined;
     return (
-      `Trust list ${this.listName()} is still referenced by ${counts.join(' and ')}.` +
+      `Trust list ${this.listName()} is still referenced by ${uses}.` +
       ' Remove these references before deleting it.'
     );
   }

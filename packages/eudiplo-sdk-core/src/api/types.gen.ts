@@ -830,7 +830,7 @@ export type CreatedClientResponseDto = {
      */
     secret?: SecretRefDto;
     /**
-     * The client secret. It is returned only now and cannot be read again. A Keycloak client that EUDIPLO takes over without having a record of it gets a new secret, or the `secret` of the request, which is returned here. Absent when the request names a secret of the tenant (`secret: { secretRef }`), which `secret` then shows.
+     * The client secret. It is returned only now and cannot be read again. Absent when EUDIPLO takes over an existing Keycloak client without a `secret` in the request: that client keeps its secret. Absent too when the request names a secret of the tenant (`secret: { secretRef }`), which `secret` then shows.
      */
     clientSecret?: string;
 };
@@ -11350,7 +11350,7 @@ export type TrustListControllerCreateTrustListErrors = {
      */
     400: unknown;
     /**
-     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -11429,7 +11429,7 @@ export type TrustListControllerUpdateTrustListErrors = {
      */
     400: unknown;
     /**
-     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage references the list, or the ID a new list is given: a presentation config needs presentation:manage, a credential config or the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -11622,7 +11622,7 @@ export type FederationTrustAnchorControllerCreateData = {
 
 export type FederationTrustAnchorControllerCreateErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -11707,7 +11707,7 @@ export type FederationTrustAnchorControllerUpdateData = {
 
 export type FederationTrustAnchorControllerUpdateErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) A configuration of a side the caller does not manage names the trust anchor's entity ID, or the one it is given: a presentation config needs presentation:manage, the issuance configuration issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -11851,7 +11851,7 @@ export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
 
 export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -11880,7 +11880,7 @@ export type WebhookEndpointDeliveryControllerResumeData = {
 
 export type WebhookEndpointDeliveryControllerResumeErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -12252,7 +12252,7 @@ export type SessionConfigControllerResetConfigData = {
 
 export type SessionConfigControllerResetConfigErrors = {
     /**
-     * Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do
+     * `keepIssuanceRecords` is stored, or a global default is shorter or deletes sessions the stored settings anonymize, and the caller lacks `tenant:admin`; nothing is changed
      */
     403: unknown;
 };
@@ -12291,7 +12291,7 @@ export type SessionConfigControllerUpdateConfigData = {
 
 export type SessionConfigControllerUpdateConfigErrors = {
     /**
-     * Without `tenant:admin`: the request changes `keepIssuanceRecords`, or (code RETENTION_SHORTENED, with the `settings` concerned) it removes data sooner than the settings in effect do
+     * The request shortens a retention period, switches `cleanupMode` to `full` or changes `keepIssuanceRecords` without `tenant:admin`; nothing is changed
      */
     403: unknown;
 };
@@ -12701,7 +12701,7 @@ export type WebhookEndpointControllerCreateErrors = {
      */
     400: unknown;
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -12730,7 +12730,7 @@ export type WebhookEndpointControllerDeleteData = {
 
 export type WebhookEndpointControllerDeleteErrors = {
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**
@@ -12788,7 +12788,7 @@ export type WebhookEndpointControllerUpdateErrors = {
      */
     400: unknown;
     /**
-     * (code USED_BY_OTHER_SIDE) The endpoint, or the ID a new one is given, is used by a side the caller does not manage: a presentation config that names it, or presentation sessions or undelivered events of them, need presentation:manage; a credential config, or issuance sessions or undelivered events of them, need issuance:manage. `sides` and `requiredRoles` name what is missing; tenant:admin includes both roles
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
      */
     403: unknown;
     /**

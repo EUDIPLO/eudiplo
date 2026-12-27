@@ -87,7 +87,7 @@ export class FederationTrustAnchorReferences {
   otherSideNotice(): string {
     if (!this.canChange) return '';
     return otherSideReason(
-      'this trust anchor',
+      'This trust anchor',
       otherSideUsesSeen((role) => this.jwtService.hasRole(role), this.foundBySide())
     );
   }

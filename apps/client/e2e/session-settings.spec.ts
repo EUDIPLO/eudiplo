@@ -4,8 +4,7 @@ import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant, tenantRequest } from './support/tenants';
 
-// Saves the Session Settings of a tenant in a browser, says to a caller without tenant:admin
-// that a shorter TTL needs that role, and checks that Enter in a field of a
+// Saves the Session Settings of a tenant in a browser, and checks that Enter in a field of a
 // file-managed tenant's settings sends nothing: the form is locked by the click guard on Save,
 // which an implicit submission also passes through.
 
@@ -28,9 +27,7 @@ test.describe('a tenant of its own', () => {
       !hasRootCredentials,
       'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
     );
-    const tenant = await createTenant('session-settings', 'Session Settings', [
-      'presentation:manage',
-    ]);
+    const tenant = await createTenant('session-settings', 'Session Settings', ['tenant:admin']);
     await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
     await page.goto('/session-management/config');
     await expect(page.getByRole('heading', { name: 'Session Settings', level: 1 })).toBeVisible();
@@ -61,7 +58,7 @@ test.describe('a tenant of its own', () => {
     expect(writes).toHaveLength(1);
 
     const inEffect = page.getByRole('region', { name: 'In effect' });
-    await expect(inEffect.getByText('1 day', { exact: true })).toBeVisible();
+    await expect(inEffect.getByText('1 day')).toBeVisible();
     await expect(inEffect.getByText('Anonymize', { exact: true })).toBeVisible();
     await expect(page.getByText('No changes')).toBeVisible();
 
@@ -69,58 +66,63 @@ test.describe('a tenant of its own', () => {
     expect(await stored.json()).toMatchObject({ ttlSeconds: 86400, cleanupMode: 'anonymize' });
 
     // Enter in a field saves too, as the locked test below relies on.
-    await ttl.fill('604800');
-    await ttl.press('Enter');
-    await expect(inEffect.getByText('7 days', { exact: true })).toBeVisible();
-    expect(writes).toHaveLength(2);
-
-    // Keeping sessions for a shorter time removes data sooner, which a manage role of one side
-    // may not decide. The page says so above the form and, once the value is shorter than the
-    // TTL in effect, under the field; Save then sends nothing and the stored TTL stays.
-    await expect(
-      page.getByRole('status').filter({ hasText: 'Your role can keep data longer' })
-    ).toContainText('need the tenant:admin role');
     await ttl.fill('3600');
-    await expect(ttl).toHaveAccessibleDescription(
-      /Shorter than the 7 days in effect, so saving it needs the tenant:admin role\./
-    );
     await ttl.press('Enter');
-    await expect(
-      page.getByText(
-        'Not saved: the change to the session TTL removes data sooner than the settings in effect. Removing data sooner needs the tenant:admin role',
-        { exact: false }
-      )
-    ).toBeVisible();
+    await expect(inEffect.getByText('1 hour')).toBeVisible();
     expect(writes).toHaveLength(2);
-    await expect(ttl).toBeFocused();
-    await expect(inEffect.getByText('7 days', { exact: true })).toBeVisible();
-    const kept = await tenantRequest(tenant, 'GET', '/session-config');
-    expect(await kept.json()).toMatchObject({ ttlSeconds: 604800 });
-
-    // The page judges as the backend does: what it refuses to send, the backend refuses too,
-    // for each period, and what it lets through is stored.
-    for (const [setting, hint] of [
-      ['evidenceRetentionSeconds', 'Shorter than the 7 days in effect'],
-      ['logRetentionSeconds', 'Logs are now kept until their session is deleted'],
-    ] as const) {
-      const field = page.locator(`input[formcontrolname="${setting}"]`);
-      await field.fill('3600');
-      await expect(field).toHaveAccessibleDescription(new RegExp(hint));
-      await field.fill('');
-    }
-    for (const setting of ['ttlSeconds', 'evidenceRetentionSeconds', 'logRetentionSeconds']) {
-      const refused = await tenantRequest(tenant, 'PUT', '/session-config', { [setting]: 3600 });
-      expect(refused.status, setting).toBe(403);
-      expect(await refused.json(), setting).toMatchObject({
-        code: 'RETENTION_SHORTENED',
-        settings: expect.arrayContaining([setting]),
-      });
-    }
 
     // A reload shows what was saved.
     await page.reload();
-    await expect(ttl).toHaveValue('604800');
+    await expect(ttl).toHaveValue('3600');
     await expect(page.getByRole('combobox', { name: 'Cleanup mode' })).toHaveText(/Anonymize/);
+  });
+
+  test('a manage role lengthens retention and is told why it cannot shorten it', async ({
+    page,
+  }) => {
+    test.skip(
+      !hasRootCredentials,
+      'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
+    );
+    const tenant = await createTenant('session-longer', 'Session Longer', ['presentation:manage']);
+    const stored = await tenantRequest(tenant, 'PUT', '/session-config', {
+      ttlSeconds: 604_800,
+      cleanupMode: 'anonymize',
+    });
+    expect(stored.ok, await stored.clone().text()).toBe(true);
+    await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+    await page.goto('/session-management/config');
+    const presets = page.getByRole('group', { name: 'TTL presets' });
+    const save = page.getByRole('button', { name: 'Save Configuration' });
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    const writes = recordSettingsWrites(page);
+
+    await presets.getByRole('button', { name: '1 hour' }).click();
+    await expect(
+      page.getByText(/^Now kept for 7 days\. Only a tenant administrator/)
+    ).toBeVisible();
+    await save.click();
+
+    await page.getByRole('combobox', { name: 'Cleanup mode' }).click();
+    await expect(page.getByRole('option', { name: /^Full Delete/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    // The global default is shorter; only the backend knows it, and its answer says why.
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.getByRole('button', { name: 'Reset to Defaults' }).click();
+    await expect(page.getByText(/requires the tenant:admin role/)).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'In effect' }).getByText('7 days', { exact: true })
+    ).toBeVisible();
+
+    await presets.getByRole('button', { name: '30 days' }).click();
+    await save.click();
+    await expect(page.getByText('Session configuration saved successfully')).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'In effect' }).getByText('30 days', { exact: true })
+    ).toBeVisible();
+    // The save with the shorter TTL sent nothing.
+    expect(writes.map((write) => write.split(' ')[0])).toEqual(['DELETE', 'PUT']);
   });
 });
 
@@ -135,7 +137,8 @@ test('Enter in a field of a file-managed tenant sends nothing', async ({ page })
   await expect(save).toHaveAttribute('aria-disabled', 'true');
 
   const ttl = page.getByRole('spinbutton', { name: 'TTL in seconds' });
-  await ttl.fill('7200');
+  // Longer than the default, so that only the lock on Save keeps it from being sent.
+  await ttl.fill('172800');
   const sent = page.waitForRequest(
     (request) => request.method() !== 'GET' && request.url().endsWith('/api/session-config'),
     { timeout: 2_000 }

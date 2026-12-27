@@ -27,7 +27,7 @@ import { JwtService } from '../../services/jwt.service';
 import { SECRET_ROLES } from '../../secrets/secret.service';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
-import { changeErrorMessage, otherSideReason, otherSideUsesOf } from '../../common/other-side';
+import { referencedByOtherSide } from '../../common/other-side';
 import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
@@ -196,20 +196,23 @@ export class WebhookEndpointShowComponent implements OnInit {
     this.webhookEndpointService
       .resume(endpoint.id)
       .then(async ({ resumed, pending }) => {
+        this.otherSideNotice = '';
         const again = `${countEvents(pending)} ${pending === 1 ? 'is' : 'are'} pending again.`;
-        this.snackBar.open(resumed ? `Deliveries resumed. ${again}` : again, 'Close', {
-          duration: 5000,
-        });
         await this.loadDelivery(endpoint.id);
+        // The backend leaves out the events the caller may not redeliver.
+        const failed = this.delivery?.events.failed ?? 0;
+        const left = failed
+          ? ` ${countEvents(failed)} ${failed === 1 ? 'stays' : 'stay'} failed. An account limited to some configurations resends only their events.`
+          : '';
+        this.snackBar.open((resumed ? 'Deliveries resumed. ' : '') + again + left, 'Close', {
+          duration: left ? 10000 : 5000,
+        });
         // The banner with the focused Resume button is gone.
         focusAfterRenderIfLost(this.injector, () => this.deliveryHeading?.nativeElement);
       })
       .catch((error) => {
         console.error('Resume error:', error);
-        openErrorSnackBar(
-          this.snackBar,
-          this.changeError(error, 'Failed to resume deliveries', 'sending its events again')
-        );
+        openErrorSnackBar(this.snackBar, this.changeError(error, 'Failed to resume deliveries'));
       })
       .finally(() => (this.resuming = false));
   }
@@ -232,6 +235,7 @@ export class WebhookEndpointShowComponent implements OnInit {
     this.webhookEndpointService
       .rotateSigningSecret(endpoint.id)
       .then((signingSecret) => {
+        this.otherSideNotice = '';
         if (this.delivery) this.delivery = { ...this.delivery, signed: true };
         const data: WebhookSigningSecretDialogData = { endpoint: name, signingSecret };
         this.dialog.open(WebhookSigningSecretDialogComponent, { data, disableClose: true });
@@ -240,20 +244,20 @@ export class WebhookEndpointShowComponent implements OnInit {
         console.error('Signing secret error:', error);
         openErrorSnackBar(
           this.snackBar,
-          this.changeError(error, 'Failed to generate a signing secret', 'a new signing secret')
+          this.changeError(error, 'Failed to generate a signing secret')
         );
       })
       .finally(() => (this.rotatingSecret = false));
   }
 
   /**
-   * Message for a refused or failed change. A refusal because another side
-   * uses the endpoint also stays on the page, for the actions not tried yet.
+   * Message for a refused or failed change. A refusal because a side the caller does not
+   * manage uses the endpoint also stays on the page, for the actions not tried yet, until a
+   * change succeeds.
    */
-  private changeError(error: unknown, fallback: string, action: string): string {
-    const uses = otherSideUsesOf(error);
-    if (uses.length) this.otherSideNotice = otherSideReason('this webhook endpoint', uses);
-    return changeErrorMessage(error, fallback, 'this webhook endpoint', action);
+  private changeError(error: unknown, fallback: string): string {
+    this.otherSideNotice = referencedByOtherSide(error) ?? this.otherSideNotice;
+    return getApiErrorMessage(error, fallback);
   }
 
   /** How EUDIPLO authenticates to the endpoint, as the list's badge says it. */
@@ -330,7 +334,7 @@ export class WebhookEndpointShowComponent implements OnInit {
       .catch((error) => {
         openErrorSnackBar(
           this.snackBar,
-          this.changeError(error, 'Failed to delete webhook endpoint', 'deleting it')
+          this.changeError(error, 'Failed to delete webhook endpoint')
         );
         console.error('Delete error:', error);
       })
