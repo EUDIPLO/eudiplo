@@ -53,7 +53,10 @@ import {
   type TrustListProfile,
 } from '@eudiplo/config-format/trust-list-profile.js';
 import { IssuanceConfigNotReadComponent } from '../../issuance/issuance-config/issuance-config-not-read.component';
-import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
+import {
+  type IssuanceConfigLookup,
+  IssuanceConfigService,
+} from '../../issuance/issuance-config/issuance-config.service';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
 import { CertificateInputComponent } from '../../utils/certificate-input/certificate-input.component';
 import { certificatePem } from '../../utils/certificate-validator';
@@ -63,8 +66,12 @@ import { getApiErrorMessage, refusalSentence } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { referencedByOtherSide } from '../../common/other-side';
 import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
-import type { ConfigurationSide } from '../../services/resource-roles';
-import { trustListOtherSideReason, trustListUsesSeen } from '../trust-list-other-side';
+import { type ConfigurationSide, SIDE_MANAGE_ROLE } from '../../services/resource-roles';
+import {
+  lookUpIssuanceConfigReference,
+  trustListOtherSideReason,
+  trustListUsesSeen,
+} from '../trust-list-other-side';
 import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
 import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../common/focus-if-lost.util';
 import {
@@ -181,6 +188,10 @@ const TRUST_LIST_PROFILE_IN_USE = 'TRUST_LIST_PROFILE_IN_USE';
 /** What such a refusal means, for a response without a message. */
 const PROFILE_IN_USE =
   'The issuance configuration checks wallet and key attestations against this list. Remove the list there first, or keep Wallet providers.';
+
+/** What Profile and a refused Save say when the form read that reference itself. */
+const WALLET_REFERENCE_REFUSES =
+  'The issuance configuration checks wallet and key attestations against this list, so saving it without Wallet providers is refused until the issuance configuration no longer references the list.';
 
 /** How a create link names the usage type of the key chain it creates for a select of a usage. */
 const CREATED_KEY_CHAIN_NAMES: Record<TrustListKeyChainUsage, string> = {
@@ -359,7 +370,10 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       entities: new FormArray([]),
     });
     // Fields of another profile or policy kind are disabled, so hidden fields never block Save.
-    this.form.get('profile')!.valueChanges.subscribe(() => this.syncProfileControls());
+    this.form.get('profile')!.valueChanges.subscribe(() => {
+      this.syncProfileControls();
+      void this.loadWalletReference();
+    });
     this.form.get('scheme.policyKind')!.valueChanges.subscribe(() => this.syncPolicyControls());
     this.syncProfileControls();
 
@@ -553,6 +567,32 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
    */
   private profileRefusal = '';
 
+  /**
+   * How the form's lookup of the issuance configuration ended; undefined before one ended. It
+   * runs once the selected profile would take the wallet providers from the list.
+   */
+  private walletReferenceLookup?: IssuanceConfigLookup;
+
+  /** Whether the issuance configuration, as read, checks wallet attestations against this list. */
+  private walletAttestationReference = false;
+
+  /** Whether the last lookup failed, so that the form does not know. */
+  private walletReferenceFailed = false;
+
+  /** Whether the form read that the issuance configuration references the list it changes. */
+  private get walletReferenceKnown(): boolean {
+    return this.takesWalletProviders && this.walletAttestationReference;
+  }
+
+  /**
+   * Whether the warning under Profile links to where the issuance configuration lists this
+   * list: the form read the reference or the backend refused the last save for it, and the
+   * caller removes it there before the save passes.
+   */
+  get walletReferenceToRemove(): boolean {
+    return this.walletReferenceKnown || (this.takesWalletProviders && !!this.profileRefusal);
+  }
+
   /** Whether the stored list publishes wallet providers, by its profile or its 10.x entities. */
   private get storedWalletProviders(): boolean {
     return (
@@ -591,7 +631,10 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     if (this.takesWalletProviders) {
       if (this.profileRefusal) {
         parts.push(`The last save was refused: ${this.profileRefusal}`);
-      } else if (this.issuanceConfigNotRead) {
+      } else if (this.walletAttestationReference) {
+        parts.push(WALLET_REFERENCE_REFUSES);
+      } else if (this.walletReferenceFailed || this.issuanceConfigNotRead) {
+        // The form does not know, so it says what the backend would do.
         parts.push(
           'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused until the issuance configuration no longer references the list.'
         );
@@ -612,15 +655,71 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
 
   /**
    * Whether the warning under Profile says where to look for that reference: the caller manages
-   * the issuance configuration, so the form does not read it. It still says so after a refused
-   * save, for the way to the reference to remove.
+   * the issuance configuration and the form could not find out whether one is stored, so it did
+   * not read it. It still says so after a refused save, for the way to the reference to remove.
    */
   get issuanceConfigNotRead(): boolean {
-    return (
-      this.takesWalletProviders &&
-      this.injector.get(IssuanceConfigService).referenceLookup === 'would-store-default'
-    );
+    return this.takesWalletProviders && this.walletReferenceLookup === 'would-store-default';
   }
+
+  /**
+   * Looks up once whether the issuance configuration checks wallet attestations against this
+   * list, when the selected profile would take its wallet providers; only for a caller with
+   * `issuance:manage`, since the reference keeps any other caller from saving at all. The
+   * warning under Profile then says so before the save, and Save looks again
+   * ({@link blockedByWalletReference}). After a lookup that fails the form does not know: the
+   * warning says what the backend would do, the next profile change looks again, and a save
+   * goes to the backend.
+   */
+  private async loadWalletReference(): Promise<void> {
+    const list = this.trustList;
+    if (
+      !list ||
+      !this.takesWalletProviders ||
+      this.walletReferenceLookedUp ||
+      !this.injector.get(JwtService).hasRole(SIDE_MANAGE_ROLE.issuance)
+    ) {
+      return;
+    }
+    this.walletReferenceLookedUp = true;
+    try {
+      const { lookup, references } = await lookUpIssuanceConfigReference(
+        this.injector.get(IssuanceConfigService),
+        list
+      );
+      this.walletReferenceLookup = lookup;
+      this.walletAttestationReference = references;
+      this.walletReferenceFailed = false;
+    } catch {
+      this.walletReferenceLookup = undefined;
+      this.walletAttestationReference = false;
+      this.walletReferenceFailed = true;
+      this.walletReferenceLookedUp = false;
+    }
+  }
+
+  /**
+   * Says, and returns true, when the issuance configuration still checks wallet attestations
+   * against the list that the save would take the wallet providers from. The caller may have
+   * removed the reference in another tab since the form looked, so the form looks again before
+   * it refuses; Save is busy meanwhile. When it does not know, the backend decides.
+   */
+  private async blockedByWalletReference(): Promise<boolean> {
+    if (!this.walletReferenceKnown) return false;
+    this.walletReferenceLookedUp = false;
+    this.saving = true;
+    try {
+      await this.loadWalletReference();
+    } finally {
+      this.saving = false;
+    }
+    if (!this.walletReferenceKnown) return false;
+    openErrorSnackBar(this.snackBar, WALLET_REFERENCE_REFUSES);
+    return true;
+  }
+
+  /** Whether {@link loadWalletReference} ran or runs. */
+  private walletReferenceLookedUp = false;
 
   /** Whether a mixed 10.x list now holds only entities that were wallet providers. */
   get onlyLegacyWalletProviders(): boolean {
@@ -1042,6 +1141,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       }
       this.syncPolicyControls();
       this.syncProfileControls();
+      void this.loadWalletReference();
       void this.loadUsesSeen();
       this.showStoredAddressGaps();
       this.showUpgradeGaps();
@@ -1295,6 +1395,8 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       this.showWhatBlocksSaving();
       return;
     }
+    // No question about a save that the backend refuses.
+    if (this.walletReferenceKnown && (await this.blockedByWalletReference())) return;
     const question = this.saveConfirmation();
     if (question && !confirm(question)) {
       // The dialog can end with focus nowhere.
@@ -1333,7 +1435,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
         this.refusedByOtherSide = referencedByOtherSide(error) ?? this.refusedByOtherSide;
       }
       // The issuance configuration checks wallet attestations against the list, which the form
-      // did not look up for a caller who manages it: Profile says so until the next save.
+      // did not read or which changed since: Profile says so until the next save.
       this.profileRefusal = refusalSentence(error, TRUST_LIST_PROFILE_IN_USE, PROFILE_IN_USE);
       openErrorSnackBar(
         this.snackBar,

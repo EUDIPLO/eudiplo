@@ -1,7 +1,10 @@
 import type { Injector } from '@angular/core';
 import { otherSideReason, otherSideUsesSeen } from '../common/other-side';
 import { CredentialConfigService } from '../issuance/credential-config/credential-config.service';
-import { IssuanceConfigService } from '../issuance/issuance-config/issuance-config.service';
+import {
+  type IssuanceConfigLookup,
+  IssuanceConfigService,
+} from '../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../services/jwt.service';
 import type { Role } from '../services/role-grants';
@@ -72,8 +75,8 @@ export function trustListOtherSideReason(
 
 /**
  * What the issuance side holds that references the list; a request that fails finds nothing,
- * and so does the issuance configuration when it is not looked up
- * (`IssuanceConfigService.referenceLookup`).
+ * and so does the issuance configuration when it is not read
+ * (`IssuanceConfigService.getStoredConfig`).
  */
 async function issuanceReferences(
   injector: Injector,
@@ -84,16 +87,30 @@ async function issuanceReferences(
       .get(CredentialConfigService)
       .loadConfigurations()
       .catch(() => []),
-    (
-      injector.get(IssuanceConfigService).getConfigForReferences() as Promise<
-        WalletProviderTrustListSource | undefined
-      >
-    ).catch(() => undefined),
+    lookUpIssuanceConfigReference(injector.get(IssuanceConfigService), list).catch(() => undefined),
   ]);
   return {
     credentialConfigs: configs.filter((config) => credentialConfigReferencesTrustList(config, list))
       .length,
-    issuanceConfig: issuanceConfigReferencesTrustList(issuanceConfig, list),
+    issuanceConfig: issuanceConfig?.references ?? false,
+  };
+}
+
+/**
+ * Whether the stored issuance configuration checks wallet attestations against the list, and
+ * how the lookup ended (`IssuanceConfigService.getStoredConfig`). Rejects when the read fails.
+ */
+export async function lookUpIssuanceConfigReference(
+  issuanceConfigService: IssuanceConfigService,
+  list: ManagedTrustList
+): Promise<{ lookup: IssuanceConfigLookup; references: boolean }> {
+  const { lookup, config } = await issuanceConfigService.getStoredConfig();
+  return {
+    lookup,
+    references: issuanceConfigReferencesTrustList(
+      config as WalletProviderTrustListSource | undefined,
+      list
+    ),
   };
 }
 

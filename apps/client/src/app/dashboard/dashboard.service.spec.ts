@@ -44,6 +44,9 @@ const noSessions = {
   '/api/session': { items: [], total: 0, page: 1, pageSize: 5, totalPages: 0 },
 };
 
+/** The public issuer metadata of the tests' tenant, which says whether it has issuer settings. */
+const issuerMetadata = '/.well-known/openid-credential-issuer/issuers/acme';
+
 /** Sessions kept long enough for a full week of activity. */
 const twoWeeks = { ttlSeconds: 14 * 86_400, cleanupMode: 'full' };
 
@@ -53,6 +56,11 @@ describe('DashboardService', () => {
   /** HTTP status per path for requests that fail; other unknown paths answer 404. */
   let failures: Record<string, number>;
   let requests: string[];
+  /**
+   * Whether the tenant has stored issuer settings; without, its issuer metadata answers 404, and
+   * 500 with settings whose setup is broken.
+   */
+  let issuerSettingsStored: boolean | 'broken-setup';
   let service: DashboardService;
 
   const messages = () => service.warnings.map((warning) => warning.message);
@@ -63,12 +71,15 @@ describe('DashboardService', () => {
     vi.setSystemTime(now);
     roles = [];
     // Every key chain reader also loads the KMS health, and every issuance:read caller the
-    // credential configs and issuer settings; answer them unless a test overrides them.
+    // credential configs and, after the issuer metadata, the issuer settings; answer them
+    // unless a test overrides them.
     responses = {
       '/api/key-chain/providers/health': [],
       '/api/issuer/credentials': [],
       '/api/issuer/config': { id: 'config' },
+      [issuerMetadata]: { credential_issuer: 'http://localhost:3000/issuers/acme' },
     };
+    issuerSettingsStored = true;
     failures = {};
     requests = [];
     client.setConfig({
@@ -76,6 +87,12 @@ describe('DashboardService', () => {
       fetch: vi.fn<typeof fetch>(async (input) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
         requests.push(url.pathname + url.search);
+        if (url.pathname === issuerMetadata && issuerSettingsStored !== true) {
+          return Response.json(
+            { error: 'well_known_error' },
+            { status: issuerSettingsStored ? 500 : 404 }
+          );
+        }
         let body = responses[url.pathname];
         // Stats always report the retention; tests that do not care keep two weeks.
         if (url.pathname === '/api/session/stats' && body && !('retention' in (body as object))) {
@@ -95,6 +112,7 @@ describe('DashboardService', () => {
           useValue: {
             hasRole: (role: string | string[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            getTenantId: () => 'acme',
           },
         },
       ],
@@ -684,11 +702,119 @@ describe('DashboardService', () => {
   it('tells issuance:offer users whom to ask for missing issuer settings', async () => {
     roles = ['issuance:offer'];
     Object.assign(responses, noSessions, issuanceSetUp);
-    // The backend answers no issuer settings with an empty body.
-    responses['/api/issuer/config'] = null;
+    issuerSettingsStored = false;
 
     await service.getCounters();
 
+    expect(service.issueReadinessReason).toBe(
+      'No issuer settings; ask a user with issuance:manage to configure them'
+    );
+    expect(requests).not.toContain('/api/issuer/config');
+  });
+
+  // With issuance:manage, GET /api/issuer/config stores the default settings for a tenant that
+  // has none, so the dashboard must not send it there.
+  it.each([[['issuance:manage']], [['tenant:admin']]])(
+    'does not read the issuer settings of a tenant that has none as %j, and asks to configure them',
+    async (managerRoles) => {
+      roles = managerRoles;
+      // A tenant admin also reads the verification side.
+      Object.assign(responses, noSessions, issuanceSetUp, {
+        '/api/verifier/config': [],
+        '/api/trust-list': [],
+      });
+      issuerSettingsStored = false;
+
+      await service.getCounters();
+
+      expect(requests).toContain(issuerMetadata);
+      expect(requests).not.toContain('/api/issuer/config');
+      expect(service.hasIssuanceConfig).toBe(false);
+      expect(service.issueReadinessReason).toBe('No issuer settings');
+      expect(service.showSetupGuide).toBe(true);
+      expect(messages().filter((message) => message.includes('issuer settings'))).toEqual([]);
+    }
+  );
+
+  it('reads the stored issuer settings of a manager after the issuer metadata', async () => {
+    roles = ['issuance:manage'];
+    Object.assign(responses, noSessions, issuanceSetUp);
+
+    await service.getCounters();
+
+    expect(requests.indexOf(issuerMetadata)).toBeGreaterThanOrEqual(0);
+    expect(requests.indexOf('/api/issuer/config')).toBeGreaterThan(
+      requests.indexOf(issuerMetadata)
+    );
+    expect(service.hasIssuanceConfig).toBe(true);
+    expect(service.isReadyToIssue).toBe(true);
+  });
+
+  const notRead = {
+    message:
+      'Issuer settings were not read: the issuer metadata of the tenant (/.well-known/openid-credential-issuer) did not tell whether it has any, and reading them with issuance:manage would create default ones for a tenant without. Open Issuer Settings to see them.',
+    action: { label: 'Open Issuer Settings', route: ['/issuance-config'] },
+  };
+
+  it.each([
+    ['a proxy answers for the issuer metadata', () => (failures[issuerMetadata] = 502)],
+    // The backend sends it for a broken setup, and when the lookup of the settings fails.
+    ['the backend cannot build the issuer metadata', () => (issuerSettingsStored = 'broken-setup')],
+  ] as [string, () => void][])(
+    'does not read the issuer settings of a manager when %s, says where they are and leaves issuing open',
+    async (_name, arrange) => {
+      roles = ['issuance:manage', 'issuance:offer'];
+      Object.assign(responses, noSessions, issuanceSetUp);
+      delete responses[issuerMetadata];
+      arrange();
+
+      await service.getCounters();
+
+      expect(requests).not.toContain('/api/issuer/config');
+      expect(service.warnings).toEqual([notRead]);
+      // The offer form reads the settings itself.
+      expect(service.issueReadinessReason).toBeNull();
+      expect(service.isReadyToIssue).toBe(true);
+      // The dashboard does not know whether the settings are set up.
+      expect(service.showSetupGuide).toBe(false);
+    }
+  );
+
+  it('reports the issuer settings with every other request the backend did not answer', async () => {
+    roles = ['issuance:manage'];
+    client.setConfig({ fetch: () => Promise.reject(new TypeError('Failed to fetch')) });
+
+    await service.getCounters();
+
+    const issuerSettings = messages().filter((message) => message.includes('issuer settings'));
+    expect(issuerSettings).toHaveLength(1);
+    expect(issuerSettings[0]).toContain('the backend could not be reached');
+    expect(issuerSettings[0]).toContain('credential configs');
+  });
+
+  it('still reads the issuer settings of a caller who does not manage them when the issuer metadata does not tell', async () => {
+    roles = ['issuance:offer'];
+    Object.assign(responses, noSessions, issuanceSetUp);
+    delete responses[issuerMetadata];
+    failures[issuerMetadata] = 502;
+
+    await service.getCounters();
+
+    expect(requests).toContain('/api/issuer/config');
+    expect(service.isReadyToIssue).toBe(true);
+  });
+
+  // The backend answers such a caller with the default it does not store; an empty answer
+  // counts as no settings.
+  it('tells issuance:offer users whom to ask when the issuer settings read answers nothing', async () => {
+    roles = ['issuance:offer'];
+    Object.assign(responses, noSessions, issuanceSetUp, { '/api/issuer/config': null });
+    delete responses[issuerMetadata];
+    failures[issuerMetadata] = 502;
+
+    await service.getCounters();
+
+    expect(requests).toContain('/api/issuer/config');
     expect(service.issueReadinessReason).toBe(
       'No issuer settings; ask a user with issuance:manage to configure them'
     );

@@ -1,5 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import {
+  client,
   type IssuanceConfig,
   issuanceConfigControllerGetIssuanceConfigurations,
   issuanceConfigControllerStoreIssuanceConfiguration,
@@ -58,18 +59,34 @@ export function statusCheckModeLabel(
 }
 
 /**
- * Whether a page reads the issuance configuration only to find out what it references, such as
- * a trust list or a federation trust anchor:
+ * How {@link IssuanceConfigService.getStoredConfig} answered a page that works with the issuance
+ * configuration without showing or editing it, such as one that looks for what it references
+ * (a trust list, a federation trust anchor) or the dashboard:
  *
- * - `read`: the caller reads it without managing it, so the request changes nothing.
+ * - `read`: it was read, with a request that stored nothing.
+ * - `none-stored`: the tenant has no stored issuance configuration, so there is nothing to read
+ *   and nothing in it references anything.
  * - `needs-read-role`: the caller lacks `issuance:read`.
- * - `would-store-default`: the caller has `issuance:manage`, and with that role
- *   `GET /api/issuer/config` stores the default configuration for a tenant that has none. The
- *   page does not look: it says so with `<app-issuance-config-not-read>`, which links to the
- *   issuance configuration, and leaves the answer to the backend, which names the reference
- *   when it refuses a change.
+ * - `would-store-default`: the caller has `issuance:manage`, with which
+ *   `GET /api/issuer/config` stores the default configuration for a tenant that has none, and
+ *   the issuer metadata did not tell whether the tenant has one. The page does not read it: it
+ *   says so with `<app-issuance-config-not-read>`, which links to the issuance configuration,
+ *   and leaves the answer to the backend, which names a reference when it refuses a change.
  */
-export type IssuanceConfigReferenceLookup = 'read' | 'needs-read-role' | 'would-store-default';
+export type IssuanceConfigLookup =
+  'read' | 'none-stored' | 'needs-read-role' | 'would-store-default';
+
+/** The answer of {@link IssuanceConfigService.getStoredConfig}; `config` only for `read`. */
+export type StoredIssuanceConfig =
+  | { lookup: 'read'; config: IssuanceConfig }
+  | { lookup: Exclude<IssuanceConfigLookup, 'read'>; config?: undefined };
+
+/**
+ * `error` of the 404 the issuer metadata endpoint answers for a tenant without a stored
+ * issuance configuration (`WellKnownException` in the backend). Another 404, such as one of a
+ * proxy that does not route the path, says nothing about the tenant.
+ */
+const WELL_KNOWN_ERROR = 'well_known_error';
 
 @Injectable({
   providedIn: 'root',
@@ -78,26 +95,61 @@ export class IssuanceConfigService {
   private readonly jwtService = inject(JwtService);
 
   /**
-   * The issuance configuration, for a page that shows or edits it or works with its settings.
-   * With `issuance:manage` the request stores the default configuration for a tenant that has
-   * none, so a page that only looks for a reference uses {@link getConfigForReferences}.
+   * The issuance configuration, for a page that shows or edits it and for the two forms that
+   * need its settings to work (offer, credential configuration). With `issuance:manage` the
+   * request stores the default configuration for a tenant that has none, so any other page
+   * uses {@link getStoredConfig}.
    */
   getConfig() {
     return issuanceConfigControllerGetIssuanceConfigurations().then((response) => response.data);
   }
 
-  /** Whether {@link getConfigForReferences} reads the configuration, and why not. */
-  get referenceLookup(): IssuanceConfigReferenceLookup {
-    if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return 'needs-read-role';
-    return this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance) ? 'would-store-default' : 'read';
+  /**
+   * Whether the tenant has a stored issuance configuration, from its public issuer metadata.
+   * The backend answers 404 until one is stored. The request changes nothing. Undefined when
+   * the answer does not tell: no tenant, an answer that is not the backend's, such as the page
+   * a web server sends for an unknown path, or the backend's 500, which it sends for a broken
+   * setup behind a stored configuration but also when the lookup itself fails. Rejects when
+   * the request gets no answer, as any other request to an unreachable backend.
+   */
+  async isStored(): Promise<boolean | undefined> {
+    const tenantId = this.jwtService.getTenantId();
+    if (!tenantId) return undefined;
+    const { data, response, error } = await client.get<unknown, unknown, false>({
+      url: '/.well-known/openid-credential-issuer/issuers/{tenantId}',
+      path: { tenantId },
+      headers: { Accept: 'application/json' },
+      // A cached 404 would hide a configuration stored since.
+      cache: 'no-store',
+      throwOnError: false,
+    });
+    if (!response) throw error;
+    if (response.ok) {
+      // The metadata of this tenant, which only the backend sends.
+      const issuer = (data as { credential_issuer?: unknown } | undefined)?.credential_issuer;
+      return typeof issuer === 'string' && issuer.endsWith(`/issuers/${tenantId}`)
+        ? true
+        : undefined;
+    }
+    // Only the backend's own 404 tells: a proxy's says nothing about the tenant.
+    const code = (error as { error?: unknown } | undefined)?.error;
+    return response.status === 404 && code === WELL_KNOWN_ERROR ? false : undefined;
   }
 
   /**
-   * The issuance configuration for a page that only looks for what it references. Unless
-   * {@link referenceLookup} is `read`, it sends no request and resolves to undefined.
+   * The issuance configuration for a page that does not show or edit it, read only when that
+   * stores nothing: after {@link isStored} found one, or, when that did not tell, for a caller
+   * without `issuance:manage`, whose request stores nothing. A tenant without a stored one is
+   * not read at all. A request that fails rejects.
    */
-  async getConfigForReferences(): Promise<IssuanceConfig | undefined> {
-    return this.referenceLookup === 'read' ? this.getConfig() : undefined;
+  async getStoredConfig(): Promise<StoredIssuanceConfig> {
+    if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return { lookup: 'needs-read-role' };
+    const stored = await this.isStored();
+    if (stored === false) return { lookup: 'none-stored' };
+    if (stored === undefined && this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)) {
+      return { lookup: 'would-store-default' };
+    }
+    return { lookup: 'read', config: await this.getConfig() };
   }
 
   /**

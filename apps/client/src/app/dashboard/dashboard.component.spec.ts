@@ -74,7 +74,13 @@ describe('DashboardComponent', () => {
       save: vi.fn(),
       reset: vi.fn(),
     };
-    responses = { '/api/key-chain/providers/health': [] };
+    responses = {
+      '/api/key-chain/providers/health': [],
+      // The tenant has issuer settings, so the dashboard reads them.
+      '/.well-known/openid-credential-issuer/issuers/acme': {
+        credential_issuer: 'http://localhost:3000/issuers/acme',
+      },
+    };
     requests = [];
     client.setConfig({
       baseUrl: 'http://localhost:3000',
@@ -117,6 +123,7 @@ describe('DashboardComponent', () => {
             callerChanged$: callerChanged,
             getCaller: () =>
               callerLoaded ? { subject: 'shop', tenantId: 'acme', roles } : undefined,
+            getTenantId: () => 'acme',
             loadCaller,
           },
         },

@@ -8,10 +8,11 @@ import { createTenant, tenantRequest, type TestTenant } from './support/tenants'
 import { createTrustList } from './support/trust-lists';
 
 // GET /api/issuer/config stores the default issuance configuration for a caller with
-// issuance:manage. The pages of a trust anchor and of a trust list would read it only to see
-// whether it references them, so with that role they do not: they say where to look, and the
-// backend's refusal of a change names the reference. A caller who reads it without managing
-// it still gets the answer from the pages.
+// issuance:manage. The dashboard and the pages of a trust anchor and of a trust list only work
+// with it, so they first ask the public issuer metadata whether the tenant has one: a tenant
+// without is not read, and a stored one is read as for any caller. When the issuer metadata
+// does not tell, a manager's pages do not read it: they say where to look, and the backend's
+// refusal of a change names the reference.
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -19,7 +20,8 @@ const ENTITY_ID = 'https://ta.not-read.example.org';
 const ANCHOR = '/federation-trust-anchor/not-read-ta';
 const LIST = '/trust-list/not-read-wallets';
 const NOT_READ =
-  'does not read the issuance configuration: that would create a default one for a tenant that has none. Open Issuer Settings';
+  'could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none.';
+const ISSUER_METADATA = '/.well-known/openid-credential-issuer/issuers/';
 
 test.beforeEach(() => {
   test.skip(
@@ -47,7 +49,34 @@ function recordIssuanceConfigRequests(page: Page): string[] {
   return requests;
 }
 
-/** Signs in straight to `path`: the dashboard reads the issuance configuration itself. */
+/** Counts how often the page asks the issuer metadata whether a configuration is stored. */
+function countIssuerMetadataRequests(page: Page): { count: number } {
+  const seen = { count: 0 };
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.includes(ISSUER_METADATA)) seen.count++;
+  });
+  return seen;
+}
+
+/** Lets the issuer metadata fail for the page, so that it cannot tell whether one is stored. */
+async function failIssuerMetadata(page: Page): Promise<void> {
+  await page.route(`**${ISSUER_METADATA}**`, (route) =>
+    route.fulfill({ status: 502, contentType: 'text/html', body: '<title>502 Bad Gateway</title>' })
+  );
+}
+
+/** Signs in the usual way, which opens the dashboard, and waits for its data. */
+async function signInToDashboard(
+  page: Page,
+  client: { clientId: string; clientSecret: string }
+): Promise<void> {
+  await submitClientCredentials(page, client.clientId, client.clientSecret);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+}
+
+/** Signs in straight to `path`. */
 async function signInTo(
   page: Page,
   client: { clientId: string; clientSecret: string },
@@ -95,21 +124,24 @@ async function chooseAttestationProviders(page: Page): Promise<void> {
 }
 
 for (const roles of [['issuance:manage', 'presentation:manage', 'keys:manage'], ['tenant:admin']]) {
-  test(`opens the trust pages with ${roles[0]} without reading, and so storing, the issuance configuration`, async ({
+  test(`signs in and opens the trust pages with ${roles[0]} without reading, and so storing, the issuance configuration of a tenant that has none`, async ({
     page,
   }) => {
     const tenant = await tenantWithTrust(roles);
     const requests = recordIssuanceConfigRequests(page);
-    await signInTo(page, tenant, ANCHOR);
+    const metadata = countIssuerMetadataRequests(page);
 
-    // The page of the trust anchor.
+    // The dashboard, where a sign-in lands.
+    await signInToDashboard(page, tenant);
+    expect(metadata.count).toBeGreaterThan(0);
+    await expect(page.getByText('Could not load issuer settings')).toHaveCount(0);
+    expect(requests).toEqual([]);
+
+    // The page of the trust anchor: a tenant without an issuance configuration names none.
+    await page.goto(ANCHOR);
     const named = page.locator('mat-card', { hasText: 'Named by Configurations' });
     await expect(named).toContainText(
-      `With the issuance:manage role, this page ${NOT_READ} and choose Edit to see whether it names this trust anchor (Trust tab, OpenID Federation). If it does, deleting the trust anchor or changing its entity ID is refused.`
-    );
-    await expect(named.getByRole('link', { name: 'Issuer Settings' })).toHaveAttribute(
-      'href',
-      '/issuance-config'
+      'The issuance configuration does not name this trust anchor.'
     );
     await expect(named).toContainText('No verification config names this trust anchor');
 
@@ -118,48 +150,207 @@ for (const roles of [['issuance:manage', 'presentation:manage', 'keys:manage'], 
     await expect(page.getByLabel('Entity ID')).toHaveValue(ENTITY_ID);
     await expect(page.locator('.entity-id-warning')).toHaveCount(0);
     await page.getByLabel('Entity ID').fill('https://moved.not-read.example.org');
-    const entityIdWarning = page.locator('.entity-id-warning');
-    await expect(entityIdWarning).toContainText(
+    await expect(page.locator('.entity-id-warning')).toContainText(
       `If a configuration names ${ENTITY_ID}, the change is refused.`
     );
-    await expect(entityIdWarning).toContainText(`this form ${NOT_READ} (opens in a new tab)`);
-    await expect(entityIdWarning.getByRole('link')).toHaveAttribute('target', '_blank');
-    // The link takes the color of the warning: the default link color does not suit its box.
-    const warningColor = await entityIdWarning.evaluate((box) => getComputedStyle(box).color);
-    await expect(entityIdWarning.getByRole('link')).toHaveCSS('color', warningColor);
 
     // The page of the trust list.
     await page.goto(LIST);
     await expect(page.locator('mat-card', { hasText: 'Referenced by' }).first()).toContainText(
-      `this page ${NOT_READ} and choose Edit to see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab).`
+      'The issuance configuration does not check wallet and key attestations against this list.'
     );
 
     // Its form, once the profile is no longer Wallet providers.
     await page.goto(`${LIST}/edit`);
     await chooseAttestationProviders(page);
     const profileWarning = page.locator('.profile-warning');
-    await expect(profileWarning).toContainText(
-      'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused'
-    );
-    await expect(profileWarning).toContainText(`this form ${NOT_READ} (opens in a new tab)`);
+    await expect(profileWarning).toContainText('Published as Wallet providers');
     await page.waitForLoadState('networkidle');
+    await expect(profileWarning).not.toContainText('issuance configuration');
 
+    // No page had to say that it did not look.
+    await expect(page.locator('app-issuance-config-not-read')).toHaveCount(0);
     expect(requests).toEqual([]);
     expect(await storesIssuanceConfig(tenant)).toBe(false);
   });
 }
+
+test('shows a manager the references in a stored issuance configuration, and holds the changes back', async ({
+  page,
+}) => {
+  const tenant = await tenantWithTrust(['tenant:admin']);
+  await storeIssuanceConfigNamingBoth(tenant);
+  const requests = recordIssuanceConfigRequests(page);
+  await signInToDashboard(page, tenant);
+  // The dashboard reads the stored configuration.
+  expect(new Set(requests)).toEqual(new Set(['GET']));
+
+  // Delete: the page names the reference and does not ask.
+  await page.goto(ANCHOR);
+  const named = page.locator('mat-card', { hasText: 'Named by Configurations' });
+  await expect(named.getByRole('link', { name: 'Open issuance configuration' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete trust anchor', exact: true }).click();
+  await expect(page.locator('mat-snack-bar-container')).toContainText(
+    'is still named by the issuance configuration. Remove these references before deleting it.'
+  );
+  expect((await tenantRequest(tenant, 'GET', ANCHOR)).status).toBe(200);
+
+  // Entity ID change: the form says before the save that it is refused, and does not send it.
+  await page.goto(`${ANCHOR}/edit`);
+  await expect(page.getByLabel('Entity ID')).toHaveValue(ENTITY_ID);
+  await page.getByLabel('Entity ID').fill('https://moved.not-read.example.org');
+  const entityIdWarning = page.locator('.entity-id-warning');
+  await expect(entityIdWarning).toContainText(
+    `${ENTITY_ID} is named by the issuance configuration, so the change is refused.`
+  );
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(page.locator('mat-snack-bar-container')).toContainText(
+    'is named by the issuance configuration, so the change is refused.'
+  );
+  expect((await (await tenantRequest(tenant, 'GET', ANCHOR)).json()).entityId).toBe(ENTITY_ID);
+
+  // Removed from the issuance configuration while the form is open: Save looks again and sends.
+  const removed = await tenantRequest(tenant, 'POST', '/issuer/config', { federation: null });
+  expect(removed.status, await removed.clone().text()).toBe(201);
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(page).toHaveURL(new RegExp(`${ANCHOR}$`));
+  expect((await (await tenantRequest(tenant, 'GET', ANCHOR)).json()).entityId).toBe(
+    'https://moved.not-read.example.org'
+  );
+
+  // The wallet providers list the issuance configuration checks against.
+  await page.goto(LIST);
+  await expect(page.locator('mat-card', { hasText: 'Referenced by' }).first()).toContainText(
+    'Issuance configuration (wallet and key attestations)'
+  );
+
+  // Its profile change: Profile says so before the save and where to remove the reference;
+  // Save looks again, and neither asks nor sends.
+  await page.goto(`${LIST}/edit`);
+  await chooseAttestationProviders(page);
+  const profileWarning = page.locator('.profile-warning');
+  await expect(profileWarning).toContainText(
+    'The issuance configuration checks wallet and key attestations against this list, so saving it without Wallet providers is refused'
+  );
+  await expect(
+    profileWarning.getByRole('link', { name: 'Issuer Settings (opens in a new tab)' })
+  ).toHaveAttribute('target', '_blank');
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(page.locator('mat-snack-bar-container')).toContainText(
+    'saving it without Wallet providers is refused until the issuance configuration no longer references the list.'
+  );
+  expect(dialogs).toEqual([]);
+  expect((await (await tenantRequest(tenant, 'GET', LIST)).json()).profile).toBe(
+    'wallet-providers'
+  );
+
+  await expect(page.locator('app-issuance-config-not-read')).toHaveCount(0);
+  expect(new Set(requests)).toEqual(new Set(['GET']));
+});
+
+// The backend sends this 500 for a broken setup behind a stored configuration, but also when
+// the lookup of the configuration fails, so it does not tell.
+test('does not read the issuance configuration as a manager while the backend cannot build the issuer metadata', async ({
+  page,
+}) => {
+  const tenant = await tenantWithTrust(['tenant:admin']);
+  await page.route(`**${ISSUER_METADATA}**`, (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'well_known_error' }),
+    })
+  );
+  const requests = recordIssuanceConfigRequests(page);
+
+  await signInToDashboard(page, tenant);
+  await expect(page.getByText('Issuer settings were not read')).toBeVisible();
+  await page.goto(ANCHOR);
+  await expect(page.locator('app-issuance-config-not-read')).toBeVisible();
+
+  expect(requests).toEqual([]);
+  expect(await storesIssuanceConfig(tenant)).toBe(false);
+});
+
+test('does not read the issuance configuration as a manager while the issuer metadata does not tell whether the tenant has one', async ({
+  page,
+}) => {
+  const tenant = await tenantWithTrust(['tenant:admin']);
+  await failIssuerMetadata(page);
+  const requests = recordIssuanceConfigRequests(page);
+
+  // The dashboard says what it did not load, and why.
+  await signInToDashboard(page, tenant);
+  const warning = page.locator('li', { hasText: 'Issuer settings were not read' });
+  await expect(warning).toContainText(
+    'the issuer metadata of the tenant (/.well-known/openid-credential-issuer) did not tell whether it has any, and reading them with issuance:manage would create default ones for a tenant without.'
+  );
+  await expect(warning.getByRole('link', { name: 'Open Issuer Settings' })).toBeVisible();
+
+  // The page of the trust anchor says that it did not look, and where the answer is.
+  await page.goto(ANCHOR);
+  const named = page.locator('mat-card', { hasText: 'Named by Configurations' });
+  await expect(named).toContainText(
+    `This page ${NOT_READ} Open Issuer Settings and choose Edit (in guided setup, then Show all settings) to see whether it names this trust anchor (Trust tab, OpenID Federation). If it does, deleting the trust anchor or changing its entity ID is refused.`
+  );
+  await expect(named.getByRole('link', { name: 'Issuer Settings' })).toHaveAttribute(
+    'href',
+    '/issuance-config'
+  );
+
+  // Its form, once the entity ID differs from the stored one.
+  await page.goto(`${ANCHOR}/edit`);
+  await expect(page.getByLabel('Entity ID')).toHaveValue(ENTITY_ID);
+  await page.getByLabel('Entity ID').fill('https://moved.not-read.example.org');
+  const entityIdWarning = page.locator('.entity-id-warning');
+  await expect(entityIdWarning).toContainText(
+    `If a configuration names ${ENTITY_ID}, the change is refused.`
+  );
+  await expect(entityIdWarning).toContainText(
+    `This form ${NOT_READ} Open Issuer Settings (opens in a new tab)`
+  );
+  await expect(entityIdWarning.getByRole('link')).toHaveAttribute('target', '_blank');
+  // The link takes the color of the warning: the default link color does not suit its box.
+  const warningColor = await entityIdWarning.evaluate((box) => getComputedStyle(box).color);
+  await expect(entityIdWarning.getByRole('link')).toHaveCSS('color', warningColor);
+
+  // The page of the trust list, and its form once the profile is no longer Wallet providers.
+  await page.goto(LIST);
+  await expect(page.locator('mat-card', { hasText: 'Referenced by' }).first()).toContainText(
+    `This page ${NOT_READ} Open Issuer Settings and choose Edit (in guided setup, then Show all settings) to see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab).`
+  );
+  await page.goto(`${LIST}/edit`);
+  await chooseAttestationProviders(page);
+  const profileWarning = page.locator('.profile-warning');
+  await expect(profileWarning).toContainText(
+    'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused'
+  );
+  await expect(profileWarning).toContainText(
+    `This form ${NOT_READ} Open Issuer Settings (opens in a new tab)`
+  );
+  await page.waitForLoadState('networkidle');
+
+  expect(requests).toEqual([]);
+  expect(await storesIssuanceConfig(tenant)).toBe(false);
+});
 
 test('keeps the refusal on screen that names the issuance configuration the pages did not read', async ({
   page,
 }) => {
   const tenant = await tenantWithTrust(['tenant:admin']);
   await storeIssuanceConfigNamingBoth(tenant);
+  await failIssuerMetadata(page);
   const requests = recordIssuanceConfigRequests(page);
   await signInTo(page, tenant, ANCHOR);
 
   // Delete: the page cannot know, so it asks and sends, and the backend names the reference.
   const named = page.locator('mat-card', { hasText: 'Named by Configurations' });
-  await expect(named).toContainText(`this page ${NOT_READ}`);
+  await expect(named).toContainText(`This page ${NOT_READ}`);
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'Delete trust anchor', exact: true }).click();
   const deleteRefused =
@@ -192,7 +383,7 @@ test('keeps the refusal on screen that names the issuance configuration the page
   // Delete of the wallet providers list the issuance configuration checks against.
   await page.goto(LIST);
   const referenced = page.locator('mat-card', { hasText: 'Referenced by' }).first();
-  await expect(referenced).toContainText(`this page ${NOT_READ}`);
+  await expect(referenced).toContainText(`This page ${NOT_READ}`);
   const removeList = page.getByRole('button', { name: 'Delete list', exact: true });
   await expect(removeList).not.toHaveAttribute('aria-busy', 'true');
   page.once('dialog', (dialog) => void dialog.accept());

@@ -310,6 +310,11 @@ describe('TrustListShowComponent references', () => {
       credentialConfigs?: () => Promise<unknown[]>;
       presentationConfigs?: () => Promise<unknown[]>;
       issuanceConfig?: () => Promise<unknown>;
+      /**
+       * What the issuer metadata tells about the issuance configuration: stored (the default),
+       * none stored (false) or nothing ('unknown').
+       */
+      issuanceConfigStored?: boolean | 'unknown';
     } = {}
   ) {
     serveTrustList(trustList);
@@ -341,6 +346,10 @@ describe('TrustListShowComponent references', () => {
       ],
     }).compileComponents();
     // The real service decides whether the issuance configuration is read at all.
+    const stored = loaders.issuanceConfigStored ?? true;
+    vi.spyOn(TestBed.inject(IssuanceConfigService), 'isStored').mockResolvedValue(
+      stored === 'unknown' ? undefined : stored
+    );
     vi.spyOn(TestBed.inject(IssuanceConfigService), 'getConfig').mockImplementation(
       (loaders.issuanceConfig ?? (async () => undefined)) as never
     );
@@ -558,18 +567,66 @@ describe('TrustListShowComponent references', () => {
     );
   });
 
+  const issuanceManagers = [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][];
+
+  // Reading a stored issuance configuration stores nothing, also with issuance:manage.
+  it('lists a stored issuance configuration that checks against the list for a caller who manages the issuance side, and keeps Delete from asking', async () => {
+    for (const roles of issuanceManagers) {
+      const issuanceConfig = vi.fn(async () => ({
+        walletProviderTrustLists: [{ trustListId: trustList.id }],
+      }));
+      const { fixture } = await render(roles, { issuanceConfig });
+
+      const card = await referencesCard(
+        fixture,
+        'Issuance configuration (wallet and key attestations)'
+      );
+      expect(issuanceConfig).toHaveBeenCalledOnce();
+      expect(card.querySelector('app-issuance-config-not-read')).toBeNull();
+
+      const confirm = vi.spyOn(globalThis, 'confirm');
+      const snackBar = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+      fixture.componentInstance.delete();
+
+      expect(confirm).not.toHaveBeenCalled();
+      expect(snackBar.mock.lastCall?.[0]).toBe(
+        'Trust list "Membership issuers" (membership-issuers) is still referenced by' +
+          ' the issuance configuration. Remove these references before deleting it.'
+      );
+      vi.restoreAllMocks();
+      TestBed.resetTestingModule();
+    }
+  });
+
   // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
-  it('does not read the issuance configuration for a caller who manages the issuance side', async () => {
+  it('does not read the issuance configuration of a tenant that has none for a caller who manages the issuance side: it references no list', async () => {
     const issuanceConfig = vi.fn(async () => ({
       walletProviderTrustLists: [{ trustListId: trustList.id }],
     }));
-    for (const roles of [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][]) {
-      const { fixture } = await render(roles, { issuanceConfig });
-      const text = await referencesText(fixture, 'No credential configs');
-      expect(text).not.toContain('Issuance configuration');
+    for (const roles of issuanceManagers) {
+      const { fixture } = await render(roles, { issuanceConfig, issuanceConfigStored: false });
+      const text = await referencesText(
+        fixture,
+        'The issuance configuration does not check wallet and key attestations against this list.'
+      );
+      expect(text).not.toContain('could not find out');
+      TestBed.resetTestingModule();
+    }
+
+    expect(issuanceConfig).not.toHaveBeenCalled();
+  });
+
+  it('does not read the issuance configuration for a caller who manages the issuance side when it cannot tell whether one is stored', async () => {
+    const issuanceConfig = vi.fn(async () => ({
+      walletProviderTrustLists: [{ trustListId: trustList.id }],
+    }));
+    for (const roles of issuanceManagers) {
+      const { fixture } = await render(roles, { issuanceConfig, issuanceConfigStored: 'unknown' });
+      const text = await referencesText(fixture, 'could not find out');
+      expect(text).not.toContain('Issuance configuration (wallet');
       // The page says what it leaves out, and where to look.
       expect(text.replace(/\s+/g, ' ')).toContain(
-        'With the issuance:manage role, this page does not read the issuance configuration: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit to see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab).'
+        'This page could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit (in guided setup, then Show all settings) to see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab).'
       );
       TestBed.resetTestingModule();
     }

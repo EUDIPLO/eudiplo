@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import type { PresentationConfig } from '@eudiplo/sdk-core';
 import {
-  type IssuanceConfigReferenceLookup,
+  type IssuanceConfigLookup,
   IssuanceConfigService,
 } from '../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
@@ -30,7 +30,7 @@ export interface References<T> {
 
 /**
  * The configurations that name a trust anchor's entity ID, as far as the caller's roles can
- * read them and the page looks them up ({@link issuanceConfigLookup}). Provided per page, which shows
+ * read them and the page reads them ({@link issuanceConfigLookup}). Provided per page, which shows
  * them or names them before a delete or entity ID change that the backend refuses while they
  * name it.
  */
@@ -48,13 +48,12 @@ export class FederationTrustAnchorReferences {
   };
 
   /**
-   * Whether the issuance configuration, and so its trust anchors, is looked up: only for a
-   * caller who reads it without managing it. Otherwise nothing is found in it, and the pages
-   * say why.
+   * How the last lookup of the issuance configuration, and so of its trust anchors, ended;
+   * undefined before the first one ends and after one that failed. Unless it is `read`,
+   * nothing is found in it: a tenant without a stored one (`none-stored`) names no trust
+   * anchor, and for the others the pages say why they show no answer.
    */
-  get issuanceConfigLookup(): IssuanceConfigReferenceLookup {
-    return this.issuanceConfigService.referenceLookup;
-  }
+  issuanceConfigLookup?: IssuanceConfigLookup;
 
   /**
    * What the backend said when it refused the last delete or entity ID change because
@@ -95,6 +94,14 @@ export class FederationTrustAnchorReferences {
   }
 
   /**
+   * Whether the issuance configuration names the trust anchor and the caller manages it, so
+   * that the form says where to remove the reference.
+   */
+  get issuanceReferenceToRemove(): boolean {
+    return this.issuance.found && this.jwtService.hasRole('issuance:manage');
+  }
+
+  /**
    * The configurations found, as a sentence names them, such as "the issuance configuration
    * and 2 verification configs"; empty when none were found.
    */
@@ -128,16 +135,16 @@ export class FederationTrustAnchorReferences {
 
   private async loadIssuance(entityId: string): Promise<void> {
     this.issuance.failed = false;
-    if (this.issuanceConfigLookup !== 'read') {
-      // What an earlier lookup found, with other roles, no longer counts.
-      this.issuance.found = false;
-      return;
-    }
     this.issuance.loading = true;
     try {
-      const config = await this.issuanceConfigService.getConfigForReferences();
+      const { lookup, config } = await this.issuanceConfigService.getStoredConfig();
+      this.issuanceConfigLookup = lookup;
+      // What an earlier lookup found no longer counts when this one did not read.
       this.issuance.found = issuanceConfigNamesTrustAnchor(config, entityId);
     } catch {
+      // What an earlier lookup found may no longer hold.
+      this.issuanceConfigLookup = undefined;
+      this.issuance.found = false;
       this.issuance.failed = true;
     } finally {
       this.issuance.loading = false;
@@ -154,6 +161,8 @@ export class FederationTrustAnchorReferences {
         presentationConfigNamesTrustAnchor(config, entityId)
       );
     } catch {
+      // What an earlier lookup found may no longer hold.
+      this.presentations.found = [];
       this.presentations.failed = true;
     } finally {
       this.presentations.loading = false;

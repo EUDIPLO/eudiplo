@@ -58,6 +58,8 @@ function setup(
       },
     ],
   });
+  // The tenant has a stored issuance configuration, so a caller with the role reads it.
+  vi.spyOn(injector.get(IssuanceConfigService), 'isStored').mockResolvedValue(true);
   vi.spyOn(injector.get(IssuanceConfigService), 'getConfig').mockImplementation(issuance as never);
   return { injector, credentialConfigs, issuance, presentationConfigs };
 }

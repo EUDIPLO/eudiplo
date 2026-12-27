@@ -3,7 +3,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerFieldFocus } from '../../common/field-to-fix.util';
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
@@ -26,6 +26,16 @@ const anchor = {
 };
 
 describe('FederationTrustAnchorEditComponent', () => {
+  /**
+   * What the issuer metadata tells about the issuance configuration when a form renders:
+   * stored, none stored (false) or nothing (undefined).
+   */
+  let issuanceConfigStored: boolean | undefined;
+
+  beforeEach(() => {
+    issuanceConfigStored = true;
+  });
+
   function render(
     params: { id?: string; entityId?: string; from?: string },
     service: Record<string, unknown>,
@@ -86,15 +96,15 @@ describe('FederationTrustAnchorEditComponent', () => {
       remove: { imports: [EditorComponent] },
       add: { imports: [EditorStub] },
     });
+    const issuanceConfigService = TestBed.inject(IssuanceConfigService);
+    vi.spyOn(issuanceConfigService, 'isStored').mockResolvedValue(issuanceConfigStored);
     // The trust anchors the tenant's issuance configuration names, as they are at each request.
-    const getConfig = vi
-      .spyOn(TestBed.inject(IssuanceConfigService), 'getConfig')
-      .mockImplementation(
-        async () =>
-          ({
-            federation: { trustAnchors: issuanceEntityIds.map((entityId) => ({ entityId })) },
-          }) as never
-      );
+    const getConfig = vi.spyOn(issuanceConfigService, 'getConfig').mockImplementation(
+      async () =>
+        ({
+          federation: { trustAnchors: issuanceEntityIds.map((entityId) => ({ entityId })) },
+        }) as never
+    );
     const fixture = TestBed.createComponent(FederationTrustAnchorEditComponent);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const snackBar = { open: vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open') };
@@ -345,10 +355,165 @@ describe('FederationTrustAnchorEditComponent', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
-  it.each([[['tenant:admin']], [['issuance:manage', 'presentation:read']]])(
-    'does not read the issuance configuration as %j, and says where to look before an entity ID change',
+  const managers = [[['tenant:admin']], [['issuance:manage', 'presentation:read']]];
+
+  // Reading a stored issuance configuration stores nothing, also with issuance:manage.
+  it.each(managers)(
+    'refuses up front as %j to change an entity ID that the stored issuance configuration names',
     async (roles) => {
+      const update = vi.fn();
+      const { component, fixture, getConfig, snackBar } = render(
+        { id: 'eu-federation' },
+        { getById: vi.fn().mockResolvedValue(anchor), update },
+        ['https://ta.example'],
+        roles
+      );
+      await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+      component.form.controls.entityId.setValue('https://new-ta.example');
+      fixture.detectChanges();
+
+      expect(getConfig).toHaveBeenCalledOnce();
+      expect(component.entityIdChangeBlocked).toBe(true);
+      expect(component.entityIdChangeWarning).toContain(
+        'https://ta.example is named by the issuance configuration, so the change is refused.'
+      );
+      const page = fixture.nativeElement as HTMLElement;
+      expect(page.querySelector('app-issuance-config-not-read')).toBeNull();
+      // Where to remove the reference, in a new tab so that the form keeps the change.
+      const warning = page.querySelector('.entity-id-warning');
+      expect(warning?.textContent?.replace(/\s+/g, ' ')).toContain(
+        'The issuance configuration names it in Issuer Settings (opens in a new tab): choose Edit (in guided setup, then Show all settings), then the Trust tab, OpenID Federation.'
+      );
+      const link = warning?.querySelector('a');
+      expect(link?.getAttribute('href')).toBe('/issuance-config');
+      expect(link?.getAttribute('target')).toBe('_blank');
+
+      // Save looks again before it refuses.
+      await component.onSubmit();
+      expect(getConfig).toHaveBeenCalledTimes(2);
+      expect(snackBar.open.mock.lastCall?.[0]).toContain(
+        'https://ta.example is named by the issuance configuration, so the change is refused.'
+      );
+      expect(update).not.toHaveBeenCalled();
+      expect(component.saving).toBe(false);
+    }
+  );
+
+  it.each(managers)(
+    'sends an entity ID change as %j once the issuance configuration no longer names the stored one',
+    async (roles) => {
+      const update = vi.fn().mockResolvedValue({ ...anchor, entityId: 'https://new-ta.example' });
+      const named = ['https://ta.example'];
+      const { component, fixture, getConfig } = render(
+        { id: 'eu-federation' },
+        { getById: vi.fn().mockResolvedValue(anchor), update },
+        named,
+        roles
+      );
+      await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+      component.form.controls.entityId.setValue('https://new-ta.example');
+      fixture.detectChanges();
+      expect(component.entityIdChangeBlocked).toBe(true);
+
+      // Removed in Issuer Settings, in another tab, since the form looked.
+      named.length = 0;
+      await component.onSubmit();
+
+      expect(getConfig).toHaveBeenCalledTimes(2);
+      expect(update).toHaveBeenCalledOnce();
+      expect(update.mock.calls[0][1]).toMatchObject({ entityId: 'https://new-ta.example' });
+    }
+  );
+
+  it('leaves an entity ID change to the backend when the verification configs cannot be looked up again at Save', async () => {
+    const update = vi.fn().mockResolvedValue({ ...anchor, entityId: 'https://new-ta.example' });
+    const { component, fixture } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      [],
+      ['tenant:admin'],
+      ['https://ta.example']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    component.form.controls.entityId.setValue('https://new-ta.example');
+    fixture.detectChanges();
+    expect(component.entityIdChangeBlocked).toBe(true);
+
+    vi.spyOn(TestBed.inject(PresentationManagementService), 'loadConfigurations').mockRejectedValue(
+      new Error('offline')
+    );
+    await component.onSubmit();
+
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  // Without issuance:manage the notice above the form says who can remove the reference.
+  it('does not send a caller who cannot edit the issuance configuration to its form', async () => {
+    const { component, fixture } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update: vi.fn() },
+      ['https://ta.example'],
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    component.form.controls.entityId.setValue('https://new-ta.example');
+    fixture.detectChanges();
+
+    const warning = (fixture.nativeElement as HTMLElement).querySelector('.entity-id-warning');
+    expect(warning?.textContent).toContain('is named by the issuance configuration');
+    expect(warning?.querySelector('a')).toBeNull();
+  });
+
+  it('leaves an entity ID change to the backend when looking again at Save fails', async () => {
+    const update = vi.fn().mockResolvedValue({ ...anchor, entityId: 'https://new-ta.example' });
+    const { component, fixture, getConfig } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      ['https://ta.example'],
+      ['tenant:admin']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    component.form.controls.entityId.setValue('https://new-ta.example');
+    fixture.detectChanges();
+    expect(component.entityIdChangeBlocked).toBe(true);
+
+    getConfig.mockRejectedValueOnce(new Error('offline'));
+    await component.onSubmit();
+
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
+  it.each(managers)(
+    'does not read the issuance configuration of a tenant that has none as %j, and sends an entity ID change',
+    async (roles) => {
+      issuanceConfigStored = false;
+      const update = vi.fn().mockResolvedValue({ ...anchor, entityId: 'https://new-ta.example' });
+      const { component, fixture, getConfig } = render(
+        { id: 'eu-federation' },
+        { getById: vi.fn().mockResolvedValue(anchor), update },
+        ['https://ta.example'],
+        roles
+      );
+      await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+      component.form.controls.entityId.setValue('https://new-ta.example');
+      fixture.detectChanges();
+
+      expect(component.entityIdChangeBlocked).toBe(false);
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('app-issuance-config-not-read')
+      ).toBeNull();
+      await component.onSubmit();
+
+      expect(getConfig).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each(managers)(
+    'does not read the issuance configuration as %j when it cannot tell whether one is stored, and says where to look before an entity ID change',
+    async (roles) => {
+      issuanceConfigStored = undefined;
       const { component, fixture, getConfig } = render(
         { id: 'eu-federation' },
         { getById: vi.fn().mockResolvedValue(anchor) },
@@ -369,11 +534,12 @@ describe('FederationTrustAnchorEditComponent', () => {
         element.querySelector('.entity-id-warning span')?.textContent?.replace(/\s+/g, ' ').trim()
       ).toBe(
         'If a configuration names https://ta.example, the change is refused. To move, register the' +
-          ' new entity ID as another trust anchor and switch the configurations to it. With the' +
-          ' issuance:manage role, this form does not read the issuance configuration: that would' +
-          ' create a default one for a tenant that has none. Open Issuer Settings (opens in a new' +
-          ' tab) and choose Edit to see whether it names this trust anchor (Trust tab, OpenID' +
-          ' Federation).'
+          ' new entity ID as another trust anchor and switch the configurations to it. This form' +
+          ' could not find out whether the tenant has an issuance configuration, so with the' +
+          ' issuance:manage role it did not read it: that would create a default one for a tenant' +
+          ' that has none. Open Issuer Settings (opens in a new tab) and choose Edit (in guided' +
+          ' setup, then Show all settings) to see whether it names this trust anchor (Trust tab,' +
+          ' OpenID Federation).'
       );
       const link = element.querySelector('.entity-id-warning a')!;
       expect(link.getAttribute('href')).toBe('/issuance-config');
@@ -390,6 +556,7 @@ describe('FederationTrustAnchorEditComponent', () => {
       message: refusal,
       references: [{ kind: 'IssuanceConfig' }],
     });
+    issuanceConfigStored = undefined;
     const { component, fixture, snackBar, navigate, getConfig } = render(
       { id: 'eu-federation' },
       { getById: vi.fn().mockResolvedValue(anchor), update },
@@ -439,6 +606,7 @@ describe('FederationTrustAnchorEditComponent', () => {
     });
     // A verification config that names the trust anchor only once the form has loaded.
     const named: string[] = [];
+    issuanceConfigStored = undefined;
     const { component } = render(
       { id: 'eu-federation' },
       { getById: vi.fn().mockResolvedValue(anchor), update },

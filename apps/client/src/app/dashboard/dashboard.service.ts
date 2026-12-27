@@ -8,7 +8,6 @@ import {
   type DefaultAccessKeyChainDto,
   keyChainControllerGetAll,
   keyChainControllerGetProvidersHealth,
-  issuanceConfigControllerGetIssuanceConfigurations,
   trustListControllerGetAllTrustLists,
   KeyChainResponseDto,
   ProviderHealthResponseDto,
@@ -17,6 +16,10 @@ import {
   SessionRetentionDto,
   SessionStatusCountsDto,
 } from '@eudiplo/sdk-core';
+import {
+  type StoredIssuanceConfig,
+  IssuanceConfigService,
+} from '../issuance/issuance-config/issuance-config.service';
 import { JwtService } from '../services/jwt.service';
 import { SESSION_READER_ROLES } from '../session-management/session-roles';
 import { KEY_ADMIN_ROLE, KEY_CHAIN_ROLES } from '../key-management/key-chain.service';
@@ -141,6 +144,17 @@ export interface ActivityBucket {
   notCompleted: number;
 }
 
+/**
+ * The issuer settings source ended without a read: the dashboard could not find out whether
+ * the tenant has any, and reading them with `issuance:manage` would store the default.
+ */
+class IssuerSettingsNotRead extends Error {
+  constructor() {
+    super('the issuer settings were not read');
+    this.name = 'IssuerSettingsNotRead';
+  }
+}
+
 export interface DashboardWarning {
   message: string;
   /**
@@ -221,7 +235,28 @@ export class DashboardService {
   /** When the last load finished. */
   lastUpdatedAt: Date | null = null;
 
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly issuanceConfigService: IssuanceConfigService
+  ) {}
+
+  /**
+   * The issuer settings as a source; no data for a tenant that has none stored. The dashboard
+   * only works with them, so it reads them without storing the default
+   * (`IssuanceConfigService.getStoredConfig`). When that could not tell whether the tenant has
+   * any, with `issuance:manage`, the source fails with {@link IssuerSettingsNotRead} instead
+   * of reading them.
+   */
+  private async storedIssuerSettings(): Promise<{ data: StoredIssuanceConfig['config'] }> {
+    const { lookup, config } = await this.issuanceConfigService.getStoredConfig();
+    if (lookup === 'would-store-default') throw new IssuerSettingsNotRead();
+    return { data: config };
+  }
+
+  /** Whether the dashboard left the issuer settings unread, so it does not know of any. */
+  private get issuerSettingsNotRead(): boolean {
+    return this.failedSources.get('issuance') instanceof IssuerSettingsNotRead;
+  }
 
   /**
    * Loads all dashboard data the user's roles allow. With `keepPrevious` the
@@ -258,7 +293,7 @@ export class DashboardService {
     if (this.canReadIssuance) {
       promises.push(credentialConfigControllerGetConfigs());
       promiseKeys.push('credentials');
-      promises.push(issuanceConfigControllerGetIssuanceConfigurations());
+      promises.push(this.storedIssuerSettings());
       promiseKeys.push('issuance');
     }
 
@@ -564,13 +599,14 @@ export class DashboardService {
     if (prerequisite) {
       return prerequisite;
     }
-    if (this.hasFailed('issuance')) {
+    // Settings the dashboard left unread do not keep the offer form, which reads them, closed.
+    if (this.hasFailed('issuance') && !this.issuerSettingsNotRead) {
       return 'Issuer settings could not be loaded';
     }
     if (this.hasFailed('credentials')) {
       return 'Credential configs could not be loaded';
     }
-    if (!this.hasIssuanceConfig) {
+    if (!this.hasIssuanceConfig && !this.issuerSettingsNotRead) {
       return this.canManageIssuance
         ? 'No issuer settings'
         : 'No issuer settings; ask a user with issuance:manage to configure them';
@@ -675,6 +711,8 @@ export class DashboardService {
     const failures = [...this.failedSources]
       // Activity and window build on the session counts; their failure is the same one.
       .filter(([source]) => !(DERIVED_FROM_STATS.has(source) && this.hasFailed('sessionStats')))
+      // Not a failed request; it has its own warning below.
+      .filter(([, error]) => !(error instanceof IssuerSettingsNotRead))
       .map(([source, error]) => ({ label: sourceLabels[source], error }));
     // One warning for all requests the backend did not answer, so the hint appears once. It comes
     // first: an unreachable backend is the likeliest cause of the other failures too.
@@ -690,6 +728,15 @@ export class DashboardService {
       warnings.push({
         message: detail ? `Could not load ${label}: ${detail}` : `Could not load ${label}.`,
         retry: isRetryable(error),
+      });
+    }
+
+    if (this.issuerSettingsNotRead) {
+      // Loading again rarely helps: the usual cause is a proxy that does not pass the path on.
+      warnings.push({
+        message:
+          'Issuer settings were not read: the issuer metadata of the tenant (/.well-known/openid-credential-issuer) did not tell whether it has any, and reading them with issuance:manage would create default ones for a tenant without. Open Issuer Settings to see them.',
+        action: { label: 'Open Issuer Settings', route: ['/issuance-config'] },
       });
     }
 

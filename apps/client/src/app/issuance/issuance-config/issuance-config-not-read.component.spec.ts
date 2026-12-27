@@ -30,7 +30,7 @@ describe('IssuanceConfigNotReadComponent', () => {
     const page = render('page');
 
     expect(page.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      'With the issuance:manage role, this page does not read the issuance configuration: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit to see whether it names this trust anchor.'
+      'This page could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit (in guided setup, then Show all settings) to see whether it names this trust anchor.'
     );
     const link = page.querySelector('a')!;
     expect(link.getAttribute('href')).toBe('/issuance-config');
@@ -42,7 +42,7 @@ describe('IssuanceConfigNotReadComponent', () => {
     const form = render('form');
 
     expect(form.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      'With the issuance:manage role, this form does not read the issuance configuration: that would create a default one for a tenant that has none. Open Issuer Settings (opens in a new tab) and choose Edit to see whether it names this trust anchor.'
+      'This form could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none. Open Issuer Settings (opens in a new tab) and choose Edit (in guided setup, then Show all settings) to see whether it names this trust anchor.'
     );
     const link = form.querySelector('a')!;
     expect(link.getAttribute('href')).toBe('/issuance-config');

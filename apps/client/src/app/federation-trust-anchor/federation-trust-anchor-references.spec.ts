@@ -10,8 +10,11 @@ import { FederationTrustAnchorReferences } from './federation-trust-anchor-refer
 const entityId = 'https://ta.example';
 
 describe('FederationTrustAnchorReferences', () => {
-  /** The references of a tenant whose issuance configuration names the trust anchor. */
-  function setup(roles: string[]) {
+  /**
+   * The references of a tenant whose issuance configuration names the trust anchor. `stored` is
+   * what the issuer metadata tells about it: stored, none stored (false) or nothing ('unknown').
+   */
+  function setup(roles: string[], stored: boolean | 'unknown' = true) {
     TestBed.configureTestingModule({
       providers: [
         FederationTrustAnchorReferences,
@@ -29,15 +32,25 @@ describe('FederationTrustAnchorReferences', () => {
         },
       ],
     });
+    const issuanceConfigService = TestBed.inject(IssuanceConfigService);
+    const isStored = vi
+      .spyOn(issuanceConfigService, 'isStored')
+      .mockResolvedValue(stored === 'unknown' ? undefined : stored);
     const getConfig = vi
-      .spyOn(TestBed.inject(IssuanceConfigService), 'getConfig')
+      .spyOn(issuanceConfigService, 'getConfig')
       .mockResolvedValue({ federation: { trustAnchors: [{ entityId }] } } as never);
-    return { references: TestBed.inject(FederationTrustAnchorReferences), getConfig };
+    return { references: TestBed.inject(FederationTrustAnchorReferences), getConfig, isStored };
   }
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
+
+  const managers = [
+    [['tenant:admin']],
+    [['issuance:manage']],
+    [['issuance:manage', 'presentation:read']],
+  ];
 
   it('finds the issuance configuration that names the trust anchor for a caller who only reads it', async () => {
     const { references, getConfig } = setup(['presentation:manage', 'issuance:read']);
@@ -50,11 +63,37 @@ describe('FederationTrustAnchorReferences', () => {
     expect(references.otherSideNotice()).toContain('the issuance configuration');
   });
 
+  // Reading a stored configuration stores nothing, also for a caller who manages it.
+  it.each(managers)('finds it in a stored issuance configuration as %j', async (roles) => {
+    const { references, getConfig } = setup(roles);
+
+    await references.load(entityId);
+
+    expect(references.issuanceConfigLookup).toBe('read');
+    expect(getConfig).toHaveBeenCalledOnce();
+    expect(references.issuance).toEqual({ loading: false, failed: false, found: true });
+    expect(references.describe()).toBe('the issuance configuration');
+  });
+
   // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
-  it.each([[['tenant:admin']], [['issuance:manage']], [['issuance:manage', 'presentation:read']]])(
-    'does not read the issuance configuration as %j, and finds nothing in it',
+  it.each(managers)(
+    'does not read the issuance configuration of a tenant that has none stored as %j: nothing names the trust anchor',
     async (roles) => {
-      const { references, getConfig } = setup(roles);
+      const { references, getConfig } = setup(roles, false);
+
+      await references.load(entityId);
+
+      expect(references.issuanceConfigLookup).toBe('none-stored');
+      expect(getConfig).not.toHaveBeenCalled();
+      expect(references.issuance).toEqual({ loading: false, failed: false, found: false });
+      expect(references.describe()).toBe('');
+    }
+  );
+
+  it.each(managers)(
+    'does not read the issuance configuration as %j when it cannot tell whether one is stored, and finds nothing in it',
+    async (roles) => {
+      const { references, getConfig } = setup(roles, 'unknown');
 
       await references.load(entityId);
 
@@ -65,42 +104,58 @@ describe('FederationTrustAnchorReferences', () => {
     }
   );
 
-  it('does not read the issuance configuration without the role to read it', async () => {
-    const { references, getConfig } = setup(['presentation:manage']);
+  it('does not ask for the issuance configuration without the role to read it', async () => {
+    const { references, getConfig, isStored } = setup(['presentation:manage']);
 
     await references.load(entityId);
 
     expect(references.issuanceConfigLookup).toBe('needs-read-role');
+    expect(isStored).not.toHaveBeenCalled();
     expect(getConfig).not.toHaveBeenCalled();
     expect(references.describe()).toBe('');
   });
 
-  it('drops what it found once the caller manages the issuance configuration', async () => {
+  it('drops what it found when a later lookup does not read the issuance configuration', async () => {
     const roles = ['presentation:manage', 'issuance:read'];
-    const { references, getConfig } = setup(roles);
+    const { references, getConfig, isStored } = setup(roles);
     await references.load(entityId);
     expect(references.describe()).toBe('the issuance configuration');
 
-    // Another sign-in in the same tab, now with the role that manages it.
+    // Another sign-in in the same tab, now with the role that manages it, while the issuer
+    // metadata does not answer.
     roles.push('issuance:manage');
+    isStored.mockResolvedValue(undefined);
     await references.load(entityId);
 
     expect(getConfig).toHaveBeenCalledOnce();
+    expect(references.issuanceConfigLookup).toBe('would-store-default');
     expect(references.describe()).toBe('');
     expect(references.otherSideNotice()).toBe('');
   });
 
-  it('drops a failed lookup once the caller manages the issuance configuration', async () => {
-    const roles = ['issuance:read'];
-    const { references, getConfig } = setup(roles);
+  it('drops what an earlier lookup found when a later one fails', async () => {
+    const { references, getConfig } = setup(['issuance:manage']);
+    await references.load(entityId);
+    expect(references.describe()).toBe('the issuance configuration');
+
+    getConfig.mockRejectedValueOnce(new Error('offline'));
+    await references.load(entityId);
+
+    expect(references.issuance).toEqual({ loading: false, failed: true, found: false });
+    expect(references.describe()).toBe('');
+  });
+
+  it('says that a lookup failed, and drops that with the next one', async () => {
+    const { references, getConfig } = setup(['issuance:manage']);
     getConfig.mockRejectedValueOnce(new Error('offline'));
     await references.load(entityId);
     expect(references.issuance.failed).toBe(true);
+    expect(references.issuanceConfigLookup).toBeUndefined();
 
-    roles.push('issuance:manage');
     await references.load(entityId);
 
-    expect(references.issuance.failed).toBe(false);
+    expect(references.issuance).toEqual({ loading: false, failed: false, found: true });
+    expect(references.issuanceConfigLookup).toBe('read');
   });
 
   it('keeps what the backend said when it refused for the configurations that name the trust anchor', () => {

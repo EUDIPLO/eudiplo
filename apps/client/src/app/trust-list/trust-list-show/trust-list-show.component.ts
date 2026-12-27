@@ -33,7 +33,7 @@ import { emailValidators } from '../trust-list-edit/trust-list-electronic-addres
 import { CredentialConfigService } from '../../issuance/credential-config/credential-config.service';
 import { IssuanceConfigNotReadComponent } from '../../issuance/issuance-config/issuance-config-not-read.component';
 import {
-  type IssuanceConfigReferenceLookup,
+  type IssuanceConfigLookup,
   IssuanceConfigService,
 } from '../../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
@@ -50,8 +50,6 @@ import { copyToClipboard } from '../../utils/copy-to-clipboard';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
 import {
   credentialConfigReferencesTrustList,
-  issuanceConfigReferencesTrustList,
-  type WalletProviderTrustListSource,
   presentationConfigReferencesTrustList,
 } from '../trust-list-reference';
 import { RoleLockDirective } from '../../common/role-lock.directive';
@@ -59,6 +57,7 @@ import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-pro
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 import {
   type TrustListReferencesFound,
+  lookUpIssuanceConfigReference,
   trustListOtherSideReason,
   trustListUses,
   trustListUsesBySide,
@@ -370,24 +369,26 @@ export class TrustListShowComponent implements OnInit {
   }
 
   /**
-   * Whether the issuance configuration is looked up: only for a caller who reads it without
-   * managing it. Otherwise the page says why it shows no answer.
+   * How the last lookup of the issuance configuration that did not fail ended; undefined before
+   * the first one ends. A tenant without a stored one (`none-stored`) references
+   * no list; for `would-store-default` the page says why it shows no answer.
    */
-  get issuanceConfigLookup(): IssuanceConfigReferenceLookup {
-    return this.issuanceConfigService.referenceLookup;
-  }
+  issuanceConfigLookup?: IssuanceConfigLookup;
 
   /** Whether the issuance configuration checks wallet attestations against the list. */
   private async loadIssuanceConfigReference(): Promise<void> {
     const trustList = this.trustList;
     this.issuanceConfigReferences = false;
     this.issuanceConfigFailed = false;
-    if (!trustList || this.issuanceConfigLookup !== 'read') return;
+    if (!trustList) return;
     this.issuanceConfigLoading = true;
     try {
-      const config = (await this.issuanceConfigService.getConfigForReferences()) as
-        WalletProviderTrustListSource | undefined;
-      this.issuanceConfigReferences = issuanceConfigReferencesTrustList(config, trustList);
+      const { lookup, references } = await lookUpIssuanceConfigReference(
+        this.issuanceConfigService,
+        trustList
+      );
+      this.issuanceConfigLookup = lookup;
+      this.issuanceConfigReferences = references;
     } catch {
       this.issuanceConfigFailed = true;
     } finally {

@@ -256,20 +256,20 @@
           }
           @if (!canReadCredentialConfigs) {
             <!-- The hint above covers the issuance configuration too. -->
+          } @else if (issuanceConfigLoading) {
+            <p class="url-description"><output>Loading the issuance configuration…</output></p>
+          } @else if (issuanceConfigFailed) {
+            <p class="url-description" role="alert">
+              Could not check whether the issuance configuration references this trust list.
+            </p>
           } @else if (issuanceConfigLookup === 'would-store-default') {
-            <!-- Reading it with issuance:manage would store the default configuration. -->
+            <!-- Reading it with issuance:manage could store the default configuration. -->
             <p class="url-description">
               <app-issuance-config-not-read
                 >checks wallet and key attestations against this list (wallet provider trust lists
                 on the Trust tab, or of an authorization server on the Wallet access
                 tab)</app-issuance-config-not-read
               >
-            </p>
-          } @else if (issuanceConfigLoading) {
-            <p class="url-description"><output>Loading the issuance configuration…</output></p>
-          } @else if (issuanceConfigFailed) {
-            <p class="url-description" role="alert">
-              Could not check whether the issuance configuration references this trust list.
             </p>
           } @else if (issuanceConfigReferences) {
             <div class="reference-list card-content-top">

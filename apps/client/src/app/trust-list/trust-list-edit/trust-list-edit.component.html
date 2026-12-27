@@ -146,12 +146,19 @@
                   <span>
                     {{ warning }}
                     @if (issuanceConfigNotRead) {
-                      <!-- Reading it with issuance:manage would store the default configuration. -->
+                      <!-- Reading it with issuance:manage could store the default configuration. -->
                       <app-issuance-config-not-read form
                         >checks wallet and key attestations against this list (wallet provider trust
                         lists on the Trust tab, or of an authorization server on the Wallet access
                         tab)</app-issuance-config-not-read
                       >
+                    } @else if (walletReferenceToRemove) {
+                      Remove the reference in
+                      <a routerLink="/issuance-config" target="_blank" rel="noopener"
+                        >Issuer Settings (opens in a new tab)</a
+                      >: choose Edit (in guided setup, then Show all settings), then the wallet
+                      provider trust lists on the Trust tab, or of an authorization server on the
+                      Wallet access tab.
                     }
                   </span>
                 </output>
