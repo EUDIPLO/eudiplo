@@ -201,4 +201,33 @@ describe("KMS catalogue: providers assigned to tenants (e2e)", () => {
         await api(assignedToken).get(`/key-chain/${id}`).expect(200);
         expect(await providerNames(otherToken)).toEqual(["db", HSM]);
     });
+
+    // Last: the KMS does not answer any more afterwards.
+    test("does not tell a tenant why the health check of the provider failed", async () => {
+        const { host } = new URL(kms.baseUrl);
+        kms.server.closeAllConnections();
+        await new Promise<void>((resolve) => kms.server.close(() => resolve()));
+        const warned = vi.spyOn(Logger.prototype, "warn");
+        try {
+            const health = await api(otherToken)
+                .get("/key-chain/providers/health")
+                .expect(200);
+
+            expect(health.body).toContainEqual({
+                providerId: HSM,
+                type: "http",
+                ok: false,
+                latencyMs: expect.any(Number),
+                error: "the health check of this provider failed; the operator's log names the reason",
+            });
+            expect(health.text).not.toContain(host);
+            expect(warned).toHaveBeenCalledWith(
+                expect.stringMatching(
+                    new RegExp(`KMS provider '${HSM}' failed: .*${host}`),
+                ),
+            );
+        } finally {
+            warned.mockRestore();
+        }
+    });
 });

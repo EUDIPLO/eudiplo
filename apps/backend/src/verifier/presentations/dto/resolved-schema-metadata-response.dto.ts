@@ -95,9 +95,31 @@ export class ResolvedSchemaMetadataSchemaDto {
     dcqlQuery!: Record<string, unknown>;
 }
 
+export class ResolvedSchemaMetadataSignerDto {
+    @ApiProperty({
+        description:
+            "Subject of the certificate whose key signed the JWT (first entry of its x5c header), empty when the certificate has none. The JWT brings this certificate itself, so anyone can choose the name while verified is false.",
+        example: "C=DE, CN=Example Catalog",
+    })
+    subject!: string;
+
+    @ApiProperty({
+        description:
+            "Whether the certificate was verified against a trust anchor. Always false: EUDIPLO has no trust anchor for schema metadata.",
+        example: false,
+    })
+    verified!: boolean;
+}
+
 export class ResolvedSchemaMetadataResponseDto {
     @ApiProperty({ description: "Signed JWT returned by the resolver" })
     signedJwt!: string;
+
+    @ApiProperty({
+        type: ResolvedSchemaMetadataSignerDto,
+        description: "Who signed the JWT, as stated by the JWT itself",
+    })
+    signer!: ResolvedSchemaMetadataSignerDto;
 
     @ApiProperty({ type: ResolvedSchemaMetadataSchemaDto })
     schema!: ResolvedSchemaMetadataSchemaDto;

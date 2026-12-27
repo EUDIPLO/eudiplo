@@ -57,6 +57,7 @@ import type {
     SessionCredentialOffer,
     SessionProtectionSubject,
     SessionRepository,
+    SessionStatusSnapshot,
 } from "../ports/session.repository.js";
 
 /**
@@ -197,6 +198,20 @@ export class TypeOrmSessionRepository implements SessionRepository {
 
     findForTenant(tenantId: string, id: string, type?: SessionType) {
         return this.findSession({ tenantId, id, ...typeWhere(type) });
+    }
+
+    async findStatusForTenant(
+        tenantId: string,
+        id: string,
+    ): Promise<SessionStatusSnapshot | null> {
+        const session = await this.sessions.findOne({
+            where: { tenantId, id },
+            select: { id: true, status: true, updatedAt: true },
+            loadEagerRelations: false,
+        });
+        return session
+            ? { status: session.status, updatedAt: session.updatedAt }
+            : null;
     }
 
     findByIdForInternalFlow(id: string) {

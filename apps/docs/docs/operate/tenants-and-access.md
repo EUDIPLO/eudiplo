@@ -304,7 +304,10 @@ With the built-in server, EUDIPLO reads the client on every request: a token is
 accepted only while its client exists in the token's tenant, and with the roles,
 `allowedIssuanceConfigs` and `allowedPresentationConfigs` the client has now.
 Deleting a client (`DELETE /api/client/:id`) ends its access at once; changing
-its roles or limits applies to the tokens it already has.
+its roles or limits applies to the tokens it already has. An open
+[session event stream](../presentation/receive-results.md#server-sent-events),
+which reports only the status of one session, ends within 30 seconds after the
+token stops being accepted or no longer covers the session.
 
 A token is accepted only for the client and secret it was issued for. A client
 created again with the same ID, including `<tenant>-admin` when you create a

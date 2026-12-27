@@ -737,7 +737,7 @@ export type AuditLogRetentionResponseDto = {
      */
     retentionDays: number;
     /**
-     * Only this many of a tenant's newest entries are kept in each of four groups: access entries, exports of the event register and the tenant, exports of configuration, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.
+     * Only this many of a tenant's newest entries are kept in each of six groups: access entries, exports of the event register and the tenant, exports of configuration, exports of key chains, actions on sessions, credentials and webhook deliveries, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.
      */
     maxEntriesPerTenant: number;
 };
@@ -1138,7 +1138,7 @@ export type ProviderHealthResponseDto = {
      */
     latencyMs?: number;
     /**
-     * Optional health check error
+     * Why the health check failed. For a provider of the global kms.json this is a fixed text; the backend's log names the reason.
      */
     error?: string;
 };
@@ -4174,6 +4174,17 @@ export type ResolveSchemaMetadataDto = {
     schemaMetadataUrl: string;
 };
 
+export type ResolvedSchemaMetadataSignerDto = {
+    /**
+     * Subject of the certificate whose key signed the JWT (first entry of its x5c header), empty when the certificate has none. The JWT brings this certificate itself, so anyone can choose the name while verified is false.
+     */
+    subject: string;
+    /**
+     * Whether the certificate was verified against a trust anchor. Always false: EUDIPLO has no trust anchor for schema metadata.
+     */
+    verified: boolean;
+};
+
 export type ResolvedSchemaMetadataSchemaUriDto = {
     /**
      * Optional format identifier
@@ -4281,12 +4292,16 @@ export type ResolvedSchemaMetadataResponseDto = {
      * Signed JWT returned by the resolver
      */
     signedJwt: string;
+    /**
+     * Who signed the JWT, as stated by the JWT itself
+     */
+    signer: ResolvedSchemaMetadataSignerDto;
     schema: ResolvedSchemaMetadataSchemaDto;
 };
 
 export type ResolveSchemaMetadataJwtDto = {
     /**
-     * Signed schema metadata JWT to resolve server-side. The JWT will be verified, resolved, and converted to DCQL.
+     * Signed schema metadata JWT to resolve server-side. Its signature is checked with the certificate in its own x5c header, which is not verified; then it is resolved and converted to DCQL.
      */
     signedJwt: string;
 };
@@ -6137,13 +6152,6 @@ export type Session = {
      */
     requestObject?: string;
     /**
-     * Per-authorization-request private encryption key used to decrypt
-     * wallet responses. Encrypted at rest.
-     */
-    responseEncryptionPrivateJwk?: {
-        [key: string]: unknown;
-    } | null;
-    /**
      * Verified credentials from the presentation process.
      * Encrypted at rest - contains personal information.
      */
@@ -6582,7 +6590,7 @@ export type LegalHold = {
 
 export type CreateLegalHoldDto = {
     /**
-     * The session to hold. Name exactly one of sessionId or reference.
+     * The ID of the session to hold. Name exactly one of sessionId or reference.
      */
     sessionId?: string;
     /**
@@ -11191,7 +11199,7 @@ export type PresentationManagementControllerResolveIssuerMetadataData = {
 
 export type PresentationManagementControllerResolveIssuerMetadataErrors = {
     /**
-     * Invalid issuer URL or metadata could not be resolved
+     * Invalid issuer URL, the metadata could not be loaded or is invalid, or its credential_issuer is not the requested issuer. The server log has the reason of a failed download.
      */
     400: unknown;
 };
@@ -12204,6 +12212,10 @@ export type LegalHoldControllerCreateData = {
 
 export type LegalHoldControllerCreateErrors = {
     /**
+     * The sessionId is not a UUID, or not exactly one of sessionId and reference is named
+     */
+    400: unknown;
+    /**
      * No session with this sessionId in the tenant
      */
     404: unknown;
@@ -12322,6 +12334,10 @@ export type SessionEventsControllerSubscribeToSessionEventsErrors = {
      * No session with this ID in the tenant, or a session of the other type than the client's roles cover or of a configuration outside the client's limits
      */
     404: unknown;
+    /**
+     * The client already has 250 open streams, or its tenant 500, on this backend instance
+     */
+    429: unknown;
 };
 
 export type SessionEventsControllerSubscribeToSessionEventsResponses = {

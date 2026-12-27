@@ -182,7 +182,7 @@ describe('IssuerMetadataBrowserComponent with the tenant credential configs', ()
     expect((fixture.nativeElement as HTMLElement).querySelector('a')).toBeNull();
   });
 
-  it("shows the backend's reason when a credential config cannot be published", async () => {
+  it("shows the backend's text when a credential config cannot be published", async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { fixture, dialog } = createDialog({ source: 'tenant' });
     fixture.detectChanges();
@@ -190,15 +190,14 @@ describe('IssuerMetadataBrowserComponent with the tenant credential configs', ()
     await answer(
       {
         error: 'well_known_error',
-        error_description:
-          'Failed to retrieve issuer metadata for tenant tenant 1: SD-JWT credential configuration pid missing required vct',
+        error_description: 'Failed to retrieve issuer metadata for tenant tenant 1',
       },
       { status: 500, statusText: 'Internal Server Error' }
     );
     await vi.waitFor(() => expect(dialog.loading).toBe(false));
 
     expect(dialog.error).toBe(
-      'Failed to retrieve issuer metadata for tenant tenant 1: SD-JWT credential configuration pid missing required vct. Check the credential configs, then select Reload.'
+      'Failed to retrieve issuer metadata for tenant tenant 1. Check the credential configs, then select Reload.'
     );
     expect(dialog.noTenantCredentials).toBe(false);
   });
@@ -347,5 +346,23 @@ describe('IssuerMetadataBrowserComponent with an issuer URL', () => {
     expect(element.querySelector('input')).not.toBeNull();
     expect(element.textContent).toContain('Import from Issuer');
     expect(element.textContent).not.toContain('Import from Credential Config');
+  });
+
+  it('shows why the backend refused the metadata', async () => {
+    const { fixture, dialog } = createDialog({});
+    dialog.urlControl.setValue('https://issuer.example');
+    const message = 'The credential_issuer of the metadata is not the requested issuer';
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const fetched = dialog.fetchMetadata();
+    TestBed.inject(HttpTestingController)
+      .expectOne('https://backend.test/api/verifier/config/issuer-metadata/resolve')
+      .flush({ statusCode: 400, message }, { status: 400, statusText: 'Bad Request' });
+    await fetched;
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      `Failed to fetch issuer metadata: ${message}`
+    );
   });
 });

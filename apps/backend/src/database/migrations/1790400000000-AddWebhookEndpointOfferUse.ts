@@ -10,8 +10,10 @@ const TABLE = "webhook_endpoint_offer_use";
 /**
  * `webhook_endpoint_offer_use` holds the webhook endpoint IDs that credential
  * offers have named, so that only a caller who manages issuance changes them.
- * Filled from what is stored: issuance sessions and undelivered issuance
- * events. An earlier use that left neither cannot be recovered.
+ * Filled from what is stored: issuance sessions and issuance events,
+ * delivered ones too, since they prove the same use until their retention
+ * ends. IDs without an endpoint are marked too: a deleted endpoint cannot be
+ * told from one that never existed. An earlier use that left neither cannot be recovered.
  */
 export class AddWebhookEndpointOfferUse1790400000000
     implements MigrationInterface
@@ -53,7 +55,7 @@ export class AddWebhookEndpointOfferUse1790400000000
             await this.fill(
                 queryRunner,
                 "webhook_event",
-                `"sessionType" = 'issuance' AND "status" IN ('pending', 'failed')`,
+                `"sessionType" = 'issuance'`,
             );
         }
     }

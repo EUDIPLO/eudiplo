@@ -3,7 +3,7 @@ import type { ConfigurationSide } from "../../shared/domain/configuration-side.j
 import { Role } from "./role.enum.js";
 
 /** `errorCode` of the 403 of {@link assertMayChangeSharedResource}. */
-export const REFERENCED_BY_OTHER_SIDE = "REFERENCED_BY_OTHER_SIDE";
+const REFERENCED_BY_OTHER_SIDE = "REFERENCED_BY_OTHER_SIDE";
 
 /** OpenAPI description of that 403. */
 export const REFERENCED_BY_OTHER_SIDE_DESCRIPTION =

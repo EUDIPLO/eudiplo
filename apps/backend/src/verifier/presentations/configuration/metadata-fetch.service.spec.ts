@@ -1,4 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MetadataFetchService } from "./metadata-fetch.service.js";
 
@@ -17,6 +17,21 @@ describe("MetadataFetchService", () => {
             ),
         ).toBe(
             "https://issuer.example/.well-known/openid-credential-issuer/tenant",
+        );
+    });
+
+    it("keeps a metadata URL, but only strips the whole well-known path", () => {
+        const metadataUrl =
+            "https://issuer.example/.well-known/openid-credential-issuer/tenant";
+        expect(service.buildCredentialIssuerMetadataUrl(metadataUrl)).toBe(
+            metadataUrl,
+        );
+        expect(
+            service.buildCredentialIssuerMetadataUrl(
+                "https://issuer.example/.well-known/openid-credential-issuer-x",
+            ),
+        ).toBe(
+            "https://issuer.example/.well-known/openid-credential-issuer/.well-known/openid-credential-issuer-x",
         );
     });
 
@@ -48,44 +63,108 @@ describe("MetadataFetchService", () => {
         );
     });
 
-    it("maps policy rejections and HTTP errors to bad requests", async () => {
-        outbound.getFollowingRedirects.mockRejectedValueOnce(
-            new BadRequestException("Outbound URL host is not allowed"),
-        );
-        await expect(
-            service.fetch("https://internal.example/meta"),
-        ).rejects.toThrow("Outbound URL host is not allowed");
-
-        outbound.getFollowingRedirects.mockResolvedValueOnce({
-            status: 500,
+    it("keeps every redirect on the requested origin", async () => {
+        outbound.getFollowingRedirects.mockResolvedValue({
+            status: 200,
             url: "https://issuer.example/meta",
-            body: "",
+            body: "{}",
         });
-        await expect(
-            service.fetch("https://issuer.example/meta"),
-        ).rejects.toThrow("HTTP 500");
+        await service.fetch("https://issuer.example/meta");
+        expect(outbound.getFollowingRedirects).toHaveBeenCalledWith(
+            "https://issuer.example/meta",
+            expect.objectContaining({ sameOriginRedirects: true }),
+        );
     });
 
-    it("wraps transport errors and rejects non-JSON bodies", async () => {
-        outbound.getFollowingRedirects.mockRejectedValueOnce(
-            new Error("socket hang up"),
-        );
-        await expect(
-            service.fetch("https://issuer.example/meta"),
-        ).rejects.toThrow(
-            "Failed to fetch issuer metadata from https://issuer.example/meta: socket hang up",
-        );
+    it.each([
+        [
+            "a policy refusal",
+            () =>
+                Promise.reject(
+                    new BadRequestException(
+                        "Outbound URL target resolves to a private or loopback IP",
+                    ),
+                ),
+            "resolves to a private or loopback IP",
+        ],
+        [
+            "a network error",
+            () =>
+                Promise.reject(new Error("connect ECONNREFUSED 10.0.0.7:443")),
+            "ECONNREFUSED 10.0.0.7:443",
+        ],
+        [
+            "an HTTP error",
+            () =>
+                Promise.resolve({
+                    status: 503,
+                    url: "https://issuer.example/final",
+                    body: "",
+                }),
+            "HTTP 503",
+        ],
+        [
+            "a body that is neither JSON nor a JWT",
+            () =>
+                Promise.resolve({
+                    status: 200,
+                    url: "https://issuer.example/final",
+                    body: "<html></html>",
+                }),
+            "not valid JSON or JWT",
+        ],
+    ])(
+        "answers %s with the same text and logs the reason",
+        async (_name, download, reason) => {
+            const warn = vi
+                .spyOn(Logger.prototype, "warn")
+                .mockImplementation(() => undefined);
+            outbound.getFollowingRedirects.mockImplementationOnce(download);
 
-        outbound.getFollowingRedirects.mockResolvedValueOnce({
-            status: 200,
-            url: "https://issuer.example/final",
-            body: "<html></html>",
-        });
-        await expect(
-            service.fetch("https://issuer.example/meta"),
-        ).rejects.toThrow(
-            "Issuer metadata response from https://issuer.example/final is not valid JSON or JWT",
-        );
+            const error = await service
+                .fetch("https://issuer.example/meta?token=secret")
+                .catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(BadRequestException);
+            expect((error as Error).message).toBe(
+                "The metadata could not be loaded. Check that the URL uses HTTPS, is allowed by the outbound URL policy, answers with JSON or a JWT, and does not redirect to another origin. The server log has the reason.",
+            );
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("https://issuer.example/meta: "),
+            );
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+            expect(warn).not.toHaveBeenCalledWith(
+                expect.stringContaining("secret"),
+            );
+            warn.mockRestore();
+        },
+    );
+
+    it.each([
+        ["https://issuer.example/tenant", "https://issuer.example/tenant"],
+        ["https://issuer.example/tenant/", "https://issuer.example/tenant"],
+        ["https://issuer.example", "https://issuer.example/"],
+        [
+            "https://issuer.example/.well-known/openid-credential-issuer/tenant",
+            "https://issuer.example/tenant",
+        ],
+        [
+            "https://issuer.example/issuers/tenant%201",
+            "https://issuer.example/issuers/tenant 1",
+        ],
+    ])("takes the request %s as issuer %s", (requested, issuer) => {
+        expect(service.isRequestedIssuer(requested, issuer)).toBe(true);
+    });
+
+    it.each([
+        ["https://issuer.example/tenant", "https://other.example/tenant"],
+        ["https://issuer.example/tenant", "https://issuer.example/other"],
+        ["https://issuer.example/tenant", "http://issuer.example/tenant"],
+        ["https://issuer.example/tenant", "https://a@issuer.example/tenant"],
+        ["https://issuer.example/tenant", "https://issuer.example/tenant?a=b"],
+        ["https://issuer.example/tenant", "tenant"],
+    ])("does not take the request %s as issuer %s", (requested, issuer) => {
+        expect(service.isRequestedIssuer(requested, issuer)).toBe(false);
     });
 
     it("rejects userinfo in URLs before any request", async () => {

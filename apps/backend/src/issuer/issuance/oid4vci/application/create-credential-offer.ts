@@ -108,7 +108,9 @@ export class CreateCredentialOffer {
             request.credentialLifetimeSeconds,
         );
         // Before the session exists: from now on the endpoint belongs to
-        // issuance, also once the session is deleted.
+        // issuance, also once the session is deleted. An ID without an
+        // endpoint is not marked; the session protects it while it is
+        // stored, and sealing a refresh token marks it or leaves it out.
         if (request.webhookEndpointId) {
             await this.webhookEndpointUse.mark(
                 tenantId,

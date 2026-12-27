@@ -30,7 +30,7 @@ Set `webhookEndpointId` when you [create the offer](credential-offers.md):
 }
 ```
 
-Only the offer's `webhookEndpointId` is used. The field of the same name on a credential configuration is stored but ignored for notifications. Without a webhook endpoint, EUDIPLO still records the events on the session.
+Create the endpoint before the offer. Only the offer's `webhookEndpointId` is used. The field of the same name on a credential configuration is stored but ignored for notifications. Without a webhook endpoint, EUDIPLO still records the events on the session.
 
 ## 3. Handle the events
 

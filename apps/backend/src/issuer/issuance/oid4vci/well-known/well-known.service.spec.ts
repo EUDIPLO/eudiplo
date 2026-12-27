@@ -1,7 +1,11 @@
 import { webcrypto } from "node:crypto";
-import { HttpStatus, NotFoundException } from "@nestjs/common";
+import {
+    BadRequestException,
+    HttpStatus,
+    NotFoundException,
+} from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaType } from "../../../../shared/utils/media-type/media-type.enum.js";
 import { IssuanceConfigurationNotFound } from "../../../configuration/issuance/domain/issuance-configuration.js";
 import { WellKnownException } from "../exceptions/index.js";
@@ -59,9 +63,14 @@ describe("WellKnownService JWKS of the built-in authorization server", () => {
 });
 
 describe("WellKnownService for a tenant without Issuer Settings", () => {
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    beforeEach(() => {
+        logger.error.mockClear();
+    });
     function failing(error: Error) {
         const reject = vi.fn().mockRejectedValue(error);
         return Object.assign(Object.create(WellKnownService.prototype), {
+            logger,
             buildIssuerMetadata: { execute: reject },
             sdk: { issuer: vi.fn() },
             issuanceService: { getIssuanceConfiguration: reject },
@@ -102,17 +111,31 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
 
             expect(error).toBeInstanceOf(WellKnownException);
             expect((error as WellKnownException).getStatus()).toBe(404);
+            expect(logger.error).not.toHaveBeenCalled();
         },
     );
 
     it.each(handlers)(
-        "still answers 500 when the %s of an issuing tenant cannot be built",
+        "answers 500 with a fixed text and logs the reason when the %s of an issuing tenant cannot be built",
         async (_name, call) => {
-            const error = await call(
-                failing(new Error("missing required vct")),
-            ).catch((e: unknown) => e);
+            const cause = new BadRequestException(
+                "Unknown KMS provider 'hsm'. Configured providers: db, vault",
+            );
+            const error = (await call(failing(cause)).catch(
+                (e: unknown) => e,
+            )) as WellKnownException;
 
-            expect((error as WellKnownException).getStatus()).toBe(500);
+            expect(error.getStatus()).toBe(500);
+            expect(error.getResponse()).toEqual({
+                error: "well_known_error",
+                error_description: expect.stringMatching(
+                    /^Failed to retrieve [\w ]+ for tenant verifier$/,
+                ),
+            });
+            expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+                expect.stringContaining("for tenant verifier"),
+                cause,
+            );
         },
     );
 
@@ -147,7 +170,7 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
                         signedMetadata: { keyChainId: "gone" },
                     }),
                 },
-                logger: { warn: vi.fn() },
+                logger: { error: vi.fn(), warn: vi.fn() },
                 certService: {
                     find: vi
                         .fn()
@@ -247,7 +270,7 @@ describe("WellKnownService signed issuer metadata", () => {
             keyChainService: {
                 signJWT: vi.fn().mockResolvedValue("header.payload.signature"),
             },
-            logger: { warn: vi.fn() },
+            logger: { error: vi.fn(), warn: vi.fn() },
         };
         const service = Object.assign(
             Object.create(WellKnownService.prototype),

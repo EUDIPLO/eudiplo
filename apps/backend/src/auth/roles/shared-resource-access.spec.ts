@@ -33,19 +33,19 @@ describe("assertMayChangeSharedResource", () => {
     });
 
     it("accepts the role of the only side that uses it, both roles and tenant:admin", () => {
-        change([Role.Issuances], "issuance");
-        change([Role.Presentations], "presentation");
-        change(
-            [Role.Issuances, Role.Presentations],
-            "issuance",
-            "presentation",
-        );
-        change(effectiveRoles([Role.TenantAdmin]), "issuance", "presentation");
+        for (const [roles, ...sides] of [
+            [[Role.Issuances], "issuance"],
+            [[Role.Presentations], "presentation"],
+            [[Role.Issuances, Role.Presentations], "issuance", "presentation"],
+            [effectiveRoles([Role.TenantAdmin]), "issuance", "presentation"],
+        ] as const) {
+            expect(() => change([...roles], ...sides)).not.toThrow();
+        }
     });
 
     it("leaves an unreferenced resource to the roles of the route", () => {
-        change([Role.Issuances]);
-        change([Role.Presentations]);
+        expect(() => change([Role.Issuances])).not.toThrow();
+        expect(() => change([Role.Presentations])).not.toThrow();
     });
 
     it("refuses a token without roles", () => {

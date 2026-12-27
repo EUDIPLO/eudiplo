@@ -347,8 +347,9 @@ export class Session {
 
     /**
      * Per-authorization-request private encryption key used to decrypt
-     * wallet responses. Encrypted at rest.
+     * wallet responses. Encrypted at rest. Not part of any API response.
      */
+    @ApiHideProperty()
     @Column("text", { nullable: true, transformer: EncryptedJsonTransformer })
     responseEncryptionPrivateJwk?: JWK | null;
 

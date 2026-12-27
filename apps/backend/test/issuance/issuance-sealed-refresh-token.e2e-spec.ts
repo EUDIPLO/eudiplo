@@ -9,6 +9,7 @@ import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { WebhookEndpointOfferUseEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint-offer-use.entity.js";
 import { Session } from "../../src/session/entities/session.entity.js";
 import {
     SESSION_REPOSITORY,
@@ -107,6 +108,10 @@ describe("Issuance - refresh token that carries the claims", () => {
         reference?: string,
         configId = CONFIG_ID,
         source: Record<string, unknown> = { type: "inline", claims },
+        extra: {
+            webhookEndpointId?: string;
+            beforeToken?: () => Promise<unknown>;
+        } = {},
     ) {
         const offer = await api()
             .post("/issuer/offer", {
@@ -117,8 +122,10 @@ describe("Issuance - refresh token that carries the claims", () => {
                 credentialClaims: {
                     [configId]: source,
                 },
+                webhookEndpointId: extra.webhookEndpointId,
             })
             .expect(201);
+        await extra.beforeToken?.();
         const holderKeyPair = await generateKeyPair("ES256", {
             extractable: true,
         });
@@ -238,6 +245,63 @@ describe("Issuance - refresh token that carries the claims", () => {
         );
         // The same refresh token works again.
         await refresh(refreshToken).expect(200);
+    });
+
+    test("carries only a webhook endpoint that exists, which then stays with issuance", async () => {
+        await configure("token");
+        const source = app.get(DataSource);
+        const sessions = source.getRepository(Session);
+        const marked = (endpointId: string) =>
+            source
+                .getRepository(WebhookEndpointOfferUseEntity)
+                .existsBy({ tenantId: "root", endpointId });
+        const createEndpoint = (id: string) =>
+            api()
+                .post("/issuer/webhook-endpoints", {
+                    id,
+                    name: id,
+                    url: "http://localhost:8787/events",
+                    auth: { type: "none" },
+                })
+                .expect(201);
+        /** Endpoint of the session a refresh issues through. */
+        async function renewedEndpoint(
+            webhookEndpointId: string,
+            beforeToken?: () => Promise<unknown>,
+        ) {
+            const { sessionId, accessTokenResponse, refresh } =
+                await redeemOffer(
+                    undefined,
+                    CONFIG_ID,
+                    { type: "inline", claims },
+                    { webhookEndpointId, beforeToken },
+                );
+            await sessions.delete({ id: sessionId });
+            const known = (await sessions.find({ select: { id: true } })).map(
+                ({ id }) => id,
+            );
+            await refresh(accessTokenResponse.refresh_token as string).expect(
+                200,
+            );
+            const renewal = (await sessions.find()).find(
+                ({ id }) => !known.includes(id),
+            );
+            expect(renewal).toBeDefined();
+            return renewal?.webhookEndpointId ?? null;
+        }
+
+        // Nobody can create it later and receive events of this wallet.
+        expect(await renewedEndpoint("invented")).toBeNull();
+        expect(await marked("invented")).toBe(false);
+
+        // Created after the offer: marked when the token is issued.
+        expect(
+            await renewedEndpoint("created-later", async () => {
+                expect(await marked("created-later")).toBe(false);
+                await createEndpoint("created-later");
+            }),
+        ).toBe("created-later");
+        expect(await marked("created-later")).toBe(true);
     });
 
     test("a failed claims webhook leaves out the refresh token and is reported by the credential request", async () => {

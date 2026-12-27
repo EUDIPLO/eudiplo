@@ -10,6 +10,7 @@ import { Request, Response } from "express";
 import { EntityNotFoundError } from "typeorm";
 import { redactUrlPath } from "./platform/observability/redact-url.js";
 import { ConflictError } from "./shared/domain/conflict-error.js";
+import { LimitExceededError } from "./shared/domain/limit-exceeded-error.js";
 import { NotFoundError } from "./shared/domain/not-found-error.js";
 import { NotSupportedError } from "./shared/domain/not-supported-error.js";
 
@@ -26,6 +27,9 @@ export function httpStatusOf(exception: unknown): number {
     }
     if (exception instanceof ConflictError) {
         return HttpStatus.CONFLICT;
+    }
+    if (exception instanceof LimitExceededError) {
+        return HttpStatus.TOO_MANY_REQUESTS;
     }
     if (exception instanceof NotSupportedError) {
         return HttpStatus.NOT_IMPLEMENTED;
@@ -130,10 +134,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
                 responseBody: { error: "Not Implemented" },
             };
         }
-        // Conflict messages name the taken resource, never internals.
+        // Conflict messages name the taken resource and limit messages the
+        // limit, never internals.
         if (
             exception instanceof Error &&
-            (!isProduction || exception instanceof ConflictError)
+            (!isProduction ||
+                exception instanceof ConflictError ||
+                exception instanceof LimitExceededError)
         ) {
             return { message: exception.message };
         }
