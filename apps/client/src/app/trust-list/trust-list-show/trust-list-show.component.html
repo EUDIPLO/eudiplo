@@ -262,7 +262,7 @@
             <p class="url-description" role="alert">
               Could not check whether the issuance configuration references this trust list.
             </p>
-          } @else if (issuanceConfigLookup === 'would-store-default') {
+          } @else if (issuanceConfigLookup === 'not-read') {
             <!-- Reading it with issuance:manage could store the default configuration. -->
             <p class="url-description">
               <app-issuance-config-not-read

@@ -125,6 +125,11 @@ export class TenantController {
     })
     @ApiResponse({ status: 204, description: "Tenant deleted" })
     @ApiResponse({
+        status: 409,
+        description:
+            "Another delete of this tenant is running, or was interrupted less than 10 minutes ago; or this delete took too long and another one took over",
+    })
+    @ApiResponse({
         status: 502,
         description:
             "Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again",

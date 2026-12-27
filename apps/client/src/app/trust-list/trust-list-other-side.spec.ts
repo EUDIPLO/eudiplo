@@ -11,6 +11,7 @@ import {
   trustListUses,
   trustListUsesSeen,
 } from './trust-list-other-side';
+import { answerIssuerMetadata } from '../issuance/issuance-config/issuance-config.testing';
 
 const list = { id: 'membership-issuers', tenantId: 'membership-demo' };
 
@@ -47,6 +48,7 @@ function setup(
         provide: JwtService,
         useValue: {
           hasRole: (role: string | string[]) => [role].flat().some((r) => held.includes(r)),
+          getTenantId: () => 'tenant',
         },
       },
       { provide: CredentialConfigService, useValue: { loadConfigurations: credentialConfigs } },
@@ -59,7 +61,7 @@ function setup(
     ],
   });
   // The tenant has a stored issuance configuration, so a caller with the role reads it.
-  vi.spyOn(injector.get(IssuanceConfigService), 'isStored').mockResolvedValue(true);
+  answerIssuerMetadata(injector.get(IssuanceConfigService), true);
   vi.spyOn(injector.get(IssuanceConfigService), 'getConfig').mockImplementation(issuance as never);
   return { injector, credentialConfigs, issuance, presentationConfigs };
 }

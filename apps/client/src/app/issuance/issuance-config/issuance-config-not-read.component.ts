@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 /**
  * Says that a page did not read the issuance configuration because the caller manages it and
  * the page could not find out whether the tenant has one stored
- * (`IssuanceConfigService.getStoredConfig` answered `would-store-default`), and where to look
+ * (`IssuanceConfigService.lookUpStoredConfig` answered `not-read`), and where to look
  * instead: the form of Issuer Settings, since its details page does not list what the
  * configuration references. The content ends the sentence with what the page would have looked
  * for and where the form shows it, such as "names this trust anchor (Trust tab, OpenID

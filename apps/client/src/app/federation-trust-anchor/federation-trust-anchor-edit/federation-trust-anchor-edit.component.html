@@ -83,7 +83,7 @@
                   <mat-icon>warning</mat-icon>
                   <span>
                     {{ entityIdChangeWarning }}
-                    @if (references.issuanceConfigLookup === 'would-store-default') {
+                    @if (references.issuanceConfigLookup === 'not-read') {
                       <!-- Reading it with issuance:manage could store the default configuration. -->
                       <app-issuance-config-not-read form
                         >names this trust anchor (Trust tab, OpenID

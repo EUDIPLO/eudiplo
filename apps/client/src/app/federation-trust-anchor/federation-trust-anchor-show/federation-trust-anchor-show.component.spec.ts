@@ -12,6 +12,7 @@ import { FederationTrustAnchorService } from '../federation-trust-anchor.service
 import { FederationTrustAnchorShowComponent } from './federation-trust-anchor-show.component';
 import { grantEveryRole } from '../../common/role-lock.testing';
 import { effectiveRoles } from '../../services/role-grants';
+import { answerIssuerMetadata } from '../../issuance/issuance-config/issuance-config.testing';
 
 // The tests are about what the actions do; role locks have their own tests.
 beforeEach(() => grantEveryRole());
@@ -79,6 +80,7 @@ describe('FederationTrustAnchorShowComponent', () => {
             hasRole: (role: Role | Role[]) =>
               (Array.isArray(role) ? role : [role]).some((r) => effectiveRoles(roles).includes(r)),
             canUseConfigPortability: () => false,
+            getTenantId: () => 'tenant',
           },
         },
         { provide: ConfigDocumentService, useValue: { isDownloading: () => false } },
@@ -87,9 +89,7 @@ describe('FederationTrustAnchorShowComponent', () => {
     });
     const issuanceConfigService = TestBed.inject(IssuanceConfigService);
     const stored = options.stored ?? true;
-    vi.spyOn(issuanceConfigService, 'isStored').mockResolvedValue(
-      stored === 'unknown' ? undefined : stored
-    );
+    answerIssuerMetadata(issuanceConfigService, stored);
     // The issuance configuration of the tenant names the trust anchor.
     const getConfig = vi.spyOn(issuanceConfigService, 'getConfig').mockResolvedValue({
       federation: {

@@ -1,220 +1,253 @@
 import { TestBed } from '@angular/core/testing';
 import { client } from '@eudiplo/sdk-core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { vi } from 'vitest';
 
 import { JwtService } from '../../services/jwt.service';
 import { effectiveRoles, type Role } from '../../services/role-grants';
+
 import {
   IssuanceConfigService,
+  IssuerMetadataUnanswered,
   sealedRefreshTokenClaims,
   statusCheckModeLabel,
   statusCheckModeOverride,
 } from './issuance-config.service';
 
-/** What the issuer metadata endpoint answers for a tenant without a stored configuration. */
-const noneStored = () =>
-  Response.json(
-    { error: 'well_known_error', error_description: 'Issuance configuration not found' },
-    { status: 404 }
-  );
-
 describe('IssuanceConfigService', () => {
-  const stored = { walletProviderTrustLists: [{ trustListId: 'wallet-providers' }] };
-  const metadataPath = '/.well-known/openid-credential-issuer/issuers/acme';
+  let service: IssuanceConfigService;
+  let tenantId: string | null;
+  /** The caller's roles, for `lookUpStoredConfig()`. */
+  let roles: Role[];
+  /** Status and body per path; a path without answer fails like an unreachable backend. */
+  let answers: Record<string, { status: number; body: unknown }>;
+  let requests: { path: string; authorization: string | null }[];
 
-  /**
-   * The service for a caller with `roles` of tenant `acme`, whose issuer metadata endpoint
-   * answers with `metadata`, and the paths it requests.
-   */
-  function setup(
-    roles: Role[],
-    metadata: () => Response | Promise<Response> = () =>
-      Response.json({ credential_issuer: 'https://issuer.example/issuers/acme' }),
-    tenantId: string | null = 'acme'
-  ) {
-    const requests: string[] = [];
-    const fetchStub = vi.fn<typeof fetch>(async (input) => {
-      const request = input as Request;
-      const path = new URL(request.url).pathname;
-      requests.push(`${request.method} ${path}`);
-      return path === metadataPath ? metadata() : Response.json(stored);
+  const stored = { tenantId: 'acme', createdAt: '2026-10-01T08:00:00.000Z' };
+  const metadata = '/.well-known/openid-credential-issuer/issuers/acme';
+  const paths = () => requests.map((request) => request.path);
+
+  beforeEach(() => {
+    tenantId = 'acme';
+    roles = ['tenant:admin'];
+    answers = { '/api/issuer/config': { status: 200, body: stored } };
+    requests = [];
+    client.setConfig({
+      baseUrl: 'http://localhost:3000',
+      auth: () => 'token',
+      fetch: vi.fn<typeof fetch>(async (input) => {
+        const request = input as Request;
+        const path = new URL(request.url).pathname;
+        requests.push({ path, authorization: request.headers.get('Authorization') });
+        const answer = answers[path];
+        if (!answer) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
     });
-    // As the app sets it up: the token goes only to the requests that ask for it.
-    client.setConfig({ baseUrl: 'http://localhost:3000', fetch: fetchStub, auth: () => 'token' });
     TestBed.configureTestingModule({
       providers: [
         {
           provide: JwtService,
           useValue: {
+            getTenantId: () => tenantId,
             hasRole: (role: Role | Role[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
-            getTenantId: () => tenantId,
           },
         },
       ],
     });
-    return { service: TestBed.inject(IssuanceConfigService), requests, fetchStub };
-  }
+    service = TestBed.inject(IssuanceConfigService);
+  });
 
   afterEach(() => {
-    client.setConfig({ fetch: () => new Promise<Response>(() => undefined), auth: undefined });
+    client.setConfig({ auth: undefined, fetch: () => new Promise<Response>(() => undefined) });
   });
 
-  it('reads the configuration for a page that shows it, whatever the role', async () => {
-    const { service, requests, fetchStub } = setup(['issuance:manage']);
-
-    expect(await service.getConfig()).toEqual(stored);
-    expect(requests).toEqual(['GET /api/issuer/config']);
-    expect((fetchStub.mock.calls[0][0] as Request).headers.get('Authorization')).toBe(
-      'Bearer token'
-    );
-  });
-
-  describe('isStored', () => {
-    it('asks the public issuer metadata of the tenant, without a token', async () => {
-      const { service, requests, fetchStub } = setup(['issuance:manage']);
-
-      expect(await service.isStored()).toBe(true);
-      expect(requests).toEqual([`GET ${metadataPath}`]);
-      const request = fetchStub.mock.calls[0][0] as Request;
-      expect(request.headers.get('Authorization')).toBeNull();
-      expect(request.headers.get('Accept')).toBe('application/json');
-      expect(request.cache).toBe('no-store');
-    });
-
-    it('takes the 404 of the backend for a tenant without a stored configuration', async () => {
-      const { service } = setup(['issuance:manage'], noneStored);
-
-      expect(await service.isStored()).toBe(false);
-    });
-
-    it.each([
-      [
-        'a 404 that is not the backend’s',
-        () => new Response('<html>Not Found</html>', { status: 404 }),
-      ],
-      ['a 404 with another JSON body', () => Response.json({ statusCode: 404 }, { status: 404 })],
-      [
-        'a 500 that is not the backend’s',
-        () => Response.json({ message: 'down' }, { status: 500 }),
-      ],
-      // Sent for a broken setup behind a stored configuration, and when the lookup fails.
-      ['a 500 of the backend', () => Response.json({ error: 'well_known_error' }, { status: 500 })],
-      [
-        'the 500 an older backend sent for a tenant without one',
-        () =>
-          Response.json(
-            {
-              error: 'well_known_error',
-              error_description: "Issuance configuration for tenant 'acme' not found",
-            },
-            { status: 500 }
-          ),
-      ],
-      [
-        'another status of the backend',
-        () => Response.json({ error: 'well_known_error' }, { status: 503 }),
-      ],
-      [
-        'a page that a web server sends for an unknown path',
-        () =>
-          new Response('<!doctype html><title>EUDIPLO</title>', {
-            headers: { 'Content-Type': 'text/html' },
-          }),
-      ],
-      ['a 200 that is not issuer metadata', () => Response.json({ status: 'ok' })],
-      [
-        'the issuer metadata of another tenant',
-        () => Response.json({ credential_issuer: 'https://issuer.example/issuers/other' }),
-      ],
-    ] as [string, () => Response | Promise<Response>][])(
-      'cannot tell after %s',
-      async (_name, metadata) => {
-        const { service } = setup(['issuance:manage'], metadata);
-
-        expect(await service.isStored()).toBeUndefined();
-      }
-    );
-
-    it('rejects when the request gets no answer', async () => {
-      const failure = new TypeError('Failed to fetch');
-      const { service, requests } = setup(['issuance:manage'], () => Promise.reject(failure));
-
-      await expect(service.isStored()).rejects.toBe(failure);
-      await expect(service.getStoredConfig()).rejects.toBe(failure);
-      expect(requests).not.toContain('GET /api/issuer/config');
-    });
-
-    it('cannot tell without a tenant, and sends no request', async () => {
-      const { service, requests } = setup(['issuance:manage'], undefined, null);
-
-      expect(await service.isStored()).toBeUndefined();
-      expect(requests).toEqual([]);
-    });
+  it('should be created', () => {
+    expect(service).toBeTruthy();
   });
 
   describe('getStoredConfig', () => {
-    // With issuance:manage, GET /api/issuer/config stores the default configuration for a tenant
-    // that has none.
-    const managers: [Role[]][] = [
-      [['issuance:manage']],
-      [['tenant:admin']],
-      [['issuance:manage', 'presentation:read']],
-    ];
+    it('reads the configuration of a tenant whose issuer metadata is served', async () => {
+      answers[metadata] = { status: 200, body: { credential_issuer: 'http://localhost:3000' } };
 
-    it.each(managers)('reads a stored configuration as %j', async (roles) => {
-      const { service, requests } = setup(roles);
+      await expect(service.getStoredConfig()).resolves.toEqual(stored);
 
-      expect(await service.getStoredConfig()).toEqual({ lookup: 'read', config: stored });
-      expect(requests).toEqual([`GET ${metadataPath}`, 'GET /api/issuer/config']);
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+      // The public metadata is asked without the access token.
+      expect(requests[0].authorization).toBeNull();
+      expect(requests[1].authorization).toBe('Bearer token');
     });
 
-    it.each([...managers, [['issuance:read', 'presentation:manage']]] as [Role[]][])(
-      'does not read the configuration of a tenant that has none stored as %j',
-      async (roles) => {
-        const { service, requests } = setup(roles, noneStored);
+    it('does not read a configuration that does not exist, which could store the default', async () => {
+      answers[metadata] = { status: 404, body: { statusCode: 404, error: 'well_known_error' } };
 
-        expect(await service.getStoredConfig()).toEqual({ lookup: 'none-stored' });
-        expect(requests).toEqual([`GET ${metadataPath}`]);
+      await expect(service.getStoredConfig()).resolves.toBeUndefined();
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    // The backend builds the metadata from the stored configuration, so it is there to read.
+    it('reads the configuration of a tenant whose issuer metadata cannot be built', async () => {
+      answers[metadata] = {
+        status: 500,
+        body: {
+          error: 'well_known_error',
+          error_description: 'Failed to retrieve issuer metadata for tenant acme',
+        },
+      };
+
+      await expect(service.getStoredConfig()).resolves.toEqual(stored);
+
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it('takes the 500 of an older backend that names the missing configuration for none', async () => {
+      answers[metadata] = {
+        status: 500,
+        body: {
+          error: 'well_known_error',
+          error_description:
+            "Failed to retrieve issuer metadata for tenant acme: Issuance configuration for tenant 'acme' not found",
+        },
+      };
+
+      await expect(service.getStoredConfig()).resolves.toBeUndefined();
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it.each([
+      ["a proxy's 404", { status: 404, body: { message: 'Not Found' } }],
+      ["a proxy's 502", { status: 502, body: 'Bad Gateway' }],
+      ['a refused request', { status: 403, body: 'Forbidden' }],
+    ])('reads nothing after %s, which says nothing about the tenant', async (_, answer) => {
+      answers[metadata] = answer;
+
+      // Without status code, so that the dashboard offers a retry.
+      const failure = await service.getStoredConfig().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(IssuerMetadataUnanswered);
+      expect(failure).toMatchObject({
+        message: `the backend did not answer the request for the issuer metadata of the tenant (status ${answer.status}), so it is unknown whether the tenant has issuer settings`,
+      });
+      expect(failure).not.toHaveProperty('statusCode');
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    // A proxy that does not forward the path can answer with the Web Client's page.
+    it.each([
+      ['a page', '<!doctype html><html></html>', 'text/html'],
+      ['JSON that is no issuer metadata', JSON.stringify({ status: 'ok' }), 'application/json'],
+    ])('reads nothing after a 200 with %s', async (_, body, contentType) => {
+      client.setConfig({
+        fetch: vi.fn<typeof fetch>(async (input) => {
+          requests.push({ path: new URL((input as Request).url).pathname, authorization: null });
+          return new Response(body, { status: 200, headers: { 'Content-Type': contentType } });
+        }),
+      });
+
+      await expect(service.getStoredConfig()).rejects.toThrow(
+        'the backend did not answer the request for the issuer metadata of the tenant (status 200), so it is unknown whether the tenant has issuer settings'
+      );
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it('reads nothing when the issuer metadata cannot be reached', async () => {
+      // The network error itself, so pages name it with their other unanswered requests.
+      await expect(service.getStoredConfig()).rejects.toEqual(new TypeError('Failed to fetch'));
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it('escapes the tenant ID in the path', async () => {
+      tenantId = 'a/b c';
+      answers['/.well-known/openid-credential-issuer/issuers/a%2Fb%20c'] = {
+        status: 404,
+        body: { error: 'well_known_error' },
+      };
+
+      await expect(service.getStoredConfig()).resolves.toBeUndefined();
+    });
+
+    it('leaves the answer to the backend for a caller without tenant', async () => {
+      tenantId = null;
+
+      await expect(service.getStoredConfig()).resolves.toEqual(stored);
+
+      expect(paths()).toEqual(['/api/issuer/config']);
+    });
+  });
+
+  describe('lookUpStoredConfig', () => {
+    const managers = [[['tenant:admin']], [['issuance:manage', 'presentation:read']]] as [Role[]][];
+    const reader: Role[] = ['issuance:read', 'presentation:manage'];
+    const servedMetadata = { status: 200, body: { credential_issuer: 'http://localhost:3000' } };
+    const noneStored = { status: 404, body: { error: 'well_known_error' } };
+    const proxy = { status: 502, body: 'Bad Gateway' };
+
+    it.each([...managers, [reader]])('reads a stored configuration as %j', async (held) => {
+      roles = held;
+      answers[metadata] = servedMetadata;
+
+      expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'read', config: stored });
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it.each([...managers, [reader]])(
+      'does not read the configuration of a tenant that has none as %j',
+      async (held) => {
+        roles = held;
+        answers[metadata] = noneStored;
+
+        expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'none-stored' });
+        expect(paths()).toEqual([metadata]);
       }
     );
 
+    it('sends nothing without the role that reads the configuration', async () => {
+      roles = ['presentation:manage'];
+      answers[metadata] = servedMetadata;
+
+      expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'needs-read-role' });
+      expect(paths()).toEqual([]);
+    });
+
+    // Such a caller can look in Issuer Settings, so the page points there.
     it.each(managers)(
-      'does not read it as %j when the issuer metadata does not tell',
-      async (roles) => {
-        const { service, requests } = setup(roles, () => new Response('', { status: 502 }));
+      'tells %j that it did not read when a proxy answers for the issuer metadata',
+      async (held) => {
+        roles = held;
+        answers[metadata] = proxy;
 
-        expect(await service.getStoredConfig()).toEqual({ lookup: 'would-store-default' });
-        expect(requests).toEqual([`GET ${metadataPath}`]);
+        expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'not-read' });
+        expect(paths()).toEqual([metadata]);
       }
     );
 
-    it('reads it for a caller who does not manage it when the issuer metadata does not tell', async () => {
-      const { service, requests } = setup(
-        ['issuance:read', 'presentation:manage'],
-        () => new Response('', { status: 502 })
-      );
+    it('rejects for a caller who does not manage the configuration when a proxy answers for the issuer metadata', async () => {
+      roles = reader;
+      answers[metadata] = proxy;
 
-      expect(await service.getStoredConfig()).toEqual({ lookup: 'read', config: stored });
-      expect(requests).toEqual([`GET ${metadataPath}`, 'GET /api/issuer/config']);
+      await expect(service.lookUpStoredConfig()).rejects.toBeInstanceOf(IssuerMetadataUnanswered);
+      expect(paths()).toEqual([metadata]);
     });
 
-    it('sends no request without the role that reads the configuration', async () => {
-      const { service, requests } = setup(['presentation:manage']);
+    it.each(managers)('rejects as %j when the backend cannot be reached', async (held) => {
+      roles = held;
 
-      expect(await service.getStoredConfig()).toEqual({ lookup: 'needs-read-role' });
-      expect(requests).toEqual([]);
+      await expect(service.lookUpStoredConfig()).rejects.toEqual(new TypeError('Failed to fetch'));
+      expect(paths()).toEqual([metadata]);
     });
 
-    it('rejects when reading a stored configuration fails', async () => {
-      const { service, fetchStub } = setup(['issuance:manage']);
-      fetchStub.mockImplementation(async (input) =>
-        new URL((input as Request).url).pathname === metadataPath
-          ? Response.json({ credential_issuer: 'https://issuer.example/issuers/acme' })
-          : Response.json({ message: 'boom' }, { status: 500 })
-      );
+    it('rejects when reading the stored configuration fails', async () => {
+      answers[metadata] = servedMetadata;
+      answers['/api/issuer/config'] = { status: 500, body: { message: 'down' } };
 
-      await expect(service.getStoredConfig()).rejects.toBeDefined();
+      await expect(service.lookUpStoredConfig()).rejects.toMatchObject({ message: 'down' });
     });
   });
 });

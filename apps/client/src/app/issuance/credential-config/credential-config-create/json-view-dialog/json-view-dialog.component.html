@@ -6,6 +6,16 @@
 </div>
 
 <mat-dialog-content>
+  <!-- Always there, so that screen readers announce the notes when they appear. -->
+  <div class="notes" role="status">
+    @for (note of notes; track note) {
+      <p>{{ note }}</p>
+    }
+  </div>
+  <!-- Above the editor, which fills the dialog, so that it is seen without scrolling. -->
+  @if (documentProblem) {
+    <mat-error class="document-problem" role="alert">{{ documentProblem }}</mat-error>
+  }
   <div class="tab-content">
     <app-editor
       #jsonEditor

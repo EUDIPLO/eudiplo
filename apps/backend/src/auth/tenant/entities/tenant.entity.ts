@@ -103,9 +103,10 @@ export class TenantEntity {
     defaultKeyChains?: DefaultKeyChains | null;
 
     /**
-     * When the tenant was created, for one whose ID a deleted tenant had:
-     * tokens of the identity provider issued before then may name the deleted
-     * tenant and are refused. Null for a tenant with an unused ID.
+     * Tokens of the identity provider issued before then are refused: when
+     * the tenant was created, for one whose ID a deleted tenant had, or when
+     * its delete failed. Also holds the claim of a running delete
+     * (`deleteClaim`). Otherwise null.
      */
     @ApiHideProperty()
     @Column({

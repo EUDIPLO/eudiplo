@@ -137,7 +137,7 @@ export class FederationTrustAnchorReferences {
     this.issuance.failed = false;
     this.issuance.loading = true;
     try {
-      const { lookup, config } = await this.issuanceConfigService.getStoredConfig();
+      const { lookup, config } = await this.issuanceConfigService.lookUpStoredConfig();
       this.issuanceConfigLookup = lookup;
       // What an earlier lookup found no longer counts when this one did not read.
       this.issuance.found = issuanceConfigNamesTrustAnchor(config, entityId);

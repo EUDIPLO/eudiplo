@@ -371,7 +371,7 @@ export class TrustListShowComponent implements OnInit {
   /**
    * How the last lookup of the issuance configuration that did not fail ended; undefined before
    * the first one ends. A tenant without a stored one (`none-stored`) references
-   * no list; for `would-store-default` the page says why it shows no answer.
+   * no list; for `not-read` the page says why it shows no answer.
    */
   issuanceConfigLookup?: IssuanceConfigLookup;
 

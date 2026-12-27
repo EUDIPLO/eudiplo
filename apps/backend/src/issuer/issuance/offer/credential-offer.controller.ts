@@ -14,9 +14,17 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
-import { resolveAuditActor } from "../../../audit-log/audit-log-context.util.js";
+import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    resolveAuditActor,
+} from "../../../audit-log/audit-log-context.util.js";
 import { configsOutsideAllowList } from "../../../auth/client/domain/config-allow-list.js";
 import { Role } from "../../../auth/roles/role.enum.js";
+import {
+    REFERENCED_BY_OTHER_SIDE,
+    sidesManagedBy,
+} from "../../../auth/roles/shared-resource-access.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
 import {
@@ -25,7 +33,6 @@ import {
 } from "../../../platform/secrets/application/secret-references.js";
 import { ResponseType } from "../../../verifier/oid4vp/dto/presentation-request.dto.js";
 import { assertNoRequestWebhookReference } from "../../../webhook/stored-webhook-secret.js";
-import { actorKey } from "../oid4vci/domain/deferred-approval.js";
 import {
     FlowType,
     OfferRequestDto,
@@ -59,6 +66,10 @@ export class CredentialOfferController {
             "image/png": { schema: { type: "string", format: "binary" } },
         },
     })
+    @ApiResponse({
+        status: 403,
+        description: `The client's allow-list does not cover a credential configuration of the offer. Or (errorCode ${REFERENCED_BY_OTHER_SIDE}) \`webhookEndpointId\` names an endpoint that is recorded for the presentation side alone (its \`sides\`), and the caller lacks presentation:manage; the message names the missing role. Naming an endpoint in an offer records the issuance side on it.`,
+    })
     @ApiProduces("application/json", "image/png")
     @ApiBody({
         type: OfferRequestDto,
@@ -78,6 +89,7 @@ export class CredentialOfferController {
         @Res() res: Response,
         @Body() body: OfferRequestDto,
         @Token() user: TokenPayload,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ) {
         // The client's allow-list, when it has one, limits the configurations;
         // an empty list allows none.
@@ -105,7 +117,11 @@ export class CredentialOfferController {
         const values = await this.oid4vciService.createOffer(
             user.entity!.id,
             body,
-            actorKey(resolveAuditActor(user)) ?? undefined,
+            {
+                manages: sidesManagedBy(user.roles),
+                actor: resolveAuditActor(user),
+                requestId: requestMeta?.requestId,
+            },
         );
 
         res.send(values);

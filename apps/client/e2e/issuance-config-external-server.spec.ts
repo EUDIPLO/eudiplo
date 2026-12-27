@@ -3,8 +3,8 @@ import { hasRootCredentials } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant, tenantRequest, type TestTenant } from './support/tenants';
 
-// Saving the issuer settings keeps what the page has no field for: without its session binding, no
-// token of an external authorization server finds its offer.
+// The issuer settings set the session binding of an external authorization server and keep it on
+// other changes: without it, no token of the server finds its offer.
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -62,4 +62,36 @@ test('keeps an external server disabled and bound until it is enabled', async ({
   await expect(enabled).not.toBeChecked();
   await enabled.click();
   expect((await save()).authorizationServers[1]).toEqual({ ...external, enabled: true });
+});
+
+test('binds a new external server and warns while it has no binding claim', async ({ page }) => {
+  await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+  await page.goto('/issuance-config/edit');
+  await page.getByRole('tab', { name: 'Wallet access' }).click();
+  await page.getByRole('button', { name: 'Add authorization server' }).click();
+  await page.getByRole('combobox', { name: 'Type' }).last().click();
+  await page.getByRole('option', { name: 'External' }).click();
+  const server = page.getByRole('region', { name: /^External Authorization Server 3/ });
+  await server.getByRole('textbox', { name: 'ID' }).fill('partner-idp');
+  const claim = server.getByRole('textbox', { name: 'Session binding claim' });
+  const warning = server.getByText('EUDIPLO refuses every access token of this server');
+  await expect(claim).toHaveValue('issuer_state');
+  await expect(warning).toBeHidden();
+
+  await claim.fill('');
+  await expect(warning).toBeVisible();
+  await claim.fill('offer_reference');
+  await expect(warning).toBeHidden();
+
+  // The URL names the panel, so it comes last.
+  await server
+    .getByRole('textbox', { name: 'External Authorization Server URL' })
+    .fill('https://partner.example.com');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Configuration saved successfully')).toBeVisible();
+  const stored = await (await tenantRequest(tenant, 'GET', '/issuer/config')).json();
+  expect(stored.authorizationServers[2]).toMatchObject({
+    id: 'partner-idp',
+    sessionBinding: { method: 'access_token_claim', claim: 'offer_reference' },
+  });
 });

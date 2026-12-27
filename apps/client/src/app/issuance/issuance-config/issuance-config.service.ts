@@ -11,6 +11,39 @@ import {
 import { JwtService } from '../../services/jwt.service';
 import { SIDE_MANAGE_ROLE, SIDE_READ_ROLE } from '../../services/resource-roles';
 
+/** `error` of the backend's own error answers for a tenant's issuer metadata (`WellKnownException`). */
+const WELL_KNOWN_ERROR = 'well_known_error';
+/** `error_description` of that answer; older backends send it with status 500. */
+const MISSING_CONFIG = /Issuance configuration for tenant .* not found/;
+
+/**
+ * `getStoredConfig()` rejects with this when a proxy answered the request for the tenant's
+ * issuer metadata instead of the backend: it is unknown whether the tenant has an issuance
+ * configuration, so nothing was read.
+ */
+export class IssuerMetadataUnanswered extends Error {
+  constructor(status: number) {
+    super(
+      `the backend did not answer the request for the issuer metadata of the tenant (status ${status}), so it is unknown whether the tenant has issuer settings`
+    );
+  }
+}
+
+/**
+ * How a page's lookup in the issuance configuration ended (`lookUpStoredConfig()`):
+ * - `read`: the tenant has one, and it was read;
+ * - `none-stored`: the tenant has none, so nothing references anything;
+ * - `needs-read-role`: the caller lacks `issuance:read`;
+ * - `not-read`: it is unknown whether the tenant has one, so it was not read, and the caller
+ *   manages it and can look in Issuer Settings (`<app-issuance-config-not-read>`).
+ */
+export type IssuanceConfigLookup = 'read' | 'none-stored' | 'needs-read-role' | 'not-read';
+
+/** The result of `lookUpStoredConfig()`; `config` only when it was read. */
+export type IssuanceConfigLookupResult =
+  | { lookup: 'read'; config: IssuanceConfig }
+  | { lookup: Exclude<IssuanceConfigLookup, 'read'>; config?: undefined };
+
 /**
  * Access token lifetime (seconds) applied when an authorization server has no
  * `token.lifetimeSeconds`. The built-in AS issues short-lived (FAPI-style) access tokens.
@@ -58,36 +91,6 @@ export function statusCheckModeLabel(
   }
 }
 
-/**
- * How {@link IssuanceConfigService.getStoredConfig} answered a page that works with the issuance
- * configuration without showing or editing it, such as one that looks for what it references
- * (a trust list, a federation trust anchor) or the dashboard:
- *
- * - `read`: it was read, with a request that stored nothing.
- * - `none-stored`: the tenant has no stored issuance configuration, so there is nothing to read
- *   and nothing in it references anything.
- * - `needs-read-role`: the caller lacks `issuance:read`.
- * - `would-store-default`: the caller has `issuance:manage`, with which
- *   `GET /api/issuer/config` stores the default configuration for a tenant that has none, and
- *   the issuer metadata did not tell whether the tenant has one. The page does not read it: it
- *   says so with `<app-issuance-config-not-read>`, which links to the issuance configuration,
- *   and leaves the answer to the backend, which names a reference when it refuses a change.
- */
-export type IssuanceConfigLookup =
-  'read' | 'none-stored' | 'needs-read-role' | 'would-store-default';
-
-/** The answer of {@link IssuanceConfigService.getStoredConfig}; `config` only for `read`. */
-export type StoredIssuanceConfig =
-  | { lookup: 'read'; config: IssuanceConfig }
-  | { lookup: Exclude<IssuanceConfigLookup, 'read'>; config?: undefined };
-
-/**
- * `error` of the 404 the issuer metadata endpoint answers for a tenant without a stored
- * issuance configuration (`WellKnownException` in the backend). Another 404, such as one of a
- * proxy that does not route the path, says nothing about the tenant.
- */
-const WELL_KNOWN_ERROR = 'well_known_error';
-
 @Injectable({
   providedIn: 'root',
 })
@@ -95,61 +98,89 @@ export class IssuanceConfigService {
   private readonly jwtService = inject(JwtService);
 
   /**
-   * The issuance configuration, for a page that shows or edits it and for the two forms that
-   * need its settings to work (offer, credential configuration). With `issuance:manage` the
-   * request stores the default configuration for a tenant that has none, so any other page
-   * uses {@link getStoredConfig}.
+   * The issuance configuration, for a page where the user sets up or uses issuance: the issuer
+   * settings and the offer form. For a caller with `issuance:manage` the backend stores the
+   * default first when the tenant has none, so a page that only looks something up in the
+   * configuration should call `getStoredConfig()`.
    */
   getConfig() {
     return issuanceConfigControllerGetIssuanceConfigurations().then((response) => response.data);
   }
 
   /**
-   * Whether the tenant has a stored issuance configuration, from its public issuer metadata.
-   * The backend answers 404 until one is stored. The request changes nothing. Undefined when
-   * the answer does not tell: no tenant, an answer that is not the backend's, such as the page
-   * a web server sends for an unknown path, or the backend's 500, which it sends for a broken
-   * setup behind a stored configuration but also when the lookup itself fails. Rejects when
-   * the request gets no answer, as any other request to an unreachable backend.
+   * The tenant's stored issuance configuration, or undefined when it has none, for a page that
+   * only looks something up in it, such as the dashboard. Unlike `getConfig()` it never stores
+   * the default, whatever the caller's roles: it reads only a configuration that exists.
    */
-  async isStored(): Promise<boolean | undefined> {
+  async getStoredConfig(): Promise<IssuanceConfig | undefined> {
     const tenantId = this.jwtService.getTenantId();
-    if (!tenantId) return undefined;
-    const { data, response, error } = await client.get<unknown, unknown, false>({
-      url: '/.well-known/openid-credential-issuer/issuers/{tenantId}',
-      path: { tenantId },
-      headers: { Accept: 'application/json' },
-      // A cached 404 would hide a configuration stored since.
-      cache: 'no-store',
-      throwOnError: false,
-    });
-    if (!response) throw error;
-    if (response.ok) {
-      // The metadata of this tenant, which only the backend sends.
-      const issuer = (data as { credential_issuer?: unknown } | undefined)?.credential_issuer;
-      return typeof issuer === 'string' && issuer.endsWith(`/issuers/${tenantId}`)
-        ? true
-        : undefined;
-    }
-    // Only the backend's own 404 tells: a proxy's says nothing about the tenant.
-    const code = (error as { error?: unknown } | undefined)?.error;
-    return response.status === 404 && code === WELL_KNOWN_ERROR ? false : undefined;
+    // Without a tenant there is nothing the read could store; the backend refuses it.
+    if (tenantId === null || (await this.hasStoredConfig(tenantId))) return this.getConfig();
+    return undefined;
   }
 
   /**
-   * The issuance configuration for a page that does not show or edit it, read only when that
-   * stores nothing: after {@link isStored} found one, or, when that did not tell, for a caller
-   * without `issuance:manage`, whose request stores nothing. A tenant without a stored one is
-   * not read at all. A request that fails rejects.
+   * Whether the tenant has a stored issuance configuration, from its public issuer metadata:
+   * the backend answers 404 until the configuration exists and builds the metadata from it
+   * afterwards, which is the first thing it reads for that. No management endpoint says so without storing the default for a caller with
+   * `issuance:manage`. Stricter than `isMissingIssuanceConfig` of the credential catalog, which
+   * takes any 404 for a tenant that issues nothing: a wrong "none" here hides the settings, and a
+   * wrong "exists" stores them.
    */
-  async getStoredConfig(): Promise<StoredIssuanceConfig> {
-    if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return { lookup: 'needs-read-role' };
-    const stored = await this.isStored();
-    if (stored === false) return { lookup: 'none-stored' };
-    if (stored === undefined && this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)) {
-      return { lookup: 'would-store-default' };
+  private async hasStoredConfig(tenantId: string): Promise<boolean> {
+    const { data, response, error } = await client.get({
+      url: '/.well-known/openid-credential-issuer/issuers/{tenantId}',
+      path: { tenantId },
+      headers: { Accept: 'application/json' },
+      throwOnError: false,
+    });
+    // Only the backend's own answers say so: a proxy can answer 200 with the Web Client's page
+    // for a path it does not forward, and 404 for one it does not know.
+    if (
+      response?.ok &&
+      typeof (data as { credential_issuer?: unknown } | undefined)?.credential_issuer === 'string'
+    ) {
+      return true;
     }
-    return { lookup: 'read', config: await this.getConfig() };
+    const answer = error as { error?: unknown; error_description?: unknown } | undefined;
+    if (response && answer?.error === WELL_KNOWN_ERROR) {
+      // Older backends answer 500 for a missing configuration and name it in the description.
+      const missing =
+        response.status === 404 ||
+        (typeof answer.error_description === 'string' &&
+          MISSING_CONFIG.test(answer.error_description));
+      // Any other error is metadata the backend cannot build from the stored configuration,
+      // such as an authorization server it cannot reach: the configuration is there to read.
+      return !missing;
+    }
+    // Not answered: the caller reports it like any other request the backend did not answer.
+    if (!response) throw error;
+    // Answered by a proxy: nothing is known, and a read could store the default. An error without
+    // status code, as a retry helps once the proxy lets the request through.
+    throw new IssuerMetadataUnanswered(response.status);
+  }
+
+  /**
+   * `getStoredConfig()` for a page that looks for what the issuance configuration references,
+   * such as a trust list or a federation trust anchor, and says where the answer is when it
+   * could not look. Sends nothing without `issuance:read`. When it is unknown whether the
+   * tenant has a configuration, a caller with `issuance:manage` gets `not-read` and the page
+   * points to Issuer Settings; any other failure rejects.
+   */
+  async lookUpStoredConfig(): Promise<IssuanceConfigLookupResult> {
+    if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return { lookup: 'needs-read-role' };
+    try {
+      const config = await this.getStoredConfig();
+      return config ? { lookup: 'read', config } : { lookup: 'none-stored' };
+    } catch (error) {
+      if (
+        error instanceof IssuerMetadataUnanswered &&
+        this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)
+      ) {
+        return { lookup: 'not-read' };
+      }
+      throw error;
+    }
   }
 
   /**

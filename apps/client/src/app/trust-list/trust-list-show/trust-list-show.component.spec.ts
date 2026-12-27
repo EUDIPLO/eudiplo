@@ -17,6 +17,7 @@ import { TrustListShowComponent } from './trust-list-show.component';
 import { expectAvailable, expectUnavailable } from '../../common/unavailable-action.testing';
 import { grantEveryRole } from '../../common/role-lock.testing';
 import { effectiveRoles } from '../../services/role-grants';
+import { answerIssuerMetadata } from '../../issuance/issuance-config/issuance-config.testing';
 
 // The tests are about what the actions do; role locks have their own tests.
 beforeEach(() => grantEveryRole());
@@ -341,15 +342,14 @@ describe('TrustListShowComponent references', () => {
             hasRole: (role: Role | Role[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
             canUseConfigPortability: () => false,
+            getTenantId: () => 'tenant',
           },
         },
       ],
     }).compileComponents();
     // The real service decides whether the issuance configuration is read at all.
     const stored = loaders.issuanceConfigStored ?? true;
-    vi.spyOn(TestBed.inject(IssuanceConfigService), 'isStored').mockResolvedValue(
-      stored === 'unknown' ? undefined : stored
-    );
+    answerIssuerMetadata(TestBed.inject(IssuanceConfigService), stored);
     vi.spyOn(TestBed.inject(IssuanceConfigService), 'getConfig').mockImplementation(
       (loaders.issuanceConfig ?? (async () => undefined)) as never
     );

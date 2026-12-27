@@ -15,6 +15,9 @@ import {
   DashboardPreferencesService,
 } from './dashboard-preferences.service';
 
+/** The tenant's public issuer metadata, which says whether the tenant has issuer settings. */
+const issuerMetadata = '/.well-known/openid-credential-issuer/issuers/acme';
+
 const statusCounts = (counts: Record<string, number> = {}) => ({
   active: 0,
   fetched: 0,
@@ -33,6 +36,8 @@ describe('DashboardComponent', () => {
   let callerLoaded: boolean;
   let loadCaller: ReturnType<typeof vi.fn>;
   let responses: Record<string, unknown>;
+  /** HTTP status per path whose answer is not 200; a path without answer fails with 500. */
+  let statuses: Record<string, number>;
   let requests: string[];
   let fixture: ComponentFixture<DashboardComponent>;
   let grafanaEnabled: boolean;
@@ -77,10 +82,9 @@ describe('DashboardComponent', () => {
     responses = {
       '/api/key-chain/providers/health': [],
       // The tenant has issuer settings, so the dashboard reads them.
-      '/.well-known/openid-credential-issuer/issuers/acme': {
-        credential_issuer: 'http://localhost:3000/issuers/acme',
-      },
+      [issuerMetadata]: { credential_issuer: 'http://localhost:3000/issuers/acme' },
     };
+    statuses = {};
     requests = [];
     client.setConfig({
       baseUrl: 'http://localhost:3000',
@@ -105,7 +109,7 @@ describe('DashboardComponent', () => {
           };
         }
         return new Response(JSON.stringify(body ?? { statusCode: 500 }), {
-          status: body === undefined ? 500 : 200,
+          status: statuses[url.pathname] ?? (body === undefined ? 500 : 200),
           headers: { 'Content-Type': 'application/json' },
         });
       }),
@@ -495,6 +499,100 @@ describe('DashboardComponent', () => {
 
     expect(page.querySelectorAll('.setup-step')).toHaveLength(2);
     expect(text(page.querySelector('.setup-progress'))).toBe('1 of 2 steps done');
+  });
+
+  describe('on a tenant without issuer settings', () => {
+    beforeEach(() => {
+      responses[issuerMetadata] = { statusCode: 404, error: 'well_known_error' };
+      statuses[issuerMetadata] = 404;
+      responses['/api/session'] = { items: [], total: 0, page: 1, pageSize: 5, totalPages: 0 };
+      responses['/api/session/stats'] = {};
+      responses['/api/key-chain'] = [
+        {
+          id: 'access',
+          usageType: 'access',
+          activeCertificate: { pem: 'pem', notAfter: '2999-01-01T00:00:00.000Z' },
+        },
+      ];
+      responses['/api/issuer/credentials'] = [{ id: 'pid' }];
+    });
+
+    it('sends a manager from the setup guide to the issuer settings form without reading them', async () => {
+      roles = ['issuance:manage'];
+
+      const page = await render();
+
+      // The read would store the default settings.
+      expect(requests).not.toContain('/api/issuer/config');
+      expect(text(page.querySelector('.subtitle'))).toBe('Setup incomplete');
+      const step = Array.from(page.querySelectorAll('.setup-step')).find(
+        (item) => text(item.querySelector('strong')) === 'Issuer Settings'
+      );
+      expect(step?.classList.contains('completed')).toBe(false);
+      const configure = step?.querySelector('a');
+      expect(text(configure ?? null)).toBe('settings Configure');
+      expect(configure?.getAttribute('href')).toBe('/issuance-config/edit');
+      expect(text(page.querySelector('.setup-progress'))).toBe('3 of 4 steps done');
+      expect(text(page.querySelector('#issue-track-heading .status-badge'))).toBe(
+        'No issuer settings'
+      );
+      expect(page.querySelector('.action-issue')?.getAttribute('aria-disabled')).toBe('true');
+      // The setup guide has the link, so the hint does not repeat it.
+      expect(text(page.querySelector('.actions-hint'))).toBe(
+        'info Issuance is blocked: No issuer settings.'
+      );
+    });
+
+    // No setup guide once verification is set up, so the hint itself links to the form.
+    it('links a manager of a tenant that already verifies to the issuer settings form', async () => {
+      roles = ['issuance:manage', 'presentation:manage'];
+      responses['/api/verifier/config'] = [{ id: 'pid' }];
+      responses['/api/trust-list'] = [];
+
+      const page = await render();
+
+      expect(requests).not.toContain('/api/issuer/config');
+      expect(page.querySelector('.setup-card')).toBeNull();
+      const hint = page.querySelector('.actions-hint');
+      expect(text(hint)).toBe(
+        'info Issuance is blocked: No issuer settings. Configure issuer settings'
+      );
+      expect(hint?.querySelector('a')?.getAttribute('href')).toBe('/issuance-config/edit');
+    });
+
+    it('tells an issuance:offer user whom to ask', async () => {
+      roles = ['issuance:offer'];
+
+      const page = await render();
+
+      expect(requests).not.toContain('/api/issuer/config');
+      expect(page.querySelector('.setup-card')).toBeNull();
+      expect(page.querySelector('.action-issue')?.getAttribute('aria-disabled')).toBe('true');
+      expect(text(page.querySelector('.actions-hint'))).toBe(
+        'info Issuance is blocked: No issuer settings; ask a user with issuance:manage to configure them.'
+      );
+    });
+  });
+
+  it('ticks the issuer settings step of a tenant that has them', async () => {
+    roles = ['issuance:manage'];
+    responses['/api/key-chain'] = [
+      {
+        id: 'access',
+        usageType: 'access',
+        activeCertificate: { pem: 'pem', notAfter: '2999-01-01T00:00:00.000Z' },
+      },
+    ];
+    responses['/api/issuer/credentials'] = [];
+    responses['/api/issuer/config'] = { id: 'config' };
+
+    const page = await render();
+
+    const step = Array.from(page.querySelectorAll('.setup-step')).find(
+      (item) => text(item.querySelector('strong')) === 'Issuer Settings'
+    );
+    expect(step?.classList.contains('completed')).toBe(true);
+    expect(step?.querySelector('a')).toBeNull();
   });
 
   it('tells issuance:offer users whom to ask for what blocks issuance', async () => {

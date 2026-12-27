@@ -76,7 +76,7 @@ export function trustListOtherSideReason(
 /**
  * What the issuance side holds that references the list; a request that fails finds nothing,
  * and so does the issuance configuration when it is not read
- * (`IssuanceConfigService.getStoredConfig`).
+ * (`IssuanceConfigService.lookUpStoredConfig`).
  */
 async function issuanceReferences(
   injector: Injector,
@@ -98,13 +98,13 @@ async function issuanceReferences(
 
 /**
  * Whether the stored issuance configuration checks wallet attestations against the list, and
- * how the lookup ended (`IssuanceConfigService.getStoredConfig`). Rejects when the read fails.
+ * how the lookup ended (`IssuanceConfigService.lookUpStoredConfig`). Rejects when the read fails.
  */
 export async function lookUpIssuanceConfigReference(
   issuanceConfigService: IssuanceConfigService,
   list: ManagedTrustList
 ): Promise<{ lookup: IssuanceConfigLookup; references: boolean }> {
-  const { lookup, config } = await issuanceConfigService.getStoredConfig();
+  const { lookup, config } = await issuanceConfigService.lookUpStoredConfig();
   return {
     lookup,
     references: issuanceConfigReferencesTrustList(

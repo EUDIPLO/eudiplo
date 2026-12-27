@@ -10,7 +10,7 @@ import type {
     CredentialClaimsResult,
 } from "../../../../configuration/credentials/domain/credential-claims.js";
 import type { CredentialConfigurationRepository } from "../../../../configuration/credentials/ports/credential-configuration.repository.js";
-import type { WebhookEndpointOfferUse } from "../../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
+import type { IssuanceWebhookEndpoints } from "../../ports/issuance-webhook-endpoints.js";
 import { boundAuthorizationDetails } from "../domain/authorization-details.js";
 import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 
@@ -20,9 +20,10 @@ export interface SealedClaims {
     /** `valid_until` (ISO 8601) of the claims, where the source gave one. */
     validUntil?: Record<string, string>;
     /**
-     * The session's webhook endpoint, when it is marked as used by offers.
-     * The token outlives the session, so it must not carry an ID that
-     * somebody else may still create an endpoint under.
+     * The session's webhook endpoint, when it is kept for the issuance
+     * side ({@link ResolveSealedClaims.markedEndpoint}). The token outlives
+     * the session, so it must not carry an ID that somebody else may still
+     * create an endpoint under, or one of the presentation side.
      */
     webhookEndpointId?: string;
 }
@@ -51,15 +52,16 @@ export class ResolveSealedClaims {
             CredentialConfigurationRepository,
             "findForTenant"
         >,
-        private readonly webhookEndpointUse: Pick<
-            WebhookEndpointOfferUse,
-            "mark"
+        private readonly endpoints: Pick<
+            IssuanceWebhookEndpoints,
+            "usableForRenewal"
         >,
     ) {}
 
     /**
-     * Marks the session's webhook endpoint as used by offers: the token
-     * names it for as long as it is valid.
+     * Keeps the session's webhook endpoint for the issuance side, which
+     * records that side on an endpoint without one and marks its ID as
+     * used by offers: the token names it for as long as it is valid.
      *
      * Subject-binding records are only set on `session`: the caller stores
      * them once the request redeemed its code.
@@ -117,16 +119,17 @@ export class ResolveSealedClaims {
     }
 
     /**
-     * The endpoint ID when it is marked as used by offers, otherwise
-     * `undefined`. Marks an endpoint created after the offer, or named by a
-     * refresh token sealed before there were marks.
+     * The endpoint ID when it is kept for the issuance side, otherwise
+     * `undefined`: not one without an endpoint, and not one recorded for
+     * the presentation side alone. Keeps an endpoint created after the
+     * offer, or named by a refresh token sealed before endpoints were kept.
      */
     async markedEndpoint(
         tenantId: string,
         webhookEndpointId: string | undefined,
     ): Promise<string | undefined> {
         return webhookEndpointId &&
-            (await this.webhookEndpointUse.mark(tenantId, webhookEndpointId))
+            (await this.endpoints.usableForRenewal(tenantId, webhookEndpointId))
             ? webhookEndpointId
             : undefined;
     }
@@ -210,12 +213,29 @@ function validUntilFor(
         : {};
 }
 
+/**
+ * The renewal session without the webhook endpoint of its grant, for a
+ * refresh that asks {@link ResolveSealedClaims.markedEndpoint} only once
+ * its checks passed. The grant, and so the token, keeps `wh`: later
+ * renewals ask again.
+ */
+export function withoutWebhookEndpoint(renewal: NewSession): NewSession {
+    const { webhookEndpointId: _session, ...rest } = renewal;
+    if (!rest.credentialPayload) return rest;
+    const { webhookEndpointId: _offer, ...credentialPayload } =
+        rest.credentialPayload;
+    return { ...rest, credentialPayload };
+}
+
 /** What a refresh checks and the renewal session keeps. */
 export interface RenewalBindings {
     dpopJkt?: string;
     clientKeyJkt?: string;
     walletInstanceStatus?: NonNullable<SessionData["walletInstanceStatus"]>;
-    /** `wh` of the grant, checked by {@link ResolveSealedClaims.markedEndpoint}. */
+    /**
+     * `wh` of the grant, checked by {@link ResolveSealedClaims.markedEndpoint}
+     * before the session is stored.
+     */
     webhookEndpointId: string | undefined;
 }
 

@@ -33,7 +33,15 @@ describe('WebhookEndpointListComponent', () => {
     TestBed.resetTestingModule();
   });
 
-  async function render(service: Record<string, unknown>, options: { canManage?: boolean } = {}) {
+  async function render(
+    service: Record<string, unknown>,
+    options: { canManage?: boolean; roles?: string[] } = {}
+  ) {
+    // With `roles`, the caller has exactly these; else every role or none.
+    const hasRole = (role: string | string[]) =>
+      options.roles
+        ? [role].flat().some((r) => options.roles!.includes(r))
+        : (options.canManage ?? true);
     const snackBar = { open: vi.fn() };
     TestBed.configureTestingModule({
       imports: [WebhookEndpointListComponent],
@@ -43,7 +51,7 @@ describe('WebhookEndpointListComponent', () => {
           provide: WebhookEndpointService,
           useValue: { getDelivery: async () => ({ pausedAt: null }), ...service },
         },
-        { provide: JwtService, useValue: { hasRole: () => options.canManage ?? true } },
+        { provide: JwtService, useValue: { hasRole } },
         { provide: MatSnackBar, useValue: snackBar },
         ownership,
       ],
@@ -271,6 +279,25 @@ describe('WebhookEndpointListComponent', () => {
     ).toBe('true');
     await denied.fixture.componentInstance.deleteEndpoint(audit as never);
     expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('locks Edit and Delete of an endpoint recorded for a side the caller does not manage', async () => {
+    const { element } = await render(
+      {
+        getAll: async () => [
+          { ...orders, sides: ['presentation'] },
+          { ...audit, sides: ['issuance'] },
+        ],
+      },
+      { roles: ['issuance:manage'] }
+    );
+    const locked = (label: string) =>
+      element.querySelector(`[aria-label="${label}"]`)?.getAttribute('aria-disabled') === 'true';
+
+    expect(locked('Edit webhook endpoint Order events')).toBe(true);
+    expect(locked('Delete webhook endpoint Order events')).toBe(true);
+    expect(locked('Edit webhook endpoint Audit trail')).toBe(false);
+    expect(locked('Delete webhook endpoint Audit trail')).toBe(false);
   });
 
   it('marks the endpoints whose deliveries are paused with a Paused chip', async () => {

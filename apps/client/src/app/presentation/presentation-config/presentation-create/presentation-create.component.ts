@@ -49,7 +49,11 @@ import {
 } from '@eudiplo/sdk-core';
 import { PresentationManagementService } from '../presentation-management.service';
 import { MatDialog } from '@angular/material/dialog';
-import { JsonViewDialogComponent } from '../../../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
+import { presentationSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
+import {
+  JsonViewDialogComponent,
+  type JsonViewDialogData,
+} from '../../../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
 import { TenantCredentialCatalogService } from '../issuer-metadata-browser/tenant-credential-catalog.service';
 import type { NormalizedCredential } from '../issuer-metadata-browser/issuer-metadata.service';
 import {
@@ -903,7 +907,12 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
         jsonData: currentConfig,
         readonly: false,
         schema: presentationConfigSchema,
-      },
+        resource: {
+          kind: 'PresentationConfig',
+          id: this.create ? undefined : this.route.snapshot.params['id'],
+        },
+        settingsNotInForm: presentationSettingsNotInForm,
+      } satisfies JsonViewDialogData,
       disableClose: true,
       minWidth: '60vw',
       maxWidth: '95vw',

@@ -8,7 +8,10 @@ import { ConfigMigrationService } from "../../platform/config-portability/config
 import { ConfigResourceRegistry } from "../../platform/config-portability/config-resource.registry.js";
 import { TenantVariableNamespaceRegistry } from "../../platform/secrets/application/tenant-variable-namespaces.js";
 import {
-    TENANT_DELETING,
+    DELETE_CLAIM_MS,
+    deleteClaim,
+    TenantDeleteRunning,
+    TenantDeleteSuperseded,
     TenantIdentitiesRemain,
     TenantVariablePrefixTaken,
 } from "./domain/tenant-data.js";
@@ -217,8 +220,10 @@ describe("TenantService variable prefixes", () => {
         save: ReturnType<typeof vi.fn>;
         findById: ReturnType<typeof vi.fn>;
         getForToken: ReturnType<typeof vi.fn>;
+        replaceTokensValidAfter: ReturnType<typeof vi.fn>;
         update: ReturnType<typeof vi.fn>;
         delete: ReturnType<typeof vi.fn>;
+        deleteClaimed: ReturnType<typeof vi.fn>;
     };
     let service: TenantService;
     /** The stored tenants, as the database holds them. */
@@ -238,10 +243,12 @@ describe("TenantService variable prefixes", () => {
             }),
             findById: vi.fn(async (id: string) => stored.get(id) ?? null),
             getForToken: vi.fn(async () => ({ tokensValidAfter: null })),
+            replaceTokensValidAfter: vi.fn(async () => true),
             update: vi.fn(async () => undefined),
             delete: vi.fn(async (id: string) => {
                 stored.delete(id);
             }),
+            deleteClaimed: vi.fn(async (id: string) => stored.delete(id)),
         };
         service = new TenantService(
             noAccounts as never,
@@ -468,6 +475,8 @@ describe("TenantService and a deleted tenant's ID", () => {
     const operator = { client: { clientId: "root" } } as never;
     const NOW = new Date("2026-03-01T10:15:30.250Z");
     let stored: Set<string>;
+    /** `tokensValidAfter` of the tenant. */
+    let limit: Date | null;
     let calls: string[];
     let clients: Record<string, ReturnType<typeof vi.fn>>;
     let users: Record<string, ReturnType<typeof vi.fn>>;
@@ -479,7 +488,13 @@ describe("TenantService and a deleted tenant's ID", () => {
     beforeEach(() => {
         vi.useFakeTimers({ now: NOW });
         stored = new Set();
+        limit = null;
         calls = [];
+        const sameLimit = (value: Date | null) =>
+            limit?.getTime() === value?.getTime();
+        const setLimit = (value: Date | null) => {
+            limit = value;
+        };
         const step = <T>(name: string, result: T) =>
             vi.fn(async () => {
                 calls.push(name);
@@ -522,8 +537,17 @@ describe("TenantService and a deleted tenant's ID", () => {
             }),
             getForToken: vi.fn(async (id: string) => ({
                 tenant: { id },
-                tokensValidAfter: null,
+                tokensValidAfter: limit,
             })),
+            replaceTokensValidAfter: vi.fn(
+                async (_id: string, expected: Date | null, next: Date | null) =>
+                    sameLimit(expected) && (setLimit(next), true),
+            ),
+            deleteClaimed: vi.fn(
+                async (id: string, claim: Date) =>
+                    sameLimit(claim) &&
+                    (calls.push("delete"), stored.delete(id)),
+            ),
         };
         service = new TenantService(
             clients as never,
@@ -584,22 +608,23 @@ describe("TenantService and a deleted tenant's ID", () => {
         },
     );
 
+    const accessWithTokenOf = (issuedAt: Date) =>
+        service.getTenantOfToken("acme", issuedAt.getTime() / 1000);
+    /** An unfinished delete that no longer shows a sign of life. */
+    const interruptedClaim = () =>
+        deleteClaim(new Date(NOW.getTime() - DELETE_CLAIM_MS));
+
     test.each([
-        ["", null],
-        [" with an earlier limit on tokens", new Date(5)],
-        [" after a crashed delete", TENANT_DELETING],
+        ["", () => null],
+        [" with an earlier limit on tokens", () => new Date(5)],
+        [" after an interrupted delete", interruptedClaim],
     ])(
         "refuses the tenant's tokens while its accounts are removed, and older ones after a failure%s",
         async (_name, before) => {
             stored.add("acme");
-            repository.getForToken.mockResolvedValue({
-                tenant: { id: "acme" },
-                tokensValidAfter: before,
-            });
+            limit = before();
             clients.removeTenantClients.mockImplementation(async () => {
-                expect(repository.update).toHaveBeenLastCalledWith("acme", {
-                    tokensValidAfter: TENANT_DELETING,
-                });
+                await expect(accessWithTokenOf(NOW)).resolves.toBe("deleting");
                 throw new Error("Keycloak down");
             });
 
@@ -607,43 +632,37 @@ describe("TenantService and a deleted tenant's ID", () => {
                 service.deleteTenant("acme", operator),
             ).rejects.toThrow("Keycloak down");
 
-            expect(repository.update).toHaveBeenLastCalledWith("acme", {
-                tokensValidAfter: NOW,
-            });
+            expect(limit).toEqual(NOW);
         },
     );
 
     test.each([
         // With Keycloak, tokens of the removed accounts must stay refused.
-        ["files", 2, null, NOW],
-        ["row", 2, null, NOW],
+        ["files", 2, "no limit", () => null, NOW],
+        ["row", 2, "no limit", () => null, NOW],
         // Other providers keep the accounts, so their tokens work as before.
-        ["files", 0, null, null],
-        ["row", 0, new Date(5), new Date(5)],
-        ["row", 0, TENANT_DELETING, NOW],
+        ["files", 0, "no limit", () => null, null],
+        ["row", 0, "a limit", () => new Date(5), new Date(5)],
+        ["row", 0, "an interrupted delete", interruptedClaim, NOW],
     ])(
-        "gives access back when deleting the tenant's %s fails after %d accounts were removed (limit %s, then %s)",
-        async (part, removed, before, after) => {
+        "gives access back when deleting the tenant's %s fails after %d accounts were removed (before: %s)",
+        async (part, removed, _name, before, after) => {
             stored.add("acme");
+            limit = before();
             clients.removeTenantClients.mockResolvedValue(removed);
             users.removeTenantUsers.mockResolvedValue(0);
-            repository.getForToken.mockResolvedValue({
-                tenant: { id: "acme" },
-                tokensValidAfter: before,
-            });
-            const failing = part === "files" ? files : repository;
-            const method = part === "files" ? "deleteByTenant" : "delete";
-            failing[method].mockRejectedValueOnce(new Error("storage down"));
+            const failing =
+                part === "files"
+                    ? files.deleteByTenant
+                    : repository.deleteClaimed;
+            failing.mockRejectedValueOnce(new Error("storage down"));
 
             await expect(
                 service.deleteTenant("acme", operator),
             ).rejects.toThrow("storage down");
 
             expect(stored.has("acme")).toBe(true);
-            expect(repository.update.mock.calls).toEqual([
-                ["acme", { tokensValidAfter: TENANT_DELETING }],
-                ["acme", { tokensValidAfter: after }],
-            ]);
+            expect(limit).toEqual(after);
             expect(auditLog.record).not.toHaveBeenCalled();
 
             await service.deleteTenant("acme", operator);
@@ -653,10 +672,12 @@ describe("TenantService and a deleted tenant's ID", () => {
 
     test("reports why the delete failed when access cannot be given back either", async () => {
         stored.add("acme");
-        files.deleteByTenant.mockRejectedValue(new Error("storage down"));
-        repository.update
-            .mockResolvedValueOnce(undefined)
-            .mockRejectedValueOnce(new Error("db down"));
+        files.deleteByTenant.mockImplementation(async () => {
+            repository.replaceTokensValidAfter.mockRejectedValue(
+                new Error("db down"),
+            );
+            throw new Error("storage down");
+        });
         const error = vi
             .spyOn(Logger.prototype, "error")
             .mockImplementation(() => undefined);
@@ -670,15 +691,133 @@ describe("TenantService and a deleted tenant's ID", () => {
         }
     });
 
-    test("refuses every token of a tenant that is being deleted", async () => {
-        repository.getForToken.mockResolvedValue({
-            tenant: { id: "acme" },
-            tokensValidAfter: TENANT_DELETING,
+    test("refuses a second delete while one runs, which changes nothing", async () => {
+        stored.add("acme");
+        files.deleteByTenant.mockImplementationOnce(async () => {
+            calls = [];
+            const claim = limit;
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toBeInstanceOf(TenantDeleteRunning);
+            expect(calls).toEqual([]);
+            expect(limit).toBe(claim);
+            throw new Error("storage down");
+        });
+
+        await expect(service.deleteTenant("acme", operator)).rejects.toThrow(
+            "storage down",
+        );
+        expect(limit).toEqual(NOW);
+    });
+
+    test("lets only one of two deletes that start together remove accounts", async () => {
+        stored.add("acme");
+        files.deleteByTenant.mockRejectedValue(new Error("storage down"));
+
+        const results = await Promise.allSettled([
+            service.deleteTenant("acme", operator),
+            service.deleteTenant("acme", operator),
+        ]);
+
+        const reasons = results.map(
+            (result) => (result as PromiseRejectedResult).reason,
+        );
+        expect(
+            reasons.filter((reason) => reason instanceof TenantDeleteRunning),
+        ).toHaveLength(1);
+        expect(calls.filter((call) => call === "clients")).toHaveLength(1);
+        expect(limit).toEqual(NOW);
+    });
+
+    test("keeps other deletes away for as long as the delete makes progress", async () => {
+        stored.add("acme");
+        const almost = DELETE_CLAIM_MS - 1;
+        const refusesAnother = async () => {
+            vi.setSystemTime(Date.now() + almost);
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toBeInstanceOf(TenantDeleteRunning);
+        };
+        const slowly = async (_id: string, onProgress: () => Promise<void>) => {
+            for (let batch = 0; batch < 3; batch++) {
+                await refusesAnother();
+                await onProgress();
+            }
+            await refusesAnother();
+            return 1;
+        };
+        clients.removeTenantClients.mockImplementationOnce(slowly);
+        users.removeTenantUsers.mockImplementationOnce(slowly);
+        files.deleteByTenant.mockImplementationOnce(refusesAnother);
+
+        await service.deleteTenant("acme", operator);
+        expect(stored.has("acme")).toBe(false);
+    });
+
+    test.each([
+        ["another delete took it over", () => deleteClaim(new Date())],
+        ["its ID was given to a new tenant", () => new Date(7)],
+    ])(
+        "a stale delete leaves the tenant alone once %s",
+        async (_name, current) => {
+            stored.add("acme");
+            let taken: Date | undefined;
+            clients.removeTenantClients.mockImplementationOnce(async () => {
+                vi.setSystemTime(Date.now() + DELETE_CLAIM_MS);
+                taken = limit = current();
+                return 1;
+            });
+
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toBeInstanceOf(TenantDeleteSuperseded);
+
+            expect(limit).toBe(taken);
+            expect(stored.has("acme")).toBe(true);
+            expect(calls).toEqual([]);
+        },
+    );
+
+    test("keeps a tenant re-created while the stale delete removed its files", async () => {
+        stored.add("acme");
+        files.deleteByTenant.mockImplementationOnce(async () => {
+            limit = null;
         });
 
         await expect(
-            service.getTenantOfToken("acme", NOW.getTime() / 1000 + 60),
+            service.deleteTenant("acme", operator),
+        ).rejects.toBeInstanceOf(TenantDeleteSuperseded);
+        expect(stored.has("acme")).toBe(true);
+        expect(limit).toBeNull();
+    });
+
+    test("gives access back when a renewal of the claim fails", async () => {
+        stored.add("acme");
+        clients.removeTenantClients.mockImplementationOnce(async () => {
+            repository.replaceTokensValidAfter.mockRejectedValueOnce(
+                new Error("db down"),
+            );
+            return 1;
+        });
+
+        await expect(service.deleteTenant("acme", operator)).rejects.toThrow(
+            "db down",
+        );
+        expect(limit).toEqual(NOW);
+    });
+
+    test("refuses every token of a tenant whose delete was interrupted", async () => {
+        limit = interruptedClaim();
+
+        await expect(
+            accessWithTokenOf(new Date(NOW.getTime() + 60_000)),
         ).resolves.toBe("deleting");
+    });
+
+    test("removes only accounts for an ID without a tenant", async () => {
+        await service.deleteTenant("acme", operator);
+
+        expect(calls).toEqual(["clients", "users"]);
     });
 
     test.each([

@@ -24,6 +24,7 @@ import {
 import { errors as joseErrors } from "jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
+import { referencedByOtherSide } from "../../../auth/roles/shared-resource-access.js";
 import { EncryptionService } from "../../../crypto/encryption/encryption.service.js";
 import { digestOf } from "../../../event-register/domain/digest.js";
 import {
@@ -129,6 +130,10 @@ import {
 } from "./exceptions/index.js";
 import { NonceService } from "./nonce.service.js";
 import { Oid4vciSdkFactory } from "./oid4vci-sdk.factory.js";
+import {
+    type OfferCreator,
+    WebhookEndpointOfOtherSide,
+} from "./ports/issuance-webhook-endpoints.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
 
 /**
@@ -213,15 +218,21 @@ export class Oid4vciService {
     async createOffer(
         tenantId: string,
         body: OfferRequestDto,
-        createdBy?: string,
+        creator: OfferCreator,
     ): Promise<OfferResponse> {
         try {
             return await this.createCredentialOffer.execute(
                 tenantId,
                 body,
-                createdBy,
+                creator,
             );
         } catch (error) {
+            // Naming the endpoint in an offer is a change of it.
+            if (error instanceof WebhookEndpointOfOtherSide)
+                throw referencedByOtherSide(
+                    `Webhook endpoint ${JSON.stringify(error.endpointId)}`,
+                    error.side,
+                );
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
             if (

@@ -23,7 +23,7 @@ import {
   getApiKeySecretRef,
   type LooseAuth,
 } from '../../common/auth-display.util';
-import { JwtService } from '../../services/jwt.service';
+import { JwtService, type Role } from '../../services/jwt.service';
 import { SECRET_ROLES } from '../../secrets/secret.service';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
@@ -43,7 +43,11 @@ import {
   webhookEventLabel,
 } from '../webhook-events';
 import { RoleLockDirective } from '../../common/role-lock.directive';
-import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import {
+  ENDPOINT_SIDES,
+  rolesToChangeEndpoint,
+  sideRecordedByChange,
+} from '../webhook-endpoint-sides';
 import { countEvents, WEBHOOK_EVENT_READ_ROLES } from '../webhook-delivery';
 import {
   WebhookSigningSecretDialogComponent,
@@ -73,8 +77,13 @@ import { DocsLinkComponent } from '../../docs/docs-link.component';
   styleUrl: './webhook-endpoint-show.component.scss',
 })
 export class WebhookEndpointShowComponent implements OnInit {
-  /** Creating, changing and deleting it needs issuance:manage or presentation:manage; reading needs less. */
-  readonly writeRoles = SHARED_WRITE_ROLES;
+  /**
+   * The roles that allow changing the endpoint: the manage role of a recorded
+   * side the caller lacks, else either manage role.
+   */
+  get writeRoles(): readonly Role[] {
+    return rolesToChangeEndpoint(this.endpoint, this.hasRole);
+  }
   /** Reading the endpoint's events needs the roles that read their sessions. */
   readonly eventReadRoles = WEBHOOK_EVENT_READ_ROLES;
 
@@ -111,6 +120,8 @@ export class WebhookEndpointShowComponent implements OnInit {
   private readonly dialog = inject(MatDialog);
   /** Whether the caller can open the secret the API key names. */
   readonly canOpenSecrets = inject(JwtService).hasRole(SECRET_ROLES);
+  private readonly jwtService = inject(JwtService);
+  private readonly hasRole = (role: Role) => this.jwtService.hasRole(role);
 
   constructor(
     private readonly webhookEndpointService: WebhookEndpointService,
@@ -231,13 +242,22 @@ export class WebhookEndpointShowComponent implements OnInit {
     const question = this.delivery.signed
       ? `Rotate the signing secret of "${name}"?\n\nThe current secret stops working at once: from now on deliveries are signed with the new one, and a receiver that still checks the old secret rejects them. Save the new secret: you cannot see it again.`
       : `Generate a signing secret for "${name}"?\n\nFrom now on every delivery carries a webhook-signature header made with it. Save the secret: you cannot see it again.`;
-    if (!confirm(question)) return;
+    // A caller that manages one side keeps an endpoint of no side for it.
+    const side = sideRecordedByChange(endpoint, this.hasRole);
+    const kept = side
+      ? `\n\nThis also records the endpoint for ${ENDPOINT_SIDES[side].label}: from then on changing or deleting it needs at least ${ENDPOINT_SIDES[side].role}. Only deleting the endpoint removes that.`
+      : '';
+    if (!confirm(question + kept)) return;
     this.rotatingSecret = true;
     this.webhookEndpointService
       .rotateSigningSecret(endpoint.id)
       .then((signingSecret) => {
         this.otherSideNotice = '';
         if (this.delivery) this.delivery = { ...this.delivery, signed: true };
+        // The new secret recorded the caller's side, as the question said.
+        if (side && this.endpoint?.id === endpoint.id) {
+          this.endpoint = { ...this.endpoint, sides: [side] };
+        }
         const data: WebhookSigningSecretDialogData = { endpoint: name, signingSecret };
         this.dialog.open(WebhookSigningSecretDialogComponent, { data, disableClose: true });
       })
@@ -266,6 +286,28 @@ export class WebhookEndpointShowComponent implements OnInit {
     return getApiKeyAuthType(this.endpoint?.auth as { type?: string } | undefined) === 'None'
       ? 'No authentication'
       : 'API key';
+  }
+
+  /**
+   * The sides the endpoint is recorded for, and the roles that changing it
+   * needs at least: a side whose configurations name it adds its role.
+   */
+  get sidesLabel(): string {
+    const sides = this.endpoint?.sides ?? [];
+    if (sides.length === 0) {
+      const side = sideRecordedByChange(this.endpoint, this.hasRole);
+      return side
+        ? `None: either manage role can change it unless a side uses it. If you change it or generate a signing secret, it is recorded for ${ENDPOINT_SIDES[side].label}; changing or deleting it then needs at least ${ENDPOINT_SIDES[side].role}.`
+        : 'None: either manage role can change it unless a side uses it';
+    }
+    const issuance = sides.includes('issuance');
+    const presentation = sides.includes('presentation');
+    if (issuance && presentation) {
+      return 'Issuance and presentations: changing or deleting it needs issuance:manage and presentation:manage';
+    }
+    return issuance
+      ? 'Issuance: changing or deleting it needs at least issuance:manage'
+      : 'Presentations: changing or deleting it needs at least presentation:manage, and so does naming it in a credential offer';
   }
 
   /** Whether the endpoint lists its events; otherwise it gets the default ones. */

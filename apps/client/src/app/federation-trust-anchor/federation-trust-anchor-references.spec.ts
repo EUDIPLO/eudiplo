@@ -6,6 +6,7 @@ import { PresentationManagementService } from '../presentation/presentation-conf
 import { JwtService } from '../services/jwt.service';
 import { effectiveRoles } from '../services/role-grants';
 import { FederationTrustAnchorReferences } from './federation-trust-anchor-references';
+import { answerIssuerMetadata } from '../issuance/issuance-config/issuance-config.testing';
 
 const entityId = 'https://ta.example';
 
@@ -24,6 +25,7 @@ describe('FederationTrustAnchorReferences', () => {
             // Reads `roles` at each call, so a test can change what the caller holds.
             hasRole: (role: string | string[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            getTenantId: () => 'tenant',
           },
         },
         {
@@ -33,13 +35,17 @@ describe('FederationTrustAnchorReferences', () => {
       ],
     });
     const issuanceConfigService = TestBed.inject(IssuanceConfigService);
-    const isStored = vi
-      .spyOn(issuanceConfigService, 'isStored')
-      .mockResolvedValue(stored === 'unknown' ? undefined : stored);
+    const isStored = answerIssuerMetadata(issuanceConfigService, stored);
     const getConfig = vi
       .spyOn(issuanceConfigService, 'getConfig')
       .mockResolvedValue({ federation: { trustAnchors: [{ entityId }] } } as never);
-    return { references: TestBed.inject(FederationTrustAnchorReferences), getConfig, isStored };
+    return {
+      references: TestBed.inject(FederationTrustAnchorReferences),
+      getConfig,
+      isStored,
+      /** Changes what the issuer metadata says from now on. */
+      answer: (now: boolean | 'unknown') => answerIssuerMetadata(issuanceConfigService, now),
+    };
   }
 
   afterEach(() => {
@@ -97,7 +103,7 @@ describe('FederationTrustAnchorReferences', () => {
 
       await references.load(entityId);
 
-      expect(references.issuanceConfigLookup).toBe('would-store-default');
+      expect(references.issuanceConfigLookup).toBe('not-read');
       expect(getConfig).not.toHaveBeenCalled();
       expect(references.issuance).toEqual({ loading: false, failed: false, found: false });
       expect(references.describe()).toBe('');
@@ -117,18 +123,18 @@ describe('FederationTrustAnchorReferences', () => {
 
   it('drops what it found when a later lookup does not read the issuance configuration', async () => {
     const roles = ['presentation:manage', 'issuance:read'];
-    const { references, getConfig, isStored } = setup(roles);
+    const { references, getConfig, answer } = setup(roles);
     await references.load(entityId);
     expect(references.describe()).toBe('the issuance configuration');
 
     // Another sign-in in the same tab, now with the role that manages it, while the issuer
     // metadata does not answer.
     roles.push('issuance:manage');
-    isStored.mockResolvedValue(undefined);
+    answer('unknown');
     await references.load(entityId);
 
     expect(getConfig).toHaveBeenCalledOnce();
-    expect(references.issuanceConfigLookup).toBe('would-store-default');
+    expect(references.issuanceConfigLookup).toBe('not-read');
     expect(references.describe()).toBe('');
     expect(references.otherSideNotice()).toBe('');
   });

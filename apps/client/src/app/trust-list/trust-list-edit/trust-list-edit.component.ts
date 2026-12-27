@@ -659,7 +659,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
    * not read it. It still says so after a refused save, for the way to the reference to remove.
    */
   get issuanceConfigNotRead(): boolean {
-    return this.takesWalletProviders && this.walletReferenceLookup === 'would-store-default';
+    return this.takesWalletProviders && this.walletReferenceLookup === 'not-read';
   }
 
   /**

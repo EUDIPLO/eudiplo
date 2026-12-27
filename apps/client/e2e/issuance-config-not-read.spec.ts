@@ -253,12 +253,13 @@ test('shows a manager the references in a stored issuance configuration, and hol
   expect(new Set(requests)).toEqual(new Set(['GET']));
 });
 
-// The backend sends this 500 for a broken setup behind a stored configuration, but also when
-// the lookup of the configuration fails, so it does not tell.
-test('does not read the issuance configuration as a manager while the backend cannot build the issuer metadata', async ({
+// The backend looks the configuration up before anything that can break, so its own error
+// answer still says that there is one to read.
+test('reads a stored issuance configuration as a manager while the backend cannot build the issuer metadata', async ({
   page,
 }) => {
   const tenant = await tenantWithTrust(['tenant:admin']);
+  await storeIssuanceConfigNamingBoth(tenant);
   await page.route(`**${ISSUER_METADATA}**`, (route) =>
     route.fulfill({
       status: 500,
@@ -266,18 +267,15 @@ test('does not read the issuance configuration as a manager while the backend ca
       body: JSON.stringify({ error: 'well_known_error' }),
     })
   );
-  const requests = recordIssuanceConfigRequests(page);
 
   await signInToDashboard(page, tenant);
-  await expect(page.getByText('Issuer settings were not read')).toBeVisible();
   await page.goto(ANCHOR);
-  await expect(page.locator('app-issuance-config-not-read')).toBeVisible();
-
-  expect(requests).toEqual([]);
-  expect(await storesIssuanceConfig(tenant)).toBe(false);
+  const named = page.locator('mat-card', { hasText: 'Named by Configurations' });
+  await expect(named.getByRole('link', { name: 'Open issuance configuration' })).toBeVisible();
+  await expect(page.locator('app-issuance-config-not-read')).toHaveCount(0);
 });
 
-test('does not read the issuance configuration as a manager while the issuer metadata does not tell whether the tenant has one', async ({
+test('does not read the issuance configuration as a manager while a proxy answers for the issuer metadata', async ({
   page,
 }) => {
   const tenant = await tenantWithTrust(['tenant:admin']);
@@ -286,11 +284,11 @@ test('does not read the issuance configuration as a manager while the issuer met
 
   // The dashboard says what it did not load, and why.
   await signInToDashboard(page, tenant);
-  const warning = page.locator('li', { hasText: 'Issuer settings were not read' });
-  await expect(warning).toContainText(
-    'the issuer metadata of the tenant (/.well-known/openid-credential-issuer) did not tell whether it has any, and reading them with issuance:manage would create default ones for a tenant without.'
-  );
-  await expect(warning.getByRole('link', { name: 'Open Issuer Settings' })).toBeVisible();
+  await expect(
+    page.getByText(
+      'Could not load issuer settings: the backend did not answer the request for the issuer metadata of the tenant (status 502), so it is unknown whether the tenant has issuer settings'
+    )
+  ).toBeVisible();
 
   // The page of the trust anchor says that it did not look, and where the answer is.
   await page.goto(ANCHOR);

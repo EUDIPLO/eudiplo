@@ -93,6 +93,17 @@ describe("CorrelateCredentialTokenSession.execute", () => {
         expect(f.sessions.getForTenant).not.toHaveBeenCalled();
         expect(f.sessions.getIssuanceForWalletReference).not.toHaveBeenCalled();
     });
+
+    it("refuses every token of an external server without a binding claim", async () => {
+        const f = fixture();
+        f.sources.externalServer.mockResolvedValue({
+            advertised: true,
+            configuration: { id: "external-as" },
+        });
+        await expect(f.useCase.execute("tenant", external)).rejects.toThrow(
+            CredentialSessionAuthorizationDenied,
+        );
+    });
 });
 
 describe("CorrelateCredentialTokenSession.resolveSession", () => {

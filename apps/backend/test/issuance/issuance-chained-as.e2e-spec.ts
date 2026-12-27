@@ -36,6 +36,7 @@ import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
 import { CredentialConfigCreate } from "../../src/issuer/configuration/credentials/dto/credential-config-create.dto.js";
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
+import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { ChainedAsService } from "../../src/issuer/issuance/oid4vci/authorization/chained-as/chained-as.service.js";
 import { ChainedAsSessionStatus } from "../../src/issuer/issuance/oid4vci/authorization/domain/chained-as-session.js";
 import {
@@ -1999,16 +2000,36 @@ describe("Issuance - Chained AS Flow", () => {
         const sessionId = randomUUID();
         const walletNonce = randomUUID();
         const claims = { given_name: "SEALED" };
+        // The offer names a webhook endpoint that has no recorded side.
+        const endpoints = app
+            .get(DataSource)
+            .getRepository(WebhookEndpointEntity);
+        await request(app.getHttpServer())
+            .post("/issuer/webhook-endpoints")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                id: "chained-renewals",
+                name: "Renewals",
+                url: "https://receiver.example/renewals",
+                auth: { type: "none" },
+            })
+            .expect(201);
+        const sidesOfEndpoint = async () =>
+            (await endpoints.findOneByOrFail({ id: "chained-renewals" })).sides;
+        expect(await sidesOfEndpoint()).toEqual([]);
         await app.get(CreateSession).execute({
             id: sessionId,
             walletNonce,
             tenantId: "haip",
             status: SessionStatus.Active,
             credentialConfigurationIds: ["pid-no-key"],
+            webhookEndpointId: "chained-renewals",
             credentialPayload: {
                 response_type: "uri",
                 flow: "authorization_code",
                 credentialConfigurationIds: ["pid-no-key"],
+                webhookEndpointId: "chained-renewals",
                 credentialClaims: {
                     "pid-no-key": { type: "inline", claims },
                 },
@@ -2090,6 +2111,10 @@ describe("Issuance - Chained AS Flow", () => {
         expect(renewal.credentialPayload?.credentialClaims).toEqual({
             "pid-no-key": { type: "inline", claims, sealed: true },
         });
+        // The renewal reports to the offer's endpoint and keeps it for
+        // issuance.
+        expect(renewal.webhookEndpointId).toBe("chained-renewals");
+        expect(await sidesOfEndpoint()).toEqual(["issuance"]);
         // Its claims go a minute after the one-hour access token expired.
         const claimsExpireAt = renewal.claimsExpireAt!.getTime();
         expect(claimsExpireAt).toBeGreaterThanOrEqual(
@@ -2107,10 +2132,27 @@ describe("Issuance - Chained AS Flow", () => {
             grant_type: "refresh_token",
             refresh_token: refreshToken,
         }).expect(400);
+        // An endpoint that is by now one of the presentation side alone
+        // does not get the events of the renewal; the token still renews.
+        await endpoints.update(
+            { id: "chained-renewals" },
+            { sides: ["presentation"] },
+        );
         const again = await token({
             grant_type: "refresh_token",
             refresh_token: refreshed.body.refresh_token,
         }).expect(200);
+        const withoutEndpoint = await app
+            .get(SessionStore)
+            .getForTenant(
+                "haip",
+                decodeJwt(again.body.access_token).issuer_state as string,
+            );
+        expect(withoutEndpoint.webhookEndpointId ?? null).toBeNull();
+        expect(
+            withoutEndpoint.credentialPayload?.webhookEndpointId ?? null,
+        ).toBeNull();
+        expect(await sidesOfEndpoint()).toEqual(["presentation"]);
 
         // Once the configuration requires approval, the grant is refused
         // without spending the token; it renews again once approval is gone.

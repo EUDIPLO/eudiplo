@@ -15,6 +15,7 @@ import { EditorComponent } from '../../utils/editor/editor.component';
 import { EditorStub } from '../../utils/editor/editor.testing';
 import { FederationTrustAnchorService } from '../federation-trust-anchor.service';
 import { FederationTrustAnchorEditComponent } from './federation-trust-anchor-edit.component';
+import { answerIssuerMetadata } from '../../issuance/issuance-config/issuance-config.testing';
 
 const jwks = { keys: [{ kty: 'EC' as const, kid: 'ta-2026', crv: 'P-256', x: 'x', y: 'y' }] };
 const anchor = {
@@ -57,6 +58,7 @@ describe('FederationTrustAnchorEditComponent', () => {
             hasRole: (role: string | string[]) =>
               !roles || [role].flat().some((r) => effectiveRoles(roles).includes(r)),
             canUseConfigPortability: () => false,
+            getTenantId: () => 'tenant',
           },
         },
         {
@@ -97,7 +99,7 @@ describe('FederationTrustAnchorEditComponent', () => {
       add: { imports: [EditorStub] },
     });
     const issuanceConfigService = TestBed.inject(IssuanceConfigService);
-    vi.spyOn(issuanceConfigService, 'isStored').mockResolvedValue(issuanceConfigStored);
+    answerIssuerMetadata(issuanceConfigService, issuanceConfigStored ?? 'unknown');
     // The trust anchors the tenant's issuance configuration names, as they are at each request.
     const getConfig = vi.spyOn(issuanceConfigService, 'getConfig').mockImplementation(
       async () =>

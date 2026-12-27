@@ -19,7 +19,10 @@ import type { MatDialog } from '@angular/material/dialog';
 import type { MatSnackBar } from '@angular/material/snack-bar';
 import type { ActivatedRoute, Router } from '@angular/router';
 
-import { JsonViewDialogComponent } from '../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
+import {
+  JsonViewDialogComponent,
+  type JsonViewDialogData,
+} from '../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
 import { getApiErrorMessage } from '../utils/error-message';
 import { openErrorSnackBar } from '../utils/error-snackbar';
 import { fieldErrorMessage, showIssuesAtFields } from '../utils/form-errors';
@@ -112,6 +115,8 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   protected abstract readonly jsonTitle: string;
   /** Schema the JSON view checks the endpoint against: the create DTO of its kind. */
   protected abstract readonly jsonSchema: SchemaValidation;
+  /** Kind of the endpoint in configuration files, which the JSON view also takes. */
+  protected abstract readonly resourceKind: 'WebhookEndpoint' | 'AttributeProvider';
   /** Whether the endpoint chooses the events it receives (webhook endpoints). */
   protected readonly choosesEvents: boolean = false;
   /** The field whose secrets this endpoint may name as its API key. */
@@ -401,7 +406,11 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
         jsonData: this.buildPayload(),
         readonly: false,
         schema: this.jsonSchema,
-      },
+        resource: {
+          kind: this.resourceKind,
+          id: this.create ? undefined : (this.route.snapshot.paramMap.get('id') ?? undefined),
+        },
+      } satisfies JsonViewDialogData,
       disableClose: true,
       minWidth: '60vw',
       maxWidth: '95vw',
