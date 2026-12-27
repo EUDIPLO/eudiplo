@@ -183,8 +183,8 @@ in their place is no secret and is recorded as written, and so is the ID of a
 Changes through the management API to these objects are recorded with the ID
 of the object in `after.id` (where it has one) and the names of the fields the
 request sent as changed fields, never their values (no key material, secrets or
-passwords). The export of a key chain is recorded with them, since it is the
-one request that can hand out a private key:
+passwords) apart from the details the table names. The export of a key chain is
+recorded with them, since it is the one request that can hand out a private key:
 
 | Object | Actions |
 | --- | --- |
@@ -192,12 +192,12 @@ one request that can hand out a private key:
 | Trust lists | `trust_list_created`, `trust_list_updated`, `trust_list_deleted` |
 | API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
 | Users | `user_created`, `user_updated`, `user_deleted` |
-| Session retention settings | `session_config_updated`, `session_config_reset` |
+| Session retention settings | `session_config_updated`, `session_config_reset`, both with the settings that changed as changed fields and the effective values of all settings before and after ([Data Retention](data-retention.md#change-the-settings)) |
 | Sessions | `session_deleted` |
 | Sealed refresh grants | `refresh_grant_revoked` with the grant ID as `after.id` and the session named in the request as `after.sessionId` ([revoke a single grant](../issuance/authorization-servers.md#refresh-tokens-that-carry-the-claims)) |
 | Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |
 | Status list publication target | `status_list_publication_updated`, `status_list_publication_removed` (the target before and after, its literal secret access key as `<redacted>`); by the system, `status_list_publication_failed` and `status_list_publication_recovered` for the first failed push of a list and the push that ends the failures ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) |
-| KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
+| KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials, and in `after.servers` for each provider with a server its ID and the stored `vaultUrl`, `baseUrl`, `auth.tokenUrl` and `tokenUrl`, without user information, query and fragment), `kms_config_reset` (also when the tenant had no configuration of its own) |
 | Secrets of the tenant | `secret_created`, `secret_updated` (with `value` in `changedFields` when the stored value was replaced), `secret_deleted`; the entries hold the source, `uses`, `destinations` and `allowAnyDestination`, never a value |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
 | Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |
@@ -261,7 +261,10 @@ outside its limits) answers `404` and is recorded as a read with outcome
 `not_found`, so only with `AUDIT_LOG_READS=true`. Repeated reads with the same
 actor, action, outcome and status, and for allowed reads the same `after.sessionId`, are
 recorded once a minute per instance, like denials, with `after.suppressed`: an
-open session page in the Web Client polls the session every few seconds. Filters
+open session page in the Web Client polls the session every few seconds. An event
+stream refused with `429` at the
+[limit of open streams](../presentation/receive-results.md#server-sent-events) is
+usually not recorded, only written to the application log as a `warn`. Filters
 do not make a read a different one, and the two audit log requests share an
 action, so they count as the same read. Reads are off
 by default because the Web Client reads a session each time it is opened, which

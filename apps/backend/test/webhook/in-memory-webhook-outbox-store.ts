@@ -128,6 +128,7 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
     async requeueTarget(
         tenantId: string,
         targetKey: string,
+        failed: readonly string[],
         now: Date,
         retryUntil: Date,
     ) {
@@ -136,7 +137,9 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
             if (
                 row.tenantId === tenantId &&
                 row.targetKey === targetKey &&
-                row.delivery.status !== WebhookDeliveryStatus.Delivered
+                (row.delivery.status === WebhookDeliveryStatus.Pending ||
+                    (row.delivery.status === WebhookDeliveryStatus.Failed &&
+                        failed.includes(row.id)))
             ) {
                 Object.assign(row.delivery, {
                     status: WebhookDeliveryStatus.Pending,

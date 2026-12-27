@@ -606,5 +606,13 @@ describe("OpenAPI contract", () => {
                 "text/event-stream"
             ].schema?.example,
         ).toContain("event: message");
+        expect(sessionEventsOperation.responses).toHaveProperty("429");
+
+        // The key that decrypts the wallet's response stays in the backend.
+        const sessionSchema = document.components?.schemas?.Session;
+        expect(sessionSchema).toHaveProperty("properties.status");
+        expect(sessionSchema).not.toHaveProperty(
+            "properties.responseEncryptionPrivateJwk",
+        );
     });
 });

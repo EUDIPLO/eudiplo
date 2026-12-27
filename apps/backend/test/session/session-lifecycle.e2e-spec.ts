@@ -13,6 +13,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NOT_CHANGED } from "../../src/audit-log/audited.decorator.js";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 
+/** An access token that stays valid while the stream is read. */
+const streamAccess = {
+    expiresAt: Date.now() + 3_600_000,
+    isAllowed: async () => true,
+};
+
 describe("session lifecycle module wiring", () => {
     let app: INestApplication;
     let folder: string;
@@ -536,7 +542,7 @@ describe("session lifecycle module wiring", () => {
         const nextEvent = lastValueFrom(
             app
                 .get(events.SessionEventsService)
-                .getSessionEvents("tenant-a", id)
+                .getSessionEvents("tenant-a", id, streamAccess)
                 .pipe(timeout(2000)),
         );
         const emitted: unknown[] = [];
@@ -594,7 +600,7 @@ describe("session lifecycle module wiring", () => {
             const stream = lastValueFrom(
                 app
                     .get(events.SessionEventsService)
-                    .getSessionEvents("tenant-a", id)
+                    .getSessionEvents("tenant-a", id, streamAccess)
                     .pipe(
                         toArray(),
                         timeout(SESSION_EVENTS_POLL_INTERVAL_MS * 3),
@@ -615,7 +621,7 @@ describe("session lifecycle module wiring", () => {
             const late = await lastValueFrom(
                 app
                     .get(events.SessionEventsService)
-                    .getSessionEvents("tenant-a", id)
+                    .getSessionEvents("tenant-a", id, streamAccess)
                     .pipe(toArray(), timeout(2000)),
             );
             expect(late.map((message) => JSON.parse(message.data))).toEqual([
@@ -627,7 +633,7 @@ describe("session lifecycle module wiring", () => {
                 lastValueFrom(
                     app
                         .get(events.SessionEventsService)
-                        .getSessionEvents("tenant-b", id)
+                        .getSessionEvents("tenant-b", id, streamAccess)
                         .pipe(toArray(), timeout(2000)),
                 ),
             ).resolves.toEqual([]);
@@ -736,7 +742,7 @@ describe("session lifecycle module wiring", () => {
         const nextEvent = lastValueFrom(
             app
                 .get(events.SessionEventsService)
-                .getSessionEvents("tenant-a", id)
+                .getSessionEvents("tenant-a", id, streamAccess)
                 .pipe(timeout(2000)),
         );
         await app.get(cleanup.CleanupSessions).execute();

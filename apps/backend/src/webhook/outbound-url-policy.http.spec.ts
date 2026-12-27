@@ -253,6 +253,27 @@ describe("OutboundUrlPolicyService outbound requests", () => {
         ).rejects.toThrow("private or loopback IP");
     });
 
+    it("refuses a redirect to another origin with sameOriginRedirects", async () => {
+        const service = policy({
+            OUTBOUND_URL_ALLOW_HTTP: true,
+            OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: true,
+        });
+        const sameOrigin = {
+            ...options,
+            maxRedirects: 1,
+            sameOriginRedirects: true,
+        };
+        await expect(
+            service.getFollowingRedirects(`${baseUrl}/redirect`, sameOrigin),
+        ).resolves.toMatchObject({ status: 200, url: `${baseUrl}/json` });
+        await expect(
+            service.getFollowingRedirects(
+                `${baseUrl}/redirect-other-origin`,
+                sameOrigin,
+            ),
+        ).rejects.toThrow("redirected to another origin");
+    });
+
     it("allows HTTP per request on a listed private target", async () => {
         const service = policy({
             OUTBOUND_URL_ALLOWED_PRIVATE_TARGETS: "localhost",

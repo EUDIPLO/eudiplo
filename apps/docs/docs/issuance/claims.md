@@ -73,7 +73,7 @@ Attribute providers and offer webhooks receive an `identity` object with `iss`, 
 | --- | --- | --- | --- |
 | Pre-authorized code, built-in authorization server, [interactive authorization](interactive-authorization.md) | EUDIPLO credential issuer URL | Session ID | Claims of EUDIPLO's access token |
 | [External](authorization-servers.md#external) | External authorization server | Subject of its token | Claims of the external access token |
-| [Chained](authorization-servers.md#chained) | Upstream OpenID provider | Upstream user ID | Upstream ID token claims merged over the upstream access token claims |
+| [Chained](authorization-servers.md#chained) | Upstream OpenID provider | Upstream user ID | Upstream ID token claims merged over the upstream access token claims, from [verified tokens](authorization-servers.md#checks-of-the-upstream-sign-in) |
 | [OID4VP](authorization-servers.md#oid4vp) | OID4VP authorization server URL | The wallet's `client_id` | Claims of EUDIPLO's access token |
 
 After a presentation (OID4VP authorization server or an interactive authorization presentation step), the request also contains the verified presented claims in `credentials`. The exact request and response format is in the [Attribute provider API](../reference/attribute-provider-api.md).

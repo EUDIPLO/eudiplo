@@ -12,8 +12,11 @@ import {
     resolveAuditActor,
     routeOf,
 } from "../../audit-log/audit-log-context.util.js";
-import { Role } from "./role.enum.js";
-import { ROLES_KEY, RoleRequirement } from "./roles.decorator.js";
+import {
+    meetsRoleRequirement,
+    ROLES_KEY,
+    RoleRequirement,
+} from "./roles.decorator.js";
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -34,13 +37,7 @@ export class RolesGuard implements CanActivate {
         }
         const request = context.switchToHttp().getRequest<AuditedRequest>();
         const { user } = request;
-        const granted = (role: Role) => user?.roles?.includes(role) ?? false;
-        // An empty list denies in both modes; `[].every()` alone would allow.
-        const allowed =
-            requirement.match === "all"
-                ? requirement.roles.length > 0 &&
-                  requirement.roles.every(granted)
-                : requirement.roles.some(granted);
+        const allowed = meetsRoleRequirement(requirement, user?.roles);
         const tenantId = user?.entity?.id;
         if (allowed || !this.accessAudit || !user || !tenantId) {
             return allowed;

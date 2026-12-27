@@ -6,6 +6,7 @@ import type { CreateSession } from "../../../../session/application/create-sessi
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
 import type { IssuanceConfigRepository } from "../../../configuration/issuance/ports/issuance-config.repository.js";
+import type { WebhookEndpointOfferUse } from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
@@ -39,6 +40,10 @@ export class CreateCredentialOffer {
         private readonly credentialConfigVersions: Pick<
             ResolveSessionCredentialConfigVersions,
             "execute"
+        >,
+        private readonly webhookEndpointUse: Pick<
+            WebhookEndpointOfferUse,
+            "mark"
         >,
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
@@ -102,6 +107,16 @@ export class CreateCredentialOffer {
             tenantId,
             request.credentialLifetimeSeconds,
         );
+        // Before the session exists: from now on the endpoint belongs to
+        // issuance, also once the session is deleted. An ID without an
+        // endpoint is not marked; the session protects it while it is
+        // stored, and sealing a refresh token marks it or leaves it out.
+        if (request.webhookEndpointId) {
+            await this.webhookEndpointUse.mark(
+                tenantId,
+                request.webhookEndpointId,
+            );
+        }
         const session = await this.sessions.execute({
             id,
             walletNonce,
