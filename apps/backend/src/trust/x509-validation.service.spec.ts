@@ -1777,6 +1777,7 @@ describe("X509ValidationService attestation path constraints", () => {
                 rootPeriod?: ValidityPeriod;
                 rootPathLen?: number;
                 intermediatePeriod?: ValidityPeriod;
+                leafIsCa?: boolean;
             } = {},
         ) {
             const rootKeys = (await crypto.subtle.generateKey(algorithm, true, [
@@ -1827,7 +1828,11 @@ describe("X509ValidationService attestation path constraints", () => {
                 signingKey: interKeys.privateKey,
                 signingAlgorithm: algorithm,
                 extensions: [
-                    new x509.BasicConstraintsExtension(false, undefined, true),
+                    new x509.BasicConstraintsExtension(
+                        options.leafIsCa ?? false,
+                        undefined,
+                        true,
+                    ),
                 ],
             });
             return {
@@ -2002,6 +2007,80 @@ describe("X509ValidationService attestation path constraints", () => {
                 expect(matched?.entity.entityId).toBe(first);
             });
         }
+
+        for (const pinListed of [false, true]) {
+            it(`is not affected by a certificate of a provider listed after the CA that does not parse (pinned signing certificate ${pinListed ? "listed" : "not listed"})`, async () => {
+                const { intermediate, leaf, x5c } =
+                    await createThreeTierChain();
+                const provider = (id: string, certValue: string) =>
+                    entity(id, [
+                        [
+                            ServiceTypeIdentifiers.WalletSolutionIssuance,
+                            certValue,
+                        ],
+                    ]);
+                const entities = [
+                    provider("ca-provider", der(intermediate)),
+                    provider("broken-provider", "AAAA"),
+                    ...(pinListed ? [provider("pin-provider", der(leaf))] : []),
+                ];
+
+                const matched = await service.matchAttestationSigner(
+                    x5c,
+                    entities,
+                );
+
+                expect(matched?.entity.entityId).toBe(
+                    pinListed ? "pin-provider" : "ca-provider",
+                );
+            });
+        }
+
+        it("does not treat a listed CA that signs the attestation itself as a pin", async () => {
+            const { intermediate, leaf, x5c } = await createThreeTierChain({
+                leafIsCa: true,
+            });
+
+            const matched = await service.matchAttestationSigner(x5c, [
+                entity("leaf-provider", [
+                    [ServiceTypeIdentifiers.WalletSolutionIssuance, der(leaf)],
+                ]),
+                entity("ca-provider", [
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(intermediate),
+                    ],
+                ]),
+            ]);
+
+            expect(matched?.matchMode).toBe("ca");
+            expect(matched?.entity.entityId).toBe("ca-provider");
+        });
+
+        it("names every provider that pins the signing certificate when the path goes past the listed CA", async () => {
+            const { intermediate, leaf, x5c } = await createThreeTierChain();
+            const pin: [string, string] = [
+                ServiceTypeIdentifiers.WalletSolution,
+                der(leaf),
+            ];
+
+            const matched = await service.matchAttestationSigner(x5c, [
+                entity("ca-provider", [
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(intermediate),
+                    ],
+                ]),
+                entity("pin-provider", [pin]),
+                entity("second-pin-provider", [pin]),
+            ]);
+
+            expect(matched?.matchMode).toBe("leaf-pinned");
+            expect(matched?.entity.entityId).toBe("pin-provider");
+            expect(
+                matched?.alsoListedBy?.map(({ entityId }) => entityId),
+            ).toEqual(["second-pin-provider"]);
+        });
 
         it("matches the pinned signing certificate when the path goes past the listed CA through a listed revocation CA that x5c does not carry", async () => {
             const { root, intermediate, leaf } = await createThreeTierChain();

@@ -340,26 +340,26 @@ export class X509ValidationService {
             entities,
             walletAttestationSignerServiceTypes,
         );
-        const { path, fullPath } = await this.buildAttestationPath(
+        const { path, trimmed } = await this.buildAttestationPath(
             x5c,
             preferred,
             others,
             now,
         );
-        const match = (candidate: x509.X509Certificate[]) =>
-            this.pathMatchesTrustedEntities(
-                candidate,
+        // A path that went past every listed CA before it was trimmed matches
+        // a pinned signing certificate first. By list order, the CA it now
+        // ends at would match instead when the list names it before the pin.
+        const pinned = trimmed
+            ? await this.matchPinnedAttestationSigner(path[0], entities)
+            : null;
+        const matched =
+            pinned ??
+            (await this.pathMatchesTrustedEntities(
+                path,
                 entities,
                 "leaf",
                 walletAttestationSignerServiceTypes,
-            );
-        // A full path that goes past every listed CA can only match a pinned
-        // signing certificate. Trimmed first, it would end at a listed CA
-        // that then matches instead of the pin when the list names it first.
-        let matched = await match(fullPath);
-        if (!matched && path.length < fullPath.length) {
-            matched = await match(path);
-        }
+            ));
         if (matched) {
             this.assertMatchedPath(path, matched.matchMode, {
                 now,
@@ -370,14 +370,37 @@ export class X509ValidationService {
     }
 
     /**
+     * Match an attestation's signing certificate against the entities that
+     * pin it, or null. Only those entities are searched, so a certificate of
+     * another entity that does not parse does not fail the match.
+     */
+    private async matchPinnedAttestationSigner(
+        leaf: x509.X509Certificate,
+        entities: TrustedEntity[],
+    ): Promise<MatchedTrustedEntity | null> {
+        if (this.isCaCert(leaf)) return null;
+        const pinning = entities.filter((entity) =>
+            walletAttestationSignerServiceTypes.some(
+                (type) => this.entitiesListing([entity], type, leaf).length > 0,
+            ),
+        );
+        return this.pathMatchesTrustedEntities(
+            [leaf],
+            pinning,
+            "leaf",
+            walletAttestationSignerServiceTypes,
+        );
+    }
+
+    /**
      * Build the certificate path of an attestation or its status list from
      * its `x5c`, with the chain builder's pool in the order that
      * {@link matchAttestationSigner} explains: the certificates the path
      * should end at (`signers`), those valid at `now` first; then the
      * presented chain; then the other listed certificates.
-     * @returns `fullPath`, the path as built, and `path`, trimmed to the
-     * topmost CA in `signers` so certificates above a listed CA are not
-     * checked (they still count toward the path size limits while building)
+     * @returns `path`, trimmed to the topmost CA in `signers` so certificates
+     * above a listed CA are not checked (they still count toward the path
+     * size limits while building), and `trimmed`, whether there were any
      * @throws CertificateChainTooLong, before parsing, if `x5c` holds more
      * certificates than `MAX_CERTIFICATE_CHAIN_LENGTH`
      * @throws CertificatePathLimitExceeded if the path is longer than
@@ -392,7 +415,7 @@ export class X509ValidationService {
         now: Date,
     ): Promise<{
         path: x509.X509Certificate[];
-        fullPath: x509.X509Certificate[];
+        trimmed: boolean;
     }> {
         const chain = this.parseX5c(x5c);
         const listedSigners = this.parseTrustAnchors(signers);
@@ -401,10 +424,8 @@ export class X509ValidationService {
             ...chain,
             ...this.parseTrustAnchors(others),
         ]).build(chain[0]);
-        return {
-            path: this.trimPathToListedCa(fullPath, listedSigners),
-            fullPath,
-        };
+        const path = this.trimPathToListedCa(fullPath, listedSigners);
+        return { path, trimmed: path.length < fullPath.length };
     }
 
     /**
