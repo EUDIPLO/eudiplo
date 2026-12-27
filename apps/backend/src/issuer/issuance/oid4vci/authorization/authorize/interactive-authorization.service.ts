@@ -11,6 +11,7 @@ import {
 } from "@openid4vc/oauth2";
 import { Jwk } from "@owf/jose";
 import { v4 } from "uuid";
+import type { ConfigAllowList } from "../../../../../auth/client/domain/config-allow-list.js";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
 import { EVENT_REASONS } from "../../../../../event-register/domain/event-reasons.js";
 import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
@@ -26,6 +27,7 @@ import type {
     SessionData,
     SessionUpdate,
 } from "../../../../../session/domain/session-data.js";
+import { withinConfigLimits } from "../../../../../session/domain/session-list.js";
 import { SessionStatus } from "../../../../../session/domain/session-state.js";
 import { SessionLoggerService } from "../../../../../session/logging/session-logger.service.js";
 import type { AuthorizationResponse } from "../../../../../verifier/oid4vp/dto/authorization-response.dto.js";
@@ -56,6 +58,7 @@ import {
     type GrantedAuthorization,
     grantRequestedConfigurations,
 } from "../application/requested-credential-configurations.js";
+import { storedConfigurationIds } from "../domain/authorization-details.js";
 import { combineIaeSteps } from "../domain/iae-steps.js";
 import {
     type InteractiveAuthSession,
@@ -1262,16 +1265,29 @@ export class InteractiveAuthorizationService {
      * current step is `redirect_to_web` can be completed. An authentic
      * source authorization step is completed by the authentic source's
      * callback only.
+     *
+     * @param allowedIssuanceConfigs The configurations the caller is limited
+     *   to: an auth session whose code would grant another one, or none, is
+     *   treated as missing. Null or absent is no limit.
      */
     async completeWebAuthorization(
         authSession: string,
         tenantId: string,
+        allowedIssuanceConfigs: ConfigAllowList | undefined,
     ): Promise<boolean> {
         const session = await this.authSessionRepository.findForTenant(
             tenantId,
             authSession,
         );
         if (!session || session.expiresAt < new Date()) return false;
+        // The configurations its code will grant; none is outside every list.
+        const granted = {
+            credentialConfigurationIds: storedConfigurationIds(
+                session.authorizationDetails,
+            ),
+        };
+        if (!withinConfigLimits(granted, { issuance: allowedIssuanceConfigs }))
+            return false;
         const context = this.parseSessionContext(session);
         if (
             currentInteraction(session, context) !==
