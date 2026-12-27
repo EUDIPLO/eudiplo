@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { NAMESPACES_BY_TENANT_ID } from "@eudiplo/config-format/secret-policy.js";
 import { HttpService } from "@nestjs/axios";
 import { Logger } from "@nestjs/common";
-import { firstValueFrom } from "rxjs";
+import { firstValueFrom, throwError } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryKmsTenantProviderStore } from "../../../../test/key/kms-tenant-provider.store.fake.js";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
 import type { SecretUse } from "../../../platform/secrets/domain/secret-use.js";
+import { SecretValue } from "../../../platform/secrets/domain/secret-value.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { AwsKmsAdapter } from "./adapters/aws-kms.adapter.js";
@@ -193,6 +194,45 @@ describe("KmsProviderRegistry", () => {
             );
             // Only the global provider's request arrived.
             expect(kms.hits).toBe(1);
+        });
+
+        it("name the reason of a failed health check for a tenant file's provider, but only log it for a global one", async () => {
+            const kms = await listen();
+            // Nothing listens on the port any more.
+            await new Promise((resolve) => servers.pop()?.close(resolve));
+            const address = `ECONNREFUSED 127.0.0.1:${new URL(kms.url).port}`;
+            const registry = registryFor(kms.url, {
+                OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: "true",
+            });
+            const warn = vi
+                .spyOn(Logger.prototype, "warn")
+                .mockImplementation(() => undefined);
+
+            try {
+                const health = await registry.health("tenant");
+
+                expect(health).toContainEqual({
+                    providerId: "global",
+                    type: "http",
+                    ok: false,
+                    latencyMs: expect.any(Number),
+                    error: "the health check of this provider failed; the operator's log names the reason",
+                });
+                expect(health).toContainEqual(
+                    expect.objectContaining({
+                        providerId: "own",
+                        ok: false,
+                        error: expect.stringContaining(address),
+                    }),
+                );
+                expect(warn).toHaveBeenCalledExactlyOnceWith(
+                    expect.stringMatching(
+                        new RegExp(`KMS provider 'global' .*${address}`),
+                    ),
+                );
+            } finally {
+                warn.mockRestore();
+            }
         });
 
         it("end after the deadline when a tenant file's provider trickles its answer", async () => {
@@ -416,6 +456,96 @@ describe("KmsProviderRegistry", () => {
     });
 
     describe("credentials that are secret references", () => {
+        it("say in the health of a global provider that its credentials cannot be read", async () => {
+            const { secrets } = stubSecretReferences();
+            vi.spyOn(secrets, "valueOf").mockRejectedValue(
+                new Error("kv/operator/kms is sealed"),
+            );
+            const warn = vi
+                .spyOn(Logger.prototype, "warn")
+                .mockImplementation(() => undefined);
+            const global = {
+                providers: [vaultProvider("shared", "${env:KMS_TOKEN}")],
+            };
+            const registry = new KmsProviderRegistry(
+                {
+                    getGlobalConfig: () => global,
+                    getTenantSnapshot: async () => ({
+                        config: global,
+                        file: null,
+                        blocked: new Map(),
+                    }),
+                } as never,
+                globalHttp as never,
+                { safeLookup } as never,
+                secrets,
+            );
+
+            try {
+                expect(await registry.health("acme")).toContainEqual({
+                    providerId: "shared",
+                    type: "vault",
+                    ok: false,
+                    error: "the credentials of this provider cannot be read",
+                });
+                // Logged once, by the adapter.
+                expect(warn).toHaveBeenCalledExactlyOnceWith(
+                    expect.stringContaining("kv/operator/kms is sealed"),
+                );
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it("only log why the health check of a global provider with readable credentials failed", async () => {
+            const { secrets } = stubSecretReferences();
+            vi.spyOn(secrets, "valueOf").mockResolvedValue(
+                new SecretValue("token"),
+            );
+            const warn = vi
+                .spyOn(Logger.prototype, "warn")
+                .mockImplementation(() => undefined);
+            const get = vi.fn(() =>
+                throwError(
+                    () => new Error("connect ECONNREFUSED 10.0.0.5:8200"),
+                ),
+            );
+            const global = {
+                providers: [vaultProvider("shared", "${env:KMS_TOKEN}")],
+            };
+            const registry = new KmsProviderRegistry(
+                {
+                    getGlobalConfig: () => global,
+                    getTenantSnapshot: async () => ({
+                        config: global,
+                        file: null,
+                        blocked: new Map(),
+                    }),
+                } as never,
+                { get } as never,
+                { safeLookup } as never,
+                secrets,
+            );
+
+            try {
+                expect(await registry.health("acme")).toContainEqual({
+                    providerId: "shared",
+                    type: "vault",
+                    ok: false,
+                    latencyMs: expect.any(Number),
+                    error: "the health check of this provider failed; the operator's log names the reason",
+                });
+                expect(get).toHaveBeenCalledOnce();
+                expect(warn).toHaveBeenCalledExactlyOnceWith(
+                    expect.stringMatching(
+                        /KMS provider 'shared' failed: .*10\.0\.0\.5:8200/,
+                    ),
+                );
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
         /** The uses the registry asks the policy about, per provider. */
         async function usesOf(
             global: KmsConfig,
