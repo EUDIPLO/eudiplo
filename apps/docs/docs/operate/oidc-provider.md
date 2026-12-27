@@ -223,7 +223,8 @@ in the first four rows.
 | `401` "Access token is not a JWT…" | The provider issues opaque access tokens | Switch it to JWT access tokens (see the provider notes) |
 | `401` "Not an access token: …" | The caller sent an ID token or another kind of token, or the provider puts another `typ` than `JWT` or `at+jwt` into its access tokens' header | Send the access token of the token response, not the ID token. If real access tokens get this, check their header's `typ` |
 | `401` "Access token has no expiry" | The provider issues access tokens without `exp` | Give the provider's access tokens a lifetime |
-| `401` "This token was issued before its tenant was created; get a new one" | The tenant ID belonged to a deleted tenant before, and the token is older than the new tenant or has no `iat` | Get a new token. If new tokens get this too, let the provider add `iat` |
+| `401` "This token was issued before its tenant was created or its delete failed; get a new one" | The tenant ID belonged to a deleted tenant before, and the token is older than the new tenant or has no `iat`; or a delete of the tenant failed after the token was issued | Get a new token. If new tokens get this too, let the provider add `iat` |
+| `401` "The tenant is being deleted" | The tenant's delete runs, or was interrupted | If it stays, send `DELETE /api/tenant/{id}` again |
 | `401` without a reason | Wrong `aud`, `iss`, key or algorithm | Decode a token and compare it with step 1 |
 | "This endpoint requires a tenant context" | The token has no tenant claim, or the tenant does not exist | Map the claim named by `OIDC_SUB`, and create the tenant |
 | `403` on an endpoint | The roles claim lacks the role, or is not where `OIDC_ROLES_CLAIM` points | Check `GET /api/auth/me`, then the claim mapping |

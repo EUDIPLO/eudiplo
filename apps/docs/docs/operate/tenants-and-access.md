@@ -66,7 +66,14 @@ Keycloak, it first deletes the tenant's people and clients there; if that
 fails, it answers `502`, the tenant stays, and you send the request again
 ([details](keycloak.md#5-delete-a-tenant)). Another identity provider
 (`OIDC_PROVIDER=generic`) manages people itself: remove their tenant claim
-there. While the delete runs, the tenant's people and clients get `401`.
+there.
+
+With an identity provider, the tenant's people and clients get `401` while the
+delete runs. On any failure, also of the file storage or the database, the
+tenant stays, but accounts and files may already be gone: send the request
+again. The remaining people and clients have access again, with Keycloak after
+they get a new token. Do the same when the `401` "The
+tenant is being deleted" stays, such as after a crash.
 
 The [event register](../concepts/event-register.md#retention) and the
 [audit log](logging.md#audit-log) stay in the database. A tenant created later with the same ID

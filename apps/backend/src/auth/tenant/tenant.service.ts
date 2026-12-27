@@ -642,15 +642,8 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         const existingTenant = await this.tenantRepository.findById(tenantId);
 
         const { removedClients, removedUsers } = existingTenant
-            ? await this.whileRefusingTokens(tenantId, () =>
-                  this.removeIdentities(tenantId),
-              )
-            : await this.removeIdentities(tenantId);
-
-        //delete all files associated with the tenant
-        await this.filesService.deleteByTenant(tenantId);
-        //because of cascading, all related entities will be deleted.
-        await this.tenantRepository.delete(tenantId);
+            ? await this.removeTenantRefusingTokens(tenantId)
+            : await this.removeTenant(tenantId);
         this.variableNamespaces.remove(tenantId);
 
         if (actorToken) {
@@ -670,36 +663,62 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         }
     }
 
-    private async removeIdentities(tenantId: string) {
+    /**
+     * Removes the accounts of the tenant, its files and its row, in this
+     * order.
+     * @param progress `accountsKept` becomes true once it is known that the
+     * identity provider held no accounts to remove
+     */
+    private async removeTenant(
+        tenantId: string,
+        progress = { accountsKept: false },
+    ) {
         const removedClients = await this.clients.removeTenantClients(tenantId);
         const removedUsers = await this.users.removeTenantUsers(tenantId);
+        progress.accountsKept = removedClients + removedUsers === 0;
+        await this.filesService.deleteByTenant(tenantId);
+        // Deletes everything that belongs to the tenant by cascade.
+        await this.tenantRepository.delete(tenantId);
         return { removedClients, removedUsers };
     }
 
     /**
-     * Refuses the identity provider's tokens for the tenant during `run`, so
-     * that the tenant cannot create accounts while they are removed. A
-     * failure gives access back. After a crash the tenant stays refused until
-     * its delete is repeated.
+     * Removes the tenant and refuses the identity provider's tokens for it
+     * meanwhile, so that it cannot create accounts while they are removed.
+     *
+     * When that fails, the tenant stays and is accessible again. If accounts
+     * may be gone, only new tokens are accepted: those of a removed account
+     * are valid until they expire. After a crash, or when access cannot be
+     * given back, the tenant stays refused until its delete is repeated.
      */
-    private async whileRefusingTokens<T>(
-        tenantId: string,
-        run: () => Promise<T>,
-    ): Promise<T> {
+    private async removeTenantRefusingTokens(tenantId: string) {
         const { tokensValidAfter } =
             await this.tenantRepository.getForToken(tenantId);
         await this.tenantRepository.update(tenantId, {
             tokensValidAfter: TENANT_DELETING,
         });
+        const progress = { accountsKept: false };
         try {
-            return await run();
+            return await this.removeTenant(tenantId, progress);
         } catch (error) {
             // The value from before a crashed or parallel delete is unknown.
             const interrupted =
                 tokensValidAfter?.getTime() === TENANT_DELETING.getTime();
-            await this.tenantRepository.update(tenantId, {
-                tokensValidAfter: interrupted ? new Date() : tokensValidAfter,
-            });
+            try {
+                await this.tenantRepository.update(tenantId, {
+                    tokensValidAfter:
+                        progress.accountsKept && !interrupted
+                            ? tokensValidAfter
+                            : new Date(),
+                });
+            } catch (restoreError) {
+                this.logger.error(
+                    `[${tenantId}] The delete failed and the tenant's tokens stay refused; delete the tenant again`,
+                    restoreError instanceof Error
+                        ? restoreError.stack
+                        : restoreError,
+                );
+            }
             throw error;
         }
     }

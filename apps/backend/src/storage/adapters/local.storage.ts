@@ -113,15 +113,15 @@ export class LocalFileStorage implements FileStorage {
     }
 
     /**
-     * Deletes a file from the local storage.
+     * Deletes a file from the local storage. A missing file counts as deleted,
+     * as with S3, so that an interrupted delete can be repeated.
      * @param key
      * @returns
      */
     delete(key: string) {
         const fullPath = this.resolveSafePath(key);
-        rmSync(fullPath);
-        const metaPath = `${fullPath}.meta`;
-        if (existsSync(metaPath)) rmSync(metaPath);
+        rmSync(fullPath, { force: true });
+        rmSync(`${fullPath}.meta`, { force: true });
         return Promise.resolve();
     }
 

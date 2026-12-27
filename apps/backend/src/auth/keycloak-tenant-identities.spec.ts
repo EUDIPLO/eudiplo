@@ -280,6 +280,22 @@ describe("removeAllListed", () => {
         expect(remove.mock.calls.flat()).toEqual(["a", "late"]);
     });
 
+    it("fails only once the other removals of the batch have ended", async () => {
+        let ended = false;
+
+        await expect(
+            removeAllListed(
+                async () => ["fails", "slow"],
+                async (id) => {
+                    if (id === "fails") throw new Error("down");
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    ended = true;
+                },
+            ),
+        ).rejects.toThrow("down");
+        expect(ended).toBe(true);
+    });
+
     it("fails instead of trying forever when an account stays", async () => {
         await expect(
             removeAllListed(

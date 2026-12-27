@@ -246,7 +246,7 @@ export class KeycloakUsersProvider extends UsersProvider {
 
     /** The people whose tenant is exactly this one. */
     private async kcUsersOf(tenantId: string): Promise<UserRepresentation[]> {
-        const quoted = tenantId.replace(/["\\]/g, "\\$&");
+        const quoted = tenantId.replace(/["\\]/g, String.raw`\$&`);
         const users = await allKeycloakPages((query) =>
             this.kc.users.find({
                 ...query,

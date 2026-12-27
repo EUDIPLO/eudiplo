@@ -471,6 +471,7 @@ describe("TenantService and a deleted tenant's ID", () => {
     let calls: string[];
     let clients: Record<string, ReturnType<typeof vi.fn>>;
     let users: Record<string, ReturnType<typeof vi.fn>>;
+    let files: Record<string, ReturnType<typeof vi.fn>>;
     let auditLog: Record<string, ReturnType<typeof vi.fn>>;
     let repository: Record<string, ReturnType<typeof vi.fn>>;
     let service: TenantService;
@@ -498,6 +499,7 @@ describe("TenantService and a deleted tenant's ID", () => {
             countTenantUsers: vi.fn(async () => 0),
             removeTenantUsers: step("users", 3),
         };
+        files = { deleteByTenant: step("files", undefined) };
         auditLog = {
             hasEntries: vi.fn(async () => false),
             setAsideFormerTenant: step("set aside", undefined),
@@ -531,7 +533,7 @@ describe("TenantService and a deleted tenant's ID", () => {
             {
                 getUpDownCounter: vi.fn(() => ({ add: vi.fn() })),
             } as never,
-            { deleteByTenant: step("files", undefined) } as never,
+            files as never,
             { registerTenantSetup: vi.fn() } as never,
             auditLog as never,
             {} as never,
@@ -583,12 +585,12 @@ describe("TenantService and a deleted tenant's ID", () => {
     );
 
     test.each([
-        ["gives access back", null, null],
-        ["keeps an earlier limit on tokens", new Date(5), new Date(5)],
-        ["refuses older tokens after a crashed delete", TENANT_DELETING, NOW],
+        ["", null],
+        [" with an earlier limit on tokens", new Date(5)],
+        [" after a crashed delete", TENANT_DELETING],
     ])(
-        "refuses the tenant's tokens while its accounts are removed; a failure %s",
-        async (_name, before, after) => {
+        "refuses the tenant's tokens while its accounts are removed, and older ones after a failure%s",
+        async (_name, before) => {
             stored.add("acme");
             repository.getForToken.mockResolvedValue({
                 tenant: { id: "acme" },
@@ -606,10 +608,67 @@ describe("TenantService and a deleted tenant's ID", () => {
             ).rejects.toThrow("Keycloak down");
 
             expect(repository.update).toHaveBeenLastCalledWith("acme", {
-                tokensValidAfter: after,
+                tokensValidAfter: NOW,
             });
         },
     );
+
+    test.each([
+        // With Keycloak, tokens of the removed accounts must stay refused.
+        ["files", 2, null, NOW],
+        ["row", 2, null, NOW],
+        // Other providers keep the accounts, so their tokens work as before.
+        ["files", 0, null, null],
+        ["row", 0, new Date(5), new Date(5)],
+        ["row", 0, TENANT_DELETING, NOW],
+    ])(
+        "gives access back when deleting the tenant's %s fails after %d accounts were removed (limit %s, then %s)",
+        async (part, removed, before, after) => {
+            stored.add("acme");
+            clients.removeTenantClients.mockResolvedValue(removed);
+            users.removeTenantUsers.mockResolvedValue(0);
+            repository.getForToken.mockResolvedValue({
+                tenant: { id: "acme" },
+                tokensValidAfter: before,
+            });
+            const failing = part === "files" ? files : repository;
+            const method = part === "files" ? "deleteByTenant" : "delete";
+            failing[method].mockRejectedValueOnce(new Error("storage down"));
+
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toThrow("storage down");
+
+            expect(stored.has("acme")).toBe(true);
+            expect(repository.update.mock.calls).toEqual([
+                ["acme", { tokensValidAfter: TENANT_DELETING }],
+                ["acme", { tokensValidAfter: after }],
+            ]);
+            expect(auditLog.record).not.toHaveBeenCalled();
+
+            await service.deleteTenant("acme", operator);
+            expect(stored.has("acme")).toBe(false);
+        },
+    );
+
+    test("reports why the delete failed when access cannot be given back either", async () => {
+        stored.add("acme");
+        files.deleteByTenant.mockRejectedValue(new Error("storage down"));
+        repository.update
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error("db down"));
+        const error = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        try {
+            await expect(
+                service.deleteTenant("acme", operator),
+            ).rejects.toThrow("storage down");
+            expect(error.mock.calls[0][0]).toContain("tokens stay refused");
+        } finally {
+            error.mockRestore();
+        }
+    });
 
     test("refuses every token of a tenant that is being deleted", async () => {
         repository.getForToken.mockResolvedValue({

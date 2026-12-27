@@ -53,7 +53,8 @@ export interface TenantData {
     statusListPublication?: StatusListPublication | null;
     /**
      * Refuses tokens of the identity provider issued before the tenant was
-     * created with the ID of a deleted one, and every token while the tenant
+     * created with the ID of a deleted one or before its delete
+     * failed after accounts were removed, and every token while the tenant
      * is deleted (`TENANT_DELETING`). Only read by `getForToken`, so it
      * cannot reach a response or an audit entry.
      */

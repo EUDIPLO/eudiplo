@@ -323,6 +323,8 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
         const asErin = async () =>
             (await http().get("/auth/me").set(as(erin))).status;
         expect(await asErin()).toBe(200);
+        // iat has whole seconds.
+        await new Promise((resolve) => setTimeout(resolve, 1100));
         const del = adapter.users.del;
         let calls = 0;
         let during: number | undefined;
@@ -338,7 +340,11 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
             expect(failed.status).toBe(502);
             // The tenant cannot create accounts while they are removed.
             expect(during).toBe(401);
-            expect(await asErin()).toBe(200);
+            // Her account may be gone, so only new tokens are accepted.
+            expect(await asErin()).toBe(401);
+            const left = (await person("erin")) ? "erin" : "frank";
+            const { token } = await personLogin(left);
+            await http().get("/auth/me").set(as(token)).expect(200);
             expect(failed.body.message).toContain("was not deleted");
         } finally {
             adapter.users.del = del;

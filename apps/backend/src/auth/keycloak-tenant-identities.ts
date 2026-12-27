@@ -38,9 +38,15 @@ export async function removeAllListed<T>(
         if (found.length === 0) return removed;
         for (let start = 0; start < found.length; start += REMOVE_BATCH) {
             const batch = found.slice(start, start + REMOVE_BATCH);
-            await Promise.all(
+            // Lets the whole batch end before it fails: the caller must not go
+            // on while accounts are still being removed.
+            const results = await Promise.allSettled(
                 batch.map((item) => ignoreNotFound(remove(item))),
             );
+            const failure = results.find(
+                (result) => result.status === "rejected",
+            );
+            if (failure) throw failure.reason;
             removed += batch.length;
         }
     }

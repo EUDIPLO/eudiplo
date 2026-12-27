@@ -418,7 +418,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
             });
         if (tenant === "former") {
             throw new UnauthorizedException(
-                "This token was issued before its tenant was created; get a new one",
+                "This token was issued before its tenant was created or its delete failed; get a new one",
             );
         }
         if (tenant === "deleting") {
