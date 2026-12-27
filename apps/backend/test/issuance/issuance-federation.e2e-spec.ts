@@ -1,4 +1,4 @@
-import { INestApplication } from "@nestjs/common";
+import { INestApplication, Logger } from "@nestjs/common";
 import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
@@ -11,6 +11,7 @@ import {
     describe,
     expect,
     test,
+    vi,
 } from "vitest";
 import { FederationTrustMode } from "../../src/issuer/configuration/issuance/dto/federation-config.dto.js";
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
@@ -137,18 +138,31 @@ describe("Issuance - OpenID Federation", () => {
             .set("Accept", "application/json");
     }
 
+    /** The public answer hides the reason, so it is read from the log. */
     async function expectNotTrusted(reason: string) {
-        const metadata = await getIssuerMetadata().expect((res) => {
-            expect([400, 500]).toContain(res.status);
-        });
-        const message =
-            typeof metadata.body?.message === "string"
-                ? metadata.body.message
-                : JSON.stringify(metadata.body);
-        expect(message).toContain(
-            "Authorization server is not trusted by OpenID Federation policy",
-        );
-        expect(message).toContain(reason);
+        const logError = vi.spyOn(Logger.prototype, "error");
+        try {
+            const metadata = await getIssuerMetadata().expect(500);
+
+            expect(metadata.body).toMatchObject({
+                error: "well_known_error",
+                error_description:
+                    "Failed to retrieve issuer metadata for tenant root",
+            });
+            expect(metadata.text).not.toContain(reason);
+            const logged = logError.mock.calls
+                .flat()
+                .filter((entry) => entry instanceof Error)
+                .map((error) => error.message);
+            expect(logged).toEqual([
+                expect.stringContaining(
+                    "Authorization server is not trusted by OpenID Federation policy",
+                ),
+            ]);
+            expect(logged[0]).toContain(reason);
+        } finally {
+            logError.mockRestore();
+        }
     }
 
     beforeEach(() => {
