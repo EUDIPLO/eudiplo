@@ -42,6 +42,13 @@ export interface KmsCredentialReader {
     valueOf(value: SecretFieldValue, use: SecretUse): Promise<SecretValue>;
 }
 
+/**
+ * What the health tells about a provider of the global file whose
+ * credentials cannot be read; the log names the reason.
+ */
+export const OPERATOR_CREDENTIALS_UNREADABLE =
+    "the credentials of this provider cannot be read";
+
 /** Which kind of credential error a resolver error is, or undefined. */
 function credentialErrorKind(
     error: unknown,
@@ -210,8 +217,7 @@ export class ReferencedKmsAdapter implements KmsAdapter {
 
     /** What the health tells about `error`: never its reason. */
     private shownInHealth(error: unknown): string {
-        if (this.hideReasons)
-            return "the credentials of this provider cannot be read";
+        if (this.hideReasons) return OPERATOR_CREDENTIALS_UNREADABLE;
         if (error instanceof KmsCredentialError) return error.message;
         return "this provider cannot be used; the backend's log names the reason";
     }

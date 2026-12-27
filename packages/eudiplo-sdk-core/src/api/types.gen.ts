@@ -1138,7 +1138,7 @@ export type ProviderHealthResponseDto = {
      */
     latencyMs?: number;
     /**
-     * Optional health check error
+     * Why the health check failed. For a provider of the global kms.json this is a fixed text; the backend's log names the reason.
      */
     error?: string;
 };

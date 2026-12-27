@@ -126,7 +126,14 @@ content in `spec` ([file forms](../reference/kms-config.md)).
 
 **Checkpoint:** `GET /api/key-chain/providers` lists the providers the
 tenant may use and the default; `GET /api/key-chain/providers/health` reports `ok` for each, and
-`eudiplo doctor` includes the same check.
+`eudiplo doctor` includes the same check. If the check of a provider of the
+global `kms.json` fails, for example because the KMS does not answer, the
+response says only that it failed, because roles that only read configuration can
+call it; the reason is in the backend's log, in the warning
+`Health check of KMS provider '<id>' failed`. For a tenant's own provider the
+response names the reason of a failed check. A provider whose credentials
+cannot be read shows a text of its own
+([secret references](#secret-references-in-a-tenant-kmsjson)).
 
 ### Assign providers to tenants
 
