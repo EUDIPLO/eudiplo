@@ -610,11 +610,11 @@ export class TrustListService {
         // Keep the stored state: it becomes the previous version on updates
         const previous = existing ? { ...existing } : undefined;
 
-        // Use existing trust list or create new
+        // Use existing trust list or create new. The API returns the new row,
+        // so it holds no tenant relation: a caller's tenant carries its clients.
         const trustList =
             existing ??
             this.trustListRepo.create({
-                tenant,
                 tenantId: tenant.id,
                 id: config.id ?? v4(),
             });

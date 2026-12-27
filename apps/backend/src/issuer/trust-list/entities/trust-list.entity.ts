@@ -5,7 +5,7 @@ import {
     TRUST_LIST_SCHEME_DESCRIPTION,
     type TrustListProfile,
 } from "@eudiplo/config-format/trust-list-profile.js";
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiHideProperty, ApiProperty } from "@nestjs/swagger";
 import {
     Column,
     CreateDateColumn,
@@ -109,8 +109,9 @@ export class TrustList {
     tenantId!: string;
 
     /**
-     * The tenant that owns this object.
+     * The tenant that owns this object. Not part of any API response.
      */
+    @ApiHideProperty()
     @ManyToOne(() => TenantEntity, { cascade: true, onDelete: "CASCADE" })
     tenant!: TenantEntity;
 
