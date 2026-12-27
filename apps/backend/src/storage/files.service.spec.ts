@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -115,5 +115,42 @@ describe("FilesService.getStream", () => {
             'Reading file "tenant/logo.png" from storage failed',
             outage.stack,
         );
+    });
+});
+
+describe("FilesService.deleteByTenant", () => {
+    let baseDir: string;
+
+    beforeEach(() => {
+        baseDir = mkdtempSync(join(tmpdir(), "eudiplo-files-"));
+    });
+
+    afterEach(() => {
+        rmSync(baseDir, { recursive: true, force: true });
+    });
+
+    it("can be repeated after a failure removed only the stored objects", async () => {
+        const storage = new LocalFileStorage(baseDir);
+        await storage.put("a", Buffer.from("a"), { contentType: "image/png" });
+        await storage.put("b", Buffer.from("b"));
+        const rows = {
+            find: vi.fn(async () => [{ id: "a" }, { id: "b" }]),
+            delete: vi
+                .fn(async () => undefined)
+                .mockRejectedValueOnce(new Error("db down")),
+        };
+        const service = new FilesService(
+            storage,
+            rows as never,
+            {} as never,
+            {} as never,
+            { register: () => undefined } as never,
+        );
+
+        await expect(service.deleteByTenant("acme")).rejects.toThrow("db down");
+        await service.deleteByTenant("acme");
+
+        expect(rows.delete).toHaveBeenCalledTimes(2);
+        expect(readdirSync(baseDir)).toEqual([]);
     });
 });

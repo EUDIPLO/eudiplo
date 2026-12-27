@@ -6,6 +6,10 @@ export interface TenantRepository {
     findActive(id: string): Promise<TenantData | null>;
     findById(id: string): Promise<TenantData | null>;
     getWithClients(id: string): Promise<TenantData>;
+    /** The tenant a token names, with its clients. */
+    getForToken(
+        id: string,
+    ): Promise<{ tenant: TenantData; tokensValidAfter: Date | null }>;
     save(tenant: TenantUpdate & { id: string }): Promise<TenantData>;
     update(id: string, data: TenantUpdate): Promise<void>;
     delete(id: string): Promise<void>;

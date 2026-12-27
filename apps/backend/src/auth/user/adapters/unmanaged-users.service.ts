@@ -46,4 +46,13 @@ export class UnmanagedUsersProvider extends UsersProvider {
     removeUser(_tenantId: string, _userId: string): Promise<void> {
         this.unsupported();
     }
+
+    /** There are no users, or the identity provider keeps them. */
+    removeTenantUsers(_tenantId: string): Promise<number> {
+        return Promise.resolve(0);
+    }
+
+    countTenantUsers(_tenantId: string): Promise<number> {
+        return Promise.resolve(0);
+    }
 }

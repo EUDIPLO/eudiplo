@@ -9,6 +9,7 @@ import { SecretsModule } from "../../platform/secrets/secrets.module.js";
 import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { ClientModule } from "../client/client.module.js";
+import { UserModule } from "../user/user.module.js";
 import { TypeOrmTenantRepository } from "./adapters/typeorm-tenant.repository.js";
 import { TypeOrmTenantKeyChainReferences } from "./adapters/typeorm-tenant-key-chain-references.js";
 import { DefaultAccessKeyChainController } from "./default-access-key-chain.controller.js";
@@ -23,6 +24,7 @@ import { TenantService } from "./tenant.service.js";
         TypeOrmModule.forFeature([TenantEntity]),
         AuditLogModule,
         ClientModule,
+        UserModule,
         CryptoModule,
         SecretsModule,
         TenantSecretModule,

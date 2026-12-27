@@ -4,6 +4,7 @@ import {
     ApiPropertyOptional,
 } from "@nestjs/swagger";
 import { Column, Entity, OneToMany, PrimaryColumn } from "typeorm";
+import { epochMilliseconds } from "../../../database/epoch-milliseconds.transformer.js";
 import { encryptedJsonPaths } from "../../../platform/data-encryption/encrypted-column.transformer.js";
 import { ClientEntity } from "../../client/entities/client.entity.js";
 import type { StatusListPublication } from "../schemas/status-list-publication.schema.js";
@@ -100,6 +101,20 @@ export class TenantEntity {
     })
     @Column("json", { nullable: true })
     defaultKeyChains?: DefaultKeyChains | null;
+
+    /**
+     * When the tenant was created, for one whose ID a deleted tenant had:
+     * tokens of the identity provider issued before then may name the deleted
+     * tenant and are refused. Null for a tenant with an unused ID.
+     */
+    @ApiHideProperty()
+    @Column({
+        type: "bigint",
+        nullable: true,
+        select: false,
+        transformer: epochMilliseconds,
+    })
+    tokensValidAfter?: Date | null;
 
     /**
      * The clients associated with the tenant.

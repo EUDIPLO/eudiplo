@@ -45,4 +45,11 @@ export class AuditLogEntity {
 
     @Column("varchar", { nullable: true })
     requestId?: string;
+
+    /**
+     * The entry belongs to a deleted tenant whose ID a later tenant uses. It
+     * stays in the database but in no list or export of the later tenant.
+     */
+    @Column("boolean", { default: false, select: false })
+    formerTenant?: boolean;
 }

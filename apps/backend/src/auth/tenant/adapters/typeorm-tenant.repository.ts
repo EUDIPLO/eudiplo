@@ -31,6 +31,19 @@ export class TypeOrmTenantRepository implements TenantRepository {
         if (!row) throw new TenantNotFound(id);
         return toTenantData(row);
     }
+    async getForToken(id: string) {
+        const row = await this.repository
+            .createQueryBuilder("tenant")
+            .addSelect("tenant.tokensValidAfter")
+            .leftJoinAndSelect("tenant.clients", "client")
+            .where("tenant.id = :id", { id })
+            .getOne();
+        if (!row) throw new TenantNotFound(id);
+        return {
+            tenant: toTenantData(row),
+            tokensValidAfter: row.tokensValidAfter ?? null,
+        };
+    }
     async save(tenant: TenantUpdate & { id: string }) {
         return toTenantData(await this.repository.save(tenant));
     }

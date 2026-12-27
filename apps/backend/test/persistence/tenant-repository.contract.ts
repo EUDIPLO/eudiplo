@@ -3,6 +3,7 @@ import type { DataSource } from "typeorm";
 import { expect, it } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TypeOrmTenantRepository } from "../../src/auth/tenant/adapters/typeorm-tenant.repository.js";
+import { TENANT_DELETING } from "../../src/auth/tenant/domain/tenant-data.js";
 
 export function tenantRepositoryContract(database: () => DataSource) {
     it("maps tenant defaults and policies without exposing client secrets", async () => {
@@ -35,6 +36,40 @@ export function tenantRepositoryContract(database: () => DataSource) {
         expect(tenant.clients![0]).not.toHaveProperty("tenant");
         await repo.delete(id);
         expect(await clients.findOneBy({ clientId: id })).toBeNull();
+    });
+
+    it("reads tokensValidAfter only for a token", async () => {
+        const repo = new TypeOrmTenantRepository(
+            database().getRepository("TenantEntity"),
+        );
+        const id = randomUUID();
+        const tokensValidAfter = new Date("2026-03-01T10:15:30.250Z");
+        const created = await repo.save({ id, tokensValidAfter });
+
+        for (const tenant of [
+            created,
+            await repo.findById(id),
+            await repo.getWithClients(id),
+        ])
+            expect(tenant).not.toHaveProperty("tokensValidAfter");
+        const forToken = await repo.getForToken(id);
+        expect(forToken).toMatchObject({
+            tenant: { id, clients: [] },
+            tokensValidAfter,
+        });
+        expect(forToken.tenant).not.toHaveProperty("tokensValidAfter");
+        await repo.update(id, { tokensValidAfter: TENANT_DELETING });
+        expect((await repo.getForToken(id)).tokensValidAfter).toEqual(
+            TENANT_DELETING,
+        );
+
+        await repo.delete(id);
+        await repo.save({ id });
+        expect((await repo.getForToken(id)).tokensValidAfter).toBeNull();
+        await repo.delete(id);
+        await expect(repo.getForToken(id)).rejects.toMatchObject({
+            name: "TenantNotFound",
+        });
     });
 
     it("scopes mutations, clears nulls, and reports missing tenants", async () => {

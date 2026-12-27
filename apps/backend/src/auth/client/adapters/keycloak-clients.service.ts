@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
+import type ClientRepresentation from "@keycloak/keycloak-admin-client/lib/defs/clientRepresentation.js";
 import { Credentials } from "@keycloak/keycloak-admin-client/lib/utils/auth.js";
 import {
     BadRequestException,
@@ -26,6 +27,12 @@ import {
     ROLE_MODEL_11_MARKER,
     upgradeRealmToRoleModel11,
 } from "../../keycloak-role-model-upgrade.js";
+import {
+    allKeycloakPages,
+    orBadGateway,
+    removeAllListed,
+    TENANT_ATTRIBUTE,
+} from "../../keycloak-tenant-identities.js";
 import { allRoles, Role } from "../../roles/role.enum.js";
 import { ClientsProvider } from "../client.provider.js";
 import {
@@ -498,6 +505,7 @@ export class KeycloakClientsProvider
     async addClient(
         tenantId: string,
         dto: CreateClientDto,
+        options: { newSecret?: boolean } = {},
     ): Promise<CreatedClient> {
         // The mirror's primary key is the client ID, so saving the mirror row
         // below would move a client of another tenant.
@@ -552,7 +560,7 @@ export class KeycloakClientsProvider
         };
 
         let id: string;
-        let createdNow = false;
+        let generatedSecret: string | undefined;
         try {
             const created = await this.kc.clients.create(clientPayload);
             if (!created.id) {
@@ -561,7 +569,8 @@ export class KeycloakClientsProvider
                 );
             }
             id = created.id;
-            createdNow = true;
+            // Shown once, on creation.
+            if (!secretValue) generatedSecret = await this.generateSecret(id);
         } catch (error: any) {
             const status = error?.response?.status || error?.status;
             const message = `${error?.message || ""}`;
@@ -585,6 +594,9 @@ export class KeycloakClientsProvider
                 throw new ClientIdTaken(dto.clientId);
             }
             id = existingClient.id;
+            // Before the client gets its new roles below.
+            if (options.newSecret && !secretValue)
+                generatedSecret = await this.generateSecret(id);
 
             await this.kc.clients.update(
                 { id },
@@ -601,19 +613,12 @@ export class KeycloakClientsProvider
             );
         }
 
-        // 3) Generate secret once (show only on creation)
-        const secret = secretValue
-            ? { value: secretValue }
-            : createdNow
-              ? await this.kc.clients.generateNewClientSecret({ id })
-              : { value: undefined };
-
-        // 4) Give the service account the EUDIPLO roles of `dto`; an adopted
+        // Give the service account the EUDIPLO roles of `dto`; an adopted
         // client loses its other EUDIPLO roles, as the mirror below records.
         const svcUser = await this.kc.clients.getServiceAccountUser({ id });
         await syncEudiploRealmRoles(this.kc, svcUser.id!, dto.roles);
 
-        // 5) (Optional) Put a mirror row in your DB (no secret)
+        // Put a mirror row in your DB (no secret)
         const entity = this.clientRepo.create({
             clientId: dto.clientId,
             description: dto.description,
@@ -631,8 +636,12 @@ export class KeycloakClientsProvider
             roles: dto.roles,
             allowedPresentationConfigs: dto.allowedPresentationConfigs,
             allowedIssuanceConfigs: dto.allowedIssuanceConfigs,
-            clientSecret: secret.value,
+            clientSecret: secretValue ?? generatedSecret,
         };
+    }
+
+    private async generateSecret(id: string): Promise<string | undefined> {
+        return (await this.kc.clients.generateNewClientSecret({ id })).value;
     }
 
     private toClientData(
@@ -727,4 +736,73 @@ export class KeycloakClientsProvider
         }
         await this.clientRepo.delete({ clientId, tenant: { id: tenantId } });
     }
+
+    /**
+     * Deletes the Keycloak clients of the tenant: those with its `tenant_id`
+     * attribute, and those EUDIPLO lists for it that lack the attribute but
+     * put its ID into their tokens. Clients that only do the latter were not
+     * created by EUDIPLO; they stay, and `countTenantClients` reports them.
+     */
+    removeTenantClients(tenantId: string): Promise<number> {
+        return orBadGateway(
+            this.logger,
+            `Keycloak did not remove every client of tenant '${tenantId}', so the tenant was not deleted. Some of its clients may already be removed. Delete the tenant again.`,
+            async () => {
+                const mirrored = new Set(
+                    (await this.clientRepo.findBy({ tenantId })).map(
+                        (client) => client.clientId,
+                    ),
+                );
+                return removeAllListed(
+                    async () =>
+                        (await this.kcClientsNaming(tenantId)).filter(
+                            (client) =>
+                                this.getTenantOwnerFromKcClient(client) ===
+                                    tenantId || mirrored.has(client.clientId!),
+                        ),
+                    (client) => this.kc.clients.del({ id: client.id! }),
+                );
+            },
+        );
+    }
+
+    countTenantClients(tenantId: string): Promise<number> {
+        return orBadGateway(
+            this.logger,
+            `Keycloak did not list the clients that name tenant '${tenantId}', so the tenant was not created. Send the request again.`,
+            async () => (await this.kcClientsNaming(tenantId)).length,
+        );
+    }
+
+    /**
+     * The Keycloak clients that belong to the tenant ID or, without a
+     * `tenant_id` attribute, put it into their tokens; never one of the
+     * instance's own clients. Reads the whole realm: Keycloak searches client
+     * attributes only where its operator enabled that.
+     */
+    private async kcClientsNaming(
+        tenantId: string,
+    ): Promise<ClientRepresentation[]> {
+        const clients = await allKeycloakPages((query) =>
+            this.kc.clients.find(query),
+        );
+        return clients.filter(
+            (client) =>
+                !this.isInstanceClient(client.clientId!) &&
+                client.clientId !== this.uiClientId() &&
+                (this.getTenantOwnerFromKcClient(client) ??
+                    hardcodedTenantClaim(client)) === tenantId,
+        );
+    }
+}
+
+/** The tenant a client's mapper puts into each of its tokens. */
+function hardcodedTenantClaim(
+    client: ClientRepresentation,
+): string | undefined {
+    return client.protocolMappers?.find(
+        (mapper) =>
+            mapper.protocolMapper === "oidc-hardcoded-claim-mapper" &&
+            mapper.config?.["claim.name"] === TENANT_ATTRIBUTE,
+    )?.config?.["claim.value"];
 }

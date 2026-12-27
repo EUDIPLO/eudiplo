@@ -52,4 +52,15 @@ export abstract class UsersProvider {
     ): Promise<ManagedUserDto>;
 
     abstract removeUser(tenantId: string, userId: string): Promise<void>;
+
+    /**
+     * Deletes the accounts of a tenant that the identity provider holds and
+     * that would outlive the tenant's rows, so that a tenant created later
+     * with the same ID does not admit them. Can be repeated after a failure.
+     * @returns How many accounts were removed; 0 where the database holds all
+     */
+    abstract removeTenantUsers(tenantId: string): Promise<number>;
+
+    /** How many accounts the identity provider holds for the tenant ID. */
+    abstract countTenantUsers(tenantId: string): Promise<number>;
 }
