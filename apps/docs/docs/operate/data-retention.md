@@ -83,7 +83,7 @@ sessions, issuance records included.
 ## Legal hold
 
 A legal hold suspends every retention step for the sessions it names: they are
-neither deleted nor anonymized, their log entries are kept, and
+neither deleted nor anonymized, their log entries and webhook events are kept, and
 `DELETE /api/session/{id}` answers `409 Conflict` (`deletionProtection`:
 `legal_hold`). A hold names one session, or a `reference`: then it covers every
 session of the tenant with that reference, also sessions created later.
