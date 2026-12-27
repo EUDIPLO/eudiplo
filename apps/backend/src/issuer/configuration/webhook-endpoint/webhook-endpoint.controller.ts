@@ -13,6 +13,7 @@ import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
 import { AuditMeta } from "../../../audit-log/audit-log-context.util.js";
 import { Role } from "../../../auth/roles/role.enum.js";
+import { REFERENCED_BY_OTHER_SIDE_DESCRIPTION } from "../../../auth/roles/shared-resource-access.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
 import {
@@ -24,17 +25,20 @@ import {
     restoreApiKey,
 } from "../../../shared/utils/write-only-secrets.util.js";
 import { OUTBOUND_API_KEY_REFUSED_DESCRIPTION } from "../outbound-api-key.openapi.js";
+import { WebhookEndpointReferences } from "./application/webhook-endpoint-references.js";
 import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
 import { UpdateWebhookEndpointDto } from "./dto/update-webhook-endpoint.dto.js";
 import { WebhookEndpointEntity } from "./entities/webhook-endpoint.entity.js";
 import { WebhookEndpointService } from "./webhook-endpoint.service.js";
+import { assertMayChangeWebhookEndpoint } from "./webhook-endpoint-access.js";
 
 // Webhook endpoints are referenced from both sides: issuance configs and,
 // since 7.0 replaced the inline `webhook` payload with `webhookEndpointId`,
 // presentation configs too. Gating them on issuance alone meant a
 // verification-only tenant could not register the webhook its own presentation
-// config needs. RolesGuard is OR, so either role grants access.
+// config needs. RolesGuard is OR, so either role grants access; a change also
+// needs the role of every side that uses the endpoint (assertMayChange).
 @ApiTags("Issuer")
 @Secured([Role.Issuances, Role.Presentations])
 @Controller("issuer/webhook-endpoints")
@@ -43,6 +47,7 @@ export class WebhookEndpointController {
         private readonly service: WebhookEndpointService,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        private readonly references: WebhookEndpointReferences,
     ) {}
 
     /** The entry for a response: a literal API key redacted, a reference shown. */
@@ -89,6 +94,10 @@ export class WebhookEndpointController {
         type: WebhookEndpointEntity,
     })
     @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
+    @ApiResponse({
         status: 409,
         description:
             "The tenant already has a webhook endpoint with this ID. Change it with PATCH.",
@@ -103,6 +112,8 @@ export class WebhookEndpointController {
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {
+        // Configurations and sessions may name an endpoint that was deleted.
+        await assertMayChangeWebhookEndpoint(this.references, user, dto.id);
         return this.redact(
             await this.service.create(
                 user.entity!.id,
@@ -120,6 +131,10 @@ export class WebhookEndpointController {
         description: "Webhook endpoint updated",
         type: WebhookEndpointEntity,
     })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     @ApiResponse({
         status: 400,
@@ -133,6 +148,7 @@ export class WebhookEndpointController {
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {
         const endpoint = await this.service.getById(user.entity!.id, id);
+        await assertMayChangeWebhookEndpoint(this.references, user, id);
         const endpointUpdate = restoreApiKey(dto, endpoint);
         return this.redact(
             await this.service.update(
@@ -148,13 +164,18 @@ export class WebhookEndpointController {
     @Delete(":id")
     @ApiOperation({ summary: "Delete a webhook endpoint" })
     @ApiResponse({ status: 204, description: "Webhook endpoint deleted" })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     @HttpCode(204)
-    delete(
+    async delete(
         @Param("id") id: string,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ) {
+        await assertMayChangeWebhookEndpoint(this.references, user, id);
         return this.service.delete(user.entity!.id, id, user, requestMeta);
     }
 }

@@ -16,6 +16,7 @@ import { CredentialConfigurationNotFound } from "./issuer/configuration/credenti
 import { IssuanceConfigurationNotFound } from "./issuer/configuration/issuance/domain/issuance-configuration.js";
 import { TokenErrorException } from "./issuer/issuance/oid4vci/exceptions/token-error.exception.js";
 import { SessionNotFound } from "./session/application/session-errors.js";
+import { TooManySessionStreams } from "./session/session-stream-slots.js";
 
 function respond(exception: unknown) {
     const json = vi.fn();
@@ -83,6 +84,19 @@ describe("AllExceptionsFilter", () => {
             expect(respond(new Error("internal detail")).body.message).toBe(
                 "Internal Server Error",
             );
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("maps an exceeded limit to 429 and keeps its message in production", () => {
+        vi.stubEnv("NODE_ENV", "production");
+        try {
+            const { status, body } = respond(
+                new TooManySessionStreams("client", 250),
+            );
+            expect(status).toBe(429);
+            expect(body.message).toContain("this client (at most 250)");
         } finally {
             vi.unstubAllEnvs();
         }

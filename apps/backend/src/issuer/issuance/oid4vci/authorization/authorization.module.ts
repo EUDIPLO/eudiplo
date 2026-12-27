@@ -40,6 +40,10 @@ import {
     type CredentialConfigurationRepository,
 } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import {
+    WEBHOOK_ENDPOINT_OFFER_USE,
+    type WebhookEndpointOfferUse,
+} from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
@@ -88,10 +92,12 @@ import { AuthorizeService } from "./authorize/authorize.service.js";
 import { InteractiveAuthorizationController } from "./authorize/interactive-authorization.controller.js";
 import { InteractiveAuthorizationService } from "./authorize/interactive-authorization.service.js";
 import { HttpOidcDiscoveryResolver } from "./chained-as/adapters/http-oidc-discovery-resolver.js";
+import { HttpOidcKeyResolver } from "./chained-as/adapters/http-oidc-key-resolver.js";
 import { HttpOidcTokenExchanger } from "./chained-as/adapters/http-oidc-token-exchanger.js";
 import { ChainedAsController } from "./chained-as/chained-as.controller.js";
 import { ChainedAsService } from "./chained-as/chained-as.service.js";
 import { OIDC_DISCOVERY_RESOLVER } from "./chained-as/ports/oidc-discovery-resolver.js";
+import { OIDC_KEY_RESOLVER } from "./chained-as/ports/oidc-key-resolver.js";
 import { OIDC_TOKEN_EXCHANGER } from "./chained-as/ports/oidc-token-exchanger.js";
 import {
     ACCESS_TOKEN_SIGNING_KEYS,
@@ -223,17 +229,20 @@ export const builtInAuthorizationServerProviders = [
             CREDENTIAL_CONFIGURATION_REPOSITORY,
             SessionStore,
             EVENT_RECORDER,
+            WEBHOOK_ENDPOINT_OFFER_USE,
         ],
         useFactory: (
             claims: CredentialClaimsProvider,
             configurations: CredentialConfigurationRepository,
             sessions: SessionStore,
             events: EventRecorder,
+            webhookEndpointUse: WebhookEndpointOfferUse,
         ) =>
             new ResolveSealedClaims(
                 claims,
                 new CheckSubjectBinding(configurations, sessions, events),
                 configurations,
+                webhookEndpointUse,
             ),
     },
     {
@@ -441,6 +450,12 @@ export const builtInAuthorizationServerProviders = [
             inject: [OutboundUrlPolicyService],
             useFactory: (outboundUrlPolicy: OutboundUrlPolicyService) =>
                 new HttpOidcDiscoveryResolver(outboundUrlPolicy),
+        },
+        {
+            provide: OIDC_KEY_RESOLVER,
+            inject: [OutboundUrlPolicyService],
+            useFactory: (outboundUrlPolicy: OutboundUrlPolicyService) =>
+                new HttpOidcKeyResolver(outboundUrlPolicy),
         },
         {
             provide: OIDC_TOKEN_EXCHANGER,

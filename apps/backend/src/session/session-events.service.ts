@@ -7,17 +7,18 @@ import {
     exhaustMap,
     filter,
     from,
+    interval,
     map,
     merge,
     Observable,
-    of,
     Subject,
+    takeUntil,
     takeWhile,
     timer,
 } from "rxjs";
-import { SessionNotFound } from "./application/session-errors.js";
 import { SessionStore } from "./application/session-store.js";
 import { SessionStatus } from "./domain/session-state.js";
+import type { SessionStatusSnapshot } from "./ports/session.repository.js";
 import {
     SESSION_STATUS_CHANGED,
     type SessionStatusChangedEvent,
@@ -31,17 +32,29 @@ import {
 export const SESSION_EVENTS_POLL_INTERVAL_MS = 3_000;
 
 /**
+ * How often an open stream checks again that its token may follow the
+ * session. Also bounds how long a stream outlives the client's access.
+ */
+export const SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS = 30_000;
+
+/** The longest delay of a Node.js timer; a longer one would fire at once. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/** What the access token that opened a stream allows. */
+export interface SessionStreamAccess {
+    /** When the token expires, in milliseconds since the epoch. */
+    expiresAt: number;
+    /** Whether the token may still follow the session. */
+    isAllowed: () => Promise<boolean>;
+}
+
+/**
  * SSE message format sent to clients.
  */
 interface SessionEventMessage {
     id: string;
     status: SessionStatus;
     updatedAt: string;
-}
-
-interface StatusSnapshot {
-    status: SessionStatus;
-    updatedAt: Date;
 }
 
 /**
@@ -79,15 +92,18 @@ export class SessionEventsService {
      * The stream starts with the current status, merges in-process events
      * with a periodic database read (so changes made by other replicas
      * arrive too), emits each status once, and completes after a terminal
-     * status (completed, failed, expired, cancelled) or when the session is gone.
+     * status (completed, failed, expired, cancelled), when the session is
+     * gone, when the access token expires or once it no longer allows access.
      * Unsubscribing stops the database reads.
      *
      * @param tenantId - Tenant that owns the session; scopes every read
      * @param sessionId - The session ID to subscribe to
+     * @param access - What the subscriber's access token allows
      */
     getSessionEvents(
         tenantId: string,
         sessionId: string,
+        access: SessionStreamAccess,
     ): Observable<MessageEvent> {
         return defer(() => {
             let last: SessionStatus | undefined;
@@ -100,7 +116,7 @@ export class SessionEventsService {
                         event.tenantId === tenantId,
                 ),
                 map(
-                    (event): StatusSnapshot => ({
+                    (event): SessionStatusSnapshot => ({
                         status: event.status,
                         updatedAt: event.updatedAt,
                     }),
@@ -113,7 +129,10 @@ export class SessionEventsService {
             );
 
             return merge(live, stored).pipe(
-                takeWhile((snapshot): snapshot is StatusSnapshot => !!snapshot),
+                takeUntil(this.accessEnded(sessionId, access)),
+                takeWhile(
+                    (snapshot): snapshot is SessionStatusSnapshot => !!snapshot,
+                ),
                 filter((snapshot) => {
                     if (
                         last !== undefined &&
@@ -140,23 +159,43 @@ export class SessionEventsService {
         });
     }
 
+    /** Emits when the token expires or no longer allows access. */
+    private accessEnded(
+        sessionId: string,
+        { expiresAt, isAllowed }: SessionStreamAccess,
+    ): Observable<unknown> {
+        const expired = timer(
+            Math.min(expiresAt - Date.now(), MAX_TIMER_DELAY_MS),
+        );
+        const withdrawn = interval(
+            SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
+        ).pipe(
+            exhaustMap(() =>
+                from(isAllowed()).pipe(
+                    // Not an answer: the next check decides.
+                    catchError((error: unknown) => {
+                        this.logger.warn(
+                            `Checking the access to session ${sessionId} failed: ${(error as Error)?.message ?? error}`,
+                        );
+                        return EMPTY;
+                    }),
+                ),
+            ),
+            filter((allowed) => !allowed),
+        );
+        return merge(expired, withdrawn);
+    }
+
     /**
      * Current status from the session store; `null` once the session no
-     * longer exists (ends the stream). Other read errors skip this poll.
+     * longer exists (ends the stream). A read error skips this poll.
      */
     private readStatus(
         tenantId: string,
         sessionId: string,
-    ): Observable<StatusSnapshot | null> {
-        return from(this.sessionStore.getForTenant(tenantId, sessionId)).pipe(
-            map((session): StatusSnapshot | null => ({
-                status: session.status,
-                updatedAt: session.updatedAt,
-            })),
+    ): Observable<SessionStatusSnapshot | null> {
+        return from(this.sessionStore.findStatus(tenantId, sessionId)).pipe(
             catchError((error: unknown) => {
-                if (error instanceof SessionNotFound) {
-                    return of(null);
-                }
                 this.logger.warn(
                     `Reading the status of session ${sessionId} failed: ${(error as Error)?.message ?? error}`,
                 );

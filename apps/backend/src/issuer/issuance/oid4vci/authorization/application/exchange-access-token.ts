@@ -144,7 +144,10 @@ type ParsedAccessTokenRequest = ReturnType<
 export interface SealedRefreshTokens {
     sealer: RefreshTokenSealer;
     grants: Pick<RefreshGrantRepository, "create" | "findActive">;
-    claims: Pick<ResolveSealedClaims, "execute" | "requiresApproval">;
+    claims: Pick<
+        ResolveSealedClaims,
+        "execute" | "markedEndpoint" | "requiresApproval"
+    >;
     sessions: Pick<CreateSession, "execute">;
     /**
      * Status of the credentials a refresh would renew, checked before it:
@@ -174,6 +177,7 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
             Promise.reject(
                 new Error("Sealed refresh tokens are not available"),
             ),
+        markedEndpoint: () => Promise.resolve(undefined),
         requiresApproval: () => Promise.resolve(false),
     },
     sessions: {
@@ -975,7 +979,7 @@ export class ExchangeAccessToken {
             tid: session.tenantId,
             srv: BUILT_IN_SERVER,
             exp: Math.floor(input.expiresAt.getTime() / 1000),
-            ...sealedGrantContext(session),
+            ...sealedGrantContext(session, sealed),
             ...(input.clientId ? { cid: input.clientId } : {}),
             ...(input.dpopJkt ? { dpop_jkt: input.dpopJkt } : {}),
             ...(input.clientKeyJkt
@@ -1056,6 +1060,10 @@ export class ExchangeAccessToken {
                 dpopJkt: grant.dpop_jkt,
                 clientKeyJkt: grant.client_key_jkt,
                 walletInstanceStatus: grant.wis,
+                webhookEndpointId: await this.sealed.claims.markedEndpoint(
+                    tenantId,
+                    grant.wh,
+                ),
             },
             new Date(now.getTime() + lifetimeSeconds * 1000),
         );

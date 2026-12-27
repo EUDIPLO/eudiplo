@@ -30,6 +30,7 @@ import {
     getSignJwsCallback,
     setupIssuanceTestApp,
 } from "../utils.js";
+import { UpstreamOidcProvider } from "./upstream-oidc-provider.js";
 
 const UPSTREAM = "http://mock-keycloak:8080/realms/test";
 const PROVIDER = "http://claims.example:8788";
@@ -59,11 +60,14 @@ const HOSTED_SERVERS = Object.keys(HOSTED) as HostedServer[];
  */
 describe("Issuance - an offer is redeemed once", () => {
     let app: INestApplication<App>;
+    let upstream: UpstreamOidcProvider;
     let authToken: string;
 
     beforeAll(async () => {
         const ctx = await setupIssuanceTestApp({ exceptionFilter: true });
         app = ctx.app;
+        upstream = await UpstreamOidcProvider.create(UPSTREAM, "eudiplo");
+        upstream.watch(app.getHttpServer());
         authToken = ctx.authToken;
         const common = {
             walletAttestationRequired: false,
@@ -103,32 +107,10 @@ describe("Issuance - an offer is redeemed once", () => {
 
     beforeEach(() => {
         nock.cleanAll();
-        nock(UPSTREAM)
-            .get("/.well-known/openid-configuration")
-            .reply(200, {
-                issuer: UPSTREAM,
-                authorization_endpoint: `${UPSTREAM}/auth`,
-                token_endpoint: `${UPSTREAM}/token`,
-                jwks_uri: `${UPSTREAM}/certs`,
-                response_types_supported: ["code"],
-            })
-            .persist();
+        upstream.mockMetadata();
         for (const person of PEOPLE) {
             // The upstream code names the person who logged in.
-            const idToken = [{ alg: "none" }, { iss: UPSTREAM, sub: person }]
-                .map((part) =>
-                    Buffer.from(JSON.stringify(part)).toString("base64url"),
-                )
-                .join(".");
-            nock(UPSTREAM)
-                .post("/token", ({ code }) => code === person)
-                .reply(200, {
-                    access_token: "upstream-access-token",
-                    token_type: "Bearer",
-                    expires_in: 3600,
-                    id_token: `${idToken}.`,
-                })
-                .persist();
+            upstream.mockTokens({ sub: person }, { code: person });
             // Answers with the claims of the person it is asked about.
             nock(PROVIDER)
                 .post(

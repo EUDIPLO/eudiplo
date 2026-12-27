@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionData } from "./session-data.js";
-import { readOnlySessionView } from "./session-read-view.js";
+import { readOnlySessionView, sessionView } from "./session-read-view.js";
 
 describe("readOnlySessionView", () => {
     const session = {
@@ -23,7 +23,6 @@ describe("readOnlySessionView", () => {
         },
         requestUrl: "openid4vp://?request_uri=…",
         requestObject: "eyJ…",
-        responseEncryptionPrivateJwk: { kty: "EC", d: "private" },
         vp_nonce: "nonce",
         walletNonce: "wallet-nonce",
         responseCode: "response-code",
@@ -44,7 +43,6 @@ describe("readOnlySessionView", () => {
             "offerUrl",
             "requestUrl",
             "requestObject",
-            "responseEncryptionPrivateJwk",
             "vp_nonce",
             "walletNonce",
             "responseUri",
@@ -72,5 +70,21 @@ describe("readOnlySessionView", () => {
 
         expect(session.offerUrl).toBeDefined();
         expect(session.credentialPayload?.tx_code).toBe("1234");
+    });
+});
+
+describe("sessionView", () => {
+    it("drops the private response key and keeps the rest", () => {
+        const session = {
+            id: "session-1",
+            requestUrl: "openid4vp://?request_uri=…",
+            responseEncryptionPrivateJwk: { kty: "EC", d: "private" },
+        } as unknown as SessionData;
+
+        expect(sessionView(session)).toEqual({
+            id: "session-1",
+            requestUrl: "openid4vp://?request_uri=…",
+        });
+        expect(session.responseEncryptionPrivateJwk).toBeDefined();
     });
 });

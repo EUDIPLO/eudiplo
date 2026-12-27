@@ -56,6 +56,10 @@
     @if (resolved) {
       <mat-card>
         <mat-card-content class="fx-col gap-8">
+          <div class="origin">
+            <strong>Loaded from:</strong>&ngsp;
+            <code>{{ loadedUrl }}</code>
+          </div>
           @if (resolved.schema.name) {
             <div><strong>Name:</strong> {{ resolved.schema.name }}</div>
           }
@@ -67,6 +71,21 @@
           }
           @if (resolved.schema.description) {
             <div><strong>Description:</strong> {{ resolved.schema.description }}</div>
+          }
+          <div class="origin">
+            <strong>Signed by:</strong>&ngsp;
+            <code>{{ resolved.signer.subject || 'Certificate without a name' }}</code>
+          </div>
+          @if (!resolved.signer.verified) {
+            <p class="unverified-signer" role="note">
+              <mat-icon aria-hidden="true">warning</mat-icon>
+              <span>
+                <strong>Signer not verified.</strong> The name comes from the certificate the schema
+                brings along, and anyone can create one with this name. Import the schema only if
+                you trust the URL it was loaded from, and check which issuers the query accepts
+                before you save.
+              </span>
+            </p>
           }
         </mat-card-content>
       </mat-card>

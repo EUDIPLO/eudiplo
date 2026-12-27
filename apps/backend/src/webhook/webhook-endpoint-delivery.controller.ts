@@ -7,14 +7,18 @@ import {
     resolveAuditActor,
 } from "../audit-log/audit-log-context.util.js";
 import { Role } from "../auth/roles/role.enum.js";
+import { REFERENCED_BY_OTHER_SIDE_DESCRIPTION } from "../auth/roles/shared-resource-access.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, type TokenPayload } from "../auth/token.decorator.js";
+import { WebhookEndpointReferences } from "../issuer/configuration/webhook-endpoint/application/webhook-endpoint-references.js";
+import { assertMayChangeWebhookEndpoint } from "../issuer/configuration/webhook-endpoint/webhook-endpoint-access.js";
 import { WebhookOutbox } from "./application/webhook-outbox.js";
 import {
     WebhookEndpointDeliveryDto,
     WebhookEndpointResumeDto,
     WebhookSigningSecretDto,
 } from "./dto/webhook-event.dto.js";
+import { webhookEventRedeliverer } from "./webhook-event-reader.js";
 
 /**
  * Delivery of a webhook endpoint: its signing secret and its pause. Not part
@@ -28,6 +32,7 @@ export class WebhookEndpointDeliveryController {
     constructor(
         @Inject(WebhookOutbox) private readonly outbox: WebhookOutbox,
         private readonly auditLog: AuditLogService,
+        private readonly references: WebhookEndpointReferences,
     ) {}
 
     @Get(":id/delivery")
@@ -60,6 +65,10 @@ export class WebhookEndpointDeliveryController {
     })
     @ApiParam({ name: "id", description: "The webhook endpoint ID" })
     @ApiResponse({ status: 200, type: WebhookSigningSecretDto })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     async rotateSigningSecret(
         @Param("id") id: string,
@@ -67,6 +76,7 @@ export class WebhookEndpointDeliveryController {
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<WebhookSigningSecretDto> {
         const tenantId = token.entity!.id;
+        await assertMayChangeWebhookEndpoint(this.references, token, id);
         const signingSecret = await this.outbox.rotateSigningSecret(
             tenantId,
             id,
@@ -86,10 +96,14 @@ export class WebhookEndpointDeliveryController {
     @ApiOperation({
         summary: "Resume a paused webhook endpoint",
         description:
-            "Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.",
+            "Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Only failed events the caller may redeliver are sent again (`POST /api/webhook-events/{id}/redeliver`); a client limited to some configurations leaves the others failed. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.",
     })
     @ApiParam({ name: "id", description: "The webhook endpoint ID" })
     @ApiResponse({ status: 200, type: WebhookEndpointResumeDto })
+    @ApiResponse({
+        status: 403,
+        description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
+    })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
     async resume(
         @Param("id") id: string,
@@ -97,7 +111,12 @@ export class WebhookEndpointDeliveryController {
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<WebhookEndpointResumeDto> {
         const tenantId = token.entity!.id;
-        const result = await this.outbox.resumeEndpoint(tenantId, id);
+        await assertMayChangeWebhookEndpoint(this.references, token, id);
+        const result = await this.outbox.resumeEndpoint(
+            tenantId,
+            id,
+            webhookEventRedeliverer(token),
+        );
         await this.auditLog.record({
             tenantId,
             actionType: "webhook_endpoint_resumed",
