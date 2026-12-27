@@ -170,7 +170,7 @@ With Keycloak, staff sign in with personal accounts and single sign-on instead o
       -d '{"username": "north-support", "roles": ["sessions:read", "credentials:status"]}'
     ```
 
-    EUDIPLO stores the user with the `tenant_id` attribute `club-north` and returns a temporary password once. Do not change that attribute in Keycloak: it decides the user's tenant. For the same reason, people must not be able to edit it themselves: declare `tenant_id` in the user profile with edit permission for admins only or, with unmanaged attributes, use the policy **Only administrators can write**.
+    EUDIPLO stores the user with the `tenant_id` attribute `club-north` and returns a temporary password once. Do not change that attribute in Keycloak: it decides the user's tenant. For the same reason, people must not be able to edit it themselves: EUDIPLO declares it in the user profile with edit permission for admins only ([details](../operate/keycloak.md#who-may-edit-tenant_id)).
 4. Give the platform operator's own account the realm role `tenants:manage` and no `tenant_id`.
 
 **Checkpoint:** `north-support` signs in with **Login with SSO**, and **Sessions → All Sessions** lists Club North's sessions but not Club South's session from step 5. With another provider, such as Entra ID or Authentik, EUDIPLO creates no clients or users: you put the tenant and roles into its tokens yourself ([Other OIDC providers](../operate/oidc-provider.md)).

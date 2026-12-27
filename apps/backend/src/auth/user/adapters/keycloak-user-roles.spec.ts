@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { KeycloakUsersProvider } from "./keycloak-users.service.js";
 
@@ -27,6 +27,7 @@ function provider(
             find: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({ id: user?.id }),
             update: vi.fn(),
+            del: vi.fn(),
             resetPassword: vi.fn(),
             listRealmRoleMappings: vi
                 .fn()
@@ -65,6 +66,7 @@ function provider(
         kc,
         users: Object.assign(Object.create(KeycloakUsersProvider.prototype), {
             kc,
+            logger: { error: vi.fn() },
         }) as KeycloakUsersProvider,
     };
 }
@@ -87,23 +89,50 @@ describe("KeycloakUsersProvider.getUserRoles", () => {
             id: "u1",
         });
     });
+});
 
-    it("refuses a user of another tenant", async () => {
-        const { users } = provider({
-            id: "u1",
-            username: "alice",
-            attributes: { tenant_id: ["tenant-2"] },
-        });
+describe("KeycloakUsersProvider and accounts outside the tenant", () => {
+    it.each([
+        ["an unknown user", undefined],
+        [
+            "a user of another tenant",
+            {
+                id: "u1",
+                username: "alice",
+                attributes: { tenant_id: ["tenant-2"] },
+            },
+        ],
+        ["a user without a tenant", { id: "u1", username: "alice" }],
+        ["a service account", { id: "u1", username: "service-account-shop" }],
+    ])("treats %s as not found", async (_name, account) => {
+        const { users, kc } = provider(account);
+        const notFound = new NotFoundException("User not found");
 
+        await expect(users.getUser("tenant-1", "u1")).rejects.toEqual(notFound);
+        await expect(
+            users.updateUser("tenant-1", "u1", { password: "new-password" }),
+        ).rejects.toEqual(notFound);
         await expect(
             users.getUserRoles("tenant-1", "u1"),
-        ).rejects.toBeInstanceOf(ConflictException);
+        ).resolves.toBeUndefined();
+        await expect(
+            users.removeUser("tenant-1", "u1"),
+        ).resolves.toBeUndefined();
+        expect(kc.users.update).not.toHaveBeenCalled();
+        expect(kc.users.resetPassword).not.toHaveBeenCalled();
+        expect(kc.users.del).not.toHaveBeenCalled();
     });
 
-    it("returns nothing for an unknown user", async () => {
-        await expect(
-            provider(undefined).users.getUserRoles("tenant-1", "u1"),
-        ).resolves.toBeUndefined();
+    it("deletes a user of the tenant", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: { tenant_id: ["tenant-1"] },
+        });
+
+        await users.removeUser("tenant-1", "u1");
+
+        expect(kc.users.del).toHaveBeenCalledWith({ id: "u1" });
     });
 });
 
@@ -182,6 +211,24 @@ describe("KeycloakUsersProvider.updateUser", () => {
 });
 
 describe("KeycloakUsersProvider.addUser", () => {
+    it("deletes the account again when Keycloak does not keep its tenant", async () => {
+        const { users, kc } = provider({ id: "u1", username: "alice" });
+
+        await expect(
+            users.addUser("tenant-1", {
+                username: "alice",
+                roles: ["issuance:offer"] as never,
+            }),
+        ).rejects.toMatchObject({
+            status: 502,
+            message: expect.stringContaining("'tenant_id'"),
+        });
+
+        expect(kc.users.del).toHaveBeenCalledExactlyOnceWith({ id: "u1" });
+        expect(kc.users.resetPassword).not.toHaveBeenCalled();
+        expect(kc.users.addRealmRoleMappings).not.toHaveBeenCalled();
+    });
+
     it("keeps Keycloak's default roles of the new user", async () => {
         const { users, kc } = provider({
             id: "u1",

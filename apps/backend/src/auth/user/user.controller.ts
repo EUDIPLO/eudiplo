@@ -30,9 +30,14 @@ import { Token, TokenPayload } from "../token.decorator.js";
 import { CreateUserDto } from "./dto/create-user.dto.js";
 import { ManagedUserDto } from "./dto/managed-user.dto.js";
 import { UpdateUserDto } from "./dto/update-user.dto.js";
-import { USERS_PROVIDER, UsersProvider } from "./user.provider.js";
+import {
+    USER_NOT_FOUND,
+    USERS_PROVIDER,
+    UsersProvider,
+} from "./user.provider.js";
 
 const MANAGE_DENIED = manageDeniedDescription("user");
+const NO_SUCH_USER = "The tenant has no such user";
 
 @ApiTags("User")
 @ApiResponse({
@@ -57,6 +62,7 @@ export class UserController {
 
     @ApiOperation({ summary: "Get a managed user by id" })
     @ApiResponse({ status: 200, type: ManagedUserDto })
+    @ApiResponse({ status: 404, description: NO_SUCH_USER })
     @Secured([Role.Users])
     @Get(":id")
     getUser(@Param("id") id: string, @Token() user: TokenPayload) {
@@ -68,6 +74,16 @@ export class UserController {
     @ApiBody({ type: CreateUserDto })
     @ApiResponse({ status: 201, type: ManagedUserDto })
     @ApiResponse({ status: 403, description: GRANT_DENIED_DESCRIPTION })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The username is already in use in the Keycloak realm, possibly by another tenant or application",
+    })
+    @ApiResponse({
+        status: 502,
+        description:
+            "Keycloak did not keep the user's `tenant_id` attribute; the user was not created",
+    })
     @Secured([Role.Users])
     @Post()
     @Audited("user_created", {
@@ -90,7 +106,7 @@ export class UserController {
         status: 403,
         description: `${GRANT_DENIED_DESCRIPTION}. ${MANAGE_DENIED}`,
     })
-    @ApiResponse({ status: 404, description: "User not found" })
+    @ApiResponse({ status: 404, description: NO_SUCH_USER })
     @Secured([Role.Users])
     @Patch(":id")
     @Audited("user_updated", { bodyFields: true })
@@ -102,7 +118,7 @@ export class UserController {
         const tenantId = requireTenantContext(user);
         const roles = await this.assertMayManageUser(user, tenantId, id);
         if (!roles) {
-            throw new NotFoundException(`User '${id}' not found`);
+            throw new NotFoundException(USER_NOT_FOUND);
         }
         if (updateUserDto.roles) {
             assertMayChangeRoles(user.roles, roles, updateUserDto.roles);

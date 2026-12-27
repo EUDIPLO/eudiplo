@@ -50,6 +50,9 @@ import {
 } from "../keycloak-ui-client.js";
 import { CreateClientSchema } from "../schemas/client.schema.js";
 
+/** Names no tenant: the caller may not know whose client it is. */
+const CLIENT_NOT_MARKED = `The Keycloak client with this ID is not marked as a client of the tenant, so EUDIPLO does not manage it. If it belongs to the tenant, the operator can set its ${TENANT_ATTRIBUTE} attribute in Keycloak.`;
+
 @Injectable()
 export class KeycloakClientsProvider
     extends ClientsProvider
@@ -81,20 +84,31 @@ export class KeycloakClientsProvider
         );
     }
 
+    /**
+     * Refuses a Keycloak client that is not marked as one of the tenant. The
+     * tenant's own record does not prove it: a record left from the built-in
+     * server has an ID the tenant chose, which can be that of another
+     * application's client. EUDIPLO marks every client it creates or takes
+     * over; only the operator can mark another one.
+     */
     private ensureTenantOwnership(
         tenantId: string,
         kcClient: any,
         action: string,
     ): void {
         const ownerTenantId = this.getTenantOwnerFromKcClient(kcClient);
-
-        if (!ownerTenantId || ownerTenantId === tenantId) {
+        if (ownerTenantId === tenantId) {
             return;
         }
 
-        throw new ConflictException(
-            `Client '${kcClient.clientId}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'.`,
+        this.logger.warn(
+            `Client '${kcClient.clientId}' of tenant '${tenantId}' was not ${action}: its Keycloak client has ${
+                ownerTenantId
+                    ? `the ${TENANT_ATTRIBUTE} '${ownerTenantId}'`
+                    : `no ${TENANT_ATTRIBUTE} attribute`
+            }. If it belongs to the tenant, set the attribute in Keycloak.`,
         );
+        throw new ConflictException(CLIENT_NOT_MARKED);
     }
 
     constructor(

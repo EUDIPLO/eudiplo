@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import request from "supertest";
 import type { App } from "supertest/types";
 import {
@@ -11,8 +13,10 @@ import {
     type StartedTestContainer,
     Wait,
 } from "testcontainers";
+import type { Repository } from "typeorm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { AllExceptionsFilter } from "../../src/all-exceptions.filter.js";
+import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { USERS_PROVIDER } from "../../src/auth/user/user.provider.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
@@ -21,12 +25,21 @@ import { describeWithContainers } from "../container-runtime.js";
 const REALM = "eudiplo";
 const PASSWORD = "correct-horse-battery";
 const ROOT = { id: "root", secret: "root-secret" };
+/** `tenant_id` as a prepared realm may declare it. */
+const USER_EDITABLE_TENANT = {
+    name: "tenant_id",
+    displayName: "Organization",
+    validations: { length: { max: 40 } },
+    permissions: { view: ["admin", "user"], edit: ["admin", "user"] },
+    multivalued: false,
+};
 
 /**
- * Deleting a tenant and creating one with the same ID again, against a real
- * Keycloak: nobody of the old tenant may get into the new one.
+ * What binds people and clients to a tenant, against a real Keycloak: nobody
+ * gets into another tenant, reaches its accounts, or gets into a tenant
+ * created with the ID of a deleted one.
  */
-describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
+describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
     let container: StartedTestContainer;
     let kc: KeycloakAdminClient;
     let app: INestApplication<App>;
@@ -97,6 +110,31 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
         });
         return id;
     }
+    /** A person sets their own tenant in Keycloak's account console. */
+    async function editOwnTenant(username: string, tenantId: string) {
+        const login = await tokenResponse({
+            grant_type: "password",
+            client_id: "eudiplo-ui",
+            username,
+            password: PASSWORD,
+            scope: "openid",
+        });
+        return fetch(`${issuer}/account/`, {
+            method: "POST",
+            headers: {
+                ...as(login.token),
+                "Content-Type": "application/json",
+                Accept: "application/json",
+            },
+            body: JSON.stringify({
+                username,
+                email: `${username}@example.com`,
+                firstName: username,
+                lastName: "Test",
+                attributes: { tenant_id: [tenantId] },
+            }),
+        });
+    }
     const person = async (username: string) =>
         (await kc.users.find({ username, exact: true }))[0];
     const kcClient = async (clientId: string) =>
@@ -166,6 +204,15 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
         await kc.clients.addDefaultClientScope({
             id: admin.id,
             clientScopeId: adminApi!.id!,
+        });
+
+        // Declared before the first start, so that users can edit it.
+        await kc.users.updateProfile({
+            ...(await kc.users.getProfile()),
+            attributes: [
+                ...(await kc.users.getProfile()).attributes!,
+                USER_EDITABLE_TENANT,
+            ],
         });
 
         folder = mkdtempSync(join(tmpdir(), "eudiplo-keycloak-"));
@@ -388,5 +435,281 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
                 .status,
         ).toBe(401);
         expect((await clientLogin("zeta-admin", secret)).status).toBe(200);
+    });
+
+    test("takes the edit permission for tenant_id from users at startup", async () => {
+        const { attributes } = await kc.users.getProfile();
+        expect(attributes?.find(({ name }) => name === "tenant_id")).toEqual({
+            ...USER_EDITABLE_TENANT,
+            permissions: { view: ["admin", "user"], edit: ["admin"] },
+        });
+
+        await addPerson("mallory", { tenant_id: ["eta"] });
+        const edited = await editOwnTenant("mallory", "theta");
+        expect(edited.status).toBe(400);
+        expect((await person("mallory")).attributes?.tenant_id).toEqual([
+            "eta",
+        ]);
+    });
+
+    test("answers for an account outside the tenant as for an unknown one", async () => {
+        const created = await createTenant("iota", [Role.TenantAdmin]);
+        const admin = as(
+            (await clientLogin("iota-admin", created.body.client.clientSecret))
+                .token,
+        );
+        await createTenant("kappa", [Role.TenantAdmin]);
+        const ivan = await addPerson("ivan", { tenant_id: ["kappa"] });
+        const serviceAccount = async (clientId: string) =>
+            (
+                await kc.clients.getServiceAccountUser({
+                    id: (await kcClient(clientId)).id!,
+                })
+            ).id!;
+        const own = await serviceAccount("iota-admin");
+
+        for (const id of [
+            "00000000-0000-4000-8000-000000000000",
+            ivan,
+            await serviceAccount("kappa-admin"),
+            own,
+        ]) {
+            for (const answer of [
+                await http().get(`/user/${id}`).set(admin),
+                await http()
+                    .patch(`/user/${id}`)
+                    .set(admin)
+                    .send({ enabled: false }),
+            ]) {
+                expect(answer.status).toBe(404);
+                expect(answer.body.message).toBe("User not found");
+            }
+            const deleted = await http().delete(`/user/${id}`).set(admin);
+            expect(deleted.status).toBe(204);
+        }
+        expect((await person("ivan")).enabled).toBe(true);
+        expect(await serviceAccount("iota-admin")).toBe(own);
+    });
+
+    test("leaves a client that only EUDIPLO's record gives to the tenant until the operator marks it", async () => {
+        const created = await createTenant("lambda", [Role.TenantAdmin]);
+        const admin = as(
+            (
+                await clientLogin(
+                    "lambda-admin",
+                    created.body.client.clientSecret,
+                )
+            ).token,
+        );
+        const { id } = await kc.clients.create({
+            clientId: "web-shop",
+            secret: "shop-secret",
+            serviceAccountsEnabled: true,
+        });
+        // As the built-in server left it, where the tenant chose the ID.
+        await app
+            .get<Repository<ClientEntity>>(getRepositoryToken(ClientEntity))
+            .save({
+                clientId: "web-shop",
+                roles: [Role.IssuanceOffer],
+                tenant: { id: "lambda" },
+            });
+
+        for (const answer of [
+            await http().post("/client/web-shop/rotate-secret").set(admin),
+            await http()
+                .post("/client/web-shop/rotate-secret")
+                .set(await root()),
+            await http()
+                .patch("/client/web-shop")
+                .set(admin)
+                .send({ roles: [Role.TenantAdmin] }),
+            await http().delete("/client/web-shop").set(admin),
+        ]) {
+            expect(answer.status).toBe(409);
+            expect(answer.body.message).toContain("not marked");
+            expect(answer.body.message).not.toContain("lambda");
+        }
+        // A bundle that also changes another client is refused as a whole.
+        const { body: bundle } = await http()
+            .get("/config-bundles/export")
+            .set(admin)
+            .expect(200);
+        bundle.manifest.resources = bundle.manifest.resources.filter(
+            (entry: { kind: string }) => entry.kind === "Client",
+        );
+        bundle.documents = bundle.documents.filter(
+            (document: { spec: { clientId?: string } }) =>
+                document.spec.clientId,
+        );
+        for (const document of bundle.documents) {
+            document.spec.description = "changed by a bundle";
+            // Newer than the rotation below.
+            document.metadata.generation = 10;
+            // The export names a variable this instance does not have.
+            delete document.spec.secret;
+            bundle.manifest.resources.find(
+                (entry: { id: string }) => entry.id === document.spec.clientId,
+            ).sha256 = createHash("sha256")
+                .update(JSON.stringify(document))
+                .digest("hex");
+        }
+        const plan = () =>
+            http()
+                .post("/config-bundles/plan?mode=upsert")
+                .set(admin)
+                .send(bundle);
+        const importBundle = (fingerprint: string) =>
+            http()
+                .post(
+                    `/config-bundles/import?mode=upsert&planFingerprint=${fingerprint}`,
+                )
+                .set(admin)
+                .send(bundle);
+        const descriptions = async () =>
+            (await http().get("/client").set(admin).expect(200)).body
+                .map((client: { description?: string }) => client.description)
+                .filter((text?: string) => text === "changed by a bundle");
+        for (const answer of [
+            await plan(),
+            await importBundle("0".repeat(64)),
+        ]) {
+            expect(answer.status).toBe(409);
+            expect(answer.body.message).toContain("not marked");
+        }
+        expect(await descriptions()).toHaveLength(0);
+        expect((await clientLogin("web-shop", "shop-secret")).status).toBe(200);
+
+        // What the guide tells the operator to do.
+        await kc.clients.update(
+            { id },
+            {
+                ...(await kc.clients.findOne({ id })),
+                attributes: { tenant_id: "lambda" },
+            },
+        );
+        await http()
+            .post("/client/web-shop/rotate-secret")
+            .set(admin)
+            .expect(201);
+        expect((await clientLogin("web-shop", "shop-secret")).status).toBe(401);
+        const planned = await plan();
+        expect(planned.status, JSON.stringify(planned.body)).toBe(201);
+        const imported = await importBundle(planned.body.planFingerprint);
+        expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+        expect(await descriptions()).toHaveLength(2);
+        expect((await deleteTenant("lambda")).status).toBe(204);
+        expect(await kcClient("web-shop")).toBeUndefined();
+    });
+
+    test("deletes a tenant with a record of another application's client without that client", async () => {
+        await createTenant("mu");
+        await kc.clients.create({ clientId: "crm" });
+        await app
+            .get<Repository<ClientEntity>>(getRepositoryToken(ClientEntity))
+            .save({
+                clientId: "crm",
+                roles: [Role.IssuanceOffer],
+                tenant: { id: "mu" },
+            });
+
+        expect((await deleteTenant("mu")).status).toBe(204);
+        expect(await kcClient("crm")).toBeDefined();
+    });
+
+    // The last three change the user profile of the realm.
+    test("declares tenant_id for admins only when the realm does not", async () => {
+        const profile = await kc.users.getProfile();
+        await kc.users.updateProfile({
+            ...profile,
+            unmanagedAttributePolicy: "ENABLED" as never,
+            attributes: profile.attributes!.filter(
+                ({ name }) => name !== "tenant_id",
+            ),
+        });
+        // Why EUDIPLO warns: the value stays when the attribute is declared.
+        await addPerson("peggy", { tenant_id: ["nu"] });
+        expect((await editOwnTenant("peggy", "pi")).status).toBe(204);
+
+        await app.get(USERS_PROVIDER).onModuleInit();
+
+        expect(
+            (await kc.users.getProfile()).attributes?.find(
+                ({ name }) => name === "tenant_id",
+            ),
+        ).toMatchObject({ permissions: { view: ["admin"], edit: ["admin"] } });
+        expect((await person("peggy")).attributes?.tenant_id).toEqual(["pi"]);
+        expect((await editOwnTenant("peggy", "nu")).status).toBe(400);
+        const created = await createTenant("nu", [Role.TenantAdmin]);
+        const admin = as(
+            (await clientLogin("nu-admin", created.body.client.clientSecret))
+                .token,
+        );
+        const user = await http()
+            .post("/user")
+            .set(admin)
+            .send({ username: "nadia", roles: [Role.IssuanceOffer] });
+        expect(user.status, JSON.stringify(user.body)).toBe(201);
+        await http().get(`/user/${user.body.id}`).set(admin).expect(200);
+        expect((await person("nadia")).attributes?.tenant_id).toEqual(["nu"]);
+    });
+
+    test("creates no user while Keycloak does not keep the tenant", async () => {
+        const created = await createTenant("rho", [Role.TenantAdmin]);
+        const admin = as(
+            (await clientLogin("rho-admin", created.body.client.clientSecret))
+                .token,
+        );
+        const editors = async (edit: string[]) => {
+            const profile = await kc.users.getProfile();
+            await kc.users.updateProfile({
+                ...profile,
+                attributes: profile.attributes!.map((attribute) =>
+                    attribute.name === "tenant_id"
+                        ? {
+                              ...attribute,
+                              permissions: { ...attribute.permissions, edit },
+                          }
+                        : attribute,
+                ),
+            });
+        };
+        const create = async () =>
+            http()
+                .post("/user")
+                .set(admin)
+                .send({ username: "rupert", roles: [Role.IssuanceOffer] });
+
+        await editors([]);
+        const refused = await create();
+        expect(refused.status, JSON.stringify(refused.body)).toBe(502);
+        expect(refused.body.message).toContain("'tenant_id'");
+        expect(await person("rupert")).toBeUndefined();
+
+        await editors(["admin"]);
+        expect((await create()).status).toBe(201);
+    });
+
+    test("does not start while people can edit tenant_id outside its client scopes", async () => {
+        await addPerson("oscar", { tenant_id: ["xi"] });
+        const profile = await kc.users.getProfile();
+        await kc.users.updateProfile({
+            ...profile,
+            unmanagedAttributePolicy: "ENABLED" as never,
+            attributes: profile.attributes!.map((attribute) =>
+                attribute.name === "tenant_id"
+                    ? { ...attribute, selector: { scopes: ["phone"] } }
+                    : attribute,
+            ),
+        });
+        // Why: Keycloak lets a person change the tenant here.
+        expect((await editOwnTenant("oscar", "omicron")).status).toBe(204);
+        expect((await person("oscar")).attributes?.tenant_id).toEqual([
+            "omicron",
+        ]);
+
+        await expect(app.get(USERS_PROVIDER).onModuleInit()).rejects.toThrow(
+            /Users can change their own tenant/,
+        );
     });
 });

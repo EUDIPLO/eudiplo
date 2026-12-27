@@ -190,7 +190,7 @@ one request that can hand out a private key:
 | --- | --- |
 | Key chains | `key_chain_created`, `key_chain_imported`, `key_chain_updated` (also for a certificate stored from the EUDI Hub, with `after.source: eudi_hub`), `key_chain_deleted`, `key_chain_rotated` (with `withdrawReplacedKey`), `key_chain_retired_key_withdrawn` (with `kid`), `key_chain_provider_moved` (the operator moved the tenant's key chains to another KMS provider: `before.kmsProvider`, `after.kmsProvider` and `after.keyChains`), `key_chain_exported` (an export of the key chain, by `GET /api/key-chain/{id}/export` or as its configuration document, with `after.privateKey`: whether the export contained private keys; the document is recorded as `config_resource_exported` as well, with the same request ID; an export that cannot be recorded is not answered) |
 | Trust lists | `trust_list_created`, `trust_list_updated`, `trust_list_deleted` |
-| API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
+| API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant; a root client has none, see below) |
 | Users | `user_created`, `user_updated`, `user_deleted` |
 | Session retention settings | `session_config_updated`, `session_config_reset` |
 | Sessions | `session_deleted` |
@@ -210,7 +210,9 @@ Deleting a session, client or user the tenant does not have answers `204` and
 writes no entry, and neither does deleting a session the client may not change
 (of another type than its roles cover, or of a configuration outside its
 limits). A cache clear by the `tenants:manage` operator, who has no tenant, is
-in no tenant's audit log. Changes made by a configuration import are recorded
+in no tenant's audit log. The rotation of the secret of a root client, which has
+no tenant, is written to the application log as a `warn` by `ClientController`,
+with the client and who rotated it. Changes made by a configuration import are recorded
 as the import, not per object: a bundle import as `config_bundle_imported`,
 which lists each resource with its action, and a reattach as
 `config_resource_reattached`. The startup import of the tenant folders in

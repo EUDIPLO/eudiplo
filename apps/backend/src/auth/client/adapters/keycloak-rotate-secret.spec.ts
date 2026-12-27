@@ -30,7 +30,7 @@ function provider({
         kc,
         clients: Object.assign(
             Object.create(KeycloakClientsProvider.prototype),
-            { kc, clientRepo, configService },
+            { kc, clientRepo, configService, logger: { warn: vi.fn() } },
         ) as KeycloakClientsProvider,
     };
 }

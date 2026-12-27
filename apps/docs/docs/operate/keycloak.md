@@ -107,8 +107,10 @@ token's `azp` (or, without it, `client_id`) must be `eudiplo-ui`
 (`OIDC_UI_CLIENT_ID`), the `AUTH_CLIENT_ID` client (only when
 `AUTH_CLIENT_SECRET` is set too, as EUDIPLO creates it only then), or a client
 EUDIPLO manages, that is one that `GET /api/client` lists for a tenant: created
-through EUDIPLO and not deleted since, also not with its tenant. Tokens of
-other clients in the realm, such as another application, Keycloak's account
+through EUDIPLO and not deleted since, also not with its tenant. This check does
+not read the client's `tenant_id` attribute, which EUDIPLO needs to
+[change the client](#clients-without-tenant_id). Tokens of other clients in the
+realm, such as another application, Keycloak's account
 console or `eudiplo-admin`, get `401` "This token was issued to a client of
 the realm that EUDIPLO does not manage". A client you created in Keycloak
 yourself is refused too, even with EUDIPLO roles: create it through EUDIPLO
@@ -131,7 +133,11 @@ On every start, EUDIPLO:
   the web client also ends the Keycloak session and returns to the web client
   (the web client sends the ID token in a form POST, not in the address),
 - creates or updates the `AUTH_CLIENT_ID` client with `tenants:manage`, if both
-  `AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET` are set.
+  `AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET` are set. After you change
+  `AUTH_CLIENT_ID`, delete the earlier client in Keycloak: it keeps its secret
+  and `tenants:manage`,
+- declares the user attribute `tenant_id` with edit permission for admins only,
+  or changes the permission to that ([step 3](#3-put-the-tenant-into-user-tokens)).
 
 `eudiplo-ui` is a public client: whoever receives one of its authorization codes
 can exchange it for the signed-in person's tokens. Keycloak must therefore send
@@ -160,15 +166,43 @@ get both claims automatically, so leave `OIDC_ROLES_CLAIM` unset with Keycloak:
 a claim these clients do not carry leaves them without roles. For people, add
 the tenant claim once:
 
-1. In Keycloak 24 or later, declare the user attribute `tenant_id` in
-   **Realm settings > User profile** (or enable unmanaged attributes), so Keycloak
-   keeps the attribute that EUDIPLO sets on users.
+1. In Keycloak 24 or later, check the user attribute `tenant_id` in
+   **Realm settings > User profile**. EUDIPLO declares it on its first start. If
+   you declare it yourself, for example in a realm import, set **Who can edit?**
+   to **Admin** only (`"permissions": { "edit": ["admin"] }`) and **Enabled when**
+   to **Always** (no `selector`). The attribute alone decides the tenant of a
+   person, so whoever can edit their own can move into any tenant
+   ([details](#who-may-edit-tenant_id)).
 2. Create a client scope, for example `eudiplo-tenant`, with a **User Attribute**
    mapper: user attribute `tenant_id`, token claim name `tenant_id`, added to the
    access token.
 3. Add the scope as a **Default** client scope of `eudiplo-ui`.
 
 Realm roles are in `realm_access.roles` by default.
+
+### Who may edit `tenant_id`
+
+When `tenant_id` is declared with another edit permission than admins only,
+EUDIPLO changes that permission on its start, keeps the other settings of the
+attribute and the user profile, and logs a warning that names the change. If
+Keycloak refuses the change, EUDIPLO does not start and the error says what to
+set. When nobody may edit the attribute, it starts and logs a warning: Keycloak
+then does not keep the tenant of new users, and `POST /api/user` answers `502`
+without creating the user. Change it in your realm
+import or infrastructure as code too, or the next run opens it again until
+EUDIPLO restarts. If users could edit the attribute before, check that each user
+still has the right tenant. That includes a realm with the unmanaged attribute
+policy **Enabled** in which `tenant_id` was not declared: EUDIPLO declares it and
+logs a warning, but keeps the values users have.
+
+- **Who can view?** is up to you. It only decides whether people see their own
+  tenant ID.
+- **Unmanaged attributes** of the realm do not matter once `tenant_id` is
+  declared: the policy covers undeclared attributes only. The exception is an
+  attribute that is enabled only when certain scopes are requested. Without
+  those scopes, Keycloak treats it as unmanaged, and with the policy **Enabled**
+  people can edit it. EUDIPLO does not start with that combination: set
+  **Enabled when** to **Always**, or the policy to another value.
 
 ## 4. Give people access
 
@@ -177,10 +211,14 @@ Realm roles are in `realm_access.roles` by default.
 - **Tenant users:** create them in the web client or with `POST /api/user`
   (role `users:manage`). EUDIPLO stores them in Keycloak with the `tenant_id`
   attribute of the caller's tenant, assigns the requested roles and returns a
-  temporary password. Do not change that attribute in Keycloak; EUDIPLO uses it
-  to keep users in their tenant. `PATCH /api/user/{id}` with `password` (at
-  least 8 characters) sets a permanent password for the user, which Keycloak
-  does not ask them to change. It needs `users:manage` and a caller who may
+  temporary password. Do not change `tenant_id` in Keycloak; EUDIPLO uses it
+  to keep users in their tenant. A user of another tenant answers like an
+  unknown one: `404` "User not found", and `204` for `DELETE`. Usernames are
+  unique in the realm: one that a user of another tenant or application has
+  answers `409`, so a caller with `users:manage` can find out that a username is
+  taken. That is a limit of one realm for all tenants. `PATCH /api/user/{id}`
+  with `password` (at least 8 characters) sets a permanent password for the
+  user, which Keycloak does not ask them to change. It needs `users:manage` and a caller who may
   change that user
   ([changing, deleting and taking over](../reference/roles.md#changing-deleting-and-taking-over)).
 - **Applications:** create service clients in the web client or with
@@ -215,6 +253,39 @@ taken over.
 
 **Checkpoint:** sign in to the web client as a tenant user. The dashboard loads
 and shows only that tenant's data.
+
+### Clients without `tenant_id`
+
+Through the client API and configuration bundles, EUDIPLO changes, deletes and
+rotates the secret of a Keycloak client only while the client's `tenant_id`
+attribute is the ID of the tenant ([deleting the tenant](#5-delete-a-tenant) has
+its own rules). Otherwise `PATCH` and
+`DELETE /api/client/{id}`, `POST /api/client/{id}/rotate-secret`, and the plan
+and import of a configuration bundle with the client answer `409` "The Keycloak
+client with this ID is not marked as a client of the tenant". `GET /api/client`
+still lists it, and the backend log names the client, the tenant and the
+attribute. The startup import of a tenant folder that would replace the client
+logs `Failed to import client config` and leaves it as it is. EUDIPLO has set the
+attribute on every client it created or took over since its first release with
+Keycloak (1.7.0). It is missing when it was removed in Keycloak, when a realm
+import left it out, or when EUDIPLO's record is older than the switch to Keycloak
+and has the ID of a client that somebody else created in the realm.
+
+EUDIPLO never sets the attribute on such a client by itself. As the operator,
+first make sure that the client belongs to the tenant and not to another
+application: afterwards the tenant can change and delete it and get its secret.
+Then set the attribute with Keycloak's `kcadm.sh`, as the admin console has no
+field for it:
+
+```bash
+kcadm.sh get clients -r eudiplo -q clientId=acme-shop --fields 'id,clientId,description,attributes(*)'
+kcadm.sh update clients/<id> -r eudiplo -s attributes.tenant_id=acme
+```
+
+The client can then be managed again at once. If it belongs to another
+application, leave it as it is and create a client with another ID for the
+tenant. EUDIPLO's record of the client then stays in the list until the tenant
+is deleted; deleting the tenant leaves the other application's client alone.
 
 ## 5. Delete a tenant
 
@@ -267,6 +338,10 @@ before you delete the tenant.
 | API calls return 401 "This token was issued before its tenant was created or its delete failed; get a new one" | The tenant ID belonged to a deleted tenant before, and the token is older than the new tenant or has no `iat`; or a delete of the tenant failed after the token was issued | Sign in again, or request a new token |
 | API calls return 401 "The tenant is being deleted" | The tenant's delete runs, or was interrupted | If it stays, send `DELETE /api/tenant/{id}` again |
 | `POST /api/tenant` returns 409 "Keycloak still has accounts for the tenant ID …" | Users or clients of the realm carry the tenant ID, such as those of a deleted tenant | See [Delete a tenant](#5-delete-a-tenant) |
+| `409` "The Keycloak client with this ID is not marked as a client of the tenant" | The client's `tenant_id` attribute is missing or names another tenant | Set it if the client belongs to the tenant ([Clients without `tenant_id`](#clients-without-tenant_id)) |
+| Startup fails with "The Keycloak user attribute 'tenant_id' may be edited by: …" | Not only admins may edit the attribute, and Keycloak refused EUDIPLO's change | Set **Who can edit?** to **Admin** only ([step 3](#3-put-the-tenant-into-user-tokens)) |
+| Startup fails with "Users can change their own tenant: …" | `tenant_id` is enabled only for some client scopes, and the realm lets users edit unmanaged attributes | Set **Enabled when** to **Always** ([Who may edit `tenant_id`](#who-may-edit-tenant_id)) |
+| `POST /api/user` returns 502 "The user was not created: Keycloak did not keep its attribute 'tenant_id' …" | Nobody may edit the attribute in the realm's user profile, and Keycloak refused EUDIPLO's change at startup | Set **Who can edit?** to **Admin** only ([Who may edit `tenant_id`](#who-may-edit-tenant_id)) |
 | `DELETE /api/tenant/{id}` returns 502 "Keycloak did not remove every …" | Keycloak failed on the way; the log has the cause | Send the request again until it answers `204` |
 | `403` on an endpoint                                 | Missing realm role                                          | Assign the role listed for the endpoint in the [roles reference](../reference/roles.md#endpoints) |
 | `403` "Cannot grant …" or "Cannot manage …"          | The roles involved go beyond the caller's own               | Assign the realm role to the caller in Keycloak ([granting roles](../reference/roles.md#granting-roles)). A target with a `realm-management` role or another client role can only be managed in Keycloak |

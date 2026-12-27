@@ -4,7 +4,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import * as bcrypt from "bcrypt";
-import { IsNull, Repository } from "typeorm";
+import { IsNull, Not, Repository } from "typeorm";
 import { ConfigImportService } from "../../../platform/config-import/config-import.service.js";
 import {
     SecretMissingError,
@@ -153,6 +153,29 @@ export class InternalClientsProvider
                 // No tenant - this is the bootstrap admin
             });
         }
+        await this.warnAboutOtherRootClients(clientId);
+    }
+
+    /**
+     * A changed `AUTH_CLIENT_ID` adds a root client and leaves the earlier one,
+     * with its secret. It may be there on purpose, so it stays usable.
+     */
+    private async warnAboutOtherRootClients(clientId: string): Promise<void> {
+        const others = (
+            await this.repo.find({
+                select: { clientId: true, roles: true },
+                where: { tenantId: IsNull(), clientId: Not(clientId) },
+                order: { clientId: "ASC" },
+            })
+        ).filter((client) => client.roles.includes(Role.Tenants));
+        if (others.length === 0) return;
+        this.logger.warn(
+            `Besides AUTH_CLIENT_ID '${clientId}', these clients without a tenant have ${Role.Tenants} and can sign in with their own secret: ${others
+                .map((client) => `'${client.clientId}'`)
+                .join(
+                    ", ",
+                )}. An earlier AUTH_CLIENT_ID stays valid. To disable one, rotate its secret with POST /api/client/<client-id>/rotate-secret and discard the new secret.`,
+        );
     }
 
     async importForTenant(tenantId: string) {

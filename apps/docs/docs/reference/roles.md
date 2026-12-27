@@ -145,7 +145,9 @@ with care when you
   ([Keycloak SSO](../operate/keycloak.md#4-give-people-access)).
 - Only clients EUDIPLO manages for a tenant have their secret rotated: other
   clients of the realm, including EUDIPLO's own `OIDC_CLIENT_ID` and
-  `AUTH_CLIENT_ID` clients, answer `404`.
+  `AUTH_CLIENT_ID` clients, answer `404`. A client of the tenant whose Keycloak
+  client does not carry the tenant's `tenant_id` attribute answers `409`
+  ([Clients without `tenant_id`](../operate/keycloak.md#clients-without-tenant_id)).
 
 ## All roles
 

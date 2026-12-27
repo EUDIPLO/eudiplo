@@ -5,6 +5,7 @@ import {
     Get,
     HttpCode,
     Inject,
+    Logger,
     NotFoundException,
     Optional,
     Param,
@@ -45,6 +46,8 @@ import { CreateClientDto } from "./dto/create-client.dto.js";
 import { UpdateClientDto } from "./dto/update-client.dto.js";
 
 const MANAGE_DENIED = manageDeniedDescription("client");
+const NOT_CHANGEABLE =
+    "The client is file-managed: detach it first. With Keycloak, the client's `tenant_id` attribute there is missing or names another tenant";
 
 /**
  * Controller to manage clients.
@@ -57,6 +60,8 @@ const MANAGE_DENIED = manageDeniedDescription("client");
 })
 @Controller("client")
 export class ClientController {
+    private readonly logger = new Logger(ClientController.name);
+
     constructor(
         @Inject(CLIENTS_PROVIDER) private readonly clients: ClientsProvider,
         private readonly access: ClientAccessService,
@@ -118,8 +123,7 @@ export class ClientController {
     @ApiResponse({ status: 404, description: "Client not found" })
     @ApiResponse({
         status: 409,
-        description:
-            "The client's secret names a secret of the tenant: replace the value of that secret instead",
+        description: `The client's secret names a secret of the tenant: replace the value of that secret instead. ${NOT_CHANGEABLE}`,
     })
     @Post(":id/rotate-secret")
     async rotateClientSecret(
@@ -139,11 +143,18 @@ export class ClientController {
         // The operator has no tenant: the entry goes to the client's.
         const clientTenant =
             tenantId ?? (await this.clients.getClientById(id))?.tenantId;
-        if (clientTenant && this.auditLog) {
+        const actor = resolveAuditActor(user);
+        if (!clientTenant) {
+            // Every audit log entry belongs to a tenant and a root client has
+            // none, so its rotation goes to the application log.
+            this.logger.warn(
+                `The secret of client '${id}', which has no tenant, was rotated by ${actor.type} '${actor.id}'`,
+            );
+        } else if (this.auditLog) {
             await this.auditLog.recordSafely({
                 tenantId: clientTenant,
                 actionType: "client_secret_rotated",
-                actor: resolveAuditActor(user),
+                actor,
                 after: { id },
                 requestMeta,
             });
@@ -167,6 +178,7 @@ export class ClientController {
         description: `${GRANT_DENIED_DESCRIPTION}. ${MANAGE_DENIED}`,
     })
     @ApiResponse({ status: 404, description: "Client not found" })
+    @ApiResponse({ status: 409, description: NOT_CHANGEABLE })
     @Patch(":id")
     @Audited("client_updated", { bodyFields: true })
     async updateClient(
@@ -245,6 +257,7 @@ export class ClientController {
         description: "Client deleted, or the tenant has no such client",
     })
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
+    @ApiResponse({ status: 409, description: NOT_CHANGEABLE })
     @Delete(":id")
     @Audited("client_deleted")
     @HttpCode(204)

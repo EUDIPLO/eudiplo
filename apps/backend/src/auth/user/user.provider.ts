@@ -4,6 +4,9 @@ import type { CreateUser, UpdateUser } from "./schemas/create-user.schema.js";
 
 export const USERS_PROVIDER = "USERS_PROVIDER";
 
+/** The answer for an unknown user and for one outside the caller's tenant. */
+export const USER_NOT_FOUND = "User not found";
+
 /**
  * EUDIPLO manages people only through Keycloak's admin API. The built-in
  * server has none, and with `OIDC_PROVIDER=generic` the identity provider

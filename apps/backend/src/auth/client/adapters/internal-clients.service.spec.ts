@@ -1,4 +1,5 @@
 import * as bcrypt from "bcrypt";
+import { IsNull, Not } from "typeorm";
 import { describe, expect, it, vi } from "vitest";
 import { ClientIdTaken } from "../domain/client-data.js";
 import { InternalClientsProvider } from "./internal-clients.service.js";
@@ -154,5 +155,57 @@ describe("InternalClientsProvider", () => {
                 repo.update.mock.calls[0][1].tokensValidAfter,
             ).toBeInstanceOf(Date);
         });
+    });
+});
+
+describe("InternalClientsProvider: root clients at startup", () => {
+    const root = (clientId: string, roles = ["tenants:manage"]) => ({
+        clientId,
+        roles,
+    });
+
+    async function start(others: object[]) {
+        const repo = {
+            findOne: vi.fn().mockResolvedValue(root("root")),
+            find: vi.fn().mockResolvedValue(others),
+            save: vi.fn(),
+        };
+        const logger = { warn: vi.fn() };
+        const clients = Object.assign(
+            Object.create(InternalClientsProvider.prototype),
+            {
+                repo,
+                logger,
+                configService: { getOrThrow: () => "root" },
+            },
+        ) as InternalClientsProvider;
+        await clients.onApplicationBootstrap();
+        return { repo, logger };
+    }
+
+    it("names every other client without a tenant that manages tenants", async () => {
+        const { repo, logger } = await start([
+            root("first-root"),
+            root("monitor", ["sessions:read"]),
+            root("second-root"),
+        ]);
+
+        expect(repo.find).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { tenantId: IsNull(), clientId: Not("root") },
+            }),
+        );
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining("secret: 'first-root', 'second-root'."),
+        );
+        expect(logger.warn).not.toHaveBeenCalledWith(
+            expect.stringContaining("monitor"),
+        );
+    });
+
+    it("logs nothing when AUTH_CLIENT_ID is the only one", async () => {
+        const { logger } = await start([root("monitor", [])]);
+
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 });

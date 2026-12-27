@@ -1,5 +1,6 @@
-import { ForbiddenException } from "@nestjs/common";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ForbiddenException, Logger } from "@nestjs/common";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AuditLogService } from "../../audit-log/audit-log.service.js";
 import { Role } from "../roles/role.enum.js";
 import type { TokenPayload } from "../token.decorator.js";
 import { ClientController } from "./client.controller.js";
@@ -93,4 +94,53 @@ describe("ClientController.createClient", () => {
             expect(clients.addClient).not.toHaveBeenCalled();
         },
     );
+});
+
+describe("ClientController.rotateClientSecret by the operator", () => {
+    const operator: TokenPayload = {
+        roles: [Role.Tenants],
+        authorizedParty: "root",
+    };
+    const warn = vi.spyOn(Logger.prototype, "warn");
+    afterEach(() => warn.mockClear());
+
+    async function rotate(client: { clientId: string; tenantId?: string }) {
+        const clients = {
+            rotateClientSecret: vi.fn().mockResolvedValue("new-secret"),
+            getClientById: vi.fn().mockResolvedValue(client),
+        } as unknown as ClientsProvider;
+        const recordSafely = vi.fn();
+        await new ClientController(clients, new ClientAccessService(clients), {
+            recordSafely,
+        } as unknown as AuditLogService).rotateClientSecret(
+            client.clientId,
+            operator,
+        );
+        return recordSafely;
+    }
+
+    it("logs the rotation of a client without a tenant, which has no audit log", async () => {
+        const recordSafely = await rotate({ clientId: "former-root" });
+
+        expect(recordSafely).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+            "The secret of client 'former-root', which has no tenant, was rotated by client 'root'",
+        );
+        expect(warn.mock.calls.flat().join()).not.toContain("new-secret");
+    });
+
+    it("records the rotation of a tenant's client in the tenant's audit log", async () => {
+        const recordSafely = await rotate({
+            clientId: "app",
+            tenantId: "tenant-1",
+        });
+
+        expect(recordSafely).toHaveBeenCalledWith(
+            expect.objectContaining({
+                tenantId: "tenant-1",
+                actionType: "client_secret_rotated",
+            }),
+        );
+        expect(warn).not.toHaveBeenCalled();
+    });
 });

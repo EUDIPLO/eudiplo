@@ -400,7 +400,12 @@ registered, client ID used by another tenant, a deleted trust list or trust
 anchor that a configuration still uses) and plan again. A plan
 that grants roles beyond the caller's own, changes a client with more roles,
 or creates a client that takes over a Keycloak client with more roles, answers
-`403` ([granting roles](../reference/roles.md#granting-roles)). The import sends the plan's fingerprint; if
+`403` ([granting roles](../reference/roles.md#granting-roles)). With Keycloak, a
+plan with a client that EUDIPLO lists for the tenant, but whose Keycloak client
+is not marked as one of the tenant, answers `409`
+([Clients without `tenant_id`](keycloak.md#clients-without-tenant_id)). A new
+client whose ID another Keycloak client has is refused only by the import, with
+"Client ID '…' is already in use". The import sends the plan's fingerprint; if
 the bundle, the mode or the target configuration changed in between, it fails
 with `CONFIG_PLAN_STALE` before writing anything.
 

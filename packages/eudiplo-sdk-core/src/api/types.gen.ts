@@ -9924,6 +9924,10 @@ export type ClientControllerDeleteClientErrors = {
      */
     403: unknown;
     /**
+     * The client is file-managed: detach it first. With Keycloak, the client's `tenant_id` attribute there is missing or names another tenant
+     */
+    409: unknown;
+    /**
      * With `OIDC_PROVIDER=generic`, the identity provider manages the clients
      */
     501: unknown;
@@ -9983,6 +9987,10 @@ export type ClientControllerUpdateClientErrors = {
      */
     404: unknown;
     /**
+     * The client is file-managed: detach it first. With Keycloak, the client's `tenant_id` attribute there is missing or names another tenant
+     */
+    409: unknown;
+    /**
      * With `OIDC_PROVIDER=generic`, the identity provider manages the clients
      */
     501: unknown;
@@ -10013,7 +10021,7 @@ export type ClientControllerRotateClientSecretErrors = {
      */
     404: unknown;
     /**
-     * The client's secret names a secret of the tenant: replace the value of that secret instead
+     * The client's secret names a secret of the tenant: replace the value of that secret instead. The client is file-managed: detach it first. With Keycloak, the client's `tenant_id` attribute there is missing or names another tenant
      */
     409: unknown;
     /**
@@ -10183,9 +10191,17 @@ export type UserControllerCreateUserErrors = {
      */
     403: unknown;
     /**
+     * The username is already in use in the Keycloak realm, possibly by another tenant or application
+     */
+    409: unknown;
+    /**
      * People are managed only with Keycloak: without `OIDC`, or with `OIDC_PROVIDER=generic`, where the identity provider manages them
      */
     501: unknown;
+    /**
+     * Keycloak did not keep the user's `tenant_id` attribute; the user was not created
+     */
+    502: unknown;
 };
 
 export type UserControllerCreateUserResponses = {
@@ -10234,6 +10250,10 @@ export type UserControllerGetUserData = {
 
 export type UserControllerGetUserErrors = {
     /**
+     * The tenant has no such user
+     */
+    404: unknown;
+    /**
      * People are managed only with Keycloak: without `OIDC`, or with `OIDC_PROVIDER=generic`, where the identity provider manages them
      */
     501: unknown;
@@ -10260,7 +10280,7 @@ export type UserControllerUpdateUserErrors = {
      */
     403: unknown;
     /**
-     * User not found
+     * The tenant has no such user
      */
     404: unknown;
     /**
