@@ -23,6 +23,17 @@
   } @else {
     @if (readOnly) {
       <app-read-only-notice subject="these settings" [roles]="writeRoles" />
+    } @else if (!isTenantAdmin) {
+      <div class="info-box admin-only">
+        <mat-icon aria-hidden="true">info</mat-icon>
+        <span>
+          These settings apply to the issuance and the presentation sessions of this tenant. Only a
+          tenant administrator (tenant:admin) can shorten a period, switch from Anonymize to Full
+          Delete or change the issuance record setting, also to undo a longer period saved before.
+          Emptying a field or Reset to Defaults is refused when the global default keeps data for a
+          shorter time.
+        </span>
+      </div>
     }
     <form #formElement [formGroup]="configForm" (ngSubmit)="onSave()">
       <!-- Each section: what it is for on the left, its fields on the right -->
@@ -54,6 +65,8 @@
                 <mat-error>TTL must be at least 60 seconds</mat-error>
               } @else if (configForm.get('ttlSeconds')?.hasError('max')) {
                 <mat-error>TTL must be at most 100 years (3153600000 seconds)</mat-error>
+              } @else if (configForm.get('ttlSeconds')?.hasError('shortened')) {
+                <mat-error>{{ shortenedMessage('ttlSeconds') }}</mat-error>
               }
             </mat-form-field>
 
@@ -65,7 +78,7 @@
                   [class.selected]="isTtlPreset(preset.seconds)"
                   [attr.aria-pressed]="isTtlPreset(preset.seconds)"
                   [disabled]="readOnly"
-                  (click)="configForm.patchValue({ ttlSeconds: preset.seconds })"
+                  (click)="applyTtlPreset(preset.seconds)"
                 >
                   {{ preset.label }}
                 </button>
@@ -109,14 +122,24 @@
                   </span>
                 </mat-option>
                 @for (mode of cleanupModes; track mode.value) {
-                  <mat-option [value]="mode.value">
+                  <mat-option
+                    [value]="mode.value"
+                    [disabled]="mode.value === 'full' && fullDeleteLocked"
+                  >
                     <span class="mode-option">
                       <mat-icon>{{
                         mode.value === 'full' ? 'delete_forever' : 'visibility_off'
                       }}</mat-icon>
                       <span>
                         <strong>{{ mode.label }}</strong>
-                        <span class="option-description">{{ mode.description }}</span>
+                        <span class="option-description">
+                          @if (mode.value === 'full' && fullDeleteLocked) {
+                            Only a tenant administrator (tenant:admin) can switch from Anonymize to
+                            Full Delete
+                          } @else {
+                            {{ mode.description }}
+                          }
+                        </span>
                       </span>
                     </span>
                   </mat-option>
@@ -124,8 +147,13 @@
               </mat-select>
               @if (!hasStoredCleanupMode && configForm.get('cleanupMode')?.value) {
                 <mat-hint>
-                  Once saved, only Reset to Defaults returns the mode to the global default, and it
-                  also clears the TTL and the evidence, log and issuance record settings.
+                  @if (!isTenantAdmin && configForm.get('cleanupMode')?.value === 'anonymize') {
+                    Once saved, only a tenant administrator (tenant:admin) can switch back to Full
+                    Delete.
+                  } @else {
+                    Once saved, only Reset to Defaults returns the mode to the global default, and
+                    it also clears the TTL and the evidence, log and issuance record settings.
+                  }
                 </mat-hint>
               }
             </mat-form-field>
@@ -138,7 +166,7 @@
                   records while they are kept. {{ deletedSessionCredentials }}
                 </span>
               </div>
-            } @else if (!configForm.get('cleanupMode')?.value) {
+            } @else if (!configForm.get('cleanupMode')?.value && defaultMayDelete) {
               <div class="info-box warning">
                 <mat-icon aria-hidden="true">warning</mat-icon>
                 <span>
@@ -197,6 +225,8 @@
                 <mat-error
                   >Evidence retention must be at most 100 years (3153600000 seconds)</mat-error
                 >
+              } @else if (configForm.get('evidenceRetentionSeconds')?.hasError('shortened')) {
+                <mat-error>{{ shortenedMessage('evidenceRetentionSeconds') }}</mat-error>
               }
             </mat-form-field>
 
@@ -223,6 +253,8 @@
                 <mat-error>Log retention must be at least 60 seconds</mat-error>
               } @else if (configForm.get('logRetentionSeconds')?.hasError('max')) {
                 <mat-error>Log retention must be at most 100 years (3153600000 seconds)</mat-error>
+              } @else if (configForm.get('logRetentionSeconds')?.hasError('shortened')) {
+                <mat-error>{{ shortenedMessage('logRetentionSeconds') }}</mat-error>
               }
             </mat-form-field>
 
@@ -236,7 +268,7 @@
               <mat-hint>
                 Kept issuance sessions whose credentials carry a status cannot be deleted; cleanup
                 only anonymizes them, so their credentials stay revocable.
-                @if (!readOnly && !canChangeIssuanceRecords) {
+                @if (!readOnly && !isTenantAdmin) {
                   Only a tenant administrator (tenant:admin) can change this.
                 }
               </mat-hint>
@@ -257,11 +289,16 @@
               <dl class="summary">
                 <div class="summary-item">
                   <dt>Session TTL</dt>
-                  <dd>{{ formatTtl(currentConfig.ttlSeconds) }}</dd>
+                  <dd>
+                    {{ formatTtl(currentConfig.ttlSeconds) }}{{ defaultInEffect('ttlSeconds') }}
+                  </dd>
                 </div>
                 <div class="summary-item">
                   <dt>Cleanup Mode</dt>
-                  <dd>{{ cleanupModeLabel(currentConfig.cleanupMode) }}</dd>
+                  <dd>
+                    {{ cleanupModeLabel(currentConfig.cleanupMode)
+                    }}{{ defaultInEffect('cleanupMode') }}
+                  </dd>
                 </div>
                 <div class="summary-item">
                   <dt>Evidence retention</dt>
@@ -271,7 +308,7 @@
                         currentConfig.evidenceRetentionSeconds,
                         'Global default (SESSION_EVIDENCE_RETENTION, or the TTL)'
                       )
-                    }}
+                    }}{{ defaultInEffect('evidenceRetentionSeconds') }}
                   </dd>
                 </div>
                 <div class="summary-item">
@@ -282,7 +319,7 @@
                         currentConfig.logRetentionSeconds,
                         'Global default (SESSION_LOG_RETENTION, or with the session)'
                       )
-                    }}
+                    }}{{ defaultInEffect('logRetentionSeconds') }}
                   </dd>
                 </div>
                 <div class="summary-item">

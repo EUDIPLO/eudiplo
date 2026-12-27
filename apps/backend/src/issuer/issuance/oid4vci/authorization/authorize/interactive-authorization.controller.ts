@@ -153,11 +153,12 @@ Handles interactive authorization requests during credential issuance.
     @ApiOperation({
         summary: "Complete web authorization",
         description:
-            "Called by the issuer's backend with a management API token of the tenant: marks the redirect_to_web step of an auth session as completed after the user interaction.",
+            "Called by the issuer's backend with a management API token of the tenant: marks the redirect_to_web step of an auth session as completed after the user interaction. An auth session for a credential configuration outside the client's allowedIssuanceConfigs is answered like an unknown one.",
     })
     @ApiResponse({
         status: 200,
-        description: "Web authorization marked as completed",
+        description:
+            'Web authorization marked as completed (`{"success": true}`), or `{"error": "not_found"}` when there is no such auth session to complete',
     })
     @ApiResponse({
         status: 401,
@@ -166,10 +167,6 @@ Handles interactive authorization requests during credential issuance.
     @ApiResponse({
         status: 403,
         description: "The token names no tenant or belongs to another tenant",
-    })
-    @ApiResponse({
-        status: 404,
-        description: "Auth session not found",
     })
     async completeWebAuth(
         @Param("authSession") authSession: string,
@@ -187,6 +184,7 @@ Handles interactive authorization requests during credential issuance.
             await this.interactiveAuthorizationService.completeWebAuthorization(
                 authSession,
                 tenantId,
+                token.client?.allowedIssuanceConfigs,
             );
 
         if (!success) {

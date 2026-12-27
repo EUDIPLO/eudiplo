@@ -54,6 +54,19 @@ describe("ConfigResourceRouteService", () => {
         });
     });
 
+    // The role check for shorter retention reads the stored settings before it
+    // writes: the tenant's configuration lock keeps another write out between.
+    it.each(["PUT", "DELETE"])(
+        "treats %s of the session settings as a change of the tenant",
+        (method) => {
+            expect(service.match(method, "/api/session-config")).toEqual({
+                kind: "Tenant",
+                id: "tenant",
+                create: false,
+            });
+        },
+    );
+
     it("treats the default access key chain as the key chain defaults", () => {
         expect(service.match("PUT", "/api/key-chain/access/default")).toEqual({
             kind: "KeyChainDefaults",

@@ -89,13 +89,6 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
                 },
                 "SD-JWT-VC disclosed claims after verification",
             );
-            this.logger.trace(
-                {
-                    credentialId: context.credentialId,
-                    disclosedClaims: result.payload,
-                },
-                "[TRACE] SD-JWT-VC full disclosed claims payload",
-            );
         }
 
         return {
