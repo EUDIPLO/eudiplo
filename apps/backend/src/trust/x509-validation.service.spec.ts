@@ -1772,11 +1772,13 @@ describe("X509ValidationService attestation path constraints", () => {
     });
 
     describe("trimming paths past a listed CA", () => {
-        async function createThreeTierChain(options: {
-            rootPeriod?: ValidityPeriod;
-            rootPathLen?: number;
-            intermediatePeriod?: ValidityPeriod;
-        } = {}) {
+        async function createThreeTierChain(
+            options: {
+                rootPeriod?: ValidityPeriod;
+                rootPathLen?: number;
+                intermediatePeriod?: ValidityPeriod;
+            } = {},
+        ) {
             const rootKeys = (await crypto.subtle.generateKey(algorithm, true, [
                 "sign",
                 "verify",
@@ -1836,14 +1838,6 @@ describe("X509ValidationService attestation path constraints", () => {
             };
         }
 
-        function expiredPeriod(): ValidityPeriod {
-            const now = Date.now();
-            return {
-                notBefore: new Date(now - 7_200_000),
-                notAfter: new Date(now - 3_600_000),
-            };
-        }
-
         it("matches a listed intermediate CA when x5c continues past it to an unlisted root", async () => {
             const { intermediate, x5c } = await createThreeTierChain();
             const entities = [
@@ -1863,7 +1857,7 @@ describe("X509ValidationService attestation path constraints", () => {
 
         it("ignores an expired unlisted root above the listed intermediate CA", async () => {
             const { intermediate, x5c } = await createThreeTierChain({
-                rootPeriod: expiredPeriod(),
+                rootPeriod: periodsOutside.expired(),
             });
             const entities = [
                 entity("provider", [
@@ -1907,10 +1901,7 @@ describe("X509ValidationService attestation path constraints", () => {
                     ],
                 ]),
                 entity("root-entity", [
-                    [
-                        ServiceTypeIdentifiers.WalletSolutionIssuance,
-                        der(root),
-                    ],
+                    [ServiceTypeIdentifiers.WalletSolutionIssuance, der(root)],
                 ]),
             ];
 
@@ -1938,6 +1929,103 @@ describe("X509ValidationService attestation path constraints", () => {
             const matched = await service.matchAttestationSigner(x5c, entities);
             expect(matched?.matchMode).toBe("ca");
             expect(matched?.issuanceCert.equal(intermediate)).toBe(true);
+        });
+
+        for (const order of ["CA first", "pinned certificate first"] as const) {
+            for (const listedBy of ["one provider", "two providers"] as const) {
+                it(`matches the pinned signing certificate, not the expired CA above it that is listed as well (${order}, ${listedBy})`, async () => {
+                    const { intermediate, leaf, x5c } =
+                        await createThreeTierChain({
+                            intermediatePeriod: periodsOutside.expired(),
+                        });
+                    const ca: [string, string] = [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(intermediate),
+                    ];
+                    const pin: [string, string] = [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(leaf),
+                    ];
+                    const inOrder = <T>(caItem: T, pinItem: T): T[] =>
+                        order === "CA first"
+                            ? [caItem, pinItem]
+                            : [pinItem, caItem];
+                    const entities =
+                        listedBy === "one provider"
+                            ? [entity("pin-provider", inOrder(ca, pin))]
+                            : inOrder(
+                                  entity("ca-provider", [ca]),
+                                  entity("pin-provider", [pin]),
+                              );
+
+                    const matched = await service.matchAttestationSigner(
+                        x5c,
+                        entities,
+                    );
+
+                    expect(matched?.matchMode).toBe("leaf-pinned");
+                    expect(matched?.entity.entityId).toBe("pin-provider");
+                    expect(matched?.issuanceCert.equal(leaf)).toBe(true);
+                });
+            }
+        }
+
+        for (const [first, matchMode] of [
+            ["ca-provider", "ca"],
+            ["pin-provider", "leaf-pinned"],
+        ] as const) {
+            it(`matches the certificate the list names first when the path ends at the listed CA (${first} first)`, async () => {
+                const { intermediate, leaf } = await createThreeTierChain();
+                const providers = [
+                    entity("ca-provider", [
+                        [
+                            ServiceTypeIdentifiers.WalletSolutionIssuance,
+                            der(intermediate),
+                        ],
+                    ]),
+                    entity("pin-provider", [
+                        [
+                            ServiceTypeIdentifiers.WalletSolutionIssuance,
+                            der(leaf),
+                        ],
+                    ]),
+                ];
+
+                const matched = await service.matchAttestationSigner(
+                    [der(leaf), der(intermediate)],
+                    first === "ca-provider"
+                        ? providers
+                        : [...providers].reverse(),
+                );
+
+                expect(matched?.matchMode).toBe(matchMode);
+                expect(matched?.entity.entityId).toBe(first);
+            });
+        }
+
+        it("matches the pinned signing certificate when the path goes past the listed CA through a listed revocation CA that x5c does not carry", async () => {
+            const { root, intermediate, leaf } = await createThreeTierChain();
+            const entities = [
+                entity("provider", [
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionIssuance,
+                        der(intermediate),
+                    ],
+                    [ServiceTypeIdentifiers.WalletSolutionIssuance, der(leaf)],
+                    [
+                        ServiceTypeIdentifiers.WalletSolutionRevocation,
+                        der(root),
+                    ],
+                ]),
+            ];
+
+            const matched = await service.matchAttestationSigner(
+                [der(leaf), der(intermediate)],
+                entities,
+            );
+
+            expect(matched?.matchMode).toBe("leaf-pinned");
+            expect(matched?.issuanceCert.equal(leaf)).toBe(true);
         });
 
         it("trims an attestation status list path at the topmost listed revocation CA", async () => {
@@ -1974,7 +2062,7 @@ describe("X509ValidationService attestation path constraints", () => {
 
         it("still rejects an expired listed intermediate CA for attestations", async () => {
             const { intermediate, x5c } = await createThreeTierChain({
-                intermediatePeriod: expiredPeriod(),
+                intermediatePeriod: periodsOutside.expired(),
             });
             const entities = [
                 entity("provider", [
@@ -1992,7 +2080,7 @@ describe("X509ValidationService attestation path constraints", () => {
 
         it("still rejects an expired listed intermediate CA for attestation status lists", async () => {
             const { intermediate, x5c } = await createThreeTierChain({
-                intermediatePeriod: expiredPeriod(),
+                intermediatePeriod: periodsOutside.expired(),
             });
             const attestationCa = await chainCa("CN=Wallet Provider CA");
             const entities = [

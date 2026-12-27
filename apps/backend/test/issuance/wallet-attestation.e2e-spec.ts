@@ -1189,9 +1189,10 @@ describe("Issuance - Wallet Attestation", () => {
                     signJws: getSignJwsCallback([holderPrivateKeyJwk as Jwk]),
                 },
             });
-            const credentialOffer = await anonymousClient.resolveCredentialOffer(
-                offerResponse.body.uri,
-            );
+            const credentialOffer =
+                await anonymousClient.resolveCredentialOffer(
+                    offerResponse.body.uri,
+                );
             const issuerMetadata = await anonymousClient.resolveIssuerMetadata(
                 credentialOffer.credential_issuer,
             );

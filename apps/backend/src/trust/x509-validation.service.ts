@@ -282,7 +282,11 @@ export class X509ValidationService {
      * ({@link walletAttestationSignerServiceTypes}), not at one that only
      * signs status lists. A listed CA ends the path even when `x5c` continues
      * past it to a root the list does not name; certificates above it are not
-     * checked, though they still count toward the path size limits.
+     * checked, though they still count toward the path size limits. When the
+     * built path goes past the topmost listed CA and the list also pins the
+     * signing certificate, the pin matches and not the CA, whatever the order
+     * of the list. When the path ends at a listed CA, the first of the two in
+     * the list matches.
      *
      * The chain builder takes the first certificate whose subject matches
      * the issuer and whose key verifies the signature, so the order of its
@@ -336,18 +340,26 @@ export class X509ValidationService {
             entities,
             walletAttestationSignerServiceTypes,
         );
-        const path = await this.buildAttestationPath(
+        const { path, fullPath } = await this.buildAttestationPath(
             x5c,
             preferred,
             others,
             now,
         );
-        const matched = await this.pathMatchesTrustedEntities(
-            path,
-            entities,
-            "leaf",
-            walletAttestationSignerServiceTypes,
-        );
+        const match = (candidate: x509.X509Certificate[]) =>
+            this.pathMatchesTrustedEntities(
+                candidate,
+                entities,
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            );
+        // A full path that goes past every listed CA can only match a pinned
+        // signing certificate. Trimmed first, it would end at a listed CA
+        // that then matches instead of the pin when the list names it first.
+        let matched = await match(fullPath);
+        if (!matched && path.length < fullPath.length) {
+            matched = await match(path);
+        }
         if (matched) {
             this.assertMatchedPath(path, matched.matchMode, {
                 now,
@@ -362,10 +374,10 @@ export class X509ValidationService {
      * its `x5c`, with the chain builder's pool in the order that
      * {@link matchAttestationSigner} explains: the certificates the path
      * should end at (`signers`), those valid at `now` first; then the
-     * presented chain; then the other listed certificates. After building
-     * the path, trims it to the topmost CA in `signers` so certificates above
-     * a listed CA are not checked (they still count toward the path size
-     * limits while building).
+     * presented chain; then the other listed certificates.
+     * @returns `fullPath`, the path as built, and `path`, trimmed to the
+     * topmost CA in `signers` so certificates above a listed CA are not
+     * checked (they still count toward the path size limits while building)
      * @throws CertificateChainTooLong, before parsing, if `x5c` holds more
      * certificates than `MAX_CERTIFICATE_CHAIN_LENGTH`
      * @throws CertificatePathLimitExceeded if the path is longer than
@@ -378,15 +390,21 @@ export class X509ValidationService {
         signers: Array<{ certValue: string }>,
         others: Array<{ certValue: string }>,
         now: Date,
-    ): Promise<x509.X509Certificate[]> {
+    ): Promise<{
+        path: x509.X509Certificate[];
+        fullPath: x509.X509Certificate[];
+    }> {
         const chain = this.parseX5c(x5c);
         const listedSigners = this.parseTrustAnchors(signers);
-        const path = await new CertificatePathBuilder([
+        const fullPath = await new CertificatePathBuilder([
             ...this.validFirst(listedSigners, now),
             ...chain,
             ...this.parseTrustAnchors(others),
         ]).build(chain[0]);
-        return this.trimPathToListedCa(path, listedSigners);
+        return {
+            path: this.trimPathToListedCa(fullPath, listedSigners),
+            fullPath,
+        };
     }
 
     /**
@@ -604,7 +622,7 @@ export class X509ValidationService {
         options: { now?: Date } = {},
     ): Promise<{ path: x509.X509Certificate[]; matched: boolean }> {
         const now = options.now ?? new Date();
-        const path = await this.buildAttestationPath(
+        const { path } = await this.buildAttestationPath(
             x5c,
             this.statusListSigners(matched).map(({ certValue }) => ({
                 certValue,
