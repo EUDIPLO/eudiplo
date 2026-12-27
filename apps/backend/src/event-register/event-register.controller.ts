@@ -22,6 +22,7 @@ import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { requireTenantContext } from "../auth/tenant-context.util.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
+import { canonicalUuid } from "../shared/utils/canonical-uuid.util.js";
 import { EventChainVerificationDto } from "./dto/event-chain-verification.dto.js";
 import {
     EventListQueryDto,
@@ -66,6 +67,9 @@ export class EventRegisterController {
         @Query() query: EventListQueryDto,
     ): Promise<RegisterEventResponseDto[]> {
         const { limit, ...filter } = query;
+        // The register keeps the session ID as text.
+        if (filter.sessionId)
+            filter.sessionId = canonicalUuid(filter.sessionId);
         return this.events.list(requireTenantContext(user), filter, limit);
     }
 

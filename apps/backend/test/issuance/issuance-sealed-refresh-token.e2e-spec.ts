@@ -9,6 +9,7 @@ import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { AuditLogService } from "../../src/audit-log/audit-log.service.js";
 import { AuditLogEntity } from "../../src/audit-log/entities/audit-log.entity.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
@@ -814,13 +815,25 @@ describe("Issuance - refresh token that carries the claims", () => {
         const renewed = await refresh(refreshToken).expect(200);
         await issue(renewed.body.access_token);
 
-        // Any session of the grant names it, also the first one.
+        // Any session of the grant names it, also the first one, in any
+        // spelling of its ID.
         await api()
-            .post(`/session/${sessionId}/revoke-refresh`, {})
+            .post(`/session/${sessionId.toUpperCase()}/revoke-refresh`, {})
             .expect(204);
         await api()
             .post(`/session/${sessionId}/revoke-refresh`, {})
             .expect(204);
+
+        const recorded = await app
+            .get(AuditLogService)
+            .listByTenant(
+                "root",
+                { actionType: ["refresh_grant_revoked"] },
+                10,
+            );
+        expect(recorded.map((entry) => entry.after?.sessionId)).toEqual([
+            sessionId,
+        ]);
 
         const response = await refresh(refreshToken).expect(400);
         expect(response.body.error).toBe("invalid_grant");

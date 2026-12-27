@@ -29,6 +29,7 @@ import { SessionNotFound } from "./application/session-errors.js";
 import { SessionStore } from "./application/session-store.js";
 import type { SessionData } from "./domain/session-data.js";
 import { SessionEventsService } from "./session-events.service.js";
+import { auditedSessionId, SessionIdPipe } from "./session-id.pipe.js";
 import {
     readOnlySessionTypes,
     sessionConfigLimits,
@@ -100,7 +101,10 @@ export class SessionEventsController {
     @Get(":id/events")
     @Sse()
     @UseGuards(SessionStreamLimitGuard)
-    @Audited("session_events_read", { kind: "read" })
+    @Audited("session_events_read", {
+        kind: "read",
+        objectId: auditedSessionId,
+    })
     @ApiOperation({
         summary: "Subscribe to session status updates",
         description:
@@ -139,7 +143,7 @@ export class SessionEventsController {
         description: `The client already has ${MAX_SESSION_STREAMS_PER_CLIENT} open streams, or its tenant ${MAX_SESSION_STREAMS_PER_TENANT}, on this backend instance`,
     })
     async subscribeToSessionEvents(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Token() token: TokenPayload,
         @SseSignal() signal: AbortSignal,
     ): Promise<Observable<MessageEvent>> {

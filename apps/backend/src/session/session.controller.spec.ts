@@ -392,6 +392,24 @@ describe("SessionController", () => {
             );
         });
 
+        it("changes the status by the stored spelling of the session ID", async () => {
+            const { controller, statusList } = createController();
+
+            await controller.revokeAll(
+                {
+                    sessionId: "{0F8B1C2E-5A6D-4E7F-8A9B-0C1D2E3F4A5B}",
+                    status: 1,
+                },
+                token([Role.CredentialStatus]),
+                undefined as never,
+            );
+
+            expect(statusList.updateStatus.mock.calls[0][0]).toEqual({
+                sessionId: "0f8b1c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b",
+                status: 1,
+            });
+        });
+
         it("passes the client's credential configuration limit to the status change", async () => {
             const { controller, statusList } = createController();
             const update = { sessionId: "session-1", status: 1 };

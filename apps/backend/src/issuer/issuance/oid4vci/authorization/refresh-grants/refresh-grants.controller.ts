@@ -10,6 +10,10 @@ import {
     Token,
     type TokenPayload,
 } from "../../../../../auth/token.decorator.js";
+import {
+    auditedSessionId,
+    SessionIdPipe,
+} from "../../../../../session/session-id.pipe.js";
 import { sessionConfigLimits } from "../../../../../session/session-scope.js";
 import { RevokeRefreshGrant } from "../application/revoke-refresh-grant.js";
 
@@ -56,10 +60,10 @@ export class RefreshGrantsController {
         // The grant, which the answer leaves out.
         objectId: ({ result }) =>
             typeof result === "string" ? result : undefined,
-        details: ({ params }) => ({ sessionId: params.id }),
+        details: (call) => ({ sessionId: auditedSessionId(call) }),
     })
     async revoke(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Token() token: TokenPayload,
     ): Promise<string | typeof NOT_CHANGED> {
         const grantId = await this.revokeRefreshGrant.execute({
