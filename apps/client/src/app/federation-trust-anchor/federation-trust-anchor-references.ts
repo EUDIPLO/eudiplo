@@ -6,7 +6,11 @@ import {
 } from '../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
 import { otherSideReason, otherSideUsesSeen } from '../common/other-side';
-import { type ConfigurationSide, SHARED_WRITE_ROLES } from '../services/resource-roles';
+import {
+  type ConfigurationSide,
+  SHARED_WRITE_ROLES,
+  SIDE_MANAGE_ROLE,
+} from '../services/resource-roles';
 import { JwtService } from '../services/jwt.service';
 import { refusalSentence } from '../utils/error-message';
 import {
@@ -72,6 +76,27 @@ export class FederationTrustAnchorReferences {
       FEDERATION_TRUST_ANCHOR_IN_USE,
       'Configurations still name this trust anchor.'
     );
+    const named = (error as { references?: unknown } | undefined)?.references;
+    this.refusalNamesIssuanceConfig =
+      !!this.refusal &&
+      Array.isArray(named) &&
+      named.some((reference) => (reference as { kind?: unknown })?.kind === 'IssuanceConfig');
+  }
+
+  /** Whether the kept refusal lists the issuance configuration among its references. */
+  private refusalNamesIssuanceConfig = false;
+
+  /**
+   * True when the last lookup looked into every configuration that can name a trust anchor, so
+   * that what it found is the whole answer.
+   */
+  get complete(): boolean {
+    const lookup = this.issuanceConfigLookup;
+    return (
+      (lookup === 'read' || lookup === 'none-stored') &&
+      this.canReadPresentationConfigs &&
+      !this.presentations.failed
+    );
   }
 
   /** Presentation configurations need `presentation:read`, as on their own page. */
@@ -95,10 +120,14 @@ export class FederationTrustAnchorReferences {
 
   /**
    * Whether the issuance configuration names the trust anchor and the caller manages it, so
-   * that the form says where to remove the reference.
+   * that the form says where to remove the reference. The page found it, or the backend named
+   * it when it refused.
    */
   get issuanceReferenceToRemove(): boolean {
-    return this.issuance.found && this.jwtService.hasRole('issuance:manage');
+    return (
+      (this.issuance.found || this.refusalNamesIssuanceConfig) &&
+      this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)
+    );
   }
 
   /**

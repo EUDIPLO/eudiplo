@@ -83,18 +83,19 @@
                   <mat-icon>warning</mat-icon>
                   <span>
                     {{ entityIdChangeWarning }}
-                    @if (references.issuanceConfigLookup === 'not-read') {
-                      <!-- Reading it with issuance:manage could store the default configuration. -->
-                      <app-issuance-config-not-read form
-                        >names this trust anchor (Trust tab, OpenID
-                        Federation)</app-issuance-config-not-read
-                      >
-                    } @else if (references.issuanceReferenceToRemove) {
+                    <!-- Once the backend has named it, the reference is known without a lookup. -->
+                    @if (references.issuanceReferenceToRemove) {
                       The issuance configuration names it in
                       <a routerLink="/issuance-config" target="_blank" rel="noopener"
                         >Issuer Settings (opens in a new tab)</a
                       >: choose Edit (in guided setup, then Show all settings), then the Trust tab,
                       OpenID Federation.
+                    } @else if (references.issuanceConfigLookup === 'not-read') {
+                      <!-- Reading it with issuance:manage could store the default configuration. -->
+                      <app-issuance-config-not-read form
+                        >names this trust anchor (Trust tab, OpenID
+                        Federation)</app-issuance-config-not-read
+                      >
                     }
                   </span>
                 </p>

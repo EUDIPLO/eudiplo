@@ -213,6 +213,11 @@
       </mat-card-content>
     </mat-card>
 
+    @if (deleteRefusal) {
+      <!-- Names what the cards below did not find, such as an issuance configuration not read. -->
+      <p class="url-description refusal">The last delete was refused: {{ deleteRefusal }}</p>
+    }
+
     <div class="references">
       <mat-card appearance="outlined">
         <mat-card-header>
@@ -291,10 +296,6 @@
               The issuance configuration does not check wallet and key attestations against this
               list.
             </p>
-          }
-          @if (deleteRefusal) {
-            <!-- Names what the page did not find, such as an issuance configuration it did not read. -->
-            <p class="url-description">The last delete was refused: {{ deleteRefusal }}</p>
           }
         </mat-card-content>
       </mat-card>

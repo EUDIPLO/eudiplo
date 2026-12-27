@@ -188,6 +188,12 @@ h4 {
     flex: none;
     color: var(--mat-sys-tertiary);
   }
+
+  // The text carries IDs from the backend's message, which have no place to break.
+  span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 }
 
 // An entity a mixed 10.x list named as wallet provider

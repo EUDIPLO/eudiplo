@@ -228,12 +228,22 @@ describe('IssuanceConfigService', () => {
       }
     );
 
-    it('rejects for a caller who does not manage the configuration when a proxy answers for the issuer metadata', async () => {
+    // Such a read stores nothing, so the caller keeps the answer.
+    it('reads for a caller who does not manage the configuration when a proxy answers for the issuer metadata', async () => {
       roles = reader;
       answers[metadata] = proxy;
 
-      await expect(service.lookUpStoredConfig()).rejects.toBeInstanceOf(IssuerMetadataUnanswered);
-      expect(paths()).toEqual([metadata]);
+      expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'read', config: stored });
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it('rejects when that read fails', async () => {
+      roles = reader;
+      answers[metadata] = proxy;
+      answers['/api/issuer/config'] = { status: 500, body: { message: 'down' } };
+
+      await expect(service.lookUpStoredConfig()).rejects.toMatchObject({ message: 'down' });
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
     });
 
     it.each(managers)('rejects as %j when the backend cannot be reached', async (held) => {

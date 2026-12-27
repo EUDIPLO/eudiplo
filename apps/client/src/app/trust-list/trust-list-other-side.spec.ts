@@ -101,6 +101,19 @@ describe('trustListUsesSeen', () => {
     );
   });
 
+  // Such a caller's read stores nothing, so a proxy in front of the issuer metadata costs no answer.
+  it('names the issuance configuration when a proxy answers for the issuer metadata', async () => {
+    const { injector, issuance } = setup(['presentation:manage', 'issuance:read'], {
+      issuanceConfig: async () => issuanceConfig,
+    });
+    answerIssuerMetadata(injector.get(IssuanceConfigService), 'unknown');
+
+    expect(await trustListOtherSideNotice(injector, list)).toBe(
+      'This trust list is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+    expect(issuance).toHaveBeenCalledOnce();
+  });
+
   it('asks nothing of the backend for a caller who manages both sides', async () => {
     const { injector, credentialConfigs, issuance, presentationConfigs } = setup(['tenant:admin'], {
       credentialConfigs: async () => [credentialConfig],

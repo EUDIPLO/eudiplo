@@ -656,7 +656,8 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
   /**
    * Whether the warning under Profile says where to look for that reference: the caller manages
    * the issuance configuration and the form could not find out whether one is stored, so it did
-   * not read it. It still says so after a refused save, for the way to the reference to remove.
+   * not read it. Once the backend has refused a save, the template says where to remove the
+   * reference instead.
    */
   get issuanceConfigNotRead(): boolean {
     return this.takesWalletProviders && this.walletReferenceLookup === 'not-read';

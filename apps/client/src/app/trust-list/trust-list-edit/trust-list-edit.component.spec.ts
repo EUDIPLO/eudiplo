@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ErrorStateMatcher } from '@angular/material/core';
 import { MatExpansionPanel } from '@angular/material/expansion';
@@ -1018,10 +1019,18 @@ describe('TrustListEditComponent loading the trust list', () => {
         const { harness, component, page } = await render();
         await vi.waitFor(() => expect(component.loading).toBe(false));
 
+        const lookup = vi.spyOn(TestBed.inject(IssuanceConfigService), 'lookUpStoredConfig');
         component.form.patchValue({ profile: 'eaa-providers' });
-        // The lookup ran, and ended without a request for the configuration.
-        await vi.waitFor(() => expect(issuerMetadataRequests).toBe(1));
-        await new Promise((resolve) => setTimeout(resolve));
+        // The lookup ran to its end, without a request for the configuration.
+        await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+        expect(await lookup.mock.results[0].value).toEqual({ lookup: 'none-stored' });
+        expect(issuerMetadataRequests).toBe(1);
+        // The form has taken the answer before the page is read.
+        await vi.waitFor(() =>
+          expect(
+            (component as unknown as { walletReferenceLookup?: string }).walletReferenceLookup
+          ).toBe('none-stored')
+        );
         harness.detectChanges();
 
         expect(warning(page)).toContain('Published as Wallet providers');
@@ -1044,7 +1053,7 @@ describe('TrustListEditComponent loading the trust list', () => {
         await vi.waitFor(() => {
           harness.detectChanges();
           expect(warning(page)).toContain(
-            'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused until the issuance configuration no longer references the list. This form could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none. Open Issuer Settings (opens in a new tab) and choose Edit (in guided setup, then Show all settings) to see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab).'
+            'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused until the issuance configuration no longer references the list. This form could not find out whether the tenant has an issuance configuration, because the backend did not answer the request for the issuer metadata of the tenant (a proxy has to let /.well-known/openid-credential-issuer through). So with the issuance:manage role it did not read the configuration: that would create a default one for a tenant that has none, and so does opening Issuer Settings. To see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab), open Issuer Settings (opens in a new tab) and choose Edit (in guided setup, then Show all settings).'
           );
         });
         const link = page.querySelector('.profile-warning a')!;
@@ -1059,7 +1068,9 @@ describe('TrustListEditComponent loading the trust list', () => {
         expect(snackBar.mock.lastCall?.[0]).toBe(`Failed to save trust list: ${refusal}`);
         expect(warning(page)).toContain(`The last save was refused: ${refusal}`);
         expect(warning(page)).not.toContain('If the issuance configuration checks');
-        // The way to the reference stays.
+        // The reference is known now, so the form says where to remove it, not where to look.
+        expect(warning(page)).toContain('Remove the reference in Issuer Settings');
+        expect(page.querySelector('app-issuance-config-not-read')).toBeNull();
         expect(page.querySelector('.profile-warning a')?.getAttribute('href')).toBe(
           '/issuance-config'
         );
@@ -1127,9 +1138,10 @@ describe('TrustListEditComponent loading the trust list', () => {
       await vi.waitFor(() => expect(component.saveBlockedByOtherSide).toBe(reason));
 
       const readsForTheNotice = issuanceConfigReads;
+      // The form starts a lookup of its own while the profile changes, but not for this caller.
+      const lookup = vi.spyOn(TestBed.inject(IssuanceConfigService), 'lookUpStoredConfig');
       component.form.patchValue({ profile: 'eaa-providers' });
-      // Long enough for a lookup of the form's own, which this caller does not get.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(lookup).not.toHaveBeenCalled();
       harness.detectChanges();
 
       // That reason covers the profile too, so Profile adds nothing about the issuance configuration.

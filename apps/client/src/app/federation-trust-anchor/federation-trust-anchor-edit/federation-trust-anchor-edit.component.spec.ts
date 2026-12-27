@@ -537,11 +537,13 @@ describe('FederationTrustAnchorEditComponent', () => {
       ).toBe(
         'If a configuration names https://ta.example, the change is refused. To move, register the' +
           ' new entity ID as another trust anchor and switch the configurations to it. This form' +
-          ' could not find out whether the tenant has an issuance configuration, so with the' +
-          ' issuance:manage role it did not read it: that would create a default one for a tenant' +
-          ' that has none. Open Issuer Settings (opens in a new tab) and choose Edit (in guided' +
-          ' setup, then Show all settings) to see whether it names this trust anchor (Trust tab,' +
-          ' OpenID Federation).'
+          ' could not find out whether the tenant has an issuance configuration, because the' +
+          ' backend did not answer the request for the issuer metadata of the tenant (a proxy has' +
+          ' to let /.well-known/openid-credential-issuer through). So with the issuance:manage' +
+          ' role it did not read the configuration: that would create a default one for a tenant' +
+          ' that has none, and so does opening Issuer Settings. To see whether it names this trust' +
+          ' anchor (Trust tab, OpenID Federation), open Issuer Settings (opens in a new tab) and' +
+          ' choose Edit (in guided setup, then Show all settings).'
       );
       const link = element.querySelector('.entity-id-warning a')!;
       expect(link.getAttribute('href')).toBe('/issuance-config');
@@ -609,7 +611,7 @@ describe('FederationTrustAnchorEditComponent', () => {
     // A verification config that names the trust anchor only once the form has loaded.
     const named: string[] = [];
     issuanceConfigStored = undefined;
-    const { component } = render(
+    const { component, snackBar } = render(
       { id: 'eu-federation' },
       { getById: vi.fn().mockResolvedValue(anchor), update },
       ['https://ta.example'],
@@ -632,6 +634,75 @@ describe('FederationTrustAnchorEditComponent', () => {
     expect(component.entityIdChangeBlocked).toBe(true);
     await component.onSubmit();
     expect(update).toHaveBeenCalledOnce();
+    // It did not look into the issuance configuration, so the backend's answer still says more.
+    expect(component.entityIdChangeWarning).toContain(`The last save was refused: ${refusal}`);
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(component.entityIdChangeWarning);
+  });
+
+  it('names what it sees now, not an earlier refusal, once it looked everywhere again', async () => {
+    const refusal =
+      'Federation trust anchor "eu-federation" (https://ta.example) is still named by the issuance configuration (federation.trustAnchors) and 1 presentation config ("pid"). Remove these references before changing its entity ID.';
+    const update = vi.fn().mockRejectedValue({
+      statusCode: 409,
+      errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE',
+      message: refusal,
+    });
+    // Both name the trust anchor only once the form has loaded.
+    const inIssuance: string[] = [];
+    const inVerification: string[] = [];
+    const { component, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      inIssuance,
+      ['tenant:admin'],
+      inVerification
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    component.form.controls.entityId.setValue('https://new-ta.example');
+    inIssuance.push('https://ta.example');
+    inVerification.push('https://ta.example');
+    await component.onSubmit();
+    await vi.waitFor(() =>
+      expect(component.references.describe()).toBe(
+        'the issuance configuration and 1 verification config'
+      )
+    );
+    expect(component.entityIdChangeWarning).toContain(`The last save was refused: ${refusal}`);
+
+    // The user removes one of the two references and saves again.
+    inIssuance.length = 0;
+    await component.onSubmit();
+
+    const now =
+      'https://ta.example is named by 1 verification config, so the change is refused. To move, register the new entity ID as another trust anchor and switch the configurations to it.';
+    expect(component.entityIdChangeWarning).toBe(now);
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(now);
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it('looks up once at Save for both the other side and the entity ID change', async () => {
+    const update = vi.fn().mockResolvedValue(anchor);
+    const inIssuance = ['https://ta.example'];
+    const { component, snackBar, getConfig } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      inIssuance,
+      ['presentation:manage', 'issuance:read'],
+      ['https://ta.example']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    component.form.controls.entityId.setValue('https://new-ta.example');
+    expect(component.otherSideNotice).not.toBe('');
+
+    // The other side removes its reference; the caller's own verification config still names it.
+    inIssuance.length = 0;
+    await component.onSubmit();
+
+    expect(getConfig).toHaveBeenCalledTimes(2);
+    expect(update).not.toHaveBeenCalled();
+    expect(snackBar.open.mock.lastCall?.[0]).toContain(
+      'https://ta.example is named by 1 verification config, so the change is refused.'
+    );
   });
 
   it('warns generally when no visible configuration names the stored entity ID', async () => {

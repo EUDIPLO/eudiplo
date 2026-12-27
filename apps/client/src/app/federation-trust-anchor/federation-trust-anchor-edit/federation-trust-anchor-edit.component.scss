@@ -72,6 +72,12 @@ app-config-ownership-notice {
     font-size: 20px;
   }
 
+  // The text carries the entity ID, which has no place to break.
+  span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   // The default link color does not stand out enough against the tinted box. The link belongs
   // to the hint component, which the form's own styles do not reach otherwise.
   ::ng-deep a {

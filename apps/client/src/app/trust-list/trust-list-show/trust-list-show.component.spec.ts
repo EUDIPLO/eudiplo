@@ -567,6 +567,25 @@ describe('TrustListShowComponent references', () => {
     );
   });
 
+  // Such a caller's read stores nothing, so a proxy in front of the issuer metadata costs no answer.
+  it('lists the issuance configuration for a caller who does not manage it when it cannot tell whether one is stored', async () => {
+    const issuanceConfig = vi.fn(async () => ({
+      walletProviderTrustLists: [{ trustListId: trustList.id }],
+    }));
+    const { fixture } = await render(['presentation:manage', 'issuance:read'], {
+      issuanceConfig,
+      issuanceConfigStored: 'unknown',
+    });
+
+    const card = await referencesCard(
+      fixture,
+      'Issuance configuration (wallet and key attestations)'
+    );
+    expect(card.querySelector('a[aria-label="Open issuance configuration"]')).not.toBeNull();
+    expect(card.querySelector('app-issuance-config-not-read')).toBeNull();
+    expect(issuanceConfig).toHaveBeenCalled();
+  });
+
   const issuanceManagers = [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][];
 
   // Reading a stored issuance configuration stores nothing, also with issuance:manage.
@@ -626,7 +645,7 @@ describe('TrustListShowComponent references', () => {
       expect(text).not.toContain('Issuance configuration (wallet');
       // The page says what it leaves out, and where to look.
       expect(text.replace(/\s+/g, ' ')).toContain(
-        'This page could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit (in guided setup, then Show all settings) to see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab).'
+        'This page could not find out whether the tenant has an issuance configuration, because the backend did not answer the request for the issuer metadata of the tenant (a proxy has to let /.well-known/openid-credential-issuer through). So with the issuance:manage role it did not read the configuration: that would create a default one for a tenant that has none, and so does opening Issuer Settings. To see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab), open Issuer Settings and choose Edit (in guided setup, then Show all settings).'
       );
       TestBed.resetTestingModule();
     }
@@ -1071,6 +1090,10 @@ describe('TrustListShowComponent delete', () => {
 
     component.delete();
     await vi.waitFor(() => expect(text()).toContain(kept));
+    // Above both cards, as the refusal can name configurations of either.
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('p.refusal')?.textContent).toContain(kept);
+    expect(page.querySelector('.references p.refusal')).toBeNull();
 
     // A declined question starts no delete, so the answer to the last one stays.
     confirm.mockReturnValueOnce(false);

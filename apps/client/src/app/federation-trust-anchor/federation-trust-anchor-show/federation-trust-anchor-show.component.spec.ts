@@ -189,6 +189,20 @@ describe('FederationTrustAnchorShowComponent', () => {
     }
   });
 
+  // Such a caller's read stores nothing, so a proxy in front of the issuer metadata costs no answer.
+  it('reads the issuance configuration for a caller who does not manage it when it cannot tell whether one is stored', async () => {
+    const { fixture, getConfig } = render({
+      roles: ['issuance:read', 'presentation:manage'],
+      stored: 'unknown',
+    });
+    const element = await loaded(fixture);
+
+    expect(getConfig).toHaveBeenCalledOnce();
+    expect(element.querySelector('[aria-label="Open issuance configuration"]')).not.toBeNull();
+    expect(element.querySelector('app-issuance-config-not-read')).toBeNull();
+    expect(element.textContent).not.toContain('Could not load the issuance configuration.');
+  });
+
   it('says that the stored issuance configuration could not be loaded, also to a caller who manages it', async () => {
     const { fixture, getConfig } = render({ roles: ['tenant:admin'] });
     getConfig.mockRejectedValue(new Error('offline'));
@@ -225,7 +239,7 @@ describe('FederationTrustAnchorShowComponent', () => {
 
       expect(getConfig).not.toHaveBeenCalled();
       expect(element.textContent?.replace(/\s+/g, ' ')).toContain(
-        'This page could not find out whether the tenant has an issuance configuration, so with the issuance:manage role it did not read it: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit (in guided setup, then Show all settings) to see whether it names this trust anchor (Trust tab, OpenID Federation). If it does, deleting the trust anchor or changing its entity ID is refused.'
+        'This page could not find out whether the tenant has an issuance configuration, because the backend did not answer the request for the issuer metadata of the tenant (a proxy has to let /.well-known/openid-credential-issuer through). So with the issuance:manage role it did not read the configuration: that would create a default one for a tenant that has none, and so does opening Issuer Settings. To see whether it names this trust anchor (Trust tab, OpenID Federation), open Issuer Settings and choose Edit (in guided setup, then Show all settings). If it does, deleting the trust anchor or changing its entity ID is refused.'
       );
       expect(element.querySelector('app-issuance-config-not-read a')?.getAttribute('href')).toBe(
         '/issuance-config'

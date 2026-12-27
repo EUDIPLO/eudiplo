@@ -51,6 +51,11 @@ mat-card mat-card-content {
   font: var(--mat-sys-body-medium);
   color: var(--mat-sys-on-surface-variant);
 
+  // Carries the entity ID from the backend's message, which has no place to break.
+  &.refusal {
+    overflow-wrap: anywhere;
+  }
+
   &.with-icon {
     display: flex;
     align-items: flex-start;

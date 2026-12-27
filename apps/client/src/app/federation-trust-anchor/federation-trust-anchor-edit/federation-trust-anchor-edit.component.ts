@@ -225,6 +225,9 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
   private async entityIdChangeStillBlocked(): Promise<boolean> {
     await this.lookAgain();
     if (!this.entityIdChangeBlocked) return false;
+    // What the page sees now is newer than what the backend said about an earlier save. A page
+    // that did not look everywhere keeps the backend's answer, which names the rest.
+    if (this.references.complete) this.references.keepRefusal();
     openErrorSnackBar(this.snackBar, this.entityIdChangeWarning);
     return true;
   }

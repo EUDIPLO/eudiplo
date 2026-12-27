@@ -31,7 +31,9 @@ export class IssuerMetadataUnanswered extends Error {
 
 /**
  * How a page's lookup in the issuance configuration ended (`lookUpStoredConfig()`):
- * - `read`: the tenant has one, and it was read;
+ * - `read`: it was read: the tenant has one, or a proxy kept the page from learning that and
+ *   the caller's read stores nothing (`config` is then what the backend returns, which is its
+ *   unsaved default for a tenant without one);
  * - `none-stored`: the tenant has none, so nothing references anything;
  * - `needs-read-role`: the caller lacks `issuance:read`;
  * - `not-read`: it is unknown whether the tenant has one, so it was not read, and the caller
@@ -163,9 +165,10 @@ export class IssuanceConfigService {
   /**
    * `getStoredConfig()` for a page that looks for what the issuance configuration references,
    * such as a trust list or a federation trust anchor, and says where the answer is when it
-   * could not look. Sends nothing without `issuance:read`. When it is unknown whether the
-   * tenant has a configuration, a caller with `issuance:manage` gets `not-read` and the page
-   * points to Issuer Settings; any other failure rejects.
+   * could not look. Sends nothing without `issuance:read`. When a proxy answers for the issuer
+   * metadata, so that it is unknown whether the tenant has a configuration, a caller with
+   * `issuance:manage` gets `not-read` and the page points to Issuer Settings. Any other caller's
+   * read stores nothing, so it is sent. Any other failure rejects.
    */
   async lookUpStoredConfig(): Promise<IssuanceConfigLookupResult> {
     if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return { lookup: 'needs-read-role' };
@@ -173,13 +176,9 @@ export class IssuanceConfigService {
       const config = await this.getStoredConfig();
       return config ? { lookup: 'read', config } : { lookup: 'none-stored' };
     } catch (error) {
-      if (
-        error instanceof IssuerMetadataUnanswered &&
-        this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)
-      ) {
-        return { lookup: 'not-read' };
-      }
-      throw error;
+      if (!(error instanceof IssuerMetadataUnanswered)) throw error;
+      if (this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)) return { lookup: 'not-read' };
+      return { lookup: 'read', config: await this.getConfig() };
     }
   }
 
