@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import {
   credentialConfigControllerGetConfigs,
   presentationManagementControllerConfiguration,
@@ -8,7 +8,6 @@ import {
   type DefaultAccessKeyChainDto,
   keyChainControllerGetAll,
   keyChainControllerGetProvidersHealth,
-  issuanceConfigControllerGetIssuanceConfigurations,
   trustListControllerGetAllTrustLists,
   KeyChainResponseDto,
   ProviderHealthResponseDto,
@@ -18,6 +17,7 @@ import {
   SessionStatusCountsDto,
 } from '@eudiplo/sdk-core';
 import { JwtService } from '../services/jwt.service';
+import { IssuanceConfigService } from '../issuance/issuance-config/issuance-config.service';
 import { SESSION_READER_ROLES } from '../session-management/session-roles';
 import { KEY_ADMIN_ROLE, KEY_CHAIN_ROLES } from '../key-management/key-chain.service';
 import { accessKeyChainsInUse } from '../key-management/default-access-key-chain';
@@ -168,6 +168,9 @@ function nearestValidCertificate(
   return nearest;
 }
 
+/** Why issuance is blocked on a tenant without issuer settings. */
+const NO_ISSUER_SETTINGS = 'No issuer settings';
+
 function isRetryable(error: unknown): boolean {
   const status = (error as { statusCode?: unknown } | null | undefined)?.statusCode;
   return typeof status !== 'number' || status >= 500 || status === 408 || status === 429;
@@ -200,6 +203,7 @@ export class DashboardService {
   accessCertificateDaysUntilExpiry: number | null = null;
   trustListCount = 0;
   hasTrustList = false;
+  /** The tenant has stored issuer settings; without them it cannot issue. */
   hasIssuanceConfig = false;
   /**
    * Registration certificates that need attention: EUDIPLO does not renew them,
@@ -220,6 +224,8 @@ export class DashboardService {
   isLoading = true;
   /** When the last load finished. */
   lastUpdatedAt: Date | null = null;
+
+  private readonly issuanceConfigService = inject(IssuanceConfigService);
 
   constructor(private readonly jwtService: JwtService) {}
 
@@ -258,7 +264,8 @@ export class DashboardService {
     if (this.canReadIssuance) {
       promises.push(credentialConfigControllerGetConfigs());
       promiseKeys.push('credentials');
-      promises.push(issuanceConfigControllerGetIssuanceConfigurations());
+      // Signing in must not store the default issuer settings of a tenant that has none.
+      promises.push(this.issuanceConfigService.getStoredConfig().then((data) => ({ data })));
       promiseKeys.push('issuance');
     }
 
@@ -572,8 +579,8 @@ export class DashboardService {
     }
     if (!this.hasIssuanceConfig) {
       return this.canManageIssuance
-        ? 'No issuer settings'
-        : 'No issuer settings; ask a user with issuance:manage to configure them';
+        ? NO_ISSUER_SETTINGS
+        : `${NO_ISSUER_SETTINGS}; ask a user with issuance:manage to configure them`;
     }
     if (this.credentialConfigs === 0) {
       return this.canManageIssuance
@@ -581,6 +588,18 @@ export class DashboardService {
         : 'No credential config; ask a user with issuance:manage to create one';
     }
     return null;
+  }
+
+  /**
+   * Issuance waits only for issuer settings that the caller may create, and no setup guide
+   * links to them: for example on a tenant that already verifies.
+   */
+  get offersIssuerSettingsLink(): boolean {
+    return (
+      this.canManageIssuance &&
+      this.issueReadinessReason === NO_ISSUER_SETTINGS &&
+      !this.showSetupGuide
+    );
   }
 
   get verifyReadinessReason(): string | null {
@@ -824,6 +843,7 @@ export class DashboardService {
         );
         break;
       case 'issuance': {
+        // Undefined for a tenant without issuer settings, which has no certificate either.
         this.hasIssuanceConfig = !!data;
         const warning = issuerRegistrationCertificateWarning(
           data?.registrationCertificate,
