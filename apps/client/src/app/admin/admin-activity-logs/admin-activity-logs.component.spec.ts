@@ -693,7 +693,8 @@ describe('AdminActivityLogsComponent', () => {
 
   const groups =
     'The groups are: reads, refused requests and presentation requests; exports of the event ' +
-    'register and the tenant; exports of configuration; all other entries.';
+    'register and the tenant; exports of configuration; exports of key chains; actions on ' +
+    'sessions, credentials and webhook deliveries; all other entries.';
 
   it.each([
     [{ retentionDays: 0, maxEntriesPerTenant: 0 }, 'Entries are kept until the operator sets'],

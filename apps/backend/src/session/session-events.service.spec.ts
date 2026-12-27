@@ -1,23 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionNotFound } from "./application/session-errors.js";
 import { SessionStatus } from "./domain/session-state.js";
 import {
+    SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
     SESSION_EVENTS_POLL_INTERVAL_MS,
     SessionEventsService,
 } from "./session-events.service.js";
 
 describe("SessionEventsService", () => {
     const updatedAt = new Date("2026-10-01T10:00:00.000Z");
-    let getForTenant: ReturnType<typeof vi.fn>;
+    let findStatus: ReturnType<typeof vi.fn>;
+    let isAllowed: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
     let service: SessionEventsService;
 
     /** Subscribes and records the statuses and the completion. */
-    function subscribe(sessionId = "session-1") {
+    function subscribe(
+        sessionId = "session-1",
+        expiresAt = Date.now() + 3_600_000,
+    ) {
         const statuses: string[] = [];
         const messages: unknown[] = [];
         let completed = false;
         const subscription = service
-            .getSessionEvents("tenant-1", sessionId)
+            .getSessionEvents("tenant-1", sessionId, { expiresAt, isAllowed })
             .subscribe({
                 next: (message) => {
                     const data = JSON.parse(message.data);
@@ -37,7 +41,7 @@ describe("SessionEventsService", () => {
     }
 
     function stored(status: SessionStatus) {
-        getForTenant.mockResolvedValue({ id: "session-1", status, updatedAt });
+        findStatus.mockResolvedValue({ status, updatedAt });
     }
 
     function live(
@@ -55,8 +59,9 @@ describe("SessionEventsService", () => {
 
     beforeEach(() => {
         vi.useFakeTimers();
-        getForTenant = vi.fn();
-        service = new SessionEventsService({ getForTenant } as never);
+        findStatus = vi.fn();
+        isAllowed = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+        service = new SessionEventsService({ findStatus } as never);
     });
 
     afterEach(() => {
@@ -69,7 +74,7 @@ describe("SessionEventsService", () => {
         const stream = subscribe();
         await vi.advanceTimersByTimeAsync(0);
 
-        expect(getForTenant).toHaveBeenCalledWith("tenant-1", "session-1");
+        expect(findStatus).toHaveBeenCalledWith("tenant-1", "session-1");
         expect(stream.messages).toEqual([
             {
                 id: "session-1",
@@ -140,7 +145,7 @@ describe("SessionEventsService", () => {
 
     it("drops a stale read that resolves after a newer live event", async () => {
         let resolveRead: (value: unknown) => void = () => undefined;
-        getForTenant.mockReturnValue(
+        findStatus.mockReturnValue(
             new Promise((resolve) => {
                 resolveRead = resolve;
             }),
@@ -160,12 +165,12 @@ describe("SessionEventsService", () => {
         stored(SessionStatus.Active);
         const stream = subscribe();
         await vi.advanceTimersByTimeAsync(SESSION_EVENTS_POLL_INTERVAL_MS);
-        const reads = getForTenant.mock.calls.length;
+        const reads = findStatus.mock.calls.length;
 
         stream.subscription.unsubscribe();
         await vi.advanceTimersByTimeAsync(SESSION_EVENTS_POLL_INTERVAL_MS * 5);
 
-        expect(getForTenant).toHaveBeenCalledTimes(reads);
+        expect(findStatus).toHaveBeenCalledTimes(reads);
         expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -175,16 +180,16 @@ describe("SessionEventsService", () => {
         await vi.advanceTimersByTimeAsync(0);
 
         live(SessionStatus.Completed);
-        const reads = getForTenant.mock.calls.length;
+        const reads = findStatus.mock.calls.length;
         await vi.advanceTimersByTimeAsync(SESSION_EVENTS_POLL_INTERVAL_MS * 5);
 
         expect(stream.isCompleted()).toBe(true);
-        expect(getForTenant).toHaveBeenCalledTimes(reads);
+        expect(findStatus).toHaveBeenCalledTimes(reads);
         expect(vi.getTimerCount()).toBe(0);
     });
 
     it("ends the stream when the session no longer exists", async () => {
-        getForTenant.mockRejectedValue(new SessionNotFound());
+        findStatus.mockResolvedValue(null);
 
         const stream = subscribe();
         await vi.advanceTimersByTimeAsync(0);
@@ -195,7 +200,7 @@ describe("SessionEventsService", () => {
     });
 
     it("skips a failed read and keeps polling", async () => {
-        getForTenant.mockRejectedValueOnce(new Error("database unavailable"));
+        findStatus.mockRejectedValueOnce(new Error("database unavailable"));
         const stream = subscribe();
         await vi.advanceTimersByTimeAsync(0);
         expect(stream.statuses).toEqual([]);
@@ -206,5 +211,63 @@ describe("SessionEventsService", () => {
         expect(stream.statuses).toEqual(["active"]);
         expect(stream.isCompleted()).toBe(false);
         stream.subscription.unsubscribe();
+    });
+
+    it("ends the stream when the access token expires", async () => {
+        stored(SessionStatus.Active);
+        const stream = subscribe("session-1", Date.now() + 10_000);
+
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(stream.isCompleted()).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(stream.isCompleted()).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("keeps the stream of a token that expires later than a timer can wait", async () => {
+        stored(SessionStatus.Active);
+        const stream = subscribe("session-1", Date.now() + 365 * 86_400_000);
+
+        await vi.advanceTimersByTimeAsync(SESSION_EVENTS_POLL_INTERVAL_MS);
+
+        expect(stream.isCompleted()).toBe(false);
+        stream.subscription.unsubscribe();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("ends the stream once the token no longer allows access", async () => {
+        stored(SessionStatus.Active);
+        const stream = subscribe();
+        await vi.advanceTimersByTimeAsync(
+            SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
+        );
+        expect(isAllowed).toHaveBeenCalledOnce();
+        expect(stream.isCompleted()).toBe(false);
+
+        isAllowed.mockResolvedValue(false);
+        await vi.advanceTimersByTimeAsync(
+            SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
+        );
+
+        expect(stream.isCompleted()).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("checks the access again after a check that failed", async () => {
+        stored(SessionStatus.Active);
+        isAllowed.mockRejectedValueOnce(new Error("database unavailable"));
+        const stream = subscribe();
+        await vi.advanceTimersByTimeAsync(
+            SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
+        );
+        expect(stream.isCompleted()).toBe(false);
+
+        isAllowed.mockResolvedValue(false);
+        await vi.advanceTimersByTimeAsync(
+            SESSION_EVENTS_ACCESS_CHECK_INTERVAL_MS,
+        );
+
+        expect(stream.isCompleted()).toBe(true);
     });
 });

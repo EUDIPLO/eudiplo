@@ -1589,7 +1589,7 @@ export const AuditLogRetentionResponseDtoSchema = {
         },
         maxEntriesPerTenant: {
             type: 'number',
-            description: 'Only this many of a tenant\'s newest entries are kept in each of four groups: access entries, exports of the event register and the tenant, exports of configuration, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.',
+            description: 'Only this many of a tenant\'s newest entries are kept in each of six groups: access entries, exports of the event register and the tenant, exports of configuration, exports of key chains, actions on sessions, credentials and webhook deliveries, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.',
             minimum: 0
         }
     },
@@ -2682,7 +2682,7 @@ export const ProviderHealthResponseDtoSchema = {
         },
         error: {
             type: 'string',
-            description: 'Optional health check error'
+            description: 'Why the health check failed. For a provider of the global kms.json this is a fixed text; the backend\'s log names the reason.'
         }
     },
     required: [
@@ -13232,13 +13232,6 @@ export const SessionSchema = {
             type: 'string',
             description: 'Signed presentation auth request.'
         },
-        responseEncryptionPrivateJwk: {
-            type: [
-                'object',
-                'null'
-            ],
-            description: 'Per-authorization-request private encryption key used to decrypt\nwallet responses. Encrypted at rest.'
-        },
         credentials: {
             description: 'Verified credentials from the presentation process.\nEncrypted at rest - contains personal information.',
             type: 'array',
@@ -13912,9 +13905,8 @@ export const CreateLegalHoldDtoSchema = {
     properties: {
         sessionId: {
             type: 'string',
-            minLength: 1,
-            maxLength: 255,
-            description: 'The session to hold. Name exactly one of sessionId or reference.'
+            description: 'The ID of the session to hold. Name exactly one of sessionId or reference.',
+            format: 'uuid'
         },
         reference: {
             type: 'string',

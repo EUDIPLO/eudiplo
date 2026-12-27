@@ -18,7 +18,7 @@ function setup() {
             .fn<LegalHoldRepository["deleteForTenant"]>()
             .mockResolvedValue(true),
     };
-    const sessions = { getForTenant: vi.fn().mockResolvedValue({}) };
+    const sessions = { getForTenant: vi.fn().mockResolvedValue({ id: "s" }) };
     const record = vi.fn().mockResolvedValue(undefined);
     return {
         holds,
@@ -53,6 +53,24 @@ describe("LegalHolds", () => {
             actor,
             requestMeta: { requestId: "r" },
         });
+    });
+
+    it("stores the ID of the session found, not the caller's spelling of it", async () => {
+        const { legalHolds, sessions, record } = setup();
+        const id = "0f8b1c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b";
+        sessions.getForTenant.mockResolvedValue({ id });
+        const hold = await legalHolds.set({
+            tenantId: "t",
+            target: { sessionId: id.toUpperCase() },
+            reason: "case 1",
+            actor,
+        });
+        expect(hold.sessionId).toBe(id);
+        expect(record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                hold: expect.objectContaining({ sessionId: id }),
+            }),
+        );
     });
 
     it("holds a reference without a stored session", async () => {

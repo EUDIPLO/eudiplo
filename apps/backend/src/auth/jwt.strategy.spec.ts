@@ -96,6 +96,8 @@ describe("JwtStrategy", () => {
             expect(user.client?.allowedPresentationConfigs).toEqual(["age"]);
             expect(user.entity?.id).toBe("acme");
             expect(user.subject).toBe("shop");
+            // An event stream ends at its exp.
+            expect(user.claims).toMatchObject({ sub: "shop", exp: NOW + DAY });
         });
 
         test("rejects the token of a deleted client", async () => {

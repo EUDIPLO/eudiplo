@@ -37,6 +37,12 @@ export interface SessionCredentialOffer {
     expiresAt?: Date;
 }
 
+/** The status of a session and when the session last changed. */
+export interface SessionStatusSnapshot {
+    status: SessionStatus;
+    updatedAt: Date;
+}
+
 /** What decides whether a session may be deleted. */
 export interface SessionProtectionSubject {
     id: string;
@@ -76,6 +82,11 @@ export interface SessionRepository {
         id: string,
         type?: SessionType,
     ): Promise<SessionData | null>;
+    /** Reads only these columns: no tenant join, nothing to decrypt. */
+    findStatusForTenant(
+        tenantId: string,
+        id: string,
+    ): Promise<SessionStatusSnapshot | null>;
     /**
      * Redeem a PAR `request_uri` once (RFC 9126 Section 7.3): set its expiry to
      * `now` only while it still equals `expiresAt` and lies after `now`.

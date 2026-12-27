@@ -37,10 +37,11 @@ import { Pkcs11KmsAdapter } from "./adapters/pkcs11-kms.adapter.js";
 import {
     type KmsCredentialReader,
     type KmsReadCredential,
+    OPERATOR_CREDENTIALS_UNREADABLE,
     ReferencedKmsAdapter,
 } from "./adapters/referenced-kms-adapter.js";
 import { VaultKmsAdapter } from "./adapters/vault-kms.adapter.js";
-import type { KmsAdapter } from "./kms-adapter.js";
+import type { KmsAdapter, KmsHealthResult } from "./kms-adapter.js";
 import { KmsConfigService } from "./kms-config.service.js";
 import {
     kmsCredentials,
@@ -65,6 +66,15 @@ type ResolvedKmsProvider = WithoutSecretRefs<KmsProviderConfig>;
  */
 export const RETIRED_ADAPTER_GRACE_MS = 60_000;
 
+/**
+ * What the health tells about a failed probe of a provider of the global
+ * `kms.json`. Read-only roles of every assigned tenant see it, and the
+ * adapter's error can name the operator's KMS host, its address, an AWS
+ * principal or the path of a PKCS#11 library, so only the log has that.
+ */
+const OPERATOR_PROBE_FAILED =
+    "the health check of this provider failed; the operator's log names the reason";
+
 /** Deadline of a request to a provider of a tenant `kms.json`. */
 const TENANT_KMS_TIMEOUT_MS = 30_000;
 
@@ -85,9 +95,11 @@ export class KmsProviderRegistry
     private readonly logger = new Logger(KmsProviderRegistry.name);
     private globalBundle: {
         adapters: Map<string, KmsAdapter>;
+        operatorProviders: ReadonlySet<string>;
         defaultProviderId: string;
     } = {
         adapters: new Map<string, KmsAdapter>(),
+        operatorProviders: new Set<string>(),
         defaultProviderId: DEFAULT_PROVIDER_ID,
     };
     private readonly tenantBundles = new Map<
@@ -96,6 +108,7 @@ export class KmsProviderRegistry
             /** The configuration the adapters were built from. */
             config: KmsConfig;
             adapters: Map<string, KmsAdapter>;
+            operatorProviders: ReadonlySet<string>;
             defaultProviderId: string;
             blocked: ReadonlyMap<string, string>;
         }
@@ -265,7 +278,9 @@ export class KmsProviderRegistry
     }
 
     /**
-     * Run the health probe for every registered adapter in parallel.
+     * Run the health probe for every registered adapter in parallel. Why the
+     * probe of a tenant's own provider failed is returned; for a provider of
+     * the global `kms.json` only the log names the reason.
      */
     async health(tenantId?: string): Promise<
         Array<{
@@ -280,7 +295,9 @@ export class KmsProviderRegistry
         const entries = [...bundle.adapters.values()];
         return Promise.all(
             entries.map(async (a) => {
-                const result = await a.health();
+                const result = bundle.operatorProviders.has(a.providerId)
+                    ? this.withoutReason(a.providerId, await a.health())
+                    : await a.health();
                 return {
                     providerId: a.providerId,
                     type: a.type,
@@ -288,6 +305,20 @@ export class KmsProviderRegistry
                 };
             }),
         );
+    }
+
+    /** The health of a provider of the global `kms.json`, for tenants. */
+    private withoutReason(
+        providerId: string,
+        result: KmsHealthResult,
+    ): KmsHealthResult {
+        // The adapter logged unreadable credentials and names no reason.
+        if (result.ok || result.error === OPERATOR_CREDENTIALS_UNREADABLE)
+            return result;
+        this.logger.warn(
+            `Health check of KMS provider '${providerId}' failed: ${result.error}`,
+        );
+        return { ...result, error: OPERATOR_PROBE_FAILED };
     }
 
     private async getBundle(
@@ -298,6 +329,7 @@ export class KmsProviderRegistry
         },
     ): Promise<{
         adapters: Map<string, KmsAdapter>;
+        operatorProviders: ReadonlySet<string>;
         defaultProviderId: string;
         blocked?: ReadonlyMap<string, string>;
     }> {
@@ -334,9 +366,12 @@ export class KmsProviderRegistry
         tenantId?: string,
     ): {
         adapters: Map<string, KmsAdapter>;
+        /** IDs of the providers that come from the global file. */
+        operatorProviders: ReadonlySet<string>;
         defaultProviderId: string;
     } {
         const adapters = new Map<string, KmsAdapter>();
+        const operatorProviders = new Set<string>();
         const defaultProviderId = config.defaultProvider || DEFAULT_PROVIDER_ID;
 
         // combineKmsConfigs hands on the providers of the global file as they
@@ -344,6 +379,7 @@ export class KmsProviderRegistry
         const global = new Set(this.kmsConfig.getGlobalConfig().providers);
         for (const provider of config.providers) {
             const isGlobal = global.has(provider);
+            if (isGlobal) operatorProviders.add(provider.id);
             // Whose file the provider's credentials come from, for the
             // policy of their secret references.
             const scope: SecretScope =
@@ -370,6 +406,7 @@ export class KmsProviderRegistry
 
         return {
             adapters,
+            operatorProviders,
             defaultProviderId,
         };
     }
