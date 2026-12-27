@@ -230,6 +230,15 @@ export interface ChainValidationResult {
      */
     path?: x509.X509Certificate[];
     /**
+     * How `path` matched the first listed certificate, which decides the
+     * certificates checked against CRLs. It differs from the mode of
+     * `matchedEntity` when a pinned signing certificate matched because the
+     * path goes on past a listed CA. The presenter can append the root to
+     * the unsigned `x5chain` of an mDOC, which must not end the CRL check of
+     * a signing certificate under a CA the trust list names first.
+     */
+    crlMatchMode?: MatchedTrustedEntity["matchMode"];
+    /**
      * Whether the path matches a PID issuance service of the trust lists,
      * also when `matchedEntity` is another service the same certificate is
      * listed with. A credential under it counts as a PID.
@@ -299,7 +308,7 @@ export class CredentialChainValidationService {
         return (
             (await this.pathRevocationFailure(
                 result.path,
-                result.matchedEntity.matchMode,
+                result.crlMatchMode ?? result.matchedEntity.matchMode,
                 policy.revocation.failClosed,
             )) ?? result
         );
@@ -425,6 +434,34 @@ export class CredentialChainValidationService {
     }
 
     /**
+     * The match of `leaf` as a pinned end-entity certificate, or null when no
+     * entity pins it. Only the entities that pin it are searched, so a
+     * certificate of another entity that does not parse cannot fail a
+     * credential that also matches a listed CA. One of a pinning entity
+     * does: its status list signers cannot be told.
+     */
+    private async matchPinnedLeaf(
+        leaf: x509.X509Certificate,
+        entities: TrustedEntity[],
+        serviceTypeFilter: ServiceTypeFilter,
+    ): Promise<MatchedTrustedEntity | null> {
+        if (this.x509v.isCaCert(leaf)) {
+            return null;
+        }
+        const pinning = entities.filter((entity) =>
+            this.x509v
+                .listedCertificates([entity], serviceTypeFilter)
+                .some((cert) => cert.equal(leaf)),
+        );
+        return this.x509v.pathMatchesTrustedEntities(
+            [leaf],
+            pinning,
+            "leaf",
+            serviceTypeFilter,
+        );
+    }
+
+    /**
      * {@link validateChain} against the services of `serviceTypeFilter`,
      * trying `preferredAnchors` as path anchors before all other trust-list
      * certificates. The status list check uses it with the status list
@@ -512,14 +549,19 @@ export class CredentialChainValidationService {
         // that may end it, also when the presented chain goes on to a root
         // the trust list does not name: the preferred anchors, or else the
         // certificates of the requested service types.
-        let path: x509.X509Certificate[];
+        let builtPath: x509.X509Certificate[];
         try {
-            path = await this.x509v.buildPath(leaf, presented, anchors, []);
+            builtPath = await this.x509v.buildPath(
+                leaf,
+                presented,
+                anchors,
+                [],
+            );
         } catch (e: any) {
             return this.chainBuildFailed(presented, store, trustListSource, e);
         }
-        path = this.x509v.trimPathToListedCa(
-            path,
+        const path = this.x509v.trimPathToListedCa(
+            builtPath,
             this.pathEndCandidates(
                 preferredAnchors,
                 store.entities,
@@ -544,14 +586,14 @@ export class CredentialChainValidationService {
         }
 
         // 7) Match against TrustedEntities
-        const matchedEntity = await this.x509v.pathMatchesTrustedEntities(
+        const firstListed = await this.x509v.pathMatchesTrustedEntities(
             path,
             store.entities,
             pinnedCertMode,
             serviceTypeFilter,
         );
 
-        if (!matchedEntity) {
+        if (!firstListed) {
             const errorDetails = await this.buildNoMatchErrorDetails(
                 path,
                 store,
@@ -567,6 +609,21 @@ export class CredentialChainValidationService {
                 errorDetails,
             };
         }
+
+        // When the path as built goes on past the listed CA, a pinned signing
+        // certificate matches instead of that CA, whichever the trust list
+        // names first: the CA matches only because the path was cut there.
+        const pinned =
+            firstListed.matchMode === "ca" &&
+            path.length < builtPath.length &&
+            pinnedCertMode === "leaf"
+                ? await this.matchPinnedLeaf(
+                      leaf,
+                      store.entities,
+                      serviceTypeFilter,
+                  )
+                : null;
+        const matchedEntity = pinned ?? firstListed;
 
         // 8) RFC 5280 constraints of the trusted part of the path
         const violation = pathConstraintViolation(
@@ -589,7 +646,10 @@ export class CredentialChainValidationService {
         let pidIssuer: boolean;
         try {
             pidIssuer = await this.isPidIssuer(
-                matchedEntity.issuanceServiceType,
+                [
+                    matchedEntity.issuanceServiceType,
+                    firstListed.issuanceServiceType,
+                ],
                 serviceTypeFilter,
                 leaf,
                 presented,
@@ -603,19 +663,27 @@ export class CredentialChainValidationService {
             return this.chainBuildFailed(presented, store, trustListSource, e);
         }
 
-        return { verified: true, matchedEntity, path, pidIssuer };
+        return {
+            verified: true,
+            matchedEntity,
+            path,
+            crlMatchMode: firstListed.matchMode,
+            pidIssuer,
+        };
     }
 
     /**
      * Whether the credential's issuer counts as a PID issuer. The first
      * matching service decides the status list signers; a certificate
      * listed as PID and as EAA issuer still issues PIDs
-     * ({@link leadsToPidIssuer}).
+     * ({@link leadsToPidIssuer}), and so does one pinned as EAA issuer below
+     * the PID issuer CA its path ends at.
+     * @param matchedServiceTypes The types of the services the path matched
      * @throws CertificatePathLimitExceeded if the path to a PID issuance
      * certificate is past the path limits
      */
     private async isPidIssuer(
-        matchedServiceType: string,
+        matchedServiceTypes: string[],
         serviceTypeFilter: ServiceTypeFilter,
         leaf: x509.X509Certificate,
         presented: x509.X509Certificate[],
@@ -623,7 +691,7 @@ export class CredentialChainValidationService {
         pinnedCertMode: "leaf" | "pathEnd",
     ): Promise<boolean> {
         return (
-            matchedServiceType === ServiceTypeIdentifiers.PIDIssuance ||
+            matchedServiceTypes.includes(ServiceTypeIdentifiers.PIDIssuance) ||
             (serviceTypeFilter.includes(ServiceTypeIdentifiers.PIDIssuance) &&
                 (await this.leadsToPidIssuer(
                     leaf,

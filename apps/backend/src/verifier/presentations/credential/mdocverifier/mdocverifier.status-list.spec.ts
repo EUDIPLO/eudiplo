@@ -50,6 +50,8 @@ const docType = "eu.europa.ec.eudi.pid.1";
 type SigningCertificate = {
     jwk: Record<string, unknown>;
     certificate: Uint8Array;
+    /** The certificates after `certificate` in the `x5chain`. */
+    intermediates?: Uint8Array[];
 };
 const namespace = "eu.europa.ec.eudi.pid.1";
 
@@ -329,7 +331,7 @@ describe("MdocverifierService status list fetch", () => {
         const validUntil = new Date(now.getTime() + validForMs);
         const issuerSigned = await issuer.sign({
             signingKey: CoseKey.fromJwk(signer.jwk),
-            certificates: [signer.certificate],
+            certificates: [signer.certificate, ...(signer.intermediates ?? [])],
             algorithm: SignatureAlgorithm.ES256,
             digestAlgorithm: "SHA-256",
             deviceKeyInfo: { deviceKey: DeviceKey.fromJwk(deviceJwk) },
@@ -809,6 +811,28 @@ describe("MdocverifierService status list fetch", () => {
             return issued(cert, keys);
         }
 
+        /** A CA certificate issued by `parent`. */
+        async function intermediateCa(
+            parent: Issued,
+            name: string,
+        ): Promise<Issued> {
+            const keys = await keyPair();
+            const cert = await x509.X509CertificateGenerator.create({
+                serialNumber: String(serial++),
+                subject: `C=DE, CN=${name}`,
+                issuer: parent.cert.subject,
+                notBefore: new Date(Date.now() - 60_000),
+                notAfter: new Date(Date.now() + 3_600_000),
+                signingAlgorithm,
+                publicKey: keys.publicKey,
+                signingKey: parent.keys.privateKey,
+                extensions: [
+                    new x509.BasicConstraintsExtension(true, undefined, true),
+                ],
+            });
+            return issued(cert, keys);
+        }
+
         let documentSigner: Issued;
         let issuerCa: Issued;
         let revocationCa: Issued;
@@ -1217,26 +1241,9 @@ describe("MdocverifierService status list fetch", () => {
         it("takes the status list signers of the entity listing the root above a listed intermediate, whatever the list order", async () => {
             // As for SD-JWT VC, the topmost listed CA ends the path: one
             // entity lists the intermediate, another the root above it.
-            const keys = await keyPair();
-            const intermediate = await issued(
-                await x509.X509CertificateGenerator.create({
-                    serialNumber: String(serial++),
-                    subject: "C=DE, CN=PID Provider Intermediate CA",
-                    issuer: issuerCa.cert.subject,
-                    notBefore: new Date(Date.now() - 60_000),
-                    notAfter: new Date(Date.now() + 3_600_000),
-                    signingAlgorithm,
-                    publicKey: keys.publicKey,
-                    signingKey: issuerCa.keys.privateKey,
-                    extensions: [
-                        new x509.BasicConstraintsExtension(
-                            true,
-                            undefined,
-                            true,
-                        ),
-                    ],
-                }),
-                keys,
+            const intermediate = await intermediateCa(
+                issuerCa,
+                "PID Provider Intermediate CA",
             );
             const signer = await issuedBy(
                 intermediate,
@@ -1273,6 +1280,79 @@ describe("MdocverifierService status list fetch", () => {
                     ),
                 ).resolves.toMatchObject({ verified: false });
             }
+        });
+
+        it("takes the status list signers of the entity listing the CA above a pinned document signer, whatever the list order and the x5chain", async () => {
+            // The mdoc library ends the path at the topmost listed
+            // certificate, so unlike for SD-JWT VC the pin decides only when
+            // no CA above it is listed.
+            const root = await ca("Unlisted Root");
+            const listedCa = await intermediateCa(root, "Listed CA");
+            const signer = await issuedBy(listedCa, "Pinned Document Signer");
+            const listsCa = {
+                issuance: [listedCa.certificate],
+                status: [revocationCa.certificate],
+            };
+            const pinsSigner = {
+                issuance: [signer.certificate],
+                status: [otherRevocationCa.certificate],
+            };
+
+            for (const order of [
+                [listsCa, pinsSigner],
+                [pinsSigner, listsCa],
+            ]) {
+                const service = verifier(policy(), loopbackIp, order);
+                for (const intermediates of [
+                    [],
+                    [listedCa.certificate, root.certificate],
+                ]) {
+                    for (const [path, verified] of [
+                        ["paired", true],
+                        ["other-issuer", false],
+                    ] as const) {
+                        await expect(
+                            verify(
+                                service,
+                                statusListAt(`${loopbackIp}/status/${path}`),
+                                true,
+                                { ...signer, intermediates },
+                            ),
+                        ).resolves.toMatchObject({ verified });
+                    }
+                }
+            }
+        });
+
+        it("checks the path constraints up to a listed CA above a pinned document signer", async () => {
+            const notCa = await issuedBy(issuerCa, "Not a CA");
+            const signer = await issuedBy(notCa, "Pinned Document Signer");
+            const pin = {
+                issuance: [signer.certificate],
+                status: [revocationCa.certificate],
+            };
+            const status = statusListAt(`${loopbackIp}/status/paired`);
+            const presented = { ...signer, intermediates: [notCa.certificate] };
+
+            await expect(
+                verify(
+                    verifier(policy(), loopbackIp, [pin]),
+                    status,
+                    true,
+                    presented,
+                ),
+            ).resolves.toMatchObject({ verified: true });
+            await expect(
+                verify(
+                    verifier(policy(), loopbackIp, [pin, entries[0]]),
+                    status,
+                    true,
+                    presented,
+                ),
+            ).resolves.toMatchObject({
+                verified: false,
+                failureType: "no_trust_chain_to_root",
+            });
         });
 
         it("rejects a status list under the issuer CA once another entity listing it names a revocation CA", async () => {
