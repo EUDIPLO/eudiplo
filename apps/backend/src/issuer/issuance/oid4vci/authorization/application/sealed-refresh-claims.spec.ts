@@ -15,6 +15,10 @@ const session = {
 } as unknown as SessionData;
 const identity = { iss: "https://as", sub: "session-1", token_claims: {} };
 const withoutApproval = { findForTenant: vi.fn(async () => null) };
+/** Marks only "hook", the endpoint the tenant has. */
+const offerUse = {
+    mark: vi.fn(async (_tenantId: string, id: string) => id === "hook"),
+};
 
 describe("ResolveSealedClaims", () => {
     it("resolves every granted configuration and checks the subject binding", async () => {
@@ -37,6 +41,7 @@ describe("ResolveSealedClaims", () => {
             claims,
             subjectBinding,
             withoutApproval,
+            offerUse,
         ).execute({
             session,
             credentialConfigurationIds: ["pid", "static"],
@@ -75,6 +80,7 @@ describe("ResolveSealedClaims", () => {
             },
             { execute: vi.fn() },
             withoutApproval,
+            offerUse,
         );
         await expect(
             deferring.execute({
@@ -93,6 +99,7 @@ describe("ResolveSealedClaims", () => {
             },
             { execute: vi.fn(async () => ({ action: "defer" }) as any) },
             withoutApproval,
+            offerUse,
         );
         await expect(
             held.execute({
@@ -102,6 +109,33 @@ describe("ResolveSealedClaims", () => {
             }),
         ).resolves.toBeUndefined();
     });
+});
+
+describe("ResolveSealedClaims with a webhook endpoint", () => {
+    it.each([
+        ["hook", { claims: {}, webhookEndpointId: "hook" }],
+        ["invented", { claims: {} }],
+    ])(
+        "seals %s only when it is marked as used by offers",
+        async (webhookEndpointId, expected) => {
+            await expect(
+                new ResolveSealedClaims(
+                    { resolveClaims: vi.fn(async () => undefined) },
+                    { execute: vi.fn(async () => undefined) },
+                    withoutApproval,
+                    offerUse,
+                ).execute({
+                    session: { ...session, webhookEndpointId },
+                    credentialConfigurationIds: ["pid"],
+                    identity,
+                }),
+            ).resolves.toEqual(expected);
+            expect(offerUse.mark).toHaveBeenLastCalledWith(
+                "tenant-1",
+                webhookEndpointId,
+            );
+        },
+    );
 });
 
 describe("ResolveSealedClaims with approval", () => {
@@ -119,6 +153,7 @@ describe("ResolveSealedClaims with approval", () => {
                 claims,
                 subjectBinding,
                 configurations,
+                offerUse,
             ).execute({
                 session,
                 credentialConfigurationIds: ["pid", "reviewed"],
@@ -197,6 +232,7 @@ describe("renewalSession", () => {
             {
                 dpopJkt: "jkt",
                 clientKeyJkt: "ckjkt",
+                webhookEndpointId: "hook",
             },
             accessTokenExpiresAt,
         );
@@ -236,22 +272,33 @@ describe("renewalSession", () => {
             },
         });
         expect(renewal.id).not.toBe(
-            renewalSession(grant, {}, accessTokenExpiresAt).id,
+            renewalSession(
+                grant,
+                { webhookEndpointId: undefined },
+                accessTokenExpiresAt,
+            ).id,
         );
     });
 
     it("keeps from the session only what is not personal data", () => {
+        const kept = {
+            ...session,
+            reference: "order-7",
+            credentialPayload: {
+                response_type: "uri",
+                flow: "pre_authorized_code",
+                credentialConfigurationIds: ["pid"],
+            },
+            completedPresentationConfigIds: [],
+            webhookEndpointId: "invented",
+        } as SessionData;
+        // The webhook endpoint comes from the sealed claims, which checked it.
+        expect(sealedGrantContext(kept, {})).toEqual({
+            flow: "pre_authorized_code",
+            ref: "order-7",
+        });
         expect(
-            sealedGrantContext({
-                ...session,
-                reference: "order-7",
-                credentialPayload: {
-                    response_type: "uri",
-                    flow: "pre_authorized_code",
-                    credentialConfigurationIds: ["pid"],
-                },
-                completedPresentationConfigIds: [],
-            } as SessionData),
-        ).toEqual({ flow: "pre_authorized_code", ref: "order-7" });
+            sealedGrantContext(kept, { webhookEndpointId: "hook" }),
+        ).toMatchObject({ wh: "hook" });
     });
 });

@@ -48,7 +48,8 @@
           configuration assigned to the tenant, and a new one cannot take the id of one of them. If
           unset, only the global providers assigned to the tenant are used. Credentials are shown as
           &lt;redacted&gt; and kept when saved unchanged. Enter a credential again when you change
-          the URL it is sent to. A credential can instead name a secret of the tenant as
+          the URL it is sent to, and an OAuth client secret also when you change the base URL or the
+          scope. A credential can instead name a secret of the tenant as
           <code>{{ '{' }} "secretRef": "&lt;id&gt;" {{ '}' }}</code
           >: it is shown as written, and the secret's fields and origins decide where it may be
           sent.

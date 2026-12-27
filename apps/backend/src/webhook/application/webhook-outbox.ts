@@ -10,7 +10,7 @@ import {
 import {
     HELD_UNTIL,
     targetKeyOf,
-    type WebhookDeliveryStatus,
+    WebhookDeliveryStatus,
     type WebhookEventRecord,
     type WebhookEventScope,
     type WebhookEventTarget,
@@ -123,6 +123,9 @@ function targetOf(webhook: WebhookConfiguration): WebhookEventTarget {
     const { storedAs: _storedAs, ...inline } = webhook;
     return { kind: "inline", webhook: inline };
 }
+
+/** Failed events a resume reads at a time. */
+const FAILED_EVENTS_PAGE = 200;
 
 /**
  * The webhook outbox. Every event a webhook receives is stored with an
@@ -509,26 +512,63 @@ export class WebhookOutbox {
     }
 
     /**
-     * Resumes a paused endpoint: its failed and waiting events are pending
-     * again, with a new retry window, and delivered in sequence order.
+     * Resumes a paused endpoint: its waiting events and the failed ones the
+     * reader may redeliver are pending again, with a new retry window, and
+     * delivered in sequence order. Waiting events are not filtered: they are
+     * not sent a second time, and one left held would block all later ones.
+     * @param reader who resumes, as for {@link redeliver}
      * @returns whether it was paused and how many events are pending
      */
     async resumeEndpoint(
         tenantId: string,
         endpointId: string,
+        reader: WebhookEventReader,
     ): Promise<{ resumed: boolean; pending: number }> {
         await this.assertEndpoint(tenantId, endpointId);
-        const resumed = await this.store.resumeEndpoint(tenantId, endpointId);
-        const now = this.clock();
         const targetKey = targetKeyOf({ kind: "endpoint", endpointId }, null);
+        const resumed = await this.store.resumeEndpoint(tenantId, endpointId);
+        // After the pause ended, so that an event that failed until then counts.
+        const failed = await this.failedEvents(tenantId, targetKey, reader);
+        const now = this.clock();
         const pending = await this.store.requeueTarget(
             tenantId,
             targetKey,
+            failed,
             now,
             new Date(now.getTime() + this.settings.retryWindowMs),
         );
         this.kick(tenantId, targetKey);
         return { resumed, pending };
+    }
+
+    /** IDs of the target's failed events the reader may redeliver. */
+    private async failedEvents(
+        tenantId: string,
+        targetKey: string,
+        reader: WebhookEventReader,
+    ): Promise<string[]> {
+        const ids: string[] = [];
+        for (let after = 0; ; ) {
+            const page = await this.store.list(tenantId, {
+                after,
+                limit: FAILED_EVENTS_PAGE,
+                sessionTypes: [...reader.types],
+                targetKey,
+                status: WebhookDeliveryStatus.Failed,
+            });
+            ids.push(
+                ...page.events
+                    .filter((event) => mayReadWebhookEvent(reader, event))
+                    .map((event) => event.id),
+            );
+            if (
+                page.events.length < FAILED_EVENTS_PAGE ||
+                page.lastSequence === null
+            ) {
+                return ids;
+            }
+            after = page.lastSequence;
+        }
     }
 
     /** The endpoint's signing, pause and event counts. */
