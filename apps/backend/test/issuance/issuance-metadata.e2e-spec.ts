@@ -4,7 +4,7 @@ import { decodeProtectedHeader, importX509, jwtVerify } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { KeyChainService } from "../../src/crypto/key/key-chain.service.js";
 import { IssuanceTestContext, setupIssuanceTestApp } from "../utils.js";
 
@@ -230,6 +230,26 @@ describe("Issuance - Metadata", () => {
                     references: [{ kind: "IssuanceConfig" }],
                 });
             });
+        });
+
+        test("answers a wallet that accepts only a JWT without the reason signing failed", async () => {
+            const signing = vi
+                .spyOn(app.get(KeyChainService), "signJWT")
+                .mockRejectedValue(
+                    new Error("connect ECONNREFUSED 10.0.0.5:8200"),
+                );
+            try {
+                const res = await getMetadata("application/jwt").expect(500);
+                expect(signing).toHaveBeenCalled();
+                expect(res.body).toMatchObject({
+                    error: "well_known_error",
+                    error_description:
+                        "Failed to retrieve issuer metadata for tenant root",
+                });
+                expect(res.text).not.toContain("10.0.0.5");
+            } finally {
+                signing.mockRestore();
+            }
         });
 
         test("serves unsigned JSON when signing is turned off", async () => {

@@ -12,8 +12,12 @@ import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authori
 import { ChainedAsSessionEntity } from "../../src/issuer/issuance/oid4vci/authorization/shared/entities/chained-as-session.entity.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { StatusMapping } from "../../src/issuer/status-list/entities/status-mapping.entity.js";
+import { TypeOrmLegalHoldRepository } from "../../src/session/adapters/typeorm-legal-hold.repository.js";
 import { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
 import { TypeOrmSessionRetentionPolicies } from "../../src/session/adapters/typeorm-session-retention-policies.js";
+import { LegalHolds } from "../../src/session/application/legal-holds.js";
+import { SessionNotFound } from "../../src/session/application/session-errors.js";
+import { SessionStore } from "../../src/session/application/session-store.js";
 import type { SessionUpdate } from "../../src/session/domain/session-data.js";
 import type { SessionListQuery } from "../../src/session/domain/session-list.js";
 import { SessionCleanupMode } from "../../src/session/domain/session-retention.js";
@@ -2468,6 +2472,75 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     [free]: [],
                 });
             });
+
+            it.each([
+                ["in upper case", (id: string) => id.toUpperCase()],
+                ["in braces", (id: string) => `{${id}}`],
+                ["without hyphens", (id: string) => id.replaceAll("-", "")],
+            ])(
+                "protects a session whose hold was set with its ID %s, or refuses the hold",
+                async (_spelling, spell) => {
+                    const db = getDataSource();
+                    const repository = db.getRepository(Session);
+                    // With a letter, so that the upper case differs.
+                    const id = `a${randomUUID().slice(1)}`;
+                    await repository.save({
+                        id,
+                        tenantId: "tenant-a",
+                        createdAt: old,
+                        offer,
+                    });
+                    const holds = new LegalHolds(
+                        new TypeOrmLegalHoldRepository(
+                            db.getRepository(LegalHold),
+                        ),
+                        new SessionStore(adapter),
+                        async () => undefined,
+                    );
+                    const set = holds.set({
+                        tenantId: "tenant-a",
+                        target: { sessionId: spell(id) },
+                        reason: "case 1",
+                        actor: { type: "client", id: "admin" },
+                    });
+                    if (db.options.type !== "postgres") {
+                        // SQLite finds a session by the exact text only.
+                        await expect(set).rejects.toBeInstanceOf(
+                            SessionNotFound,
+                        );
+                        await expect(holds.list("tenant-a")).resolves.toEqual(
+                            [],
+                        );
+                        return;
+                    }
+                    await expect(set).resolves.toMatchObject({
+                        sessionId: id,
+                    });
+
+                    await expect(
+                        adapter.deleteForTenant(
+                            "tenant-a",
+                            id,
+                            undefined,
+                            KEEP_NONE,
+                        ),
+                    ).resolves.toBe(false);
+                    await expect(
+                        adapter.removeClaimsOfSessionsCreatedBefore(
+                            "tenant-a",
+                            cutoff,
+                        ),
+                    ).resolves.toBe(0);
+                    await expect(
+                        adapter.deleteSessionsCreatedBefore(
+                            "tenant-a",
+                            cutoff,
+                            KEEP_NONE,
+                        ),
+                    ).resolves.toBe(0);
+                    expect(await repository.existsBy({ id })).toBe(true);
+                },
+            );
 
             it("keeps issuance sessions with status entries only while issuance records are kept", async () => {
                 const repository = getDataSource().getRepository(Session);
