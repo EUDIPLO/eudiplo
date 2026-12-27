@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { KeyChainEntity } from "../crypto/key/entities/key-chain.entity.js";
 import type { StatusListEntity } from "../issuer/status-list/entities/status-list.entity.js";
 import type { StatusMapping } from "../issuer/status-list/entities/status-mapping.entity.js";
-import { BEARER_FIELDS } from "../session/domain/session-read-view.js";
+import {
+    BEARER_FIELDS,
+    INTERNAL_FIELDS,
+} from "../session/domain/session-read-view.js";
 import type { Session } from "../session/entities/session.entity.js";
 import { REDACTED_SECRET } from "../shared/utils/write-only-secrets.util.js";
 import {
@@ -119,9 +122,9 @@ describe("tenant export records", () => {
         );
     });
 
-    it("omits every bearer field the session API hides from readers", () => {
+    it("omits every field the session API hides from readers or from everyone", () => {
         expect(EXPORTED_SESSION_COLUMNS).not.toContain("credentials");
-        for (const field of BEARER_FIELDS)
+        for (const field of [...BEARER_FIELDS, ...INTERNAL_FIELDS])
             expect(SESSION_COLUMNS[field], field).toBe("omit");
     });
 

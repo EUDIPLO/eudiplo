@@ -23,6 +23,7 @@ import type {
     SessionCredentialOffer,
     SessionProtectionSubject,
     SessionRepository,
+    SessionStatusSnapshot,
 } from "../ports/session.repository.js";
 import {
     NO_SESSION_CONTEXT,
@@ -34,6 +35,7 @@ import { SessionDeletionRefused, SessionNotFound } from "./session-errors.js";
 type SessionStoreRepository = Pick<
     SessionRepository,
     | "findForTenant"
+    | "findStatusForTenant"
     | "findByIdForInternalFlow"
     | "findForWalletRequest"
     | "findIssuanceForWalletReference"
@@ -115,6 +117,18 @@ export class SessionStore {
         )
             throw new SessionNotFound();
         return session;
+    }
+
+    /**
+     * The current status for a caller that is already authorized for the
+     * session, without loading the rest of it; `null` when the tenant has no
+     * such session.
+     */
+    findStatus(
+        tenantId: string,
+        sessionId: string,
+    ): Promise<SessionStatusSnapshot | null> {
+        return this.sessions.findStatusForTenant(tenantId, sessionId);
     }
 
     getByAuthorizationCode(

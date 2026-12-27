@@ -13244,13 +13244,6 @@ export const SessionSchema = {
             type: 'string',
             description: 'Signed presentation auth request.'
         },
-        responseEncryptionPrivateJwk: {
-            type: [
-                'object',
-                'null'
-            ],
-            description: 'Per-authorization-request private encryption key used to decrypt\nwallet responses. Encrypted at rest.'
-        },
         credentials: {
             description: 'Verified credentials from the presentation process.\nEncrypted at rest - contains personal information.',
             type: 'array',

@@ -261,7 +261,10 @@ outside its limits) answers `404` and is recorded as a read with outcome
 `not_found`, so only with `AUDIT_LOG_READS=true`. Repeated reads with the same
 actor, action, outcome and status, and for allowed reads the same `after.sessionId`, are
 recorded once a minute per instance, like denials, with `after.suppressed`: an
-open session page in the Web Client polls the session every few seconds. Filters
+open session page in the Web Client polls the session every few seconds. An event
+stream refused with `429` at the
+[limit of open streams](../presentation/receive-results.md#server-sent-events) is
+usually not recorded, only written to the application log as a `warn`. Filters
 do not make a read a different one, and the two audit log requests share an
 action, so they count as the same read. Reads are off
 by default because the Web Client reads a session each time it is opened, which
