@@ -4,7 +4,7 @@ import { z } from "zod";
 
 const CreateLegalHoldSchema = z
     .object({
-        sessionId: z.string().trim().min(1).max(255).optional(),
+        sessionId: z.string().trim().pipe(z.guid()).optional(),
         reference: z.string().trim().min(1).max(255).optional(),
         reason: z.string().trim().min(1).max(500),
     })
@@ -22,7 +22,8 @@ const CreateLegalHoldSchema = z
 export class CreateLegalHoldDto extends createZodDto(CreateLegalHoldSchema) {
     @ApiPropertyOptional({
         description:
-            "The session to hold. Name exactly one of sessionId or reference.",
+            "The ID of the session to hold. Name exactly one of sessionId or reference.",
+        format: "uuid",
     })
     sessionId?: string;
 
