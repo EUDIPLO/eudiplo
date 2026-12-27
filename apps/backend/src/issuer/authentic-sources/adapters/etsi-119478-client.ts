@@ -13,6 +13,7 @@ import {
     SignJWT,
 } from "jose";
 import { z } from "zod";
+import { authenticSourceKeyChainUsageRefusal } from "../../configuration/issuance/domain/authentic-source-key-chain.js";
 import type { AuthenticSourceConfig } from "../../configuration/issuance/schemas/authentic-source.schema.js";
 import {
     AuthenticSourceAuthorizationFailed,
@@ -57,7 +58,10 @@ export interface ClientAssertionSigner {
         tenantId: string,
         keyId?: string,
     ): Promise<string>;
-    getActiveCertificate(tenantId: string, id: string): Promise<string>;
+    getEntity(
+        tenantId: string,
+        id: string,
+    ): Promise<{ usageType: unknown; activeCertificate: string }>;
 }
 
 const CLIENT_ASSERTION_TYPE =
@@ -123,6 +127,9 @@ export class Etsi119478Client implements AuthenticSourceClient {
         });
         const url = new URL(source.authorizationEndpoint);
         if (!source.pushedAuthorizationRequestEndpoint) {
+            // Without a client assertion here, a key chain that cannot sign
+            // the one for the token request is refused before the sign-in.
+            await this.clientAssertionKeyChain(tenantId, source);
             for (const [key, value] of params) url.searchParams.set(key, value);
             return url.toString();
         }
@@ -296,10 +303,32 @@ export class Etsi119478Client implements AuthenticSourceClient {
         return [...scopes].join(" ");
     }
 
+    /**
+     * The key chain that signs the client assertions of a source. Its usage
+     * type is also checked on save; a value stored before that check, or a key
+     * chain replaced since, must not sign either.
+     */
+    private async clientAssertionKeyChain(
+        tenantId: string,
+        source: AuthenticSourceConfig,
+    ) {
+        const keyChain = await this.signer.getEntity(
+            tenantId,
+            source.keyChainId,
+        );
+        const refusal = authenticSourceKeyChainUsageRefusal(
+            source.keyChainId,
+            keyChain.usageType,
+        );
+        if (refusal) throw new Error(refusal);
+        return keyChain;
+    }
+
     private async clientAssertion(
         tenantId: string,
         source: AuthenticSourceConfig,
     ): Promise<string> {
+        const keyChain = await this.clientAssertionKeyChain(tenantId, source);
         const now = Math.floor(this.clock().getTime() / 1000);
         const audience =
             (source.assertionAudience ?? "issuer") === "issuer"
@@ -307,12 +336,7 @@ export class Etsi119478Client implements AuthenticSourceClient {
                 : source.tokenEndpoint;
         const header: JWSHeaderParameters = {};
         if (source.sendCertificate) {
-            header.x5c = pemChainToX5c(
-                await this.signer.getActiveCertificate(
-                    tenantId,
-                    source.keyChainId,
-                ),
-            );
+            header.x5c = pemChainToX5c(keyChain.activeCertificate);
         }
         return this.signer.signJWT(
             {

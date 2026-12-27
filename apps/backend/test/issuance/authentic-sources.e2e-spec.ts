@@ -713,6 +713,53 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
         expect(response.text).toContain("issuer");
     });
 
+    test("sends the authentic source nothing signed by a key chain that is no access key chain", async () => {
+        // As stored before saving checked the usage type.
+        const { authenticSources } = await issuanceConfigs.findOneByOrFail({
+            tenantId,
+        });
+        const attestation = await app
+            .get(DataSource)
+            .getRepository(KeyChainEntity)
+            .findOneByOrFail({ tenantId, usageType: "attestation" as never });
+        await issuanceConfigs.update(
+            { tenantId },
+            {
+                authenticSources: authenticSources?.map((source) => ({
+                    ...source,
+                    keyChainId: attestation.id,
+                })) as never,
+            },
+        );
+        const warn = vi.spyOn(Logger.prototype, "warn");
+        try {
+            const { uri } = await offer();
+            const step = await startInteraction(issuerStateOf(uri));
+            const pushed = stubPar();
+            await api()
+                .get(`/issuers/${tenantId}/authorize`)
+                .query({
+                    client_id: "test-wallet",
+                    request_uri: step.request_uri,
+                })
+                .expect(400);
+            expect(pushed.body).toBeUndefined();
+            expect(
+                warn.mock.calls.map(([message]) => String(message)),
+            ).toContainEqual(
+                expect.stringContaining(
+                    'has usage type "attestation"; authenticSources[].keyChainId needs',
+                ),
+            );
+        } finally {
+            warn.mockRestore();
+            await issuanceConfigs.update(
+                { tenantId },
+                { authenticSources: authenticSources as never },
+            );
+        }
+    });
+
     test("the management API cannot complete an authentic source step", async () => {
         const { uri } = await offer();
         const step = await startInteraction(issuerStateOf(uri));

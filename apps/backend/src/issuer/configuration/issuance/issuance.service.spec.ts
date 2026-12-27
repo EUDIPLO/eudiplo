@@ -27,9 +27,10 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                         id === "token-key" ? undefined : `${id} refused`,
                 ),
                 getEntities: vi.fn(async (_tenantId: string, ids: string[]) =>
-                    ids.includes("attestation-key")
-                        ? [{ id: "attestation-key", usageType: "attestation" }]
-                        : [],
+                    [
+                        { id: "attestation-key", usageType: "attestation" },
+                        { id: "access-key", usageType: "access" },
+                    ].filter(({ id }) => ids.includes(id)),
                 ),
             },
             issuanceConfigRepo: {
@@ -43,6 +44,9 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                         },
                     ],
                     signedMetadata: { keyChainId: "stored-metadata-key" },
+                    authenticSources: [
+                        { id: "registry", keyChainId: "attestation-key" },
+                    ],
                 }),
                 save,
             },
@@ -123,6 +127,33 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
         expect(save).toHaveBeenLastCalledWith(
             expect.objectContaining({ signedMetadata: null }),
         );
+    });
+
+    it("refuses an authentic source whose keyChainId names no access key chain", async () => {
+        const { issuance, save } = service();
+        const store = (id: string, keyChainId: string) =>
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                authenticSources: [
+                    { id: "good", keyChainId: "access-key" },
+                    { id, keyChainId },
+                ] as any,
+            });
+
+        await expect(store("tax", "attestation-key")).rejects.toThrow(
+            `Authentic source 'tax': Key chain "attestation-key" has usage type "attestation"; authenticSources[].keyChainId needs a key chain with usage type "access".`,
+        );
+        await expect(store("tax", "gone")).rejects.toThrow(
+            `Authentic source 'tax': Key chain "gone" does not exist in this tenant.`,
+        );
+        expect(save).not.toHaveBeenCalled();
+
+        await store("tax", "access-key");
+        // Stored before the check: kept, but another source cannot take it.
+        await store("registry", "attestation-key");
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            authenticSources: null,
+        });
+        expect(save).toHaveBeenCalledTimes(3);
     });
 
     it("checks the configuration as stored after the change against the issuance policies in use, except for an import", async () => {
