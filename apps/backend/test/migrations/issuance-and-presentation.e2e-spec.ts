@@ -16,7 +16,7 @@ import { FollowWalletUnitIdentifierLists1789000000000 } from "../../src/database
 import { AddOidcSubjectKey1789300000000 } from "../../src/database/migrations/1789300000000-AddOidcSubjectKey.js";
 import { AddOidcClientRequireSameDevice1789400000000 } from "../../src/database/migrations/1789400000000-AddOidcClientRequireSameDevice.js";
 import { AddStatusListAllocationOrder1789500000000 } from "../../src/database/migrations/1789500000000-AddStatusListAllocationOrder.js";
-import { CanonicalLegalHoldSessionIds1790400000000 } from "../../src/database/migrations/1790400000000-CanonicalLegalHoldSessionIds.js";
+import { CanonicalLegalHoldSessionIds1790410000000 } from "../../src/database/migrations/1790410000000-CanonicalLegalHoldSessionIds.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     createPostgresDatabase,
@@ -761,7 +761,7 @@ describe("Migration tests: issuance-and-presentation", () => {
         });
     });
 
-    describe("CanonicalLegalHoldSessionIds1790400000000", () => {
+    describe("CanonicalLegalHoldSessionIds1790410000000", () => {
         const ID = "0f8b1c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b";
         /** Stored session IDs by the number of their hold. */
         const STORED = [
@@ -788,7 +788,7 @@ describe("Migration tests: issuance-and-presentation", () => {
                 logging: false,
             }).initialize();
             const queryRunner = dataSource.createQueryRunner();
-            const migration = new CanonicalLegalHoldSessionIds1790400000000();
+            const migration = new CanonicalLegalHoldSessionIds1790410000000();
             try {
                 // Nothing to correct before the table exists.
                 await migration.up(queryRunner);

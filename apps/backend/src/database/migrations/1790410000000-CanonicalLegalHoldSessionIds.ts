@@ -10,10 +10,10 @@ import type { MigrationInterface, QueryRunner } from "typeorm";
  * Only on PostgreSQL: on SQLite the session was found by the exact text, so
  * every stored hold already has the ID of its session.
  */
-export class CanonicalLegalHoldSessionIds1790400000000
+export class CanonicalLegalHoldSessionIds1790410000000
     implements MigrationInterface
 {
-    name = "CanonicalLegalHoldSessionIds1790400000000";
+    name = "CanonicalLegalHoldSessionIds1790410000000";
 
     async up(queryRunner: QueryRunner): Promise<void> {
         if (queryRunner.connection.options.type !== "postgres") return;
