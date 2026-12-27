@@ -140,7 +140,8 @@ export class KeyCreateWizardComponent implements OnInit, OnDestroy, PageWithUnsa
       value: 'access' as KeyUsageType,
       label: 'Access Certificate',
       icon: keyUsages.access.icon,
-      description: 'Prove your identity as an issuer/verifier to EUDI wallets.',
+      description:
+        'Prove your identity as an issuer/verifier to EUDI wallets, and as a client to authentic sources.',
       hint: 'Self-signed for development; with the registrar:manage role, request a trusted one from the EUDI Hub on the key page',
     },
     {

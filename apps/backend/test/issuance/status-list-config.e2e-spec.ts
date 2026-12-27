@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
+import { decodeJwt } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -57,6 +58,51 @@ describe("Status list configuration", () => {
         await put({ capacity: 1000 });
 
         expect((await get()).body).toEqual({ capacity: 1000 });
+    });
+
+    test("disabled aggregation only stops advertising the endpoint, which still answers", async () => {
+        const paths = "/issuers/status-list-config-e2e/status-management";
+        const createList = async (): Promise<string> => {
+            const { body } = await request(app.getHttpServer())
+                .post("/status-lists")
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ capacity: 1000 })
+                .expect(201);
+            return body.id;
+        };
+        const signedList = async (id: string) => {
+            const { text } = await request(app.getHttpServer())
+                .get(`${paths}/status-list/${id}`)
+                .expect(200);
+            return decodeJwt(text).status_list;
+        };
+
+        await request(app.getHttpServer())
+            .post("/key-chain")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ usageType: "statusList", type: "standalone" })
+            .expect(201);
+        await put({ enableAggregation: true });
+        const advertised = await createList();
+        expect(await signedList(advertised)).toHaveProperty(
+            "aggregation_uri",
+            expect.stringContaining(`${paths}/status-list-aggregation`),
+        );
+        await put({ enableAggregation: false });
+        const unadvertised = await createList();
+        expect(await signedList(unadvertised)).not.toHaveProperty(
+            "aggregation_uri",
+        );
+
+        const { body } = await request(app.getHttpServer())
+            .get(`${paths}/status-list-aggregation`)
+            .expect(200);
+        expect(body.status_lists).toHaveLength(2);
+        for (const id of [advertised, unadvertised]) {
+            expect(body.status_lists).toContainEqual(
+                expect.stringContaining(`${paths}/status-list/${id}`),
+            );
+        }
     });
 
     test("removes the stored settings on reset", async () => {

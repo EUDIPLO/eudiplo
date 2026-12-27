@@ -514,6 +514,21 @@ describe('StatusListConfigComponent', () => {
     expect(element.querySelector('.change-state')?.textContent?.trim()).toBe('');
   });
 
+  it('says that disabling aggregation only stops advertising the endpoint', async () => {
+    const element = await render();
+
+    const section = element.querySelector('section[aria-labelledby="aggregation-heading"]');
+    expect(section?.textContent).toContain('no longer advertised but still answers');
+    // RFC 9528 is EDHOC, not the Token Status List.
+    expect(element.textContent).not.toContain('RFC 9528');
+    const harness = await select('enableAggregation');
+    await harness.open();
+    const [disabled] = await harness.getOptions({ text: /Disabled/ });
+    expect(await disabled.getText()).toContain(
+      'Status list JWTs carry no aggregation_uri; the endpoint still answers'
+    );
+  });
+
   it('clears the capacity with the "Use default" preset and marks the form as changed', async () => {
     const element = await render();
     const section = element.querySelector<HTMLElement>(

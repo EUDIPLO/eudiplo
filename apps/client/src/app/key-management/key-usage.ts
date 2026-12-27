@@ -21,7 +21,8 @@ export const keyUsages: Record<
     label: 'EUDI Wallet Access Certificate Keys',
     short: 'Access Certificate',
     icon: 'assignment_ind',
-    description: 'Keys for EUDI Wallet Access Certificates to authenticate to the wallet.',
+    description:
+      'Keys for EUDI Wallet Access Certificates to authenticate to the wallet. They also sign the client assertions sent to authentic sources.',
   },
   authorizationServer: {
     label: 'Authorization Server Keys',

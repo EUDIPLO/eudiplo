@@ -98,7 +98,7 @@ export const AuthenticSourceSchema = z
             .string()
             .min(1)
             .describe(
-                "Key chain whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server.",
+                'ID of a key chain with usage type "access" whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server.',
             ),
         sendCertificate: z
             .boolean()
