@@ -46,6 +46,8 @@ export class SchemaBrowserComponent implements OnInit {
   loading = false;
   error: string | null = null;
   resolved: ResolvedSchema | null = null;
+  /** The URL {@link resolved} came from; the field may have changed since. */
+  loadedUrl = '';
 
   selectedFormats = new Map<string, boolean>();
 
@@ -63,15 +65,17 @@ export class SchemaBrowserComponent implements OnInit {
   }
 
   async fetchSchemaMetadata(): Promise<void> {
-    if (this.urlControl.invalid) return;
+    if (this.loading || this.urlControl.invalid) return;
 
     this.loading = true;
     this.error = null;
     this.resolved = null;
     this.selectedFormats.clear();
 
+    const url = this.urlControl.value!;
     try {
-      this.resolved = await this.schemaBrowserService.fetchSchema(this.urlControl.value!);
+      this.resolved = await this.schemaBrowserService.fetchSchema(url);
+      this.loadedUrl = url;
       for (const format of this.resolved.schema.supportedFormats) {
         this.selectedFormats.set(format, true);
       }

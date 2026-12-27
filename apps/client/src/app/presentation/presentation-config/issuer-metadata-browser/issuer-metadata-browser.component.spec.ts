@@ -348,4 +348,22 @@ describe('IssuerMetadataBrowserComponent with an issuer URL', () => {
     expect(element.textContent).toContain('Import from Issuer');
     expect(element.textContent).not.toContain('Import from Credential Config');
   });
+
+  it('shows why the backend refused the metadata', async () => {
+    const { fixture, dialog } = createDialog({});
+    dialog.urlControl.setValue('https://issuer.example');
+    const message = 'The credential_issuer of the metadata is not the requested issuer';
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const fetched = dialog.fetchMetadata();
+    TestBed.inject(HttpTestingController)
+      .expectOne('https://backend.test/api/verifier/config/issuer-metadata/resolve')
+      .flush({ statusCode: 400, message }, { status: 400, statusText: 'Bad Request' });
+    await fetched;
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      `Failed to fetch issuer metadata: ${message}`
+    );
+  });
 });

@@ -153,7 +153,7 @@ export class IssuerMetadataBrowserComponent implements OnInit {
       } else if (err.status === 404) {
         this.error = 'Credential issuer metadata not found at the specified URL.';
       } else {
-        this.error = err.message || 'Failed to fetch issuer metadata.';
+        this.error = getHttpErrorMessage(err, 'Failed to fetch issuer metadata');
       }
     } finally {
       this.loading = false;
