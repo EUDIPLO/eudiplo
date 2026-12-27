@@ -6,6 +6,7 @@ import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
 import {
     retentionForTenant,
     SessionCleanupMode,
+    type SessionRetentionChange,
     type SessionRetentionSettings,
 } from "./domain/session-retention.js";
 import { UpdateSessionConfigDto } from "./dto/update-session-config.dto.js";
@@ -14,6 +15,13 @@ import {
     SESSION_SETTINGS,
     type SessionSettings,
 } from "./session-settings.js";
+
+/** A change of a tenant's settings that is not stored yet. */
+export interface SessionConfigChange extends SessionRetentionChange {
+    /** The overrides stored now and those the change stores; null for none. */
+    stored: SessionStorageConfig | null;
+    next: SessionStorageConfig | null;
+}
 
 /**
  * Service for managing session storage configuration per tenant.
@@ -82,67 +90,71 @@ export class SessionConfigService {
     }
 
     /**
-     * Update the session storage configuration for a tenant.
-     * @param tenantId The tenant ID
-     * @param config The new session storage configuration
-     * @returns The updated session storage configuration
+     * What an update of the settings would store and change. Nothing is
+     * written, so the caller can check the change before it stores it with
+     * {@link applyChange}.
      */
-    async updateConfig(
+    async planUpdate(
         tenantId: string,
         config: UpdateSessionConfigDto,
-    ): Promise<SessionStorageConfig> {
-        const tenant = await this.tenantRepository.findOneByOrFail({
-            id: tenantId,
-        });
-
-        // Build updated config, handling null values
-        const updatedConfig: SessionStorageConfig = {
-            ...tenant.sessionConfig,
-        };
-
-        // Handle ttlSeconds: null means reset to default, number means set value
-        if (config.ttlSeconds === null) {
-            delete updatedConfig.ttlSeconds;
-        } else if (config.ttlSeconds !== undefined) {
-            updatedConfig.ttlSeconds = config.ttlSeconds;
-        }
+    ): Promise<SessionConfigChange> {
+        const stored = await this.getConfig(tenantId);
+        const next: SessionStorageConfig = { ...stored };
 
         // Handle cleanupMode
         if (config.cleanupMode !== undefined) {
-            updatedConfig.cleanupMode = config.cleanupMode;
+            next.cleanupMode = config.cleanupMode;
         }
 
         // null resets to the default, a value sets it.
         for (const field of [
+            "ttlSeconds",
             "evidenceRetentionSeconds",
             "logRetentionSeconds",
             "keepIssuanceRecords",
         ] as const) {
             const value = config[field];
             if (value === null) {
-                delete updatedConfig[field];
+                delete next[field];
             } else if (value !== undefined) {
-                (updatedConfig as Record<typeof field, unknown>)[field] = value;
+                (next as Record<typeof field, unknown>)[field] = value;
             }
         }
+        return this.changeOf(tenantId, stored, next);
+    }
 
-        await this.tenantRepository.update(
-            { id: tenantId },
-            { sessionConfig: updatedConfig },
-        );
-
-        return updatedConfig;
+    /** What a reset to the global defaults would change; see {@link planUpdate}. */
+    async planReset(tenantId: string): Promise<SessionConfigChange> {
+        return this.changeOf(tenantId, await this.getConfig(tenantId), null);
     }
 
     /**
-     * Reset the session storage configuration for a tenant to defaults.
-     * @param tenantId The tenant ID
+     * Store a planned change. Nothing else writes the settings since they
+     * were read for the plan: requests that change the tenant hold its
+     * configuration lock (ConfigGenerationInterceptor), and a second one
+     * answers 409.
      */
-    async resetConfig(tenantId: string): Promise<void> {
-        const tenant = await this.tenantRepository.findOneByOrFail({
-            id: tenantId,
-        });
-        tenant.sessionConfig = null;
-        await this.tenantRepository.save(tenant);
+    async applyChange(
+        tenantId: string,
+        change: SessionConfigChange,
+    ): Promise<void> {
+        await this.tenantRepository.update(
+            { id: tenantId },
+            { sessionConfig: change.next },
+        );
+    }
+
+    private changeOf(
+        tenantId: string,
+        stored: SessionStorageConfig | null,
+        next: SessionStorageConfig | null,
+    ): SessionConfigChange {
+        const defaults = retentionDefaults(this.settings);
+        return {
+            stored,
+            next,
+            before: retentionForTenant({ tenantId, ...stored }, defaults),
+            after: retentionForTenant({ tenantId, ...next }, defaults),
+        };
     }
 }

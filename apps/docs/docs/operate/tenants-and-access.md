@@ -171,7 +171,10 @@ Completing, failing, approving or rejecting a deferred credential
 `/reject`) or reading it (`GET /api/issuer/deferred/:transactionId`) for a
 configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
 transaction pending; the list (`GET /api/issuer/deferred`) leaves such
-transactions out. The lists do not limit reading the configurations
+transactions out. Completing the web step of an
+[interactive authorization](../issuance/interactive-authorization.md) that
+grants a configuration outside `allowedIssuanceConfigs`, or none, answers
+`{"error": "not_found"}` with HTTP 200 and leaves the step open. The lists do not limit reading the configurations
 themselves.
 
 The lists limit what the client does with its own token, not what it can hand
@@ -251,7 +254,7 @@ provider credentials and decides where the tenant's keys are held, needs
 chain leaves the API only when the operator sets
 `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 ([key chain export](../trust/keys-and-certificates.md#export-a-key-chain)). Configuration bundles need
-`tenant:admin`.
+`tenant:admin`, and so does [shortening session retention](data-retention.md#change-the-settings).
 
 A caller hands out only roles it has, including those its roles include, so
 `tenant:admin` hands out every role except `tenants:manage` and

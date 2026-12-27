@@ -210,6 +210,57 @@ describe("OID4VP concurrent response handling", () => {
     });
 });
 
+describe("OID4VP decrypted response log", () => {
+    it.each([
+        ["is written with LOG_OID4VP_DECRYPTED_RESPONSE", true],
+        ["is left out by default", false],
+    ])("%s", async (_, logDecryptedResponse) => {
+        const decrypted = {
+            vp_token: { credential: ["presented-credential"] },
+            state: "expected",
+        };
+        const trace = vi.fn();
+        const otherLevels = vi.fn();
+        const configRead = new Error("stop after the log");
+        const service = Object.assign(
+            Object.create(Oid4vpService.prototype) as Oid4vpService,
+            {
+                resolveSessionByNonce: vi.fn().mockResolvedValue({
+                    id: "session",
+                    tenantId: "tenant",
+                    walletNonce: "expected",
+                    requestId: "presentation",
+                    consumed: false,
+                    responseEncryptionPrivateJwk: { kty: "oct", k: "secret" },
+                }),
+                logger: { trace, debug: otherLevels, warn: otherLevels },
+                traceService: { getSpan: () => undefined },
+                encryptionService: {
+                    decryptJweWithPrivateJwk: vi
+                        .fn()
+                        .mockResolvedValue(decrypted),
+                },
+                parseAuthorizationResponse: new ParseAuthorizationResponse(),
+                settings: { logDecryptedResponse },
+                presentationConfigService: {
+                    getPresentationConfig: vi
+                        .fn()
+                        .mockRejectedValue(configRead),
+                },
+            },
+        );
+
+        await expect(
+            service.getResponse({ response: "encrypted" }, "expected"),
+        ).rejects.toBe(configRead);
+
+        const logged = (level: typeof trace) =>
+            JSON.stringify(level.mock.calls).includes("presented-credential");
+        expect(logged(trace)).toBe(logDecryptedResponse);
+        expect(logged(otherLevels)).toBe(false);
+    });
+});
+
 describe("OID4VP wallet error response handling", () => {
     const webhook = {
         url: "https://webhook.example/result",
