@@ -113,9 +113,12 @@ describe('IssuanceConfigService', () => {
       answers[metadata] = answer;
 
       // Without status code, so that the dashboard offers a retry.
-      await expect(service.getStoredConfig()).rejects.toEqual({
+      const failure = await service.getStoredConfig().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toMatchObject({
         message: `the backend did not answer the request for the issuer metadata of the tenant (status ${answer.status}), so it is unknown whether the tenant has issuer settings`,
       });
+      expect(failure).not.toHaveProperty('statusCode');
 
       expect(paths()).toEqual([metadata]);
     });
@@ -132,10 +135,9 @@ describe('IssuanceConfigService', () => {
         }),
       });
 
-      await expect(service.getStoredConfig()).rejects.toEqual({
-        message:
-          'the backend did not answer the request for the issuer metadata of the tenant (status 200), so it is unknown whether the tenant has issuer settings',
-      });
+      await expect(service.getStoredConfig()).rejects.toThrow(
+        'the backend did not answer the request for the issuer metadata of the tenant (status 200), so it is unknown whether the tenant has issuer settings'
+      );
 
       expect(paths()).toEqual([metadata]);
     });

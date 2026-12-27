@@ -126,11 +126,11 @@ export class IssuanceConfigService {
     }
     // Not answered: the caller reports it like any other request the backend did not answer.
     if (!response) throw error;
-    // Answered by a proxy: nothing is known, and a read could store the default. Without status
-    // code, as a retry helps once the proxy lets the request through.
-    throw {
-      message: `the backend did not answer the request for the issuer metadata of the tenant (status ${response.status}), so it is unknown whether the tenant has issuer settings`,
-    };
+    // Answered by a proxy: nothing is known, and a read could store the default. An error without
+    // status code, as a retry helps once the proxy lets the request through.
+    throw new Error(
+      `the backend did not answer the request for the issuer metadata of the tenant (status ${response.status}), so it is unknown whether the tenant has issuer settings`
+    );
   }
 
   /**
