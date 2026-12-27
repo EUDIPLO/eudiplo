@@ -1,7 +1,8 @@
-import { BadGatewayException } from "@nestjs/common";
+import { BadGatewayException, Logger } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
+import { ConflictError } from "../shared/domain/conflict-error.js";
 import { KeycloakClientsProvider } from "./client/adapters/keycloak-clients.service.js";
-import { removeAllListed } from "./keycloak-tenant-identities.js";
+import { orBadGateway, removeAllListed } from "./keycloak-tenant-identities.js";
 import { KeycloakUsersProvider } from "./user/adapters/keycloak-users.service.js";
 
 interface Account {
@@ -127,7 +128,11 @@ describe("KeycloakUsersProvider.removeTenantUsers", () => {
             user("none"),
         ]);
 
-        await expect(provider.removeTenantUsers("acme")).resolves.toBe(230);
+        const onProgress = vi.fn(async () => undefined);
+        await expect(
+            provider.removeTenantUsers("acme", onProgress),
+        ).resolves.toBe(230);
+        expect(onProgress).toHaveBeenCalledTimes(23);
 
         expect([...users.keys()]).toEqual(["case", "longer", "none"]);
     });
@@ -222,7 +227,11 @@ describe("KeycloakClientsProvider.removeTenantClients", () => {
             client("shop"),
         ]);
 
-        await expect(provider.removeTenantClients("acme")).resolves.toBe(130);
+        const onProgress = vi.fn(async () => undefined);
+        await expect(
+            provider.removeTenantClients("acme", onProgress),
+        ).resolves.toBe(130);
+        expect(onProgress).toHaveBeenCalledTimes(13);
 
         expect([...clients.keys()]).toEqual(["other", "shop"]);
     });
@@ -278,6 +287,28 @@ describe("removeAllListed", () => {
             removeAllListed(async () => pages.shift() ?? [], remove),
         ).resolves.toBe(2);
         expect(remove.mock.calls.flat()).toEqual(["a", "late"]);
+    });
+
+    it("reports progress after each batch, and stops when that throws", async () => {
+        const items = Array.from({ length: 30 }, (_, item) => item);
+        const removed: number[] = [];
+        const lost = new ConflictError("lost");
+        const onProgress = vi
+            .fn(async () => undefined)
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(lost);
+
+        const removal = removeAllListed(
+            async () => items,
+            async (item) => removed.push(item),
+            onProgress,
+        );
+
+        // Not Keycloak's failure, so not a 502.
+        await expect(
+            orBadGateway(new Logger(), "Keycloak failed", () => removal),
+        ).rejects.toBe(lost);
+        expect(removed).toHaveLength(20);
     });
 
     it("fails only once the other removals of the batch have ended", async () => {

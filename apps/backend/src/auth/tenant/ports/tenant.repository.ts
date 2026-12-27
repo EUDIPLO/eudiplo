@@ -12,5 +12,19 @@ export interface TenantRepository {
     ): Promise<{ tenant: TenantData; tokensValidAfter: Date | null }>;
     save(tenant: TenantUpdate & { id: string }): Promise<TenantData>;
     update(id: string, data: TenantUpdate): Promise<void>;
+    /**
+     * Sets `tokensValidAfter` if it still is `expected`, in one step.
+     * @returns Whether it was
+     */
+    replaceTokensValidAfter(
+        id: string,
+        expected: Date | null,
+        next: Date | null,
+    ): Promise<boolean>;
     delete(id: string): Promise<void>;
+    /**
+     * Deletes the tenant if its `tokensValidAfter` still is `claim`.
+     * @returns Whether it was
+     */
+    deleteClaimed(id: string, claim: Date): Promise<boolean>;
 }

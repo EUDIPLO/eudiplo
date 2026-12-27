@@ -328,9 +328,11 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
         const del = adapter.users.del;
         let calls = 0;
         let during: number | undefined;
+        let second: number | undefined;
         adapter.users.del = async (payload) => {
             if (++calls === 2) {
                 during = await asErin();
+                second = (await deleteTenant("delta")).status;
                 throw new TypeError("fetch failed");
             }
             return del(payload);
@@ -340,6 +342,8 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
             expect(failed.status).toBe(502);
             // The tenant cannot create accounts while they are removed.
             expect(during).toBe(401);
+            // Nor can another delete give access back in the meantime.
+            expect(second).toBe(409);
             // Her account may be gone, so only new tokens are accepted.
             expect(await asErin()).toBe(401);
             const left = (await person("erin")) ? "erin" : "frank";

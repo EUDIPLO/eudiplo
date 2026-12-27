@@ -206,7 +206,10 @@ export class KeycloakUsersProvider extends UsersProvider {
      * beyond the tenant only loses its `tenant_id`, so that no operator or
      * user of another application is deleted with a tenant.
      */
-    removeTenantUsers(tenantId: string): Promise<number> {
+    removeTenantUsers(
+        tenantId: string,
+        onProgress?: () => Promise<void>,
+    ): Promise<number> {
         return orBadGateway(
             this.logger,
             `Keycloak did not remove every user of tenant '${tenantId}', so the tenant was not deleted. Some of its users and clients may already be removed. Delete the tenant again.`,
@@ -231,6 +234,7 @@ export class KeycloakUsersProvider extends UsersProvider {
                             await this.kc.users.del({ id });
                         }
                     },
+                    onProgress,
                 );
             },
         );

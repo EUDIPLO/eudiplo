@@ -55,8 +55,8 @@ export interface TenantData {
      * Refuses tokens of the identity provider issued before the tenant was
      * created with the ID of a deleted one or before its delete
      * failed after accounts were removed, and every token while the tenant
-     * is deleted (`TENANT_DELETING`). Only read by `getForToken`, so it
-     * cannot reach a response or an audit entry.
+     * is deleted (`deleteClaim`). Only read by `getForToken`, so it cannot
+     * reach a response or an audit entry.
      */
     tokensValidAfter?: Date | null;
     clients?: ClientData[];
@@ -83,8 +83,63 @@ export class TenantIdentitiesRemain extends ConflictError {
     }
 }
 
-/** `tokensValidAfter` of a tenant whose delete runs: no token is that new. */
-export const TENANT_DELETING = new Date(8.64e15);
+/**
+ * How long a delete keeps other deletes of the tenant away without a sign of
+ * life. A delete that a crash interrupted can be repeated after that.
+ */
+export const DELETE_CLAIM_MS = 10 * 60 * 1000;
+
+const LAST_DATE_MS = 8.64e15;
+
+/**
+ * The `tokensValidAfter` by which a delete claims its tenant: no token is that
+ * new, so all are refused. It counts back from the last possible date to tell
+ * when the claim was made, and so belongs to one delete.
+ */
+export function deleteClaim(claimedAt: Date): Date {
+    return new Date(LAST_DATE_MS - claimedAt.getTime());
+}
+
+/** Whether a delete claimed the tenant, also when it was interrupted. */
+export function isDeleteClaim(tokensValidAfter: Date | null): boolean {
+    return (
+        tokensValidAfter !== null &&
+        tokensValidAfter.getTime() > LAST_DATE_MS / 2
+    );
+}
+
+/** Whether a delete claimed the tenant and may still run. */
+export function isBeingDeleted(
+    tokensValidAfter: Date | null,
+    now: Date,
+): boolean {
+    if (!tokensValidAfter || !isDeleteClaim(tokensValidAfter)) return false;
+    const claimedAt = LAST_DATE_MS - tokensValidAfter.getTime();
+    return now.getTime() < claimedAt + DELETE_CLAIM_MS;
+}
+
+/** Another delete of the tenant runs, or was interrupted a moment ago. */
+export class TenantDeleteRunning extends ConflictError {
+    constructor(readonly tenantId: string) {
+        super(
+            `Tenant '${tenantId}' is already being deleted. If the tenant is still there in ${DELETE_CLAIM_MS / 60_000} minutes, that delete was interrupted: delete the tenant again.`,
+        );
+        this.name = "TenantDeleteRunning";
+    }
+}
+
+/**
+ * A delete made no progress for so long that another one took over, after
+ * which the tenant may even have been created again.
+ */
+export class TenantDeleteSuperseded extends ConflictError {
+    constructor(readonly tenantId: string) {
+        super(
+            `The delete of tenant '${tenantId}' took too long and stopped, because another delete took over. If the tenant is still there, check whether it was created again before you delete it.`,
+        );
+        this.name = "TenantDeleteSuperseded";
+    }
+}
 
 /**
  * A tenant ID maps to the same variable prefix, `EUDIPLO_<TENANT>__`, as the

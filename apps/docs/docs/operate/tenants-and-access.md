@@ -72,8 +72,12 @@ With an identity provider, the tenant's people and clients get `401` while the
 delete runs. On any failure, also of the file storage or the database, the
 tenant stays, but accounts and files may already be gone: send the request
 again. The remaining people and clients have access again, with Keycloak after
-they get a new token. Do the same when the `401` "The
-tenant is being deleted" stays, such as after a crash.
+they get a new token.
+
+Only one delete of a tenant runs at a time: another one gets `409`. After a
+crash, or when the database was unavailable as the delete failed, you can send
+the request again 10 minutes after the delete last made progress. With an identity provider, people and clients get the `401` "The
+tenant is being deleted" until you do.
 
 The [event register](../concepts/event-register.md#retention) and the
 [audit log](logging.md#audit-log) stay in the database. A tenant created later with the same ID

@@ -3,7 +3,7 @@ import type { DataSource } from "typeorm";
 import { expect, it } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TypeOrmTenantRepository } from "../../src/auth/tenant/adapters/typeorm-tenant.repository.js";
-import { TENANT_DELETING } from "../../src/auth/tenant/domain/tenant-data.js";
+import { deleteClaim } from "../../src/auth/tenant/domain/tenant-data.js";
 
 export function tenantRepositoryContract(database: () => DataSource) {
     it("maps tenant defaults and policies without exposing client secrets", async () => {
@@ -58,10 +58,6 @@ export function tenantRepositoryContract(database: () => DataSource) {
             tokensValidAfter,
         });
         expect(forToken.tenant).not.toHaveProperty("tokensValidAfter");
-        await repo.update(id, { tokensValidAfter: TENANT_DELETING });
-        expect((await repo.getForToken(id)).tokensValidAfter).toEqual(
-            TENANT_DELETING,
-        );
 
         await repo.delete(id);
         await repo.save({ id });
@@ -70,6 +66,44 @@ export function tenantRepositoryContract(database: () => DataSource) {
         await expect(repo.getForToken(id)).rejects.toMatchObject({
             name: "TenantNotFound",
         });
+    });
+
+    it("claims a tenant for one delete only", async () => {
+        const repo = new TypeOrmTenantRepository(
+            database().getRepository("TenantEntity"),
+        );
+        const id = randomUUID();
+        const other = randomUUID();
+        const limit = async (tenant = id) =>
+            (await repo.getForToken(tenant)).tokensValidAfter;
+        const first = deleteClaim(new Date("2026-03-01T10:15:30.250Z"));
+        const second = deleteClaim(new Date("2026-03-01T10:15:30.251Z"));
+        await repo.save({ id });
+        await repo.save({ id: other });
+
+        const claims = await Promise.all([
+            repo.replaceTokensValidAfter(id, null, first),
+            repo.replaceTokensValidAfter(id, null, second),
+        ]);
+        expect([...claims].sort()).toEqual([false, true]);
+        const [own, foreign] = claims[0] ? [first, second] : [second, first];
+        expect(await limit()).toEqual(own);
+        expect(await limit(other)).toBeNull();
+
+        expect(await repo.replaceTokensValidAfter(id, foreign, null)).toBe(
+            false,
+        );
+        expect(await repo.deleteClaimed(id, foreign)).toBe(false);
+        expect(await limit()).toEqual(own);
+
+        expect(await repo.replaceTokensValidAfter(id, own, null)).toBe(true);
+        expect(await limit()).toBeNull();
+        expect(await repo.deleteClaimed(id, own)).toBe(false);
+        await repo.replaceTokensValidAfter(id, null, own);
+        expect(await repo.deleteClaimed(id, own)).toBe(true);
+        expect(await repo.findById(id)).toBeNull();
+        expect(await repo.findById(other)).not.toBeNull();
+        await repo.delete(other);
     });
 
     it("scopes mutations, clears nulls, and reports missing tenants", async () => {
