@@ -28,6 +28,8 @@ import type { CreateFederationTrustAnchorDto } from '@eudiplo/sdk-core';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
+import { referencedByOtherSide } from '../../common/other-side';
+import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { type CreatedForForm, openedFromForm } from '../../common/return-to-form';
 import { ReturnToFormComponent } from '../../common/return-to-form.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
@@ -70,6 +72,7 @@ type JwksValue = CreateFederationTrustAnchorDto['jwks'];
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    RestrictionNoticeComponent,
     ReturnToFormComponent,
     DocsLinkComponent,
   ],
@@ -105,7 +108,8 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
     }),
   });
 
-  private readonly references = inject(FederationTrustAnchorReferences);
+  /** Read by the template for the notice that another side names the trust anchor. */
+  readonly references = inject(FederationTrustAnchorReferences);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   @ViewChild('pageHeading') private readonly pageHeading?: ElementRef<HTMLElement>;
@@ -178,16 +182,48 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
 
   /** Save stays focusable while a save runs, so its tooltip says why it waits. */
   get saveTooltip(): string {
-    return this.saving ? 'Saving the trust anchor…' : '';
+    // A side the caller does not manage names the trust anchor: the backend refuses the save.
+    return this.saving ? 'Saving the trust anchor…' : this.references.otherSideNotice();
+  }
+
+  /** The sentence of a save the backend refused because a side the caller does not manage names the entity ID. */
+  private refusedByOtherSide = '';
+
+  /**
+   * Shown above the form: what the page sees of such a side, which keeps Save from sending,
+   * else what the backend said when it refused a save for a reference the page could not see.
+   */
+  get otherSideNotice(): string {
+    return this.references.otherSideNotice() || this.refusedByOtherSide;
   }
 
   hasUnsavedChanges(): boolean {
     return this.form.dirty;
   }
 
+  /**
+   * Says, and returns true, when a side the caller does not manage still names the trust
+   * anchor. That side may have removed its reference since the page loaded, so the page looks
+   * again before it refuses; Save is busy meanwhile.
+   */
+  private async blockedByOtherSide(): Promise<boolean> {
+    if (!this.references.otherSideNotice()) return false;
+    this.saving = true;
+    try {
+      await this.references.load(this.storedEntityId);
+    } finally {
+      this.saving = false;
+    }
+    const reason = this.references.otherSideNotice();
+    if (reason) openErrorSnackBar(this.snackBar, reason);
+    return !!reason;
+  }
+
   async onSubmit(): Promise<void> {
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving) return;
+    // What no field can fix comes first, as the tooltip of Save says it.
+    if (this.references.otherSideNotice() && (await this.blockedByOtherSide())) return;
     if (this.form.invalid) {
       const { id, entityId, description, jwks } = this.form.controls;
       showFieldsToFix(this.form, {
@@ -240,6 +276,11 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
       );
       await this.router.navigate(['/federation-trust-anchor', saved.id]);
     } catch (error) {
+      // Kept for a stored trust anchor, also when a later save fails for another reason; a
+      // new one can take another entity ID.
+      if (this.anchorId) {
+        this.refusedByOtherSide = referencedByOtherSide(error) ?? this.refusedByOtherSide;
+      }
       openErrorSnackBar(
         this.snackBar,
         showIssuesAtFields(

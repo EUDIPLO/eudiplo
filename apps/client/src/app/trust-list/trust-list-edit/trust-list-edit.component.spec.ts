@@ -10,7 +10,9 @@ import { client } from '@eudiplo/sdk-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
+import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../../services/jwt.service';
+import { effectiveRoles, type Role } from '../../services/role-grants';
 import {
   OTHER_TEST_ROOT_CERTIFICATE_PEM,
   TEST_ROOT_CERTIFICATE_PEM,
@@ -281,6 +283,68 @@ describe('TrustListEditComponent save', () => {
     expect(country.valid).toBe(true);
   });
 
+  /** The sentence of the 403 for a list that a side the caller does not manage references. */
+  const usedForPresentations =
+    'Trust list "trust-list" is used for presentations, so this also needs the role presentation:manage.';
+
+  it.each([
+    // A new list can take another ID, so the form keeps no notice.
+    ['a new list under an ID the other side references', null, 'POST', ''],
+    ['an update of a list the other side references', 'trust-list', 'PUT', usedForPresentations],
+  ])(
+    'shows the refusal of %s, and keeps it on the form of a stored list',
+    async (_, routeId, method, notice) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      fetchStub.mockImplementation(async (input) => {
+        const refused = (input as Request).method === method;
+        return new Response(
+          JSON.stringify(
+            refused
+              ? {
+                  statusCode: 403,
+                  errorCode: 'REFERENCED_BY_OTHER_SIDE',
+                  code: 'REFERENCED_BY_OTHER_SIDE',
+                  message: usedForPresentations,
+                }
+              : [{ id: 'trust-list-signing', usageType: 'trustList' }]
+          ),
+          { status: refused ? 403 : 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      });
+      const navigate = vi.fn();
+      const component = new TrustListEditComponent(
+        { snapshot: { paramMap: { get: () => null } } } as never,
+        { navigate } as never,
+        snackBar as never,
+        { get: () => ({ destroyed: true }) } as never,
+        new ErrorStateMatcher()
+      );
+      component.ngOnInit();
+      // The ID of the list being edited, without loading it.
+      component.trustListId = routeId;
+      component.form.patchValue({ id: 'trust-list', scheme: testScheme });
+      component.addExternalEntity();
+      component.entitiesArray.at(0).patchValue({
+        issuerCertPem: 'pem',
+        revocationCertPem: 'pem',
+        infoName: 'Example',
+        infoContactUri: 'info@example.com',
+        infoWebsite: 'https://example.com/',
+      });
+
+      await component.onSubmit();
+
+      expect(fetchCalls(method)).toBe(1);
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(
+        `Failed to save trust list: ${usedForPresentations}`
+      );
+      expect(component.otherSideNotice).toBe(notice);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(component.saving).toBe(false);
+      vi.restoreAllMocks();
+    }
+  );
+
   it('shows rejected fields under the field, and lists the rest', async () => {
     const component = new TrustListEditComponent(
       { snapshot: { paramMap: { get: () => null } } } as never,
@@ -392,6 +456,8 @@ describe('TrustListEditComponent loading the trust list', () => {
     };
     keyChainRequests = 0;
     saveRequests = 0;
+    roles = undefined;
+    verificationConfigs = [];
     client.setConfig({
       fetch: async (input: RequestInfo | URL) => {
         const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
@@ -409,6 +475,11 @@ describe('TrustListEditComponent loading the trust list', () => {
     client.setConfig({ fetch: () => new Promise<Response>(() => undefined) });
   });
 
+  /** The caller's roles; every role when unset. */
+  let roles: Role[] | undefined;
+  /** The verification configs of the tenant, for a caller who reads them. */
+  let verificationConfigs: unknown[];
+
   /** Opens the edit page of the trust list, or the page at `url`, under its real route. */
   async function render(url = `/trust-list/${trustList.id}/edit`) {
     await TestBed.configureTestingModule({
@@ -421,7 +492,15 @@ describe('TrustListEditComponent loading the trust list', () => {
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
         {
           provide: JwtService,
-          useValue: { canUseConfigPortability: () => false, hasRole: () => true },
+          useValue: {
+            canUseConfigPortability: () => false,
+            hasRole: (role: Role | Role[]) =>
+              !roles || [role].flat().some((r) => effectiveRoles(roles!).includes(r)),
+          },
+        },
+        {
+          provide: PresentationManagementService,
+          useValue: { loadConfigurations: async () => verificationConfigs },
         },
       ],
     }).compileComponents();
@@ -464,6 +543,75 @@ describe('TrustListEditComponent loading the trust list', () => {
       cancel: cancel!.getAttribute('href')!,
     };
   }
+
+  it('says that presentations use the list and keeps Save from sending, until the caller manages them', async () => {
+    roles = ['issuance:manage', 'presentation:read'];
+    verificationConfigs = [
+      {
+        id: 'door-check',
+        dcql_query: {
+          credentials: [
+            {
+              trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: trustList.id }] }],
+            },
+          ],
+        },
+      },
+    ];
+    const reason =
+      'This trust list is used for presentations (1 verification config), so changing it also needs the presentation:manage role, which you do not have. tenant:admin includes it.';
+    const { harness, component, page, snackBar } = await render();
+    const notice = () =>
+      page.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(notice()).toBe(reason);
+    });
+    const save = buttons(page, 'Save Changes')[0];
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    expect(component.saveTooltip).toBe(reason);
+
+    // Enter in a field submits without showing the tooltip, so the handler says it.
+    await component.onSubmit();
+    expect(saveRequests).toBe(0);
+    expect(snackBar.mock.lastCall?.[0]).toBe(reason);
+
+    // The role arrives while the form is open: its entries are not lost to a reload.
+    roles = ['tenant:admin'];
+    harness.detectChanges();
+    expect(notice()).toBeUndefined();
+    expect(save.getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('looks again at Save, and sends once the other side no longer references the list', async () => {
+    roles = ['issuance:manage', 'presentation:read'];
+    verificationConfigs = [
+      {
+        id: 'door-check',
+        dcql_query: {
+          credentials: [
+            {
+              trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: trustList.id }] }],
+            },
+          ],
+        },
+      },
+    ];
+    const { harness, component } = await render();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(component.saveBlockedByOtherSide).toContain('1 verification config');
+    });
+    await component.onSubmit();
+    expect(saveRequests).toBe(0);
+
+    // A colleague removes the reference while the form, with its entries, stays open.
+    verificationConfigs = [];
+    await component.onSubmit();
+
+    expect(component.saveBlockedByOtherSide).toBe('');
+    expect(saveRequests).toBe(1);
+  });
 
   it('returns from editing to the trust list on Cancel and by the back link', async () => {
     expect(await exits()).toEqual({

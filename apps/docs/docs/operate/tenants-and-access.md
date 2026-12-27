@@ -287,6 +287,17 @@ still named although it was deleted. A trust list or trust anchor in use cannot
 be deleted by any role (`409`). Configuration bundles need `tenant:admin` and
 therefore both roles.
 
+In the Web Client, the pages of a trust list and of a federation trust anchor
+say it before you edit, when your roles let the page read the configurations
+of the side you do not manage: the details page and the form name that side,
+how many of its configurations use the resource and the missing role, and
+**Save Changes** says so instead of sending. The details page also lists those
+configurations. Without that read role, the details page says that a
+configuration it cannot see may use the resource, and the form of a stored
+resource keeps the refusal above its fields once a save was refused. A webhook
+endpoint's pages cannot see who uses the endpoint: its details page keeps a
+refusal on screen, its form and the list show it once.
+
 ### Revoke access
 
 With the built-in server, EUDIPLO reads the client on every request: a token is

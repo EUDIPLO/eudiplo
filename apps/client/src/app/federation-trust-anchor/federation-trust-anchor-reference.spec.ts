@@ -19,15 +19,19 @@ describe('trust anchor references', () => {
     expect(issuanceConfigNamesTrustAnchor(null, 'https://ta.example')).toBe(false);
   });
 
-  it('collects the openid_federation values of all credential queries', () => {
+  it('collects the openid_federation values of the queries in which federation decides trust', () => {
     const config = {
       dcql_query: {
         credentials: [
           {
+            // A trust list decides here, so the backend does not count the trust anchor.
             trusted_authorities: [
-              { type: 'openid_federation', values: ['https://ta.example', 7] },
+              { type: 'openid_federation', values: ['https://beside-a-list.example'] },
               { type: 'etsi_tl', values: [{ trustListId: 'list' }] },
             ],
+          },
+          {
+            trusted_authorities: [{ type: 'openid_federation', values: ['https://ta.example', 7] }],
           },
           {
             trusted_authorities: [{ type: 'openid_federation', values: ['https://other.example'] }],
@@ -42,6 +46,7 @@ describe('trust anchor references', () => {
       'https://other.example',
     ]);
     expect(presentationConfigNamesTrustAnchor(config, 'https://other.example')).toBe(true);
+    expect(presentationConfigNamesTrustAnchor(config, 'https://beside-a-list.example')).toBe(false);
     expect(presentationConfigTrustAnchorIds({} as PresentationConfig)).toEqual([]);
   });
 });
