@@ -1,3 +1,5 @@
+import type { ConfigurationSide } from "../../../shared/domain/configuration-side.js";
+
 /** Kinds of configuration that name federation trust anchors by entity ID. */
 const FEDERATION_TRUST_ANCHOR_REFERENCE_KINDS = [
     "IssuanceConfig",
@@ -14,6 +16,14 @@ export function isFederationTrustAnchorReferenceKind(
         FEDERATION_TRUST_ANCHOR_REFERENCE_KINDS as readonly string[]
     ).includes(kind);
 }
+
+/** The side each kind of configuration belongs to. */
+export const FEDERATION_TRUST_ANCHOR_REFERENCE_SIDES: Readonly<
+    Record<FederationTrustAnchorReferenceKind, ConfigurationSide>
+> = {
+    IssuanceConfig: "issuance",
+    PresentationConfig: "presentation",
+};
 
 /** A configuration of the anchor's tenant that names the anchor's entity ID. */
 export interface FederationTrustAnchorReference {

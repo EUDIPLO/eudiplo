@@ -427,13 +427,26 @@ authentication and an `aws-kms` provider without credentials
 outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), and the
 `id` of a global provider the tenant uses.
 
-A stored credential is also kept only while the setting that says where it is
-sent stays the same: `vaultUrl` for `vaultToken`, `baseUrl` for an `http`
-bearer `token` and for the CSC `sad` and `authorizeAuthData` values,
-and `auth.tokenUrl` and `tokenUrl` for OAuth client secrets. A `PUT` that changes one of these settings must send the
-credential again; with `<redacted>` it is rejected with `400`, so that nobody
-who may edit the configuration can redirect a credential they cannot read. The
-AWS secret access key only signs requests and is kept when `region` changes.
+A stored credential is also kept only while the settings that decide where it
+is used stay the same:
+
+| Credential | Settings that must stay the same |
+| --- | --- |
+| `vaultToken` (`vault`) | `vaultUrl` |
+| `auth.token` (`http`) | `baseUrl` |
+| `auth.clientSecret` (`http`) | `auth.tokenUrl`, `baseUrl`, `auth.scope` |
+| `clientSecret` (`csc`) | `tokenUrl`, `baseUrl`, `scope` |
+| `sad`, `authorizeAuthData[].value` (`csc`) | `baseUrl` |
+
+An OAuth client secret is sent to the token endpoint only, but the access
+token obtained with it is sent to `baseUrl` and allows what the scope says. A
+`PUT` that changes one of these settings, or adds or removes the scope, must
+send the credential again; with `<redacted>` it is rejected with `400`, so
+that nobody who may edit the configuration can redirect a credential they
+cannot read, or a token obtained with it. The AWS secret access key only signs
+requests and is kept when `region` changes. The audit log records the servers
+of the tenant's providers with every `PUT`
+([audit log](logging.md#audit-log)).
 
 An export of a [configuration bundle](configuration-as-code.md) writes the
 tenant's providers as `kms.json`, each credential as a reference to one of the
@@ -479,7 +492,11 @@ A credential of a tenant's own provider can name a
 - `tenantConfig` returns the credential as written: it is no secret, so it is
   not `<redacted>`. A `PUT` sends it as it is, and may change the address it
   is sent to: the secret's `destinations` decide, not the rule above for
-  stored credentials.
+  stored credentials. For an OAuth client secret they name the token endpoint
+  only. Whoever has `kms:manage` chooses the `baseUrl` that gets the access
+  token, and its scope, so list `auth.clientSecret` or `clientSecret` in the
+  `uses` of a secret only when everyone with that role may use the KMS account
+  it belongs to.
 - Naming a secret needs `kms:manage`, as every change of the tenant's
   providers does; `secrets:manage` decides which secrets may be used where,
   but cannot change which provider names one. A secret that a provider names
@@ -523,7 +540,8 @@ instance's environment:
   yourself, which the startup import applies, or have the tenant send the
   value. A value that the stored configuration already holds in the same field of the provider with the same `id` and
   `type` is accepted unchanged, as long as the settings that say where the
-  provider's credentials are sent (listed above) stay the same and its
+  provider's credentials are sent (`vaultUrl`, `baseUrl`, `auth.tokenUrl`,
+  `tokenUrl`) stay the same, for an OAuth client secret also its scope, and its
   variable is allowed and set. This does not hold for an identifier (next
   rule).
 - **No placeholder in an identifier.** `defaultProvider` and the `id` of a
@@ -561,7 +579,10 @@ what it may name:
   (`vaultUrl`, `baseUrl`, `auth.tokenUrl`, `tokenUrl`; the region's endpoint
   for `aws-kms`), not against the provider's `id` or position, which the
   tenant chooses: a provider named like the operator's gets the secret only
-  for the granted server.
+  for the granted server. For an OAuth client secret that server is the token
+  endpoint. The tenant chooses the `baseUrl` that gets the access token, and
+  its scope, so grant such a secret only to a tenant that may use the KMS
+  account it belongs to.
 - Only a caller with `secrets:manage`, which `tenant:admin` includes, brings
   a reference of the tenant's own namespace into a credential through
   `PUT /api/key-chain/providers/config`. The namespace also holds secrets
@@ -572,7 +593,7 @@ what it may name:
   stored one, in the same credential of the provider with the same `id` and
   `type`, as long as the settings that say where the provider's credentials
   are sent (`vaultUrl`, `baseUrl`, `auth.tokenUrl`, `tokenUrl`) stay the
-  same, and it can
+  same, for an OAuth client secret also its scope, and it can
   [name a secret of the tenant](#credentials-that-name-a-secret) whose
   `uses` and `destinations` allow the credential. A bundle sent to the API
   and the `kms.json` of a tenant folder are not affected: `tenant:admin` and

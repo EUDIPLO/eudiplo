@@ -188,10 +188,16 @@ export class WebhookEndpointShowComponent implements OnInit {
       .resume(endpoint.id)
       .then(async ({ resumed, pending }) => {
         const again = `${countEvents(pending)} ${pending === 1 ? 'is' : 'are'} pending again.`;
-        this.snackBar.open(resumed ? `Deliveries resumed. ${again}` : again, 'Close', {
-          duration: 5000,
-        });
         await this.loadDelivery(endpoint.id);
+        // The backend leaves out the events the caller may not redeliver.
+        const failed = this.delivery?.events.failed ?? 0;
+        const stay = failed === 1 ? 'stays' : 'stay';
+        const left = failed
+          ? ` ${countEvents(failed)} ${stay} failed. An account limited to some configurations resends only their events.`
+          : '';
+        this.snackBar.open((resumed ? 'Deliveries resumed. ' : '') + again + left, 'Close', {
+          duration: left ? 10000 : 5000,
+        });
         // The banner with the focused Resume button is gone.
         focusAfterRenderIfLost(this.injector, () => this.deliveryHeading?.nativeElement);
       })
