@@ -32,7 +32,11 @@ import { TrustListInUseDto } from "./dto/trust-list-in-use.dto.js";
 import { TrustListCreateSchema } from "./schemas/trust-list.schema.js";
 import { TrustListService } from "./trustlist.service.js";
 
-/** Fields a GET response adds to the trust list (tenant, generated list). */
+/**
+ * Fields a create or update ignores, so that a client can send a response back.
+ * No response holds `keyChain`, which only the documented type has, or
+ * `tenant`, which the create response of 11.0.0 had.
+ */
 const readOnly = [
     "tenantId",
     "tenant",
