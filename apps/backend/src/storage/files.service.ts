@@ -220,10 +220,13 @@ export class FilesService {
     /**
      * Deletes all files associated with a specific tenant
      * @param tenantId The ID of the tenant whose files should be deleted.
+     * @param beforeRows Called when the stored objects are gone; keeps the
+     * rows by throwing.
      */
-    async deleteByTenant(tenantId: string) {
+    async deleteByTenant(tenantId: string, beforeRows?: () => Promise<void>) {
         const files = await this.fileRepository.find({ where: { tenantId } });
         await Promise.all(files.map((file) => this.storage.delete(file.id)));
+        await beforeRows?.();
         await this.fileRepository.delete({ tenantId });
     }
 }

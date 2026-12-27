@@ -521,6 +521,11 @@ mat-icon[mat-card-avatar] {
     color: var(--mat-sys-on-surface);
     font-weight: 500;
   }
+
+  a {
+    color: var(--mat-sys-primary);
+    text-decoration: underline;
+  }
 }
 
 // Key figures

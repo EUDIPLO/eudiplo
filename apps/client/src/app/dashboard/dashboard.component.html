@@ -283,7 +283,7 @@
                       <p>Configure your issuer identity</p>
                     </div>
                     @if (!dashboardService.hasIssuanceConfig) {
-                      <a matButton="tonal" routerLink="/issuance-config">
+                      <a matButton="tonal" routerLink="/issuance-config/edit">
                         <mat-icon>settings</mat-icon> Configure
                       </a>
                     }
@@ -414,6 +414,9 @@
           <span>
             @if (dashboardService.canOfferIssuance && dashboardService.issueReadinessReason) {
               Issuance is blocked: <strong>{{ dashboardService.issueReadinessReason }}</strong>.
+              @if (dashboardService.offersIssuerSettingsLink) {
+                <a routerLink="/issuance-config/edit">Configure issuer settings</a>
+              }
             }
             @if (
               dashboardService.canReadPresentationConfigs && dashboardService.verifyReadinessReason

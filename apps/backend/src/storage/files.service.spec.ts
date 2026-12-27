@@ -152,5 +152,12 @@ describe("FilesService.deleteByTenant", () => {
 
         expect(rows.delete).toHaveBeenCalledTimes(2);
         expect(readdirSync(baseDir)).toEqual([]);
+
+        await expect(
+            service.deleteByTenant("acme", async () => {
+                throw new Error("superseded");
+            }),
+        ).rejects.toThrow("superseded");
+        expect(rows.delete).toHaveBeenCalledTimes(2);
     });
 });
