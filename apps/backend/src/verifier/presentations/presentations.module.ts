@@ -8,6 +8,9 @@ import {
     EVENT_RECORDER,
     type EventRecorder,
 } from "../../event-register/ports/event-recorder.js";
+import { configurationsOf } from "../../issuer/configuration/webhook-endpoint/adapters/configuration-webhook-endpoint-references.js";
+import { WebhookEndpointModule } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
+import { provideWebhookEndpointReferenceSource } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { provideTrustListReferenceSource } from "../../issuer/trust-list/trust-list-reference-source.provider.js";
 import { TrustListModule } from "../../issuer/trust-list/trustlist.module.js";
 import { provideFederationTrustAnchorReferenceSource } from "../../trust/federation-trust-anchor/adapters/federation-trust-anchor-reference-source.provider.js";
@@ -59,6 +62,7 @@ export const verifyPresentationResponseProvider: Provider = {
         TypeOrmModule.forFeature([PresentationConfig]),
         AuditLogModule,
         TrustListModule,
+        WebhookEndpointModule,
         TrustModule,
         FederationTrustAnchorModule,
         WebhookModule,
@@ -76,6 +80,10 @@ export const verifyPresentationResponseProvider: Provider = {
         provideFederationTrustAnchorReferenceSource(
             TypeOrmPresentationConfigFederationTrustAnchorReferences,
             PresentationConfig,
+        ),
+        provideWebhookEndpointReferenceSource(
+            PresentationConfig,
+            configurationsOf("presentation"),
         ),
         provideKeyChainReferenceSource(
             TypeOrmPresentationConfigKeyChainReferences,

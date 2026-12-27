@@ -7,7 +7,6 @@ import {
     NotFoundException,
     Optional,
 } from "@nestjs/common";
-import { decodeJwt } from "jose";
 import { MetricService, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
@@ -121,12 +120,23 @@ import {
     verifyChainedAsDpopProof,
 } from "../shared/index.js";
 import {
+    assertDiscoveryDocument,
+    UpstreamSignInRefused,
+    verifiedAccessTokenClaims,
+    verifiedIdTokenClaims,
+} from "./application/verify-upstream-tokens.js";
+import {
     OIDC_DISCOVERY_RESOLVER,
     type OidcDiscoveryDocument,
     type OidcDiscoveryResolver,
 } from "./ports/oidc-discovery-resolver.js";
 import {
+    OIDC_KEY_RESOLVER,
+    type OidcKeyResolver,
+} from "./ports/oidc-key-resolver.js";
+import {
     OIDC_TOKEN_EXCHANGER,
+    type OidcTokenExchangeResult,
     type OidcTokenExchanger,
 } from "./ports/oidc-token-exchanger.js";
 
@@ -187,6 +197,8 @@ export class ChainedAsService {
         private readonly oidcDiscoveryResolver: OidcDiscoveryResolver,
         @Inject(OIDC_TOKEN_EXCHANGER)
         private readonly oidcTokenExchanger: OidcTokenExchanger,
+        @Inject(OIDC_KEY_RESOLVER)
+        private readonly oidcKeyResolver: OidcKeyResolver,
         private readonly keyChainService: KeyChainService,
         private readonly createSession: CreateSession,
         private readonly sessionStore: SessionStore,
@@ -323,6 +335,7 @@ export class ChainedAsService {
     /**
      * Fetch the OIDC discovery document from an upstream provider.
      * Results are cached for 5 minutes.
+     * @throws UpstreamSignInRefused if the document is not the issuer's
      */
     async getUpstreamDiscovery(
         tenantId: string,
@@ -373,6 +386,7 @@ export class ChainedAsService {
 
             try {
                 const doc = await this.oidcDiscoveryResolver.resolve(issuer);
+                assertDiscoveryDocument(doc, issuer);
                 // Cache for 5 minutes
                 this.discoveryCache.set(issuer, {
                     doc,
@@ -382,6 +396,8 @@ export class ChainedAsService {
 
                 return doc;
             } catch (error) {
+                // The provider answered: an older document does not replace it.
+                if (error instanceof UpstreamSignInRefused) throw error;
                 if (cached && now - cached.fetchedAt <= 60 * 60 * 1000) {
                     this.discoveryStaleCounter?.add(1, { issuer });
                     this.logger.warn(
@@ -650,10 +666,16 @@ export class ChainedAsService {
         }
 
         // Fetch upstream discovery
-        const discovery = await this.getUpstreamDiscovery(
-            tenantId,
-            config.upstream.issuer,
-        );
+        let discovery: OidcDiscoveryDocument;
+        try {
+            discovery = await this.getUpstreamDiscovery(
+                tenantId,
+                config.upstream.issuer,
+            );
+        } catch (error) {
+            if (!(error instanceof UpstreamSignInRefused)) throw error;
+            return this.endFailedSignIn(session, error);
+        }
 
         // Generate state, nonce, and PKCE for upstream request
         const upstreamState = randomUUID();
@@ -741,6 +763,34 @@ export class ChainedAsService {
         );
     }
 
+    /** Ends the authorization; the wallet does not learn the reason. */
+    private async endFailedSignIn(
+        session: ChainedAsSession,
+        error: unknown,
+    ): Promise<string> {
+        const refused = error instanceof UpstreamSignInRefused;
+        const reason = error instanceof Error ? error.message : String(error);
+        if (refused)
+            this.logger.warn(
+                `Refused the upstream sign-in of tenant ${session.tenantId}: ${reason}`,
+            );
+        else this.logger.error("Failed to exchange code at upstream", error);
+        const ended = await this.sessionRepository.expireIfStatus(
+            session.tenantId,
+            session.id,
+            session.status,
+        );
+        if (ended) this.logUpstreamFailure(session, reason);
+        return buildAuthorizationErrorRedirect(
+            session.redirectUri,
+            "server_error",
+            refused
+                ? "The sign-in at the upstream provider could not be verified"
+                : "Failed to exchange code with upstream provider",
+            session.walletState,
+        );
+    }
+
     /**
      * Exchange authorization code with upstream OIDC provider.
      */
@@ -750,7 +800,7 @@ export class ChainedAsService {
         config: ChainedAsConfig,
         discovery: OidcDiscoveryDocument,
         callbackUrl: string,
-    ): Promise<void> {
+    ): Promise<OidcTokenExchangeResult> {
         const upstream = config.upstream!;
         const use = (destination: string) =>
             upstreamClientSecretUse(session.tenantId, destination);
@@ -771,7 +821,7 @@ export class ChainedAsService {
                 )
             ).reveal();
         }
-        const tokens = await this.oidcTokenExchanger.exchange({
+        return this.oidcTokenExchanger.exchange({
             tokenEndpoint: discovery.token_endpoint,
             code,
             redirectUri: callbackUrl,
@@ -779,21 +829,44 @@ export class ChainedAsService {
             clientSecret,
             codeVerifier: session.upstreamCodeVerifier,
         });
+    }
 
-        if (tokens.idToken) {
-            session.upstreamIdTokenClaims = decodeJwt(tokens.idToken) as Record<
-                string,
-                unknown
-            >;
+    /**
+     * Keeps the claims of the upstream tokens that pass the checks.
+     * @throws UpstreamSignInRefused if the ID token does not
+     */
+    private async keepUpstreamClaims(
+        session: ChainedAsSession,
+        tokens: OidcTokenExchangeResult,
+        upstream: NonNullable<ChainedAsConfig["upstream"]>,
+        discovery: OidcDiscoveryDocument,
+    ): Promise<void> {
+        const checks = {
+            issuer: upstream.issuer,
+            clientId: upstream.clientId,
+            keys: this.oidcKeyResolver.keysAt(discovery.jwks_uri),
+            clockToleranceSeconds: this.cryptoService.allowedSkewInSeconds,
+        };
+        const idTokenClaims = await verifiedIdTokenClaims(
+            tokens.idToken,
+            session.upstreamNonce,
+            checks,
+        );
+        const accessToken = await verifiedAccessTokenClaims(
+            tokens.accessToken,
+            idTokenClaims.sub,
+            checks,
+        );
+        if (accessToken.ignored) {
+            const note = `Claims of the upstream access token are not used: ${accessToken.ignored}`;
+            this.logger.warn(`${note} (tenant ${session.tenantId})`);
+            this.sessionLog.logNote(
+                { sessionId: session.issuerState, tenantId: session.tenantId },
+                note,
+            );
         }
-
-        try {
-            session.upstreamAccessTokenClaims = decodeJwt(
-                tokens.accessToken,
-            ) as Record<string, unknown>;
-        } catch {
-            session.upstreamAccessTokenClaims = {};
-        }
+        session.upstreamIdTokenClaims = idTokenClaims;
+        session.upstreamAccessTokenClaims = accessToken.claims ?? {};
     }
 
     /**
@@ -840,37 +913,35 @@ export class ChainedAsService {
                 "Upstream OIDC provider not configured",
             );
         }
-        const discovery = await this.getUpstreamDiscovery(
-            tenantId,
-            config.upstream.issuer,
-        );
         const callbackUrl = `${this.getChainedAsBaseUrl(tenantId)}/callback`;
 
+        let discovery: OidcDiscoveryDocument;
         try {
-            await this.exchangeUpstreamCode(
+            discovery = await this.getUpstreamDiscovery(
+                tenantId,
+                config.upstream.issuer,
+            );
+        } catch (error) {
+            if (!(error instanceof UpstreamSignInRefused)) throw error;
+            return this.endFailedSignIn(session, error);
+        }
+
+        try {
+            const tokens = await this.exchangeUpstreamCode(
                 session,
                 code,
                 config,
                 discovery,
                 callbackUrl,
             );
-        } catch (err) {
-            this.logger.error("Failed to exchange code at upstream", err);
-            this.logUpstreamFailure(
+            await this.keepUpstreamClaims(
                 session,
-                err instanceof Error ? err.message : String(err),
+                tokens,
+                config.upstream,
+                discovery,
             );
-            await this.sessionRepository.expireIfStatus(
-                session.tenantId,
-                session.id,
-                session.status,
-            );
-            return buildAuthorizationErrorRedirect(
-                session.redirectUri,
-                "server_error",
-                "Failed to exchange code with upstream provider",
-                session.walletState,
-            );
+        } catch (err) {
+            return this.endFailedSignIn(session, err);
         }
 
         // Generate our authorization code for the wallet
@@ -1305,23 +1376,17 @@ export class ChainedAsService {
 }
 
 /**
- * The upstream identity of a chained session: its ID token and access token
- * claims, the ID token's taking precedence. `undefined` without either.
+ * The upstream identity of a chained session: the user of its ID token, with
+ * the claims of the access token added. `undefined` without an ID token.
  */
-function upstreamIdentity(
-    chainedSession: ChainedAsSession,
-): AuthorizationIdentity | undefined {
-    if (
-        !chainedSession.upstreamIdTokenClaims &&
-        !chainedSession.upstreamAccessTokenClaims
-    ) {
-        return undefined;
-    }
-    const idClaims = chainedSession.upstreamIdTokenClaims ?? {};
-    const accessClaims = chainedSession.upstreamAccessTokenClaims ?? {};
+function upstreamIdentity({
+    upstreamIdTokenClaims: idClaims,
+    upstreamAccessTokenClaims: accessClaims,
+}: ChainedAsSession): AuthorizationIdentity | undefined {
+    if (!idClaims) return undefined;
     return {
-        iss: (idClaims.iss as string) ?? (accessClaims.iss as string) ?? "",
-        sub: (idClaims.sub as string) ?? (accessClaims.sub as string) ?? "",
+        iss: (idClaims.iss as string) ?? "",
+        sub: (idClaims.sub as string) ?? "",
         token_claims: {
             ...accessClaims,
             ...idClaims, // ID token claims take precedence

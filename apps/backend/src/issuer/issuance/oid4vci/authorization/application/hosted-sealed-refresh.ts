@@ -45,7 +45,7 @@ export class HostedSealedRefresh {
         private readonly sealer: RefreshTokenSealer,
         private readonly claims: Pick<
             ResolveSealedClaims,
-            "execute" | "requiresApproval"
+            "execute" | "markedEndpoint" | "requiresApproval"
         >,
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly createSession: Pick<CreateSession, "execute">,
@@ -129,6 +129,10 @@ export class HostedSealedRefresh {
                 {
                     dpopJkt: session.dpopJkt,
                     walletInstanceStatus: grant.wis,
+                    webhookEndpointId: await this.claims.markedEndpoint(
+                        grant.tid,
+                        grant.wh,
+                    ),
                 },
                 new Date(Date.now() + accessTokenLifetimeSeconds * 1000),
             ),
@@ -192,7 +196,7 @@ export class HostedSealedRefresh {
             tid: input.tenantId,
             srv: input.server,
             exp: Math.floor(input.expiresAt.getTime() / 1000),
-            ...sealedGrantContext(issuance),
+            ...sealedGrantContext(issuance, sealed),
             ...(issuance.walletInstanceStatus
                 ? { wis: issuance.walletInstanceStatus }
                 : {}),

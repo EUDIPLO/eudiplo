@@ -10,7 +10,10 @@ import type { CredentialWalletUnit } from "../issuer/status-list/entities/creden
 import type { StatusListEntity } from "../issuer/status-list/entities/status-list.entity.js";
 import type { StatusMapping } from "../issuer/status-list/entities/status-mapping.entity.js";
 import type { TrustListVersion } from "../issuer/trust-list/entities/trust-list-version.entity.js";
-import type { BEARER_FIELDS } from "../session/domain/session-read-view.js";
+import type {
+    BEARER_FIELDS,
+    INTERNAL_FIELDS,
+} from "../session/domain/session-read-view.js";
 import type { LegalHold } from "../session/entities/legal-hold.entity.js";
 import type { Session } from "../session/entities/session.entity.js";
 import type { SessionLogEntry } from "../session/entities/session-log-entry.entity.js";
@@ -154,8 +157,12 @@ export const SESSION_COLUMNS = {
 > &
     // Fails to compile while a value of `BEARER_FIELDS`, which
     // `GET /api/session/{id}` hides from readers because whoever holds it
-    // can take over the flow, is exported.
-    Record<(typeof BEARER_FIELDS)[number], "omit">;
+    // can take over the flow, or of `INTERNAL_FIELDS`, which it returns to
+    // no client, is exported.
+    Record<
+        (typeof BEARER_FIELDS)[number] | (typeof INTERNAL_FIELDS)[number],
+        "omit"
+    >;
 
 /**
  * A line of `sessions.jsonl`. Webhook API keys are write-only; the

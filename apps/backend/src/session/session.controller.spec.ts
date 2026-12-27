@@ -3,7 +3,7 @@ import { METHOD_METADATA } from "@nestjs/common/constants.js";
 import { describe, expect, it, vi } from "vitest";
 import { rolesAllow } from "../../test/roles-guard.js";
 import { NOT_CHANGED } from "../audit-log/audited.decorator.js";
-import { Role } from "../auth/roles/role.enum.js";
+import { effectiveRoles, Role } from "../auth/roles/role.enum.js";
 import type { TokenPayload } from "../auth/token.decorator.js";
 import type { StatusListService } from "../issuer/status-list/status-list.service.js";
 import { ConflictError } from "../shared/domain/conflict-error.js";
@@ -315,6 +315,33 @@ describe("SessionController", () => {
                 expect(session.requestUrl !== undefined).toBe(full);
                 expect(session.credentialPayload?.tx_code !== undefined).toBe(
                     full,
+                );
+            },
+        );
+
+        it.each([
+            [[Role.PresentationRequest]],
+            [[Role.Presentations]],
+            [[Role.TenantAdmin]],
+            [[Role.SessionsRead]],
+        ])(
+            "never returns the private response key to a client with %j",
+            async (roles) => {
+                const { controller, sessions } = createController();
+                sessions.getForReader.mockResolvedValue({
+                    id: "session-1",
+                    requestId: "pid",
+                    responseEncryptionPrivateJwk: { kty: "EC", d: "private" },
+                });
+
+                const session = await controller.getSession(
+                    "session-1",
+                    token(effectiveRoles(roles) as Role[]),
+                );
+
+                expect(session.id).toBe("session-1");
+                expect(session).not.toHaveProperty(
+                    "responseEncryptionPrivateJwk",
                 );
             },
         );

@@ -1,3 +1,4 @@
+import type { ConfigurationSide } from "../../../shared/domain/configuration-side.js";
 import { ConflictError } from "../../../shared/domain/conflict-error.js";
 
 /** A managed trust list that configurations of its tenant may reference. */
@@ -21,6 +22,15 @@ export function isTrustListReferenceKind(
 ): kind is TrustListReferenceKind {
     return (TRUST_LIST_REFERENCE_KINDS as readonly string[]).includes(kind);
 }
+
+/** The side each kind of configuration belongs to. */
+export const TRUST_LIST_REFERENCE_SIDES: Readonly<
+    Record<TrustListReferenceKind, ConfigurationSide>
+> = {
+    PresentationConfig: "presentation",
+    CredentialConfig: "issuance",
+    IssuanceConfig: "issuance",
+};
 
 /** A configuration of the list's tenant that references the list. */
 export interface TrustListReference {

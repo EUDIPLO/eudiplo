@@ -167,7 +167,7 @@ export class OutboundUrlPolicyService {
             const { signal } = options;
             if (signal) {
                 const abort = () =>
-                    fail(new Error(`Outbound request to ${url} was aborted`));
+                    fail(new Error("Outbound request was aborted"));
                 if (signal.aborted) abort();
                 signal.addEventListener("abort", abort, { once: true });
                 request.on("close", () =>
@@ -181,10 +181,16 @@ export class OutboundUrlPolicyService {
     /**
      * {@link get} that follows up to `maxRedirects` redirects. Every hop goes
      * through {@link get}, so a public URL cannot redirect to a blocked target.
+     *
+     * @param options.sameOriginRedirects refuse a redirect to another origin
+     * than that of `url`, before it is requested
      */
     async getFollowingRedirects(
         url: string,
-        options: OutboundGetOptions & { maxRedirects: number },
+        options: OutboundGetOptions & {
+            maxRedirects: number;
+            sameOriginRedirects?: boolean;
+        },
     ): Promise<OutboundFinalResponse> {
         let currentUrl = url;
         for (let hop = 0; hop <= options.maxRedirects; hop++) {
@@ -194,10 +200,15 @@ export class OutboundUrlPolicyService {
             }
             if (!response.location) {
                 throw new BadRequestException(
-                    `Redirect from ${currentUrl} has no location header`,
+                    "Outbound request was redirected without a location header",
                 );
             }
             currentUrl = new URL(response.location, currentUrl).toString();
+            if (options.sameOriginRedirects && !isOnOrigin(currentUrl, [url])) {
+                throw new BadRequestException(
+                    "Outbound request was redirected to another origin",
+                );
+            }
         }
         throw new BadRequestException(
             `Outbound request exceeded ${options.maxRedirects} redirects`,
