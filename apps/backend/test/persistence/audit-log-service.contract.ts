@@ -1,7 +1,10 @@
 import type { ConfigService } from "@nestjs/config";
 import type { DataSource, Repository } from "typeorm";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { AuditActionType } from "../../src/audit-log/audit-action-types.js";
+import {
+    type AuditActionType,
+    PRUNING_GROUPS,
+} from "../../src/audit-log/audit-action-types.js";
 import {
     type AuditLogFilter,
     AuditLogService,
@@ -347,6 +350,12 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             ["session_read", "config_bundle_exported"],
             ["tenant_exported", "config_bundle_exported"],
             ["config_bundle_exported", "event_register_exported"],
+            ["key_chain_exported", "session_deleted"],
+            ["key_chain_exported", "config_resource_exported"],
+            ["session_cancelled", "tenant_exported"],
+            ["credential_status_changed", "access_denied"],
+            ["access_denied", "credential_status_changed"],
+            ["config_bundle_exported", "webhook_event_redelivered"],
         ] as const)(
             "lets a flood of %s push out neither changes nor %s",
             async ([flood, other]) => {
@@ -386,17 +395,33 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
         test.for([
             "config_resource_exported",
             "config_bundle_exported",
+            // What roles that change no configuration may repeat.
+            "session_cancelled",
+            "session_deleted",
+            "credential_status_changed",
+            "bulk_revocation_created",
+            "refresh_grant_revoked",
+            "deferred_transaction_approved",
+            "deferred_transaction_rejected",
+            "webhook_event_redelivered",
+            "webhook_endpoint_resumed",
         ] as const)(
             "lets a flood of %s push out neither an older change nor the export of a key",
             async (flood) => {
                 // The budget of the changes is full, as after any earlier
-                // pruning, and its oldest entry is the export of a key.
+                // pruning, and the oldest entries are the export of a key
+                // and one of the changes.
                 settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 3;
                 await add(
                     "t1",
                     "key_chain_exported",
                     new Date(Date.now() - 10 * DAY),
                     { after: { id: "signing", privateKey: true } },
+                );
+                await add(
+                    "t1",
+                    "tenant_updated",
+                    new Date(Date.now() - 9.5 * DAY),
                 );
                 await add(
                     "t1",
@@ -417,7 +442,7 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
                 await service.pruneOldLogs();
 
                 const remaining = await list("t1");
-                // Of the exports the newest three are kept, and every change.
+                // Of the flood the newest three are kept, and every change.
                 expect(actions(remaining)).toEqual([
                     "audit_log_pruned",
                     flood,
@@ -425,12 +450,13 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
                     flood,
                     "kms_config_updated",
                     "client_created",
+                    "tenant_updated",
                     "key_chain_exported",
                 ]);
                 expect(
                     remaining.slice(1, 4).map((entry) => entry.actorId),
                 ).toEqual(["flood-2", "flood-3", "flood-4"]);
-                expect(remaining[6].after).toEqual({
+                expect(remaining[7].after).toEqual({
                     id: "signing",
                     privateKey: true,
                 });
@@ -438,7 +464,7 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
                     after: { deletedEntries: 3, maxEntriesPerTenant: 3 },
                 });
 
-                // One more export before each of the next runs: each run
+                // One more of the flood before each of the next runs: each run
                 // writes a record, and no record takes the place of a change.
                 for (let run = 0; run < 4; run++) {
                     await add("t1", flood, new Date());
@@ -453,6 +479,7 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
                 ).toEqual([
                     "kms_config_updated",
                     "client_created",
+                    "tenant_updated",
                     "key_chain_exported",
                 ]);
                 expect(later.filter((action) => action === flood)).toHaveLength(
@@ -462,6 +489,28 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
                 expect(await pruned("t1")).toHaveLength(3);
             },
         );
+
+        test("keeps every group its own entries, and protects a type no group names", async () => {
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 1;
+            // A type added to the catalog, but to no group.
+            const added = "brand_new_changed" as AuditActionType;
+            await add("t1", added, new Date(Date.now() - 9 * DAY));
+            for (const actionType of PRUNING_GROUPS.flat()) {
+                await add("t1", actionType, new Date(Date.now() - DAY));
+            }
+
+            await service.pruneOldLogs();
+
+            const remaining = actions(await list("t1"));
+            expect(remaining).toContain(added);
+            // One entry of each group, the change and the record of the run.
+            expect(remaining).toHaveLength(PRUNING_GROUPS.length + 2);
+            for (const group of PRUNING_GROUPS) {
+                expect(
+                    remaining.filter((action) => group.includes(action)),
+                ).toHaveLength(1);
+            }
+        });
 
         test("keeps the newest entries per tenant, and the record apart from them", async () => {
             settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 3;

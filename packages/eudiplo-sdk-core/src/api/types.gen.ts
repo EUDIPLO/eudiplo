@@ -737,7 +737,7 @@ export type AuditLogRetentionResponseDto = {
      */
     retentionDays: number;
     /**
-     * Only this many of a tenant's newest entries are kept in each of four groups: access entries, exports of the event register and the tenant, exports of configuration, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.
+     * Only this many of a tenant's newest entries are kept in each of six groups: access entries, exports of the event register and the tenant, exports of configuration, exports of key chains, actions on sessions, credentials and webhook deliveries, and all other entries. The records of pruning runs (`audit_log_pruned`) are kept apart from them, up to the same number. 0 means no count limit.
      */
     maxEntriesPerTenant: number;
 };
@@ -6582,7 +6582,7 @@ export type LegalHold = {
 
 export type CreateLegalHoldDto = {
     /**
-     * The session to hold. Name exactly one of sessionId or reference.
+     * The ID of the session to hold. Name exactly one of sessionId or reference.
      */
     sessionId?: string;
     /**
@@ -12179,6 +12179,10 @@ export type LegalHoldControllerCreateData = {
 };
 
 export type LegalHoldControllerCreateErrors = {
+    /**
+     * The sessionId is not a UUID, or not exactly one of sessionId and reference is named
+     */
+    400: unknown;
     /**
      * No session with this sessionId in the tenant
      */
