@@ -59,6 +59,12 @@ export interface RecordAuditLogInput {
     requestMeta?: AuditLogRequestMeta;
 }
 
+/** The entries of one tenant: the current one with the ID, or those before it. */
+interface AuditLogOwner {
+    tenantId: string;
+    formerTenant: boolean;
+}
+
 @Injectable()
 export class AuditLogService {
     private readonly logger = new Logger(AuditLogService.name);
@@ -70,6 +76,13 @@ export class AuditLogService {
     ) {}
 
     async record(input: RecordAuditLogInput): Promise<void> {
+        await this.save(input, false);
+    }
+
+    private async save(
+        input: RecordAuditLogInput,
+        formerTenant: boolean,
+    ): Promise<void> {
         await this.auditLogRepository.save({
             tenantId: input.tenantId,
             actionType: input.actionType,
@@ -80,7 +93,24 @@ export class AuditLogService {
             before: input.before,
             after: input.after,
             requestId: input.requestMeta?.requestId,
+            formerTenant,
         });
+    }
+
+    /** Whether any entry names the tenant ID, of whichever tenant had it. */
+    hasEntries(tenantId: string): Promise<boolean> {
+        return this.auditLogRepository.existsBy({ tenantId });
+    }
+
+    /**
+     * Marks the entries of the ID as those of a deleted tenant, before a new
+     * tenant gets the ID. They are kept, but the new tenant cannot read them.
+     */
+    async setAsideFormerTenant(tenantId: string): Promise<void> {
+        await this.auditLogRepository.update(
+            { tenantId, formerTenant: false },
+            { formerTenant: true },
+        );
     }
 
     /**
@@ -181,13 +211,16 @@ export class AuditLogService {
         }
         const tenants = await this.auditLogRepository
             .createQueryBuilder("log")
-            .select("DISTINCT log.tenantId", "tenantId")
-            .getRawMany<{ tenantId: string }>();
+            .select("log.tenantId", "tenantId")
+            .addSelect("log.formerTenant", "formerTenant")
+            .distinct(true)
+            // SQLite returns 0 and 1.
+            .getRawMany<{ tenantId: string; formerTenant: boolean | number }>();
 
         let total = 0;
-        for (const { tenantId } of tenants) {
+        for (const { tenantId, formerTenant } of tenants) {
             total += await this.pruneTenant(
-                tenantId,
+                { tenantId, formerTenant: Boolean(formerTenant) },
                 retentionDays,
                 cutoff,
                 maxEntriesPerTenant,
@@ -200,7 +233,7 @@ export class AuditLogService {
 
     /** Apply both limits to one tenant; returns the counted deletions. */
     private async pruneTenant(
-        tenantId: string,
+        owner: AuditLogOwner,
         retentionDays: number,
         cutoff: Date | undefined,
         maxEntries: number,
@@ -210,12 +243,12 @@ export class AuditLogService {
 
         if (cutoff) {
             await this.auditLogRepository.delete({
-                tenantId,
+                ...owner,
                 actionType: PRUNING_RECORD_ACTION_TYPE,
                 timestamp: LessThan(cutoff),
             });
             const result = await this.auditLogRepository.delete({
-                tenantId,
+                ...owner,
                 timestamp: LessThan(cutoff),
             });
             if (result.affected) {
@@ -232,7 +265,7 @@ export class AuditLogService {
             ];
             for (const actionType of budgets) {
                 const overLimit = await this.deleteAllButNewest(
-                    { tenantId, actionType },
+                    { ...owner, actionType },
                     maxEntries,
                 );
                 if (overLimit > 0) {
@@ -245,18 +278,21 @@ export class AuditLogService {
             // would take the place of a change. The record of this run
             // takes one place, so the next run finds them within the limit.
             await this.deleteAllButNewest(
-                { tenantId, actionType: PRUNING_RECORD_ACTION_TYPE },
+                { ...owner, actionType: PRUNING_RECORD_ACTION_TYPE },
                 deleted > 0 ? maxEntries - 1 : maxEntries,
             );
         }
 
         if (deleted > 0) {
-            await this.record({
-                tenantId,
-                actionType: PRUNING_RECORD_ACTION_TYPE,
-                actor: { type: "system", display: "Audit log retention" },
-                after: { deletedEntries: deleted, ...applied },
-            });
+            await this.save(
+                {
+                    tenantId: owner.tenantId,
+                    actionType: PRUNING_RECORD_ACTION_TYPE,
+                    actor: { type: "system", display: "Audit log retention" },
+                    after: { deletedEntries: deleted, ...applied },
+                },
+                owner.formerTenant,
+            );
         }
         return deleted;
     }
@@ -310,7 +346,7 @@ export interface AuditLogRetention {
 }
 
 /**
- * The query for a filter, always scoped to the tenant: one condition, or
+ * The query for a filter, always scoped to the current tenant with the ID: one condition, or
  * several of which one must match (for `q`). `undefined` when the filter
  * cannot match anything, such as an action type that does not belong to the
  * requested object type.
@@ -322,7 +358,10 @@ function whereFor(
     | FindOptionsWhere<AuditLogEntity>
     | FindOptionsWhere<AuditLogEntity>[]
     | undefined {
-    const where: FindOptionsWhere<AuditLogEntity> = { tenantId };
+    const where: FindOptionsWhere<AuditLogEntity> = {
+        tenantId,
+        formerTenant: false,
+    };
 
     let actionTypes = filter.actionType;
     if (filter.objectType) {

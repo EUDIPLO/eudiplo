@@ -78,9 +78,17 @@ describe("AuditLogService pruning in batches", () => {
         }
         const repository = {
             createQueryBuilder: () => ({
-                select: () => ({
-                    getRawMany: () => Promise.resolve([{ tenantId: "t1" }]),
-                }),
+                select() {
+                    return this;
+                },
+                addSelect() {
+                    return this;
+                },
+                distinct() {
+                    return this;
+                },
+                getRawMany: () =>
+                    Promise.resolve([{ tenantId: "t1", formerTenant: 0 }]),
             }),
             find,
             delete: vi.fn().mockResolvedValue({ affected }),

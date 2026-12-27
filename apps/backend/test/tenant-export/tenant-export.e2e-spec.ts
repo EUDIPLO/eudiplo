@@ -16,6 +16,7 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { AuditLogEntity } from "../../src/audit-log/entities/audit-log.entity.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { CredentialWalletUnit } from "../../src/issuer/status-list/entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
@@ -421,5 +422,60 @@ describe("Tenant export", () => {
             .trustLocalhost()
             .set("Authorization", `Bearer ${auditorToken}`)
             .expect(400);
+    });
+
+    test("leaves out the audit log of a deleted tenant that had the ID", async () => {
+        const root = await api()
+            .post("/api/oauth2/token")
+            .trustLocalhost()
+            .send({
+                grant_type: "client_credentials",
+                client_id: process.env.AUTH_CLIENT_ID,
+                client_secret: process.env.AUTH_CLIENT_SECRET,
+            })
+            .expect(201);
+        const create = () =>
+            getTenantAdminToken(
+                app,
+                process.env.AUTH_CLIENT_ID!,
+                process.env.AUTH_CLIENT_SECRET!,
+                "reused",
+            );
+        const auditLogOf = async (token: string) =>
+            (await filesOf(await download(token, "?variant=audit")))
+                .get("audit-log.jsonl")!
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line));
+        const actionsOf = (entries: { actionType: string }[]) =>
+            entries.map((entry) => entry.actionType).sort();
+
+        const old = await create();
+        await clientToken(app, old, "reused-shop", [Role.AuditRead]);
+        expect(actionsOf(await auditLogOf(old))).toEqual([
+            "client_created",
+            "tenant_created",
+            "tenant_exported",
+        ]);
+        await api()
+            .delete("/tenant/reused")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${root.body.access_token}`)
+            .expect(204);
+
+        const entries = await auditLogOf(await create());
+
+        expect(actionsOf(entries)).toEqual([
+            "tenant_created",
+            "tenant_exported",
+        ]);
+        expect(entries[0]).not.toHaveProperty("formerTenant");
+        // The old entries stay in the database.
+        expect(
+            await app
+                .get(DataSource)
+                .getRepository(AuditLogEntity)
+                .countBy({ tenantId: "reused", formerTenant: true }),
+        ).toBe(4);
     });
 });

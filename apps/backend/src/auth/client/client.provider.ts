@@ -67,11 +67,28 @@ export abstract class ClientsProvider {
      */
     abstract getClientById(clientId: string): Promise<ClientData | null>;
 
+    /**
+     * @param options.newSecret - Give a client that already exists a new
+     * secret when `dto` has none, before it gets its roles, so that whoever
+     * holds the old one gets nothing.
+     */
     abstract addClient(
         tenantId: string,
         dto: CreateClient,
+        options?: { newSecret?: boolean },
     ): Promise<CreatedClient>;
     abstract removeClient(tenantId: string, clientId: string): Promise<void>;
+
+    /**
+     * Deletes the accounts of a tenant that the identity provider holds and
+     * that would outlive the tenant's rows, so that a tenant created later
+     * with the same ID does not admit them. Can be repeated after a failure.
+     * @returns How many accounts were removed; 0 where the database holds all
+     */
+    abstract removeTenantClients(tenantId: string): Promise<number>;
+
+    /** How many accounts the identity provider holds for the tenant ID. */
+    abstract countTenantClients(tenantId: string): Promise<number>;
 
     /**
      * Fails when EUDIPLO cannot create clients, so that a caller such as

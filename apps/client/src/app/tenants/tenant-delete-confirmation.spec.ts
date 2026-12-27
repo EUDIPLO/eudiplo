@@ -4,19 +4,36 @@ import { confirmTenantDelete, tenantDeleteQuestion } from './tenant-delete-confi
 
 describe('tenantDeleteQuestion', () => {
   it('names the tenant by name and ID, says what is deleted and asks for the ID', () => {
-    const question = tenantDeleteQuestion({ id: 'acme', name: 'ACME Corp' });
+    const question = tenantDeleteQuestion({ id: 'acme', name: 'ACME Corp' }, null);
 
     expect(question).toMatch(/^Delete tenant "ACME Corp" \(acme\) and all its data\?/);
     expect(question).toContain('key chains, configurations, API clients, sessions');
+    expect(question).toContain('With Keycloak, the accounts');
     expect(question).toContain('This cannot be undone.');
     expect(question).toMatch(/Type the tenant ID "acme" to confirm\.$/);
   });
 
   it('names a tenant whose name is its ID once', () => {
-    expect(tenantDeleteQuestion({ id: 'acme', name: 'acme' })).toMatch(
+    expect(tenantDeleteQuestion({ id: 'acme', name: 'acme' }, null)).toMatch(
       /^Delete tenant "acme" and all its data\?/
     );
   });
+
+  it.each([
+    ['builtin', false, false],
+    ['keycloak', true, false],
+    ['generic', false, true],
+  ] as const)(
+    'with auth mode %s says what happens at the identity provider',
+    (mode, keycloak, claim) => {
+      const question = tenantDeleteQuestion({ id: 'acme' }, mode);
+
+      expect(question.includes('deleted in Keycloak')).toBe(keycloak);
+      expect(question.includes('remove the claim there')).toBe(claim);
+      expect(question.includes('configurations, API clients')).toBe(!claim);
+      expect(question).toContain('This cannot be undone.');
+    }
+  );
 });
 
 describe('confirmTenantDelete', () => {
@@ -30,14 +47,14 @@ describe('confirmTenantDelete', () => {
   it('confirms when the ID is typed, also with surrounding spaces', () => {
     vi.stubGlobal('prompt', () => ' acme ');
 
-    expect(confirmTenantDelete(snackBar() as never, tenant)).toBe(true);
+    expect(confirmTenantDelete(snackBar() as never, tenant, 'builtin')).toBe(true);
   });
 
   it('does not confirm a cancel, and says nothing', () => {
     vi.stubGlobal('prompt', () => null);
     const bar = snackBar();
 
-    expect(confirmTenantDelete(bar as never, tenant)).toBe(false);
+    expect(confirmTenantDelete(bar as never, tenant, 'builtin')).toBe(false);
     expect(bar.open).not.toHaveBeenCalled();
   });
 
@@ -45,7 +62,7 @@ describe('confirmTenantDelete', () => {
     vi.stubGlobal('prompt', () => 'ACME Corp');
     const bar = snackBar();
 
-    expect(confirmTenantDelete(bar as never, tenant)).toBe(false);
+    expect(confirmTenantDelete(bar as never, tenant, 'builtin')).toBe(false);
     expect(bar.open.mock.lastCall?.[0]).toBe(
       'The ID you typed is not "acme". The tenant was not deleted.'
     );

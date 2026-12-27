@@ -16,6 +16,7 @@ import {
 } from '@eudiplo/sdk-core';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { LoadErrorComponent } from '../../common/load-error.component';
+import { FrontendConfigService } from '../../services/frontend-config.service';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -75,7 +76,10 @@ export class TenantListComponent implements OnInit {
   /** The tenant whose delete request runs; no other delete starts meanwhile. */
   deletingId?: string;
 
-  constructor(private snackBar: MatSnackBar) {}
+  constructor(
+    private snackBar: MatSnackBar,
+    private readonly frontendConfig: FrontendConfigService
+  ) {}
 
   ngOnInit(): void {
     void this.loadTenants();
@@ -177,7 +181,7 @@ export class TenantListComponent implements OnInit {
   /** Deletes the tenant once its ID was typed; one delete at a time. */
   async deleteTenant(tenant: TenantResponseDto): Promise<void> {
     if (this.deletingId !== undefined) return;
-    if (!confirmTenantDelete(this.snackBar, tenant)) return;
+    if (!confirmTenantDelete(this.snackBar, tenant, this.frontendConfig.authMode)) return;
     this.deletingId = tenant.id;
     try {
       await tenantControllerDeleteTenant({ path: { id: tenant.id } });
