@@ -12,14 +12,19 @@ export function issuanceConfigNamesTrustAnchor(
   return issuanceConfigTrustAnchorIds(config).includes(entityId);
 }
 
-/** The `openid_federation` values of the configuration's DCQL credential queries. */
+/**
+ * The `openid_federation` values of the credential queries in which federation decides trust:
+ * those without an `etsi_tl` entry, as the backend counts them (`federationTrustAnchorIds`).
+ */
 export function presentationConfigTrustAnchorIds(config: PresentationConfig): string[] {
-  return (config.dcql_query?.credentials ?? []).flatMap((credential) =>
-    (credential.trusted_authorities ?? [])
+  return (config.dcql_query?.credentials ?? []).flatMap((credential) => {
+    const authorities = credential.trusted_authorities ?? [];
+    if (authorities.some((authority) => authority.type === 'etsi_tl')) return [];
+    return authorities
       .filter((authority) => authority.type === 'openid_federation')
       .flatMap((authority) => authority.values)
-      .filter((value): value is string => typeof value === 'string')
-  );
+      .filter((value): value is string => typeof value === 'string');
+  });
 }
 
 export function presentationConfigNamesTrustAnchor(

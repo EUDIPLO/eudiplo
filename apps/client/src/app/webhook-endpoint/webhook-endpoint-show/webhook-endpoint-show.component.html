@@ -6,6 +6,7 @@
 
   @if (endpoint) {
     <app-config-ownership-notice kind="WebhookEndpoint" [resourceId]="endpoint.id" />
+    <app-restriction-notice [message]="otherSideNotice" />
 
     <!-- What the endpoint is, and what can be done with it -->
     <mat-card appearance="outlined" class="hero">

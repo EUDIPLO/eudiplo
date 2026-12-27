@@ -31,6 +31,7 @@ import { FormControl } from '@angular/forms';
 import { ApiService } from '../../core';
 import { emailValidators } from '../trust-list-edit/trust-list-electronic-address';
 import { CredentialConfigService } from '../../issuance/credential-config/credential-config.service';
+import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
@@ -45,11 +46,20 @@ import { copyToClipboard } from '../../utils/copy-to-clipboard';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
 import {
   credentialConfigReferencesTrustList,
+  issuanceConfigReferencesTrustList,
+  type WalletProviderTrustListSource,
   presentationConfigReferencesTrustList,
 } from '../trust-list-reference';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
-import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { SHARED_WRITE_ROLES, SIDE_MANAGE_ROLE } from '../../services/resource-roles';
+import {
+  type TrustListReferencesFound,
+  trustListOtherSideReason,
+  trustListUses,
+  trustListUsesBySide,
+} from '../trust-list-other-side';
+import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 interface EntityInfo {
@@ -108,6 +118,7 @@ type TrustListEntity = InternalEntity | ExternalEntity;
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    RestrictionNoticeComponent,
     DocsLinkComponent,
   ],
   templateUrl: './trust-list-show.component.html',
@@ -179,6 +190,7 @@ export class TrustListShowComponent implements OnInit {
   private readonly snackBar = inject(MatSnackBar);
   private readonly apiService = inject(ApiService);
   private readonly credentialConfigService = inject(CredentialConfigService);
+  private readonly issuanceConfigService = inject(IssuanceConfigService);
   private readonly presentationService = inject(PresentationManagementService);
   private readonly frontendConfigService = inject(FrontendConfigService);
   private readonly jwtService = inject(JwtService);
@@ -203,6 +215,10 @@ export class TrustListShowComponent implements OnInit {
   relatedPresentationConfigs: PresentationConfig[] = [];
   relatedPresentationConfigsLoading = false;
   relatedPresentationConfigsFailed = false;
+  /** Whether the issuance configuration checks wallet attestations against the list. */
+  issuanceConfigReferences = false;
+  issuanceConfigLoading = false;
+  issuanceConfigFailed = false;
   /** Set when the list could not be loaded, so the page is not left blank. */
   loadError = '';
   /** True while a delete request runs, so it is not sent twice. */
@@ -233,6 +249,7 @@ export class TrustListShowComponent implements OnInit {
         await Promise.all([
           this.loadRelatedCredentialConfigs(),
           this.loadRelatedPresentationConfigs(),
+          this.loadIssuanceConfigReference(),
         ]);
       },
       (error) => {
@@ -344,26 +361,71 @@ export class TrustListShowComponent implements OnInit {
     }
   }
 
-  /** The kinds of config that can reference the list, with what this page knows about them. */
-  private referenceKinds() {
-    return [
-      {
-        noun: 'credential config',
-        count: this.relatedCredentialConfigs.length,
-        known:
-          this.canReadCredentialConfigs &&
-          !this.relatedCredentialConfigsLoading &&
-          !this.relatedCredentialConfigsFailed,
-      },
-      {
-        noun: 'verification config',
-        count: this.relatedPresentationConfigs.length,
-        known:
-          this.canReadPresentationConfigs &&
-          !this.relatedPresentationConfigsLoading &&
-          !this.relatedPresentationConfigsFailed,
-      },
-    ];
+  /**
+   * The issuance configuration is looked up for a caller who reads the issuance side without
+   * managing it: with `issuance:manage` the request would store the default configuration of a
+   * tenant that has none, and the backend names the reference when it refuses.
+   */
+  get looksUpIssuanceConfig(): boolean {
+    return this.canReadCredentialConfigs && !this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance);
+  }
+
+  /** Whether the issuance configuration checks wallet attestations against the list. */
+  private async loadIssuanceConfigReference(): Promise<void> {
+    const trustList = this.trustList;
+    this.issuanceConfigReferences = false;
+    this.issuanceConfigFailed = false;
+    if (!trustList || !this.looksUpIssuanceConfig) return;
+    this.issuanceConfigLoading = true;
+    try {
+      const config = (await this.issuanceConfigService.getConfig()) as
+        WalletProviderTrustListSource | undefined;
+      this.issuanceConfigReferences = issuanceConfigReferencesTrustList(config, trustList);
+    } catch {
+      this.issuanceConfigFailed = true;
+    } finally {
+      this.issuanceConfigLoading = false;
+    }
+  }
+
+  /**
+   * What this page sees referencing the list. Kinds the
+   * caller cannot read, or that are still loading or failed to load, count as none.
+   */
+  private referencesFound(): TrustListReferencesFound {
+    const credentialConfigsKnown =
+      this.canReadCredentialConfigs &&
+      !this.relatedCredentialConfigsLoading &&
+      !this.relatedCredentialConfigsFailed;
+    const verificationConfigsKnown =
+      this.canReadPresentationConfigs &&
+      !this.relatedPresentationConfigsLoading &&
+      !this.relatedPresentationConfigsFailed;
+    return {
+      credentialConfigs: credentialConfigsKnown ? this.relatedCredentialConfigs.length : 0,
+      issuanceConfig: this.issuanceConfigReferences,
+      verificationConfigs: verificationConfigsKnown ? this.relatedPresentationConfigs.length : 0,
+    };
+  }
+
+  /** Whether the caller changes trust lists at all; a reader's Edit is locked. */
+  get canChange(): boolean {
+    return this.jwtService.hasRole(this.writeRoles);
+  }
+
+  /**
+   * The configs this page sees referencing the list, of a side the caller does not manage: the
+   * backend then refuses to update the list. Empty for a caller that changes nothing, whose Edit
+   * is locked. Configs the caller cannot read are not seen here. '' when the page sees no such
+   * config.
+   */
+  get otherSideNotice(): string {
+    return this.canChange
+      ? trustListOtherSideReason(
+          (role) => this.jwtService.hasRole(role),
+          trustListUsesBySide(this.referencesFound())
+        )
+      : '';
   }
 
   /** The list as messages name it: its description and ID, or its ID alone. */
@@ -377,19 +439,18 @@ export class TrustListShowComponent implements OnInit {
    * the list; undefined otherwise.
    */
   deleteBlockedReason(): string | undefined {
-    const used = this.referenceKinds().filter((kind) => kind.known && kind.count > 0);
-    if (!used.length) return undefined;
-    const counts = used.map((kind) => `${kind.count} ${kind.noun}${kind.count === 1 ? '' : 's'}`);
+    const uses = trustListUses(this.referencesFound());
+    if (!uses) return undefined;
     return (
-      `Trust list ${this.listName()} is still referenced by ${counts.join(' and ')}.` +
+      `Trust list ${this.listName()} is still referenced by ${uses}.` +
       ' Remove these references before deleting it.'
     );
   }
 
   /**
    * Asks before deleting a list that this page sees no references to. References it cannot see,
-   * still loading, not readable with the caller's roles or in the issuance configuration, make
-   * the backend refuse the delete and name them.
+   * still loading, not readable with the caller's roles or in an issuance configuration it did
+   * not look up, make the backend refuse the delete and name them.
    */
   deleteQuestion(): string {
     return (
@@ -431,6 +492,7 @@ export class TrustListShowComponent implements OnInit {
         if (hasHttpStatus(error, 409)) {
           void this.loadRelatedCredentialConfigs();
           void this.loadRelatedPresentationConfigs();
+          void this.loadIssuanceConfigReference();
         }
       }
     );

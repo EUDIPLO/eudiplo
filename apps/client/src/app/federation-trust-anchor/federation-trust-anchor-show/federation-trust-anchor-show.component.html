@@ -6,6 +6,7 @@
 
   @if (anchor) {
     <app-config-ownership-notice kind="FederationTrustAnchor" [resourceId]="anchor.id" />
+    <app-restriction-notice [message]="references.otherSideNotice()" />
     <header class="page-header">
       <h2 #pageHeading tabindex="-1" class="page-title">Federation Trust Anchor</h2>
       <div class="header-actions">
@@ -152,6 +153,10 @@
             <p class="hint">
               You need the <code>issuance:read</code> role to see whether the issuance configuration
               names this trust anchor.
+              @if (references.canChange) {
+                If it does, changing the trust anchor also needs the
+                <code>issuance:manage</code> role.
+              }
             </p>
           } @else if (references.issuance.loading) {
             <p class="hint"><output>Loading the issuance configuration…</output></p>
@@ -178,6 +183,10 @@
             <p class="hint">
               You need the <code>presentation:read</code> role to see which verification configs
               name this trust anchor.
+              @if (references.canChange) {
+                If one does, changing the trust anchor also needs the
+                <code>presentation:manage</code> role.
+              }
             </p>
           } @else if (references.presentations.loading) {
             <p class="hint"><output>Loading verification configs…</output></p>

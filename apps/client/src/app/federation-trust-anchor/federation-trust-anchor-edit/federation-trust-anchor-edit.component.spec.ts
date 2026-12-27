@@ -10,6 +10,7 @@ import { ConfigOwnershipService } from '../../config-portability/config-ownershi
 import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../../services/jwt.service';
+import { effectiveRoles } from '../../services/role-grants';
 import { EditorComponent } from '../../utils/editor/editor.component';
 import { EditorStub } from '../../utils/editor/editor.testing';
 import { FederationTrustAnchorService } from '../federation-trust-anchor.service';
@@ -28,7 +29,9 @@ describe('FederationTrustAnchorEditComponent', () => {
   function render(
     params: { id?: string; entityId?: string; from?: string },
     service: Record<string, unknown>,
-    issuanceEntityIds = ['https://ta.example']
+    issuanceEntityIds = ['https://ta.example'],
+    /** The caller's roles; every role when left out. */
+    roles?: string[]
   ) {
     TestBed.configureTestingModule({
       imports: [FederationTrustAnchorEditComponent],
@@ -38,7 +41,11 @@ describe('FederationTrustAnchorEditComponent', () => {
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
         {
           provide: JwtService,
-          useValue: { hasRole: () => true, canUseConfigPortability: () => false },
+          useValue: {
+            hasRole: (role: string | string[]) =>
+              !roles || [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            canUseConfigPortability: () => false,
+          },
         },
         {
           provide: IssuanceConfigService,
@@ -387,5 +394,150 @@ describe('FederationTrustAnchorEditComponent', () => {
     expect(snackBar.open.mock.calls[0][0]).toBe(
       'Failed to register the trust anchor. Check the highlighted fields.'
     );
+  });
+
+  it('says before the edit that the issuance configuration, which the caller does not manage, names the trust anchor', async () => {
+    const { component, fixture } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor) },
+      ['https://ta.example'],
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-restriction-notice [role="status"] span')
+        ?.textContent?.trim()
+    ).toBe(
+      'This trust anchor is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+  });
+
+  it('shows no such notice when the caller manages the side that names the trust anchor', async () => {
+    const { component, fixture } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor) }
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector(
+        'app-restriction-notice [role="status"] span'
+      )
+    ).toBeNull();
+  });
+
+  it('keeps Save unavailable with the reason while the page sees that the other side names the trust anchor', async () => {
+    const update = vi.fn();
+    const { component, fixture, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      ['https://ta.example'],
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+    const reason =
+      'This trust anchor is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.';
+
+    const save = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      'button[type="submit"]'
+    )!;
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    expect(component.saveTooltip).toBe(reason);
+
+    // Enter in a field submits without showing the tooltip, so the handler says it.
+    await component.onSubmit();
+
+    expect(update).not.toHaveBeenCalled();
+    expect(snackBar.open.mock.calls[0][0]).toBe(reason);
+  });
+
+  it('looks again at Save, and sends once the other side no longer names the trust anchor', async () => {
+    const update = vi.fn().mockResolvedValue(anchor);
+    const named = ['https://ta.example'];
+    const { component } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      named,
+      ['presentation:manage', 'issuance:read']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    await component.onSubmit();
+    expect(update).not.toHaveBeenCalled();
+
+    // A colleague takes the trust anchor out of the issuance configuration meanwhile.
+    named.length = 0;
+    await component.onSubmit();
+
+    expect(component.otherSideNotice).toBe('');
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not keep the refusal of a new trust anchor, whose entity ID can still change', async () => {
+    const create = vi.fn().mockRejectedValue({
+      statusCode: 403,
+      errorCode: 'REFERENCED_BY_OTHER_SIDE',
+      code: 'REFERENCED_BY_OTHER_SIDE',
+      message:
+        'Federation trust anchor https://ta.example is used for presentations, so this also needs the role presentation:manage.',
+    });
+    const { component, fixture, snackBar } = render({}, { create }, [], ['issuance:manage']);
+    component.form.patchValue({ id: 'ta', entityId: 'https://ta.example', jwks });
+
+    await component.onSubmit();
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.calls[0][0]).toContain('is used for presentations');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('app-restriction-notice [role="status"]')
+    ).toBeNull();
+  });
+
+  it('keeps a refusal for a reference it cannot see above the form, with Save still available', async () => {
+    const refused = {
+      statusCode: 403,
+      errorCode: 'REFERENCED_BY_OTHER_SIDE',
+      code: 'REFERENCED_BY_OTHER_SIDE',
+      message:
+        'Federation trust anchor https://ta.example is used for presentations, so this also needs the role presentation:manage.',
+    };
+    const update = vi.fn().mockRejectedValue(refused);
+    // Without presentation:read the page cannot see the verification config that names it.
+    const { component, fixture, snackBar } = render(
+      { id: 'eu-federation' },
+      { getById: vi.fn().mockResolvedValue(anchor), update },
+      [],
+      ['issuance:manage']
+    );
+    await vi.waitFor(() => expect(component.loading || component.references.loading).toBe(false));
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('app-restriction-notice [role="status"]')).toBeNull();
+
+    await component.onSubmit();
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.calls[0][0]).toBe(
+      `Failed to update the trust anchor: ${refused.message}`
+    );
+    expect(
+      element.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim()
+    ).toBe(refused.message);
+    // The role may have been granted meanwhile, so Save sends again.
+    expect(element.querySelector('button[type="submit"]')?.getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
+
+    // The reason still holds when the next save fails for another reason.
+    update.mockRejectedValue({ statusCode: 500, message: 'Internal server error' });
+    await component.onSubmit();
+    fixture.detectChanges();
+    expect(
+      element.querySelector('app-restriction-notice [role="status"] span')?.textContent?.trim()
+    ).toBe(refused.message);
   });
 });
