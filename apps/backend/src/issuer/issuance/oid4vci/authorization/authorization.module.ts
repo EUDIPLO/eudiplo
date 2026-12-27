@@ -40,6 +40,10 @@ import {
     type CredentialConfigurationRepository,
 } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import {
+    WEBHOOK_ENDPOINT_OFFER_USE,
+    type WebhookEndpointOfferUse,
+} from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
@@ -225,17 +229,20 @@ export const builtInAuthorizationServerProviders = [
             CREDENTIAL_CONFIGURATION_REPOSITORY,
             SessionStore,
             EVENT_RECORDER,
+            WEBHOOK_ENDPOINT_OFFER_USE,
         ],
         useFactory: (
             claims: CredentialClaimsProvider,
             configurations: CredentialConfigurationRepository,
             sessions: SessionStore,
             events: EventRecorder,
+            webhookEndpointUse: WebhookEndpointOfferUse,
         ) =>
             new ResolveSealedClaims(
                 claims,
                 new CheckSubjectBinding(configurations, sessions, events),
                 configurations,
+                webhookEndpointUse,
             ),
     },
     {
