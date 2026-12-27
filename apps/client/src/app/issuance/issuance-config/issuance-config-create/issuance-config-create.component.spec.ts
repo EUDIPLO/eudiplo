@@ -188,6 +188,7 @@ describe('issuer settings guided setup', () => {
     for (const type of ['chained', 'built-in'] as const) {
       component.onAuthorizationServerTypeChange(0, type);
       expect(payload()).not.toHaveProperty('sessionBinding');
+      expect(payload()).not.toHaveProperty('sessionBindingClaim');
     }
     component.onAuthorizationServerTypeChange(0, 'external');
     component.authorizationServers.at(0).get('issuer')!.setValue(external.issuer);

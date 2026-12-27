@@ -88,6 +88,8 @@ interface AuthorizationServerRow {
    * Unset for a public client and the other server types.
    */
   clientSecret?: { secretRef: string } | 'stored';
+  /** Set for an external server without a session binding claim: the backend refuses its tokens. */
+  missingSessionBinding?: boolean;
 }
 
 @Component({
@@ -371,6 +373,7 @@ export class IssuanceConfigShowComponent implements OnInit {
             tokenLifetime: 0,
             refresh: '-',
             details: server.issuer,
+            missingSessionBinding: !server.sessionBinding?.claim,
           };
         }
 
