@@ -4,7 +4,6 @@ import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 import {
     inlineSealedClaims,
     ResolveSealedClaims,
-    renewalForEndpoints,
     renewalSession,
     sealedGrantContext,
 } from "./sealed-refresh-claims.js";
@@ -16,6 +15,12 @@ const session = {
 } as unknown as SessionData;
 const identity = { iss: "https://as", sub: "session-1", token_claims: {} };
 const withoutApproval = { findForTenant: vi.fn(async () => null) };
+/** Keeps only "hook", the endpoint the tenant has, for issuance. */
+const endpoints = {
+    usableForRenewal: vi.fn(
+        async (_tenantId: string, id: string) => id === "hook",
+    ),
+};
 
 describe("ResolveSealedClaims", () => {
     it("resolves every granted configuration and checks the subject binding", async () => {
@@ -38,6 +43,7 @@ describe("ResolveSealedClaims", () => {
             claims,
             subjectBinding,
             withoutApproval,
+            endpoints,
         ).execute({
             session,
             credentialConfigurationIds: ["pid", "static"],
@@ -76,6 +82,7 @@ describe("ResolveSealedClaims", () => {
             },
             { execute: vi.fn() },
             withoutApproval,
+            endpoints,
         );
         await expect(
             deferring.execute({
@@ -94,6 +101,7 @@ describe("ResolveSealedClaims", () => {
             },
             { execute: vi.fn(async () => ({ action: "defer" }) as any) },
             withoutApproval,
+            endpoints,
         );
         await expect(
             held.execute({
@@ -102,6 +110,50 @@ describe("ResolveSealedClaims", () => {
                 identity,
             }),
         ).resolves.toBeUndefined();
+    });
+});
+
+describe("ResolveSealedClaims with a webhook endpoint", () => {
+    it.each([
+        ["hook", { claims: {}, webhookEndpointId: "hook" }],
+        ["invented", { claims: {} }],
+    ])(
+        "seals %s only when it is kept for the issuance side",
+        async (webhookEndpointId, expected) => {
+            await expect(
+                new ResolveSealedClaims(
+                    { resolveClaims: vi.fn(async () => undefined) },
+                    { execute: vi.fn(async () => undefined) },
+                    withoutApproval,
+                    endpoints,
+                ).execute({
+                    session: { ...session, webhookEndpointId },
+                    credentialConfigurationIds: ["pid"],
+                    identity,
+                }),
+            ).resolves.toEqual(expected);
+            expect(endpoints.usableForRenewal).toHaveBeenLastCalledWith(
+                "tenant-1",
+                webhookEndpointId,
+            );
+        },
+    );
+});
+
+describe("ResolveSealedClaims.markedEndpoint", () => {
+    it("asks for no endpoint when the grant names none", async () => {
+        endpoints.usableForRenewal.mockClear();
+
+        await expect(
+            new ResolveSealedClaims(
+                { resolveClaims: vi.fn() },
+                { execute: vi.fn() },
+                withoutApproval,
+                endpoints,
+            ).markedEndpoint("tenant-1", undefined),
+        ).resolves.toBeUndefined();
+
+        expect(endpoints.usableForRenewal).not.toHaveBeenCalled();
     });
 });
 
@@ -120,6 +172,7 @@ describe("ResolveSealedClaims with approval", () => {
                 claims,
                 subjectBinding,
                 configurations,
+                endpoints,
             ).execute({
                 session,
                 credentialConfigurationIds: ["pid", "reviewed"],
@@ -198,6 +251,7 @@ describe("renewalSession", () => {
             {
                 dpopJkt: "jkt",
                 clientKeyJkt: "ckjkt",
+                webhookEndpointId: "hook",
             },
             accessTokenExpiresAt,
         );
@@ -237,96 +291,33 @@ describe("renewalSession", () => {
             },
         });
         expect(renewal.id).not.toBe(
-            renewalSession(grant, {}, accessTokenExpiresAt).id,
+            renewalSession(
+                grant,
+                { webhookEndpointId: undefined },
+                accessTokenExpiresAt,
+            ).id,
         );
     });
 
     it("keeps from the session only what is not personal data", () => {
-        expect(
-            sealedGrantContext({
-                ...session,
-                reference: "order-7",
-                credentialPayload: {
-                    response_type: "uri",
-                    flow: "pre_authorized_code",
-                    credentialConfigurationIds: ["pid"],
-                },
-                completedPresentationConfigIds: [],
-            } as SessionData),
-        ).toEqual({ flow: "pre_authorized_code", ref: "order-7" });
-    });
-});
-
-describe("renewalForEndpoints", () => {
-    const grant: SealedRefreshGrant = {
-        v: 1,
-        gid: "g",
-        jti: "j",
-        tid: "tenant-1",
-        srv: "built-in",
-        exp: 1,
-        cfg: ["pid"],
-        claims: { pid: { given_name: "Erika" } },
-        wh: "hook",
-    };
-
-    const renewal = () => renewalSession(grant, {}, new Date());
-
-    it("keeps the webhook endpoint the issuance side may send to", async () => {
-        const endpoints = { usableForRenewal: vi.fn(async () => true) };
-        const session = renewal();
-
-        await expect(renewalForEndpoints(session, endpoints)).resolves.toBe(
-            session,
-        );
-        expect(endpoints.usableForRenewal).toHaveBeenCalledWith(
-            "tenant-1",
-            "hook",
-        );
-    });
-
-    it("drops an endpoint that is recorded for the presentation side alone from the session, not from the grant", async () => {
-        const endpoints = { usableForRenewal: vi.fn(async () => false) };
-        const session = renewal();
-
-        const stored = await renewalForEndpoints(session, endpoints);
-
-        expect(stored).not.toHaveProperty("webhookEndpointId");
-        expect(stored.credentialPayload).not.toHaveProperty(
-            "webhookEndpointId",
-        );
-        expect(stored).toEqual({
+        const kept = {
             ...session,
-            webhookEndpointId: undefined,
+            reference: "order-7",
             credentialPayload: {
-                ...session.credentialPayload,
-                webhookEndpointId: undefined,
+                response_type: "uri",
+                flow: "pre_authorized_code",
+                credentialConfigurationIds: ["pid"],
             },
+            completedPresentationConfigIds: [],
+            webhookEndpointId: "invented",
+        } as SessionData;
+        // The webhook endpoint comes from the sealed claims, which checked it.
+        expect(sealedGrantContext(kept, {})).toEqual({
+            flow: "pre_authorized_code",
+            ref: "order-7",
         });
-        // The token is rotated from the grant, which names it for the
-        // next renewal.
-        expect(grant.wh).toBe("hook");
-        expect(renewal().webhookEndpointId).toBe("hook");
-    });
-
-    it("drops the endpoint of a session without an offer request", async () => {
-        const endpoints = { usableForRenewal: vi.fn(async () => false) };
-        const { credentialPayload: _offer, ...session } = renewal();
-
-        const stored = await renewalForEndpoints(session, endpoints);
-
-        expect(stored).toEqual({ ...session, webhookEndpointId: undefined });
-        expect(stored).not.toHaveProperty("webhookEndpointId");
-    });
-
-    it("asks for no endpoint when the grant names none", async () => {
-        const endpoints = { usableForRenewal: vi.fn(async () => false) };
-        const { wh: _wh, ...without } = grant;
-        const session = renewalSession(without, {}, new Date());
-
-        await expect(renewalForEndpoints(session, endpoints)).resolves.toBe(
-            session,
-        );
-        expect(endpoints.usableForRenewal).not.toHaveBeenCalled();
+        expect(
+            sealedGrantContext(kept, { webhookEndpointId: "hook" }),
+        ).toMatchObject({ wh: "hook" });
     });
 });

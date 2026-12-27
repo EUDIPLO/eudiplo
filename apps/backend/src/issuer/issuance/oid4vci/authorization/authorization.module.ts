@@ -233,17 +233,20 @@ export const builtInAuthorizationServerProviders = [
             CREDENTIAL_CONFIGURATION_REPOSITORY,
             SessionStore,
             EVENT_RECORDER,
+            ISSUANCE_WEBHOOK_ENDPOINTS,
         ],
         useFactory: (
             claims: CredentialClaimsProvider,
             configurations: CredentialConfigurationRepository,
             sessions: SessionStore,
             events: EventRecorder,
+            endpoints: IssuanceWebhookEndpoints,
         ) =>
             new ResolveSealedClaims(
                 claims,
                 new CheckSubjectBinding(configurations, sessions, events),
                 configurations,
+                endpoints,
             ),
     },
     {
@@ -262,7 +265,6 @@ export const builtInAuthorizationServerProviders = [
             SessionStore,
             CreateSession,
             REFRESH_GRANT_CREDENTIAL_STATUSES,
-            ISSUANCE_WEBHOOK_ENDPOINTS,
         ],
         useFactory: (
             sealer: RefreshTokenSealer,
@@ -270,7 +272,6 @@ export const builtInAuthorizationServerProviders = [
             sessions: SessionStore,
             createSession: CreateSession,
             statuses: RefreshGrantCredentialStatuses,
-            endpoints: IssuanceWebhookEndpoints,
         ) =>
             new HostedSealedRefresh(
                 sealer,
@@ -278,7 +279,6 @@ export const builtInAuthorizationServerProviders = [
                 sessions,
                 createSession,
                 statuses,
-                endpoints,
             ),
     },
     {
@@ -301,7 +301,6 @@ export const builtInAuthorizationServerProviders = [
             ResolveSealedClaims,
             CreateSession,
             REFRESH_GRANT_CREDENTIAL_STATUSES,
-            ISSUANCE_WEBHOOK_ENDPOINTS,
         ],
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
@@ -321,7 +320,6 @@ export const builtInAuthorizationServerProviders = [
             claims: ResolveSealedClaims,
             createSession: CreateSession,
             statuses: RefreshGrantCredentialStatuses,
-            endpoints: IssuanceWebhookEndpoints,
         ) =>
             new ExchangeAccessToken(
                 servers,
@@ -342,7 +340,6 @@ export const builtInAuthorizationServerProviders = [
                     claims,
                     sessions: createSession,
                     statuses,
-                    endpoints,
                 },
             ),
     },

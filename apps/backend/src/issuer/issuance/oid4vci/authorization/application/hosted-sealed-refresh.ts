@@ -28,9 +28,7 @@ import {
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
-    type RenewalWebhookEndpoints,
     type ResolveSealedClaims,
-    renewalForEndpoints,
     renewalSession,
     sealedGrantContext,
 } from "./sealed-refresh-claims.js";
@@ -47,12 +45,11 @@ export class HostedSealedRefresh {
         private readonly sealer: RefreshTokenSealer,
         private readonly claims: Pick<
             ResolveSealedClaims,
-            "execute" | "requiresApproval"
+            "execute" | "markedEndpoint" | "requiresApproval"
         >,
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly createSession: Pick<CreateSession, "execute">,
         private readonly statuses: RefreshGrantCredentialStatuses,
-        private readonly endpoints: RenewalWebhookEndpoints,
     ) {}
 
     /**
@@ -127,16 +124,17 @@ export class HostedSealedRefresh {
         accessTokenLifetimeSeconds: number,
     ): Promise<void> {
         const renewal = await this.createSession.execute(
-            await renewalForEndpoints(
-                renewalSession(
-                    grant,
-                    {
-                        dpopJkt: session.dpopJkt,
-                        walletInstanceStatus: grant.wis,
-                    },
-                    new Date(Date.now() + accessTokenLifetimeSeconds * 1000),
-                ),
-                this.endpoints,
+            renewalSession(
+                grant,
+                {
+                    dpopJkt: session.dpopJkt,
+                    walletInstanceStatus: grant.wis,
+                    webhookEndpointId: await this.claims.markedEndpoint(
+                        grant.tid,
+                        grant.wh,
+                    ),
+                },
+                new Date(Date.now() + accessTokenLifetimeSeconds * 1000),
             ),
         );
         session.issuerState = renewal.id;
@@ -198,7 +196,7 @@ export class HostedSealedRefresh {
             tid: input.tenantId,
             srv: input.server,
             exp: Math.floor(input.expiresAt.getTime() / 1000),
-            ...sealedGrantContext(issuance),
+            ...sealedGrantContext(issuance, sealed),
             ...(issuance.walletInstanceStatus
                 ? { wis: issuance.walletInstanceStatus }
                 : {}),

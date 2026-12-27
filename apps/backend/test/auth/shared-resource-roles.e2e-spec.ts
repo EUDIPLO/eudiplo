@@ -228,6 +228,27 @@ describe("Resources shared by issuance and presentation", () => {
             expect(stored.sides).toEqual(["issuance"]);
         });
 
+        test("an offer reserves no ID without an endpoint once its session is gone", async () => {
+            const offer = await send(admin, "post", "/issuer/offer", {
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+                webhookEndpointId: "invented",
+            }).expect(201);
+            await refused(
+                send(verifier, "post", path, body("invented")),
+                name("invented"),
+                Role.Issuances,
+            );
+            await app
+                .get(DataSource)
+                .getRepository(Session)
+                .delete({ id: offer.body.session });
+            await create("invented");
+            await allAccepted(verifier, "invented");
+            expect((await read(`${path}/invented`)).name).toBe("invented");
+        });
+
         test("one a finished issuance session names needs issuance:manage while it is stored", async () => {
             await create("finished");
             const sessions = app.get(DataSource).getRepository(Session);
@@ -265,6 +286,7 @@ describe("Resources shared by issuance and presentation", () => {
                 .insert(event("same-id", { tenantId: "elsewhere" }));
             await create("same-id");
             await allAccepted(issuer, "same-id");
+            expect((await read(`${path}/same-id`)).name).toBe("same-id");
         });
 
         const event = (endpointId: string, extra: object = {}) =>
@@ -718,7 +740,12 @@ describe("Resources shared by issuance and presentation", () => {
             await create(issuer, "unused").expect(201);
             await update(verifier, "unused").expect(200);
             await update(issuer, "unused").expect(200);
-            await send(verifier, "delete", "/trust-list/unused").expect(204);
+            const { status } = await send(
+                verifier,
+                "delete",
+                "/trust-list/unused",
+            );
+            expect(status).toBe(204);
         });
     });
 
@@ -810,7 +837,12 @@ describe("Resources shared by issuance and presentation", () => {
         test("an unreferenced one stays open to either role", async () => {
             await create(issuer, "unused-ta").expect(201);
             await update(verifier, "unused-ta").expect(200);
-            await send(issuer, "delete", `${path}/unused-ta`).expect(204);
+            const { status } = await send(
+                issuer,
+                "delete",
+                `${path}/unused-ta`,
+            );
+            expect(status).toBe(204);
         });
     });
 });

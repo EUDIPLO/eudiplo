@@ -2763,7 +2763,7 @@ export type WebhookEndpointEntity = {
      */
     events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
     /**
-     * The sides the endpoint is recorded for. Set by EUDIPLO, not by a request: the side of a creator that holds only one of issuance:manage and presentation:manage, the side of such a caller that changes an endpoint without a side or gives it a new signing secret, and the issuance side once a credential offer names the endpoint, or a refresh token that carries the claims of such an offer is redeemed for an endpoint without a side. A recorded side stays; changing the endpoint needs its manage role.
+     * The sides the endpoint is recorded for. Set by EUDIPLO, not by a request: the side of a creator that holds only one of issuance:manage and presentation:manage, the side of such a caller that changes an endpoint without a side or gives it a new signing secret, and the issuance side once a credential offer names the endpoint, or a refresh token that carries the claims of such an offer is issued or redeemed for an endpoint without a side. A recorded side stays; changing the endpoint needs its manage role.
      */
     sides: Array<'issuance' | 'presentation'>;
     tenant: TenantEntity;

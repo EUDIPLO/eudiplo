@@ -104,12 +104,11 @@ import { grantRequestedConfigurations } from "./requested-credential-configurati
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
-    type RenewalWebhookEndpoints,
     type ResolveSealedClaims,
-    renewalForEndpoints,
     renewalSession,
     type SealedClaims,
     sealedGrantContext,
+    withoutWebhookEndpoint,
 } from "./sealed-refresh-claims.js";
 
 /** The grants the built-in token endpoint serves. */
@@ -146,15 +145,16 @@ type ParsedAccessTokenRequest = ReturnType<
 export interface SealedRefreshTokens {
     sealer: RefreshTokenSealer;
     grants: Pick<RefreshGrantRepository, "create" | "findActive">;
-    claims: Pick<ResolveSealedClaims, "execute" | "requiresApproval">;
+    claims: Pick<
+        ResolveSealedClaims,
+        "execute" | "markedEndpoint" | "requiresApproval"
+    >;
     sessions: Pick<CreateSession, "execute">;
     /**
      * Status of the credentials a refresh would renew, checked before it:
      * also for refresh tokens that are not sealed.
      */
     statuses: RefreshGrantCredentialStatuses;
-    /** Asked before the session of a refresh names the grant's endpoint. */
-    endpoints: RenewalWebhookEndpoints;
 }
 
 /** No sealed refresh tokens: `refreshTokenClaims: "token"` fails with an error. */
@@ -178,6 +178,7 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
             Promise.reject(
                 new Error("Sealed refresh tokens are not available"),
             ),
+        markedEndpoint: () => Promise.resolve(undefined),
         requiresApproval: () => Promise.resolve(false),
     },
     sessions: {
@@ -190,13 +191,6 @@ const NO_SEALED_REFRESH_TOKENS: SealedRefreshTokens = {
     // status lists. The module always passes the real ones, which a
     // refresh token without claims needs as well.
     statuses: NO_REFRESH_GRANT_STATUSES,
-    // Never asked: no sealed token opens.
-    endpoints: {
-        usableForRenewal: () =>
-            Promise.reject(
-                new Error("Sealed refresh tokens are not available"),
-            ),
-    },
 };
 
 export interface AccessTokenRequest {
@@ -731,12 +725,17 @@ export class ExchangeAccessToken {
         if (pendingRenewal) {
             // Every check passed: the new batch gets its issuance session,
             // following the wallet attestation presented now or the sealed one.
-            // Its webhook endpoint is asked for only now: a refused refresh
-            // records no side on it.
-            const renewal = await renewalForEndpoints(
-                pendingRenewal,
-                this.sealed.endpoints,
+            // Its webhook endpoint is asked for only now: asking keeps the
+            // endpoint for issuance, which a refused refresh must not.
+            const endpointId = await this.sealed.claims.markedEndpoint(
+                tenantId,
+                pendingRenewal.webhookEndpointId,
             );
+            const renewal = endpointId
+                ? pendingRenewal
+                : withoutWebhookEndpoint(pendingRenewal);
+            session.webhookEndpointId = renewal.webhookEndpointId;
+            session.credentialPayload = renewal.credentialPayload;
             await this.sealed.sessions.execute({
                 ...renewal,
                 ...(walletInstanceStatus ? { walletInstanceStatus } : {}),
@@ -992,7 +991,7 @@ export class ExchangeAccessToken {
             tid: session.tenantId,
             srv: BUILT_IN_SERVER,
             exp: Math.floor(input.expiresAt.getTime() / 1000),
-            ...sealedGrantContext(session),
+            ...sealedGrantContext(session, sealed),
             ...(input.clientId ? { cid: input.clientId } : {}),
             ...(input.dpopJkt ? { dpop_jkt: input.dpopJkt } : {}),
             ...(input.clientKeyJkt
@@ -1073,6 +1072,8 @@ export class ExchangeAccessToken {
                 dpopJkt: grant.dpop_jkt,
                 clientKeyJkt: grant.client_key_jkt,
                 walletInstanceStatus: grant.wis,
+                // Checked once the request passed its checks.
+                webhookEndpointId: grant.wh,
             },
             new Date(now.getTime() + lifetimeSeconds * 1000),
         );

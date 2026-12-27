@@ -202,8 +202,9 @@ export class WebhookEndpointShowComponent implements OnInit {
         await this.loadDelivery(endpoint.id);
         // The backend leaves out the events the caller may not redeliver.
         const failed = this.delivery?.events.failed ?? 0;
+        const stay = failed === 1 ? 'stays' : 'stay';
         const left = failed
-          ? ` ${countEvents(failed)} ${failed === 1 ? 'stays' : 'stay'} failed. An account limited to some configurations resends only their events.`
+          ? ` ${countEvents(failed)} ${stay} failed. An account limited to some configurations resends only their events.`
           : '';
         this.snackBar.open((resumed ? 'Deliveries resumed. ' : '') + again + left, 'Close', {
           duration: left ? 10000 : 5000,

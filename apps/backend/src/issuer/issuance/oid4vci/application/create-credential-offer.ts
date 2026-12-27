@@ -118,7 +118,9 @@ export class CreateCredentialOffer {
         );
         // Before the session exists: from now on the endpoint belongs to
         // issuance, also once the session is deleted. Last before the
-        // session: a refused offer stores nothing.
+        // session: a refused offer stores nothing. An ID without an
+        // endpoint is not kept; the session protects it while it is
+        // stored, and sealing a refresh token keeps it or leaves it out.
         if (request.webhookEndpointId) {
             await this.endpoints.claimForOffer(
                 tenantId,

@@ -42,6 +42,23 @@ export function webhookEndpointOfferUseContract(db: () => DataSource) {
         }
     });
 
+    const offerUse = () =>
+        new TypeOrmWebhookEndpointOfferUse(
+            db().getRepository(WebhookEndpointOfferUseEntity),
+            db().getRepository(WebhookEndpointEntity),
+        );
+
+    const insertEndpoint = (tenantId: string, id: string) =>
+        db()
+            .getRepository(WebhookEndpointEntity)
+            .insert({
+                id,
+                tenantId,
+                name: id,
+                url: "https://shop.example/hook",
+                auth: { type: "none" },
+            } as never);
+
     const marks = async () =>
         (
             await db()
@@ -51,21 +68,20 @@ export function webhookEndpointOfferUseContract(db: () => DataSource) {
 
     describe("TypeOrmWebhookEndpointOfferUse", () => {
         test("marks an ID once per tenant and keeps the mark without the endpoint", async () => {
-            const uses = new TypeOrmWebhookEndpointOfferUse(
-                db().getRepository(WebhookEndpointOfferUseEntity),
-            );
-            const endpoints = db().getRepository(WebhookEndpointEntity);
-            await endpoints.insert({
-                id: "shop",
-                tenantId: "t",
-                name: "Shop",
-                url: "https://shop.example/hook",
-                auth: { type: "none" },
-            } as never);
+            const uses = offerUse();
+            await insertEndpoint("t", "shop");
 
-            await Promise.all([uses.mark("t", "shop"), uses.mark("t", "shop")]);
-            await uses.mark("t", "shop");
-            await endpoints.delete({ id: "shop", tenantId: "t" });
+            expect(
+                await Promise.all([
+                    uses.mark("t", "shop"),
+                    uses.mark("t", "shop"),
+                ]),
+            ).toEqual([true, true]);
+            await db()
+                .getRepository(WebhookEndpointEntity)
+                .delete({ id: "shop", tenantId: "t" });
+            // An offer may still name the deleted endpoint.
+            expect(await uses.mark("t", "shop")).toBe(true);
 
             expect(await uses.isMarked("t", "shop")).toBe(true);
             expect(await uses.isMarked("u", "shop")).toBe(false);
@@ -73,10 +89,17 @@ export function webhookEndpointOfferUseContract(db: () => DataSource) {
             expect(await marks()).toEqual(["t/shop"]);
         });
 
+        test("marks no ID the tenant has no endpoint under", async () => {
+            await insertEndpoint("u", "shop");
+            expect(await offerUse().mark("t", "shop")).toBe(false);
+            expect(await offerUse().mark("t", "invented")).toBe(false);
+            expect(await marks()).toEqual([]);
+        });
+
         test("goes with the tenant", async () => {
-            await new TypeOrmWebhookEndpointOfferUse(
-                db().getRepository(WebhookEndpointOfferUseEntity),
-            ).mark("u", "shop");
+            await insertEndpoint("u", "shop");
+            await offerUse().mark("u", "shop");
+            expect(await marks()).toEqual(["u/shop"]);
             await db().getRepository(TenantEntity).delete({ id: "u" });
             expect(await marks()).toEqual([]);
         });
@@ -88,7 +111,7 @@ export function webhookEndpointOfferUseContract(db: () => DataSource) {
                 .map((query) => query.query)
                 .sort();
 
-        test("creates the table as the entity describes it, marks what stored sessions and undelivered events name, idempotently, and drops it again", async () => {
+        test("creates the table as the entity describes it, marks what stored sessions and issuance events name, idempotently, and drops it again", async () => {
             const session = (
                 tenantId: string,
                 webhookEndpointId: string | null,
@@ -156,6 +179,7 @@ export function webhookEndpointOfferUseContract(db: () => DataSource) {
 
                 expect(await drift()).toEqual(before);
                 expect(await marks()).toEqual([
+                    "t/delivered-event",
                     "t/failed-event",
                     "t/from-session",
                     "t/pending-event",

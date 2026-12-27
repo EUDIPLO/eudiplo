@@ -280,7 +280,7 @@ which counts as use from then on.
 
 | Resource | Used by issuance | Used by presentations |
 | --- | --- | --- |
-| Webhook endpoint | A credential configuration or an offer named it, a stored session or event of issuance does, or it is recorded for issuance ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it, or it is recorded for presentations |
+| Webhook endpoint | A credential configuration names it or an offer named it while it existed, a stored session or event of issuance does, or it is recorded for issuance ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it, or it is recorded for presentations |
 | Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
 | Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
 

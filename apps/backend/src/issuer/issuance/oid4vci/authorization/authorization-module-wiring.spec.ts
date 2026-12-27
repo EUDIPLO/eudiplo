@@ -32,6 +32,7 @@ import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-bui
 import { ExchangeAccessToken } from "./application/exchange-access-token.js";
 import { HostedSealedRefresh } from "./application/hosted-sealed-refresh.js";
 import { PushAuthorizationRequest } from "./application/push-authorization-request.js";
+import { ResolveSealedClaims } from "./application/sealed-refresh-claims.js";
 import { builtInAuthorizationServerProviders } from "./authorization.module.js";
 import { RefreshGrantEntity } from "./shared/entities/refresh-grant.entity.js";
 
@@ -42,13 +43,14 @@ describe("AuthorizationModule wiring", () => {
             sessionRefreshStatuses: vi.fn().mockResolvedValue([2]),
         };
         const dpopProofs = { register: vi.fn() };
+        const events = { ...NO_EVENTS };
         const endpointSides = {
             claimUnrecorded: vi.fn().mockResolvedValue(false),
         };
-        const events = { ...NO_EVENTS };
         const moduleRef = await Test.createTestingModule({
             providers: [
                 ...builtInAuthorizationServerProviders,
+                { provide: WebhookEndpointSides, useValue: endpointSides },
                 {
                     provide: ConfigService,
                     useValue: {
@@ -88,11 +90,6 @@ describe("AuthorizationModule wiring", () => {
                 { provide: KeyChainService, useValue: {} },
                 { provide: SessionStore, useValue: {} },
                 { provide: TxCodeAttempts, useValue: {} },
-                { provide: WebhookEndpointSides, useValue: endpointSides },
-                {
-                    provide: WEBHOOK_ENDPOINT_OFFER_USE,
-                    useValue: { mark: vi.fn() },
-                },
                 { provide: CreateSession, useValue: {} },
                 { provide: DPOP_PROOF_REPLAY_REGISTRY, useValue: dpopProofs },
                 { provide: EVENT_RECORDER, useValue: events },
@@ -110,6 +107,10 @@ describe("AuthorizationModule wiring", () => {
                 },
                 { provide: CREDENTIAL_CLAIMS_PROVIDER, useValue: {} },
                 { provide: StatusListService, useValue: statusLists },
+                {
+                    provide: WEBHOOK_ENDPOINT_OFFER_USE,
+                    useValue: { mark: vi.fn() },
+                },
             ],
         }).compile();
 
@@ -131,29 +132,34 @@ describe("AuthorizationModule wiring", () => {
                 2,
             ]);
         }
-        // Both ask the recorded sides before a renewal names the webhook
-        // endpoint its refresh token carries.
-        const endpoints = moduleRef.get(ISSUANCE_WEBHOOK_ENDPOINTS);
-        expect(endpoints).toBeInstanceOf(RecordedIssuanceWebhookEndpoints);
-        expect((moduleRef.get(HostedSealedRefresh) as any).endpoints).toBe(
-            endpoints,
-        );
-        expect(
-            (moduleRef.get(ExchangeAccessToken) as any).sealed.endpoints,
-        ).toBe(endpoints);
-        await expect(endpoints.usableForRenewal("t", "hook")).resolves.toBe(
-            false,
-        );
-        expect(endpointSides.claimUnrecorded).toHaveBeenCalledWith(
-            "t",
-            "hook",
-            "issuance",
-            { type: "system", display: "Refresh token renewal" },
-        );
         expect(statusLists.refreshGrantStatuses).toHaveBeenCalledWith("t", "g");
         expect(statusLists.sessionRefreshStatuses).toHaveBeenCalledWith(
             "t",
             "s",
+        );
+
+        // A refresh token names a webhook endpoint only when the recorded
+        // sides let the issuance side use it. Both servers ask the same
+        // use case.
+        const sealedClaims = moduleRef.get(ResolveSealedClaims);
+        expect(moduleRef.get(ExchangeAccessToken)).toHaveProperty(
+            "sealed.claims",
+            sealedClaims,
+        );
+        expect(moduleRef.get(HostedSealedRefresh)).toHaveProperty(
+            "claims",
+            sealedClaims,
+        );
+        const endpoints = moduleRef.get(ISSUANCE_WEBHOOK_ENDPOINTS);
+        expect(endpoints).toBeInstanceOf(RecordedIssuanceWebhookEndpoints);
+        await expect(
+            moduleRef.get(ResolveSealedClaims).markedEndpoint("t", "hook"),
+        ).resolves.toBeUndefined();
+        expect(endpointSides.claimUnrecorded).toHaveBeenCalledWith(
+            "t",
+            "hook",
+            "issuance",
+            { type: "system", display: "Refresh token" },
         );
 
         expect(moduleRef.get(OID4VCI_SETTINGS)).toEqual({

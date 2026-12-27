@@ -1,10 +1,10 @@
+import { rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
     CreateBucketCommand,
     GetObjectCommand,
     S3Client,
 } from "@aws-sdk/client-s3";
-import { rmSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
@@ -17,8 +17,8 @@ import {
     Wait,
 } from "testcontainers";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { Role } from "../../src/auth/roles/role.enum.js";
 import { AppModule } from "../../src/app.module.js";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { describeWithContainers } from "../container-runtime.js";
 import { getToken, readConfig } from "../utils.js";

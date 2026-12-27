@@ -1,5 +1,5 @@
-import { INestApplication } from "@nestjs/common";
 import { X509Certificate } from "node:crypto";
+import { INestApplication } from "@nestjs/common";
 import { decodeProtectedHeader, importX509, jwtVerify } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";

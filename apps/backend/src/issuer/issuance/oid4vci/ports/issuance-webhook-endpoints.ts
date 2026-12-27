@@ -42,9 +42,10 @@ export interface OfferCreator {
  */
 export interface IssuanceWebhookEndpoints {
     /**
-     * Keeps the endpoint ID a credential offer names for the issuance side,
-     * also once the endpoint is deleted and created again, and records the
-     * side on the endpoint when the tenant has it.
+     * Keeps the endpoint a credential offer names for the issuance side,
+     * also once it is deleted and created again, and records the side on
+     * it. An ID the tenant has no endpoint under is left alone, so that an
+     * invented one is not reserved.
      *
      * @throws WebhookEndpointOfOtherSide when the endpoint is recorded
      * for the presentation side alone and `creator` does not manage it;
@@ -57,10 +58,13 @@ export interface IssuanceWebhookEndpoints {
     ): Promise<void>;
 
     /**
-     * Whether the session of a refresh may name the endpoint its grant
-     * carries: not one that is recorded for the presentation side alone.
-     * Otherwise the ID is kept for the issuance side like that of an offer,
-     * which a grant from before offers were kept may still lack.
+     * Whether a refresh token may carry the endpoint ID, and the session
+     * of a refresh may name the one its grant carries. Not an ID the tenant
+     * has no endpoint under, unless an offer kept it earlier: somebody else
+     * may still create an endpoint there. And not an endpoint recorded for
+     * the presentation side alone. Otherwise the endpoint is kept for the
+     * issuance side like that of an offer, which one created after the
+     * offer, or a grant from before offers were kept, may still lack.
      */
     usableForRenewal(tenantId: string, endpointId: string): Promise<boolean>;
 }

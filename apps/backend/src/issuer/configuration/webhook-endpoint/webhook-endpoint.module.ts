@@ -40,9 +40,14 @@ import { WebhookEndpointService } from "./webhook-endpoint.service.js";
         WebhookEndpointService,
         {
             provide: WEBHOOK_ENDPOINT_OFFER_USE,
-            inject: [getRepositoryToken(WebhookEndpointOfferUseEntity)],
-            useFactory: (uses: Repository<WebhookEndpointOfferUseEntity>) =>
-                new TypeOrmWebhookEndpointOfferUse(uses),
+            inject: [
+                getRepositoryToken(WebhookEndpointOfferUseEntity),
+                getRepositoryToken(WebhookEndpointEntity),
+            ],
+            useFactory: (
+                uses: Repository<WebhookEndpointOfferUseEntity>,
+                endpoints: Repository<WebhookEndpointEntity>,
+            ) => new TypeOrmWebhookEndpointOfferUse(uses, endpoints),
         },
         {
             provide: WebhookEndpointReferences,

@@ -19,6 +19,13 @@ export interface SealedClaims {
     claims: Record<string, Record<string, unknown>>;
     /** `valid_until` (ISO 8601) of the claims, where the source gave one. */
     validUntil?: Record<string, string>;
+    /**
+     * The session's webhook endpoint, when it is kept for the issuance
+     * side ({@link ResolveSealedClaims.markedEndpoint}). The token outlives
+     * the session, so it must not carry an ID that somebody else may still
+     * create an endpoint under, or one of the presentation side.
+     */
+    webhookEndpointId?: string;
 }
 
 export interface ResolveSealedClaimsInput {
@@ -45,9 +52,17 @@ export class ResolveSealedClaims {
             CredentialConfigurationRepository,
             "findForTenant"
         >,
+        private readonly endpoints: Pick<
+            IssuanceWebhookEndpoints,
+            "usableForRenewal"
+        >,
     ) {}
 
     /**
+     * Keeps the session's webhook endpoint for the issuance side, which
+     * records that side on an endpoint without one and marks its ID as
+     * used by offers: the token names it for as long as it is valid.
+     *
      * Subject-binding records are only set on `session`: the caller stores
      * them once the request redeemed its code.
      *
@@ -92,10 +107,31 @@ export class ResolveSealedClaims {
                 validUntil[credentialConfigurationId] =
                     checked.validUntil.toISOString();
         }
+        const webhookEndpointId = await this.markedEndpoint(
+            session.tenantId,
+            session.webhookEndpointId,
+        );
         return {
             claims,
             ...(Object.keys(validUntil).length > 0 ? { validUntil } : {}),
+            ...(webhookEndpointId ? { webhookEndpointId } : {}),
         };
+    }
+
+    /**
+     * The endpoint ID when it is kept for the issuance side, otherwise
+     * `undefined`: not one without an endpoint, and not one recorded for
+     * the presentation side alone. Keeps an endpoint created after the
+     * offer, or named by a refresh token sealed before endpoints were kept.
+     */
+    async markedEndpoint(
+        tenantId: string,
+        webhookEndpointId: string | undefined,
+    ): Promise<string | undefined> {
+        return webhookEndpointId &&
+            (await this.endpoints.usableForRenewal(tenantId, webhookEndpointId))
+            ? webhookEndpointId
+            : undefined;
     }
 
     /**
@@ -177,33 +213,13 @@ function validUntilFor(
         : {};
 }
 
-/** The check of the webhook endpoint a sealed grant names. */
-export type RenewalWebhookEndpoints = Pick<
-    IssuanceWebhookEndpoints,
-    "usableForRenewal"
->;
-
 /**
- * The renewal session as it is stored: without the webhook endpoint of its
- * grant (`wh`) when that endpoint is recorded for the presentation side
- * alone. The ID in the token is then no longer the endpoint the offer
- * named: that one was deleted, and the presentation side created its own
- * under the ID. The events of the renewal are not sent there. The grant,
- * and so the token, keeps `wh`: later renewals ask again.
- *
- * Asking records the issuance side on an endpoint without a side, so ask
- * only once the refresh passed its checks.
+ * The renewal session without the webhook endpoint of its grant, for a
+ * refresh that asks {@link ResolveSealedClaims.markedEndpoint} only once
+ * its checks passed. The grant, and so the token, keeps `wh`: later
+ * renewals ask again.
  */
-export async function renewalForEndpoints(
-    renewal: NewSession,
-    endpoints: RenewalWebhookEndpoints,
-): Promise<NewSession> {
-    const endpointId = renewal.webhookEndpointId;
-    if (
-        !endpointId ||
-        (await endpoints.usableForRenewal(renewal.tenantId, endpointId))
-    )
-        return renewal;
+export function withoutWebhookEndpoint(renewal: NewSession): NewSession {
     const { webhookEndpointId: _session, ...rest } = renewal;
     if (!rest.credentialPayload) return rest;
     const { webhookEndpointId: _offer, ...credentialPayload } =
@@ -211,11 +227,16 @@ export async function renewalForEndpoints(
     return { ...rest, credentialPayload };
 }
 
-/** Bindings of the wallet a refresh checks and the renewal session keeps. */
+/** What a refresh checks and the renewal session keeps. */
 export interface RenewalBindings {
     dpopJkt?: string;
     clientKeyJkt?: string;
     walletInstanceStatus?: NonNullable<SessionData["walletInstanceStatus"]>;
+    /**
+     * `wh` of the grant, checked by {@link ResolveSealedClaims.markedEndpoint}
+     * before the session is stored.
+     */
+    webhookEndpointId: string | undefined;
 }
 
 /**
@@ -252,6 +273,9 @@ export function renewalSession(
             sealed: true,
             ...validUntilFor(grant.vu, id),
         };
+    const endpoint = bindings.webhookEndpointId
+        ? { webhookEndpointId: bindings.webhookEndpointId }
+        : {};
     return {
         id: v4(),
         tenantId: grant.tid,
@@ -262,7 +286,7 @@ export function renewalSession(
             credentialConfigurationIds: grant.cfg,
             credentialClaims,
             ...(grant.ref ? { reference: grant.ref } : {}),
-            ...(grant.wh ? { webhookEndpointId: grant.wh } : {}),
+            ...endpoint,
         },
         credentialConfigurationIds: grant.cfg,
         auth_queries: {
@@ -277,7 +301,7 @@ export function renewalSession(
         },
         ...(grant.cpc ? { completedPresentationConfigIds: grant.cpc } : {}),
         ...(grant.lt ? { credentialLifetimes: grant.lt } : {}),
-        ...(grant.wh ? { webhookEndpointId: grant.wh } : {}),
+        ...endpoint,
         ...(bindings.dpopJkt ? { dpop_jkt: bindings.dpopJkt } : {}),
         ...(bindings.clientKeyJkt
             ? { client_key_jkt: bindings.clientKeyJkt }
@@ -296,6 +320,7 @@ export function renewalSession(
 /** The parts of a session a sealed grant keeps; none of them personal data. */
 export function sealedGrantContext(
     session: SessionData,
+    { webhookEndpointId }: Pick<SealedClaims, "webhookEndpointId">,
 ): Pick<SealedRefreshGrant, "flow" | "ref" | "cpc" | "lt" | "wh"> {
     return {
         ...(session.credentialPayload?.flow
@@ -308,6 +333,6 @@ export function sealedGrantContext(
         ...(session.credentialLifetimes
             ? { lt: session.credentialLifetimes }
             : {}),
-        ...(session.webhookEndpointId ? { wh: session.webhookEndpointId } : {}),
+        ...(webhookEndpointId ? { wh: webhookEndpointId } : {}),
     };
 }

@@ -490,10 +490,13 @@ describe('WebhookEndpointShowComponent', () => {
     expect(fixture.componentInstance.deliveryError).toBeTruthy();
   });
 
-  it('says which failed events a resume left out', async () => {
+  it.each([
+    [2, '2 events stay failed.'],
+    [1, '1 event stays failed.'],
+  ])('says that a resume left out %i failed events', async (failed, left) => {
     const { fixture, snackBar } = render({
       getById: async () => endpoint as never,
-      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed: 2 } }),
+      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed } }),
       resume: vi.fn().mockResolvedValue({ resumed: false, pending: 0 }),
     });
     await loaded(fixture);
@@ -502,7 +505,7 @@ describe('WebhookEndpointShowComponent', () => {
     await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
 
     expect(snackBar.open).toHaveBeenCalledWith(
-      '0 events are pending again. 2 events stay failed. An account limited to some configurations resends only their events.',
+      `0 events are pending again. ${left} An account limited to some configurations resends only their events.`,
       'Close',
       expect.anything()
     );

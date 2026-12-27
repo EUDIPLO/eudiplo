@@ -193,12 +193,13 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
  * - Authorization and token management
  * - Credential issuance workflows
  */
-/** What an offer records on its session per credential configuration. */
-const OFFER_SESSION_RESOLVERS = Symbol("OFFER_SESSION_RESOLVERS");
-interface OfferSessionResolvers {
+/** What an offer resolves and marks before its session is stored. */
+const OFFER_PREPARATION = Symbol("OFFER_PREPARATION");
+interface OfferPreparation {
     issuancePolicies: ResolveSessionIssuancePolicies;
     credentialLifetimes: ResolveSessionCredentialLifetimes;
     credentialConfigVersions: ResolveSessionCredentialConfigVersions;
+    endpoints: IssuanceWebhookEndpoints;
 }
 
 @Module({
@@ -437,22 +438,25 @@ interface OfferSessionResolvers {
                 new ResolveSessionCredentialLifetimes(configurations, policies),
         },
         {
-            provide: OFFER_SESSION_RESOLVERS,
+            provide: OFFER_PREPARATION,
             inject: [
                 ResolveSessionIssuancePolicies,
                 ResolveSessionCredentialLifetimes,
                 CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_WEBHOOK_ENDPOINTS,
             ],
             useFactory: (
                 issuancePolicies: ResolveSessionIssuancePolicies,
                 credentialLifetimes: ResolveSessionCredentialLifetimes,
                 configurations: CredentialConfigurationRepository,
-            ): OfferSessionResolvers => ({
+                endpoints: IssuanceWebhookEndpoints,
+            ): OfferPreparation => ({
                 issuancePolicies,
                 credentialLifetimes,
                 // Refuses offers of disabled configurations.
                 credentialConfigVersions:
                     new ResolveSessionCredentialConfigVersions(configurations),
+                endpoints,
             }),
         },
         {
@@ -463,8 +467,7 @@ interface OfferSessionResolvers {
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
-                OFFER_SESSION_RESOLVERS,
-                ISSUANCE_WEBHOOK_ENDPOINTS,
+                OFFER_PREPARATION,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -477,8 +480,8 @@ interface OfferSessionResolvers {
                     issuancePolicies,
                     credentialLifetimes,
                     credentialConfigVersions,
-                }: OfferSessionResolvers,
-                endpoints: IssuanceWebhookEndpoints,
+                    endpoints,
+                }: OfferPreparation,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(

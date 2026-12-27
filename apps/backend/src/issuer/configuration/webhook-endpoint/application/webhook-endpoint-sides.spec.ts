@@ -10,7 +10,7 @@ import {
 } from "./webhook-endpoint-sides.js";
 
 const offerClient = { type: "client" as const, id: "offers" };
-const renewal = { type: "system" as const, display: "Refresh token renewal" };
+const renewal = { type: "system" as const, display: "Refresh token" };
 
 /**
  * The tenant's endpoint `hook` with these recorded sides, or none at all.

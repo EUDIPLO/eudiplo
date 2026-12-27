@@ -44,14 +44,14 @@ export class RecordedIssuanceWebhookEndpoints
         tenantId: string,
         endpointId: string,
     ): Promise<boolean> {
-        // No caller: the wallet redeems its refresh token.
+        // No caller: a wallet is issued a refresh token or redeems one.
         const usable = await this.sides.claimUnrecorded(
             tenantId,
             endpointId,
             "issuance",
-            { type: "system", display: "Refresh token renewal" },
+            { type: "system", display: "Refresh token" },
         );
-        if (usable) await this.offerUse.mark(tenantId, endpointId);
-        return usable;
+        // An ID without an endpoint is not marked, and so not usable.
+        return usable && (await this.offerUse.mark(tenantId, endpointId));
     }
 }

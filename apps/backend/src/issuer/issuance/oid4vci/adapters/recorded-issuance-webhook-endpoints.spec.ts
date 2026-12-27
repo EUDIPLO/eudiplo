@@ -3,7 +3,7 @@ import { WebhookEndpointKeptForOtherSide } from "../../../configuration/webhook-
 import { WebhookEndpointOfOtherSide } from "../ports/issuance-webhook-endpoints.js";
 import { RecordedIssuanceWebhookEndpoints } from "./recorded-issuance-webhook-endpoints.js";
 
-function fixture(usable = true) {
+function fixture(usable = true, marked = true) {
     const order: string[] = [];
     const sides = {
         claim: vi.fn(async () => void order.push("side")),
@@ -12,7 +12,12 @@ function fixture(usable = true) {
             return usable;
         }),
     };
-    const offerUse = { mark: vi.fn(async () => void order.push("mark")) };
+    const offerUse = {
+        mark: vi.fn(async () => {
+            order.push("mark");
+            return marked;
+        }),
+    };
     return {
         order,
         sides,
@@ -83,9 +88,19 @@ describe("RecordedIssuanceWebhookEndpoints", () => {
             "t",
             "hook",
             "issuance",
-            { type: "system", display: "Refresh token renewal" },
+            { type: "system", display: "Refresh token" },
         );
         expect(offerUse.mark).toHaveBeenCalledExactlyOnceWith("t", "hook");
+    });
+
+    it("refuses a renewal whose ID has no endpoint and no mark", async () => {
+        const { endpoints, offerUse } = fixture(true, false);
+
+        await expect(endpoints.usableForRenewal("t", "gone")).resolves.toBe(
+            false,
+        );
+
+        expect(offerUse.mark).toHaveBeenCalledExactlyOnceWith("t", "gone");
     });
 
     it("marks nothing for a renewal whose endpoint the presentation side has", async () => {
