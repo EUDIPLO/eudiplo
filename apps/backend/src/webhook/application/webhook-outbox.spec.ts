@@ -488,7 +488,9 @@ describe("WebhookOutbox", () => {
         await o.deliverDue();
         expect(receiver.received).toHaveLength(0);
 
-        await expect(o.resumeEndpoint("tenant-1", "shop")).resolves.toEqual({
+        await expect(
+            o.resumeEndpoint("tenant-1", "shop", everyone),
+        ).resolves.toEqual({
             resumed: true,
             pending: 2,
         });
@@ -497,6 +499,55 @@ describe("WebhookOutbox", () => {
 
         expect(receiver.sequences()).toEqual([1, 2]);
         expect((await o.endpointState("tenant-1", "shop")).pausedAt).toBeNull();
+    });
+
+    it.each([
+        ["session type", { ...everyone, types: ["issuance" as const] }],
+        ["configuration", { ...everyone, limits: { presentation: ["other"] } }],
+    ])(
+        "resumes without resending failed events of a %s the caller may not redeliver",
+        async (_, reader) => {
+            const o = outbox(HOUR);
+            receiver.up = false;
+            await cancelled(o, "s-1");
+            await settle();
+            now = new Date(now.getTime() + 2 * HOUR);
+            await o.deliverDue();
+            expect(store.rows[0].delivery.status).toBe("failed");
+            await cancelled(o, "s-2");
+            await settle();
+            receiver.up = true;
+
+            await expect(
+                o.resumeEndpoint("tenant-1", "shop", reader),
+            ).resolves.toEqual({ resumed: true, pending: 1 });
+            await settle();
+            await o.deliverDue();
+
+            expect(receiver.sequences()).toEqual([2]);
+            expect(store.rows[0].delivery.status).toBe("failed");
+        },
+    );
+
+    it("resumes every failed event the caller may redeliver, over several pages", async () => {
+        const o = outbox(HOUR);
+        receiver.up = false;
+        for (let i = 0; i < 205; i++) await cancelled(o, `s-${i}`);
+        await settle();
+        for (const row of store.rows) row.delivery.status = "failed";
+        store.rows[3].scope.requestId = "other";
+
+        await expect(
+            o.resumeEndpoint("tenant-1", "shop", {
+                ...everyone,
+                limits: { presentation: ["pid"] },
+            }),
+        ).resolves.toMatchObject({ pending: 204 });
+        expect(
+            store.rows
+                .filter((row) => row.delivery.status === "failed")
+                .map((row) => row.scope.requestId),
+        ).toEqual(["other"]);
     });
 
     it("orders the events of a request's webhook per session, without pausing anything", async () => {
@@ -1027,9 +1078,9 @@ describe("WebhookOutbox", () => {
         await expect(o.rotateSigningSecret("tenant-1", "nope")).rejects.toThrow(
             "Webhook endpoint nope not found",
         );
-        await expect(o.resumeEndpoint("tenant-2", "shop")).rejects.toThrow(
-            "not found",
-        );
+        await expect(
+            o.resumeEndpoint("tenant-2", "shop", everyone),
+        ).rejects.toThrow("not found");
         await expect(
             o.redeliver("tenant-2", "missing", everyone),
         ).rejects.toThrow("Webhook event missing not found");

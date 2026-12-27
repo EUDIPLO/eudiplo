@@ -1131,7 +1131,7 @@ export const webhookEndpointDeliveryControllerRotateSigningSecret = <ThrowOnErro
 /**
  * Resume a paused webhook endpoint
  *
- * Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.
+ * Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Only failed events the caller may redeliver are sent again (`POST /api/webhook-events/{id}/redeliver`); a client limited to some configurations leaves the others failed. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.
  */
 export const webhookEndpointDeliveryControllerResume = <ThrowOnError extends boolean = true>(options: Options<WebhookEndpointDeliveryControllerResumeData, ThrowOnError>): RequestResult<WebhookEndpointDeliveryControllerResumeResponses, WebhookEndpointDeliveryControllerResumeErrors, ThrowOnError> => (options.client ?? client).post<WebhookEndpointDeliveryControllerResumeResponses, WebhookEndpointDeliveryControllerResumeErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
