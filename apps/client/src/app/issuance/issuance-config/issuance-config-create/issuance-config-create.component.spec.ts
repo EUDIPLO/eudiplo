@@ -5,7 +5,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { client } from '@eudiplo/sdk-core';
-import { EMPTY } from 'rxjs';
+import { EMPTY, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IssuanceConfigCreateComponent } from './issuance-config-create.component';
 import { IssuanceConfigService } from '../issuance-config.service';
@@ -19,6 +19,7 @@ import { PresentationManagementService } from '../../../presentation/presentatio
 import { FrontendConfigService } from '../../../services/frontend-config.service';
 import { JwtService } from '../../../services/jwt.service';
 import { grantRoles } from '../../../common/role-lock.testing';
+import { issuanceConfigSchema } from '../../../utils/schemas';
 import { SecretService } from '../../../secrets/secret.service';
 import {
   pemToBase64Der,
@@ -108,6 +109,126 @@ describe('issuer settings guided setup', () => {
     component.submitSettings();
     expect(service.saveConfiguration).toHaveBeenCalledOnce();
     expect(service.saveConfiguration.mock.calls[0][0]).toMatchObject(config);
+  });
+
+  it('saves the settings of external servers and display entries it has no field for', async () => {
+    const stored = {
+      ...config,
+      display: [
+        {
+          name: 'Example Issuer',
+          locale: 'en',
+          description: 'Kept as it is',
+          logo: { uri: 'https://issuer.example/logo.png', alt_text: 'Logo', type: 'image/png' },
+        },
+      ],
+      authorizationServers: [
+        ...config.authorizationServers,
+        {
+          type: 'external',
+          id: 'corporate-idp',
+          issuer: 'https://auth.example.com',
+          label: 'Corporate login',
+          enabled: false,
+          sessionBinding: { method: 'access_token_claim', claim: 'issuer_state' },
+        },
+      ],
+    };
+    service.getConfig.mockResolvedValue(stored);
+    await component.loadConfigForEdit();
+    component.submitSettings();
+
+    const saved = service.saveConfiguration.mock.calls[0][0];
+    expect(saved.display).toEqual(stored.display);
+    expect(saved.authorizationServers[1]).toEqual(stored.authorizationServers[1]);
+
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+
+    component.displays.at(0).get('logo.alt_text')!.setValue(' ');
+    component.submitSettings();
+    expect(service.saveConfiguration.mock.calls[1][0].display[0].logo).toEqual({
+      uri: 'https://issuer.example/logo.png',
+      type: 'image/png',
+    });
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+
+    // Without a logo there is nothing its other settings describe.
+    component.displays.at(0).get('logo.uri')!.setValue('');
+    component.submitSettings();
+    expect(service.saveConfiguration.mock.calls[2][0].display).toEqual([
+      { name: 'Example Issuer', locale: 'en', description: 'Kept as it is' },
+    ]);
+  });
+
+  it('keeps the session binding of an external server when its type changes away and back', async () => {
+    const external = {
+      type: 'external',
+      id: 'idp',
+      issuer: 'https://auth.example.com',
+      label: 'Login',
+      enabled: true,
+      sessionBinding: { method: 'access_token_claim', claim: 'issuer_state' },
+    };
+    // A setting new in the schema fails here: the form has to load and save it, too.
+    const schema = issuanceConfigSchema
+      .getSchema()
+      .properties.authorizationServers.items.oneOf.find(
+        (server: any) => server.properties.type.const === 'external'
+      );
+    expect(Object.keys(external).sort()).toEqual(Object.keys(schema.properties).sort());
+    service.getConfig.mockResolvedValue({ ...config, authorizationServers: [external] });
+    await component.loadConfigForEdit();
+    const payload = () => component['buildConfigurationPayload']().authorizationServers![0];
+
+    for (const type of ['chained', 'built-in'] as const) {
+      component.onAuthorizationServerTypeChange(0, type);
+      expect(payload()).not.toHaveProperty('sessionBinding');
+    }
+    component.onAuthorizationServerTypeChange(0, 'external');
+    component.authorizationServers.at(0).get('issuer')!.setValue(external.issuer);
+    expect(payload()).toEqual(external);
+  });
+
+  it('saves the session binding and logo text applied in JSON View', async () => {
+    const applied = {
+      ...config,
+      display: [
+        { name: 'A', locale: 'en', logo: { uri: 'https://a.example/a.png', alt_text: 'New' } },
+      ],
+      authorizationServers: [
+        {
+          type: 'external',
+          id: 'idp',
+          issuer: 'https://auth.example.com',
+          label: 'Login',
+          enabled: true,
+          sessionBinding: { method: 'access_token_claim', claim: 'offer' },
+        },
+      ],
+    };
+    Object.assign(component, { dialog: { open: () => ({ afterClosed: () => of(applied) }) } });
+    await component.loadConfigForEdit();
+    component.viewAsJson();
+    await vi.waitFor(() => expect(component.loadingConfig).toBe(false));
+    component.submitSettings();
+    expect(service.saveConfiguration.mock.calls[0][0]).toMatchObject(applied);
+  });
+
+  it('counts a disabled external server as disabled', async () => {
+    service.getConfig.mockResolvedValue({
+      ...config,
+      authorizationServers: [
+        { type: 'external', id: 'idp', issuer: 'https://auth.example.com', enabled: false },
+      ],
+    });
+    await component.loadConfigForEdit();
+    component.submitSettings();
+    expect(component.stepError).toBe('Add at least one enabled authorization server.');
+    expect(service.saveConfiguration).not.toHaveBeenCalled();
+
+    component.authorizationServers.at(0).get('enabled')!.setValue(true);
+    component.submitSettings();
+    expect(service.saveConfiguration).toHaveBeenCalledOnce();
   });
 
   it('loads and saves shared wallet provider trust lists unchanged', async () => {

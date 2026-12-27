@@ -138,6 +138,18 @@
                           label="Logo URL (optional)"
                           [required]="false"
                         ></app-image-field>
+                        <mat-form-field formGroupName="logo">
+                          <mat-label>Logo alternative text (optional)</mat-label>
+                          <input
+                            (keydown.enter)="onInputEnter($event)"
+                            matInput
+                            formControlName="alt_text"
+                          />
+                          <mat-hint
+                            >Describes the logo to users who cannot see it. Saved only with a logo
+                            URL.</mat-hint
+                          >
+                        </mat-form-field>
                       </div>
                     </div>
                   }
@@ -281,6 +293,7 @@
                                   placeholder="Friendly name"
                                 />
                               </mat-form-field>
+                              <mat-slide-toggle formControlName="enabled">Enabled</mat-slide-toggle>
                             </div>
                           } @else {
                             <div class="fx-col gap-16">

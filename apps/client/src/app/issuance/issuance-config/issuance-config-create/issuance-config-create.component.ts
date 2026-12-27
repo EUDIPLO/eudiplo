@@ -361,12 +361,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     if (step === 0 && !this.displays.length) error = 'Add an issuer name and language.';
     if (step === 1) {
       const servers = this.authorizationServers.controls;
-      if (
-        !servers.some(
-          (server) =>
-            server.get('type')?.value === 'external' || server.get('enabled')?.value !== false
-        )
-      )
+      if (!servers.some((server) => server.get('enabled')?.value !== false))
         error = 'Add at least one enabled authorization server.';
       const ids = servers.map((server) => `${server.get('id')?.value || ''}`.trim());
       if (ids.some((id) => !id)) error = 'Enter an ID for every authorization server.';
@@ -789,21 +784,19 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     displayArray.clear();
     if (config.display && Array.isArray(config.display)) {
       for (const [index, entry] of config.display.entries()) {
-        const displayEntry = this.asRecord(entry);
-        const logo = this.asRecord(displayEntry['logo']);
+        const { name, locale, logo: storedLogo, ...additional } = this.asRecord(entry);
+        const { uri, alt_text: altText, ...additionalLogo } = this.asRecord(storedLogo);
         displayArray.push(
           this.fb.group({
-            name: [
-              typeof displayEntry['name'] === 'string' ? displayEntry['name'] : '',
-              Validators.required,
-            ],
-            locale: [
-              typeof displayEntry['locale'] === 'string' ? displayEntry['locale'] : '',
-              Validators.required,
-            ],
+            name: [typeof name === 'string' ? name : '', Validators.required],
+            locale: [typeof locale === 'string' ? locale : '', Validators.required],
             logo: this.fb.group({
-              uri: [typeof logo['uri'] === 'string' ? logo['uri'] : ''],
+              uri: [typeof uri === 'string' ? uri : ''],
+              alt_text: [typeof altText === 'string' ? altText : ''],
+              additional: this.fb.control(additionalLogo),
             }),
+            // Settings without a field, here and in the logo above, are saved as they are.
+            additional: this.fb.control(additional),
           })
         );
 
@@ -830,6 +823,8 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
               id: server.id ?? `external-${index + 1}`,
               issuer: server.issuer ?? '',
               label: server.label ?? server.issuer ?? '',
+              enabled: server.enabled ?? true,
+              sessionBinding: server.sessionBinding,
             })
           );
         } else if (server?.type === 'oid4vp' || server?.type === 'chained') {
@@ -1038,6 +1033,8 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
                 type: 'external',
                 issuer,
                 label: server.label?.trim() || issuer,
+                enabled: server.enabled ?? true,
+                ...(server.sessionBinding ? { sessionBinding: server.sessionBinding } : {}),
               };
             }
 
@@ -1160,9 +1157,18 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     return {
       batchSize: formValue.batchSize,
       // The API requires `uri` when a logo is set.
-      display: (formValue.display ?? []).map(({ logo, ...display }: any) => ({
+      display: (formValue.display ?? []).map(({ logo, additional, ...display }: any) => ({
+        ...additional,
         ...display,
-        ...(logo?.uri ? { logo } : {}),
+        ...(logo?.uri
+          ? {
+              logo: {
+                ...logo.additional,
+                uri: logo.uri,
+                ...(logo.alt_text?.trim() ? { alt_text: logo.alt_text.trim() } : {}),
+              },
+            }
+          : {}),
       })),
       dPopRequired: formValue.dPopRequired,
       credentialResponseEncryption: formValue.credentialResponseEncryption ?? false,
@@ -1273,6 +1279,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       ],
       logo: this.fb.group({
         uri: [''],
+        alt_text: [''],
       }),
     });
     this.displays.push(displayGroup);
@@ -1301,6 +1308,9 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
         id: [value?.id ?? '', Validators.required],
         issuer: [value?.issuer ?? '', Validators.required],
         label: [value?.label ?? ''],
+        enabled: [value?.enabled ?? true],
+        // Has no field: without it, no token of the server finds its offer.
+        sessionBinding: this.fb.control(value?.sessionBinding ?? null),
       });
     }
 
@@ -1562,6 +1572,10 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
 
     // The panel is rendered anew for the new group: keep it open and give its Type back the focus.
     const next = this.createAuthorizationServerGroup(nextValue);
+    // Only an external server uses its session binding: keep it for a change back.
+    if (current.sessionBinding && !next.contains('sessionBinding')) {
+      next.addControl('sessionBinding', this.fb.control(current.sessionBinding));
+    }
     if (this.expandedServers.delete(this.authorizationServers.at(index))) {
       this.expandedServers.add(next);
     }
