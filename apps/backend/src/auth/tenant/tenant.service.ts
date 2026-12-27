@@ -48,10 +48,15 @@ import { Role } from "../roles/role.enum.js";
 import { TokenPayload } from "../token.decorator.js";
 import { USERS_PROVIDER, UsersProvider } from "../user/user.provider.js";
 import {
+    DELETE_CLAIM_MS,
     type DefaultKeyChains,
     defaultKeyChainsOrNull,
-    TENANT_DELETING,
+    deleteClaim,
+    isBeingDeleted,
+    isDeleteClaim,
     type TenantData,
+    TenantDeleteRunning,
+    TenantDeleteSuperseded,
     TenantIdentitiesRemain,
     type TenantUpdate,
     TenantVariablePrefixTaken,
@@ -526,8 +531,7 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
     ): Promise<TenantData | "former" | "deleting"> {
         const { tenant, tokensValidAfter } =
             await this.tenantRepository.getForToken(id);
-        if (tokensValidAfter?.getTime() === TENANT_DELETING.getTime())
-            return "deleting";
+        if (isDeleteClaim(tokensValidAfter)) return "deleting";
         // iat has whole seconds, so a token of the same second passes.
         const current =
             !tokensValidAfter ||
@@ -633,6 +637,7 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
      * while one is left, the tenant stays and the delete can be repeated.
      * For an ID without a tenant it removes accounts a former one left.
      * @param tenantId The ID of the tenant to delete
+     * @throws TenantDeleteRunning, TenantDeleteSuperseded
      */
     async deleteTenant(
         tenantId: string,
@@ -642,8 +647,8 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         const existingTenant = await this.tenantRepository.findById(tenantId);
 
         const { removedClients, removedUsers } = existingTenant
-            ? await this.removeTenantRefusingTokens(tenantId)
-            : await this.removeTenant(tenantId);
+            ? await this.removeTenant(tenantId)
+            : await this.removeFormerAccounts(tenantId);
         this.variableNamespaces.remove(tenantId);
 
         if (actorToken) {
@@ -663,65 +668,105 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         }
     }
 
-    /**
-     * Removes the accounts of the tenant, its files and its row, in this
-     * order.
-     * @param progress `accountsKept` becomes true once it is known that the
-     * identity provider held no accounts to remove
-     */
-    private async removeTenant(
-        tenantId: string,
-        progress?: { accountsKept: boolean },
-    ) {
-        const removedClients = await this.clients.removeTenantClients(tenantId);
-        const removedUsers = await this.users.removeTenantUsers(tenantId);
-        if (progress) {
-            progress.accountsKept = removedClients + removedUsers === 0;
-        }
-        await this.filesService.deleteByTenant(tenantId);
-        // Deletes everything that belongs to the tenant by cascade.
-        await this.tenantRepository.delete(tenantId);
-        return { removedClients, removedUsers };
+    private async removeFormerAccounts(tenantId: string) {
+        return {
+            removedClients: await this.clients.removeTenantClients(tenantId),
+            removedUsers: await this.users.removeTenantUsers(tenantId),
+        };
     }
 
     /**
-     * Removes the tenant and refuses the identity provider's tokens for it
-     * meanwhile, so that it cannot create accounts while they are removed.
+     * Removes the accounts of the tenant, its files and its row, in this
+     * order. It claims the tenant for that: other deletes are refused, and so
+     * are the identity provider's tokens, which could create accounts while
+     * they are removed.
      *
      * When that fails, the tenant stays and is accessible again. If accounts
      * may be gone, only new tokens are accepted: those of a removed account
      * are valid until they expire. After a crash, or when access cannot be
      * given back, the tenant stays refused until its delete is repeated.
      */
-    private async removeTenantRefusingTokens(tenantId: string) {
-        const { tokensValidAfter } =
+    private async removeTenant(tenantId: string) {
+        const { tokensValidAfter: before } =
             await this.tenantRepository.getForToken(tenantId);
-        await this.tenantRepository.update(tenantId, {
-            tokensValidAfter: TENANT_DELETING,
-        });
-        const progress = { accountsKept: false };
+        // What an interrupted delete removed is unknown.
+        const interrupted = isDeleteClaim(before);
+        if (isBeingDeleted(before, new Date()))
+            throw new TenantDeleteRunning(tenantId);
+        const firstClaim = await this.claimForDelete(tenantId, before);
+        if (!firstClaim) throw new TenantDeleteRunning(tenantId);
+        let claim = firstClaim;
+        const renew = async () => {
+            const renewed = await this.claimForDelete(tenantId, claim);
+            if (!renewed) throw new TenantDeleteSuperseded(tenantId);
+            claim = renewed;
+        };
+        let accountsKept = false;
         try {
-            return await this.removeTenant(tenantId, progress);
+            const removedClients = await this.clients.removeTenantClients(
+                tenantId,
+                renew,
+            );
+            await renew();
+            const removedUsers = await this.users.removeTenantUsers(
+                tenantId,
+                renew,
+            );
+            await renew();
+            accountsKept = !interrupted && removedClients + removedUsers === 0;
+            await this.filesService.deleteByTenant(tenantId, renew);
+            // Deletes everything that belongs to the tenant by cascade.
+            if (!(await this.tenantRepository.deleteClaimed(tenantId, claim)))
+                throw new TenantDeleteSuperseded(tenantId);
+            return { removedClients, removedUsers };
         } catch (error) {
-            // The value from before a crashed or parallel delete is unknown.
-            const interrupted =
-                tokensValidAfter?.getTime() === TENANT_DELETING.getTime();
-            try {
-                await this.tenantRepository.update(tenantId, {
-                    tokensValidAfter:
-                        progress.accountsKept && !interrupted
-                            ? tokensValidAfter
-                            : new Date(),
-                });
-            } catch (restoreError) {
-                this.logger.error(
-                    `[${tenantId}] The delete failed and the tenant's tokens stay refused; delete the tenant again`,
-                    restoreError instanceof Error
-                        ? restoreError.stack
-                        : restoreError,
-                );
-            }
+            await this.endDeleteClaim(
+                tenantId,
+                claim,
+                accountsKept ? before : new Date(),
+            );
             throw error;
+        }
+    }
+
+    /**
+     * Claims the tenant for a delete, or renews its claim.
+     * @param current The `tokensValidAfter` the claim replaces
+     * @returns The claim, or undefined when another delete was faster
+     */
+    private async claimForDelete(
+        tenantId: string,
+        current: Date | null,
+    ): Promise<Date | undefined> {
+        const claim = deleteClaim(new Date());
+        const claimed = await this.tenantRepository.replaceTokensValidAfter(
+            tenantId,
+            current,
+            claim,
+        );
+        return claimed ? claim : undefined;
+    }
+
+    /**
+     * Gives access to the tenant back after its delete failed, unless another
+     * delete claimed it meanwhile.
+     */
+    private async endDeleteClaim(
+        tenantId: string,
+        claim: Date,
+        tokensValidAfter: Date | null,
+    ) {
+        try {
+            await this.tenantRepository.replaceTokensValidAfter(
+                tenantId,
+                claim,
+                tokensValidAfter,
+            );
+        } catch (error) {
+            this.logger.error(
+                `[${tenantId}] The delete failed and the tenant's tokens stay refused; delete the tenant again in ${DELETE_CLAIM_MS / 60_000} minutes`,
+                error instanceof Error ? error.stack : error,
+            );
         }
     }
 

@@ -743,7 +743,10 @@ export class KeycloakClientsProvider
      * put its ID into their tokens. Clients that only do the latter were not
      * created by EUDIPLO; they stay, and `countTenantClients` reports them.
      */
-    removeTenantClients(tenantId: string): Promise<number> {
+    removeTenantClients(
+        tenantId: string,
+        onProgress?: () => Promise<void>,
+    ): Promise<number> {
         return orBadGateway(
             this.logger,
             `Keycloak did not remove every client of tenant '${tenantId}', so the tenant was not deleted. Some of its clients may already be removed. Delete the tenant again.`,
@@ -761,6 +764,7 @@ export class KeycloakClientsProvider
                                     tenantId || mirrored.has(client.clientId!),
                         ),
                     (client) => this.kc.clients.del({ id: client.id! }),
+                    onProgress,
                 );
             },
         );

@@ -1,4 +1,4 @@
-import type { Repository } from "typeorm";
+import { IsNull, type Repository } from "typeorm";
 import {
     type TenantData,
     TenantNotFound,
@@ -50,8 +50,26 @@ export class TypeOrmTenantRepository implements TenantRepository {
     async update(id: string, data: TenantUpdate) {
         await this.repository.update({ id }, data);
     }
+    async replaceTokensValidAfter(
+        id: string,
+        expected: Date | null,
+        next: Date | null,
+    ) {
+        const { affected } = await this.repository.update(
+            { id, tokensValidAfter: expected ?? IsNull() },
+            { tokensValidAfter: next },
+        );
+        return affected === 1;
+    }
     async delete(id: string) {
         await this.repository.delete({ id });
+    }
+    async deleteClaimed(id: string, claim: Date) {
+        const { affected } = await this.repository.delete({
+            id,
+            tokensValidAfter: claim,
+        });
+        return affected === 1;
     }
 }
 function toTenantData(row: TenantEntity): TenantData {

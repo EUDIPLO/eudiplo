@@ -1,4 +1,5 @@
 import { BadGatewayException, type Logger } from "@nestjs/common";
+import { ConflictError } from "../shared/domain/conflict-error.js";
 
 /** The user and client attribute, and token claim, that names the tenant. */
 export const TENANT_ATTRIBUTE = "tenant_id";
@@ -27,10 +28,12 @@ export async function allKeycloakPages<T>(
  * created or shifted to another page meanwhile is found too. An account
  * someone else removed first counts as removed. Returns how many were
  * removed; fails when some are still there after a few passes.
+ * @param onProgress Called after each batch; stops the removal by throwing
  */
 export async function removeAllListed<T>(
     list: () => Promise<T[]>,
     remove: (item: T) => Promise<unknown>,
+    onProgress?: () => Promise<void>,
 ): Promise<number> {
     let removed = 0;
     for (let pass = 0; pass < MAX_PASSES; pass++) {
@@ -48,6 +51,7 @@ export async function removeAllListed<T>(
             );
             if (failure) throw failure.reason;
             removed += batch.length;
+            await onProgress?.();
         }
     }
     if ((await list()).length === 0) return removed;
@@ -67,7 +71,7 @@ async function ignoreNotFound(request: Promise<unknown>): Promise<void> {
 /**
  * Runs requests to Keycloak that a change of a tenant depends on. A failure
  * is logged with its cause and answered with 502 and `message`, which must
- * say what did not happen.
+ * say what did not happen. A conflict is not Keycloak's failure and passes.
  */
 export async function orBadGateway<T>(
     logger: Logger,
@@ -77,6 +81,7 @@ export async function orBadGateway<T>(
     try {
         return await run();
     } catch (error) {
+        if (error instanceof ConflictError) throw error;
         logger.error(message, error instanceof Error ? error.stack : error);
         throw new BadGatewayException(message, { cause: error });
     }
