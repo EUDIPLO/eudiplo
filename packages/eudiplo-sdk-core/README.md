@@ -214,7 +214,11 @@ This is more efficient than polling and provides instant updates. The stream
 is read with `fetch` and the client's access token in the `Authorization`
 header, so it works in Node.js 18+ and in browsers. The client holds your
 client secret: use it in your backend, not in a web page. Failed connections
-are retried up to three times in total.
+are retried up to three times in total. A stream that ends before a final
+status, for example because the access token expired, is reported to `onError`
+and not opened again: subscribe again, the first event carries the current
+status
+([limits and end of a stream](https://docs.eudiplo.dev/presentation/receive-results#server-sent-events)).
 
 ```typescript
 const subscription = await client.subscribeToSession(sessionId, {
@@ -236,7 +240,9 @@ subscription.close();
 
 Wait for session completion using SSE instead of polling. Returns a Promise
 that resolves when the session completes and rejects when it fails, expires or
-is cancelled, or when the stream cannot be opened.
+is cancelled, or when the stream cannot be opened or ends before a final
+status, for example because the access token expired. In that last case the error
+says `ended before a final status` and the session may still be open.
 
 ```typescript
 try {
@@ -245,7 +251,7 @@ try {
   });
   console.log('Session completed:', finalStatus);
 } catch (error) {
-  console.error('Session failed:', error);
+  console.error('No successful result:', error);
 }
 ```
 

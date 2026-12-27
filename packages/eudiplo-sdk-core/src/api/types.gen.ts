@@ -6152,13 +6152,6 @@ export type Session = {
      */
     requestObject?: string;
     /**
-     * Per-authorization-request private encryption key used to decrypt
-     * wallet responses. Encrypted at rest.
-     */
-    responseEncryptionPrivateJwk?: {
-        [key: string]: unknown;
-    } | null;
-    /**
      * Verified credentials from the presentation process.
      * Encrypted at rest - contains personal information.
      */
@@ -12337,6 +12330,10 @@ export type SessionEventsControllerSubscribeToSessionEventsErrors = {
      * No session with this ID in the tenant, or a session of the other type than the client's roles cover or of a configuration outside the client's limits
      */
     404: unknown;
+    /**
+     * The client already has 250 open streams, or its tenant 500, on this backend instance
+     */
+    429: unknown;
 };
 
 export type SessionEventsControllerSubscribeToSessionEventsResponses = {

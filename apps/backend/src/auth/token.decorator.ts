@@ -43,6 +43,14 @@ export interface TokenPayload {
      * Authorized party / OAuth client identifier when present.
      */
     authorizedParty?: string;
+
+    /**
+     * The verified claims of the access token. A response that stays open
+     * after the request was authorized, such as an event stream, ends at
+     * their `exp` and passes them to `JwtStrategy.validate` to check again
+     * that the token is still accepted.
+     */
+    claims?: InternalTokenPayload;
 }
 
 export interface InternalTokenPayload extends TokenPayload {

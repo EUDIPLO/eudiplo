@@ -228,6 +228,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
         return {
             ...result,
             roles: effectiveRoles(result.roles ?? []) as Role[],
+            claims: payload,
         };
     }
 
