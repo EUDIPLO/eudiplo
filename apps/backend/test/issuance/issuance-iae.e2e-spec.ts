@@ -8,6 +8,7 @@ import { App } from "supertest/types";
 import { DataSource, Like } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
 import { KeyChainService } from "../../src/crypto/key/key-chain.service.js";
 import { RegisterEventEntity } from "../../src/event-register/entities/register-event.entity.js";
@@ -16,6 +17,7 @@ import { TrustListCreateDto } from "../../src/issuer/trust-list/dto/trust-list-c
 import { Session } from "../../src/session/entities/session.entity.js";
 import {
     callbacks,
+    clientToken,
     createScopedConfiguration,
     createTestFetch,
     encryptVpToken,
@@ -727,6 +729,59 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             );
 
             await completeWebAuth(authSession, otherTenantToken).expect(403);
+        });
+
+        test("treats a session outside the client's allowedIssuanceConfigs as missing", async () => {
+            const limitedToken = (clientId: string, allowed: string[]) =>
+                clientToken(app, authToken, clientId, [Role.IssuanceOffer], {
+                    allowedIssuanceConfigs: allowed,
+                });
+            const offer = await request(app.getHttpServer())
+                .post("/issuer/offer")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    response_type: "uri",
+                    credentialConfigurationIds: ["pid-no-key"],
+                    flow: "authorization_code",
+                })
+                .expect(201);
+            const started = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/interactive`)
+                .send({
+                    response_type: "code",
+                    client_id: "test-wallet",
+                    interaction_types_supported: "redirect_to_web",
+                    issuer_state: issuerStateOf(offer.body.uri),
+                    ...pkce,
+                })
+                .expect(200);
+            const authSession = started.body.auth_session as string;
+            const followUp = () =>
+                request(app.getHttpServer())
+                    .post(`/issuers/${tenantId}/authorize/interactive`)
+                    .send({
+                        auth_session: authSession,
+                        code_verifier:
+                            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                    });
+
+            const refused = await completeWebAuth(
+                authSession,
+                await limitedToken("iae-limited-other", ["citizen"]),
+            ).expect(200);
+            expect(refused.body.error).toBe("not_found");
+            // The web step stays open, so the wallet gets no code.
+            const denied = await followUp().expect(400);
+            expect(denied.body.error).toBe("access_denied");
+
+            const completed = await completeWebAuth(
+                authSession,
+                await limitedToken("iae-limited-same", ["pid-no-key"]),
+            ).expect(200);
+            expect(completed.body).toEqual({ success: true });
+            const issued = await followUp().expect(200);
+            expect(issued.body.code).toBeDefined();
         });
     });
 

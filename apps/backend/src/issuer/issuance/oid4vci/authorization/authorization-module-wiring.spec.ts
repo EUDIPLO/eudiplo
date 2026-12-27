@@ -17,6 +17,7 @@ import { WalletAttestationService } from "../../../../trust/wallet-attestation.s
 import { CREDENTIAL_CLAIMS_PROVIDER } from "../../../configuration/credentials/domain/credential-claims.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import { WEBHOOK_ENDPOINT_OFFER_USE } from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
@@ -98,6 +99,10 @@ describe("AuthorizationModule wiring", () => {
                 },
                 { provide: CREDENTIAL_CLAIMS_PROVIDER, useValue: {} },
                 { provide: StatusListService, useValue: statusLists },
+                {
+                    provide: WEBHOOK_ENDPOINT_OFFER_USE,
+                    useValue: { mark: vi.fn() },
+                },
             ],
         }).compile();
 

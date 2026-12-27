@@ -47,7 +47,6 @@ export { AddMissingSessionColumns1778000000000 } from "./1778000000000-AddMissin
 export { AddActiveCredentialSlot1779000000000 } from "./1779000000000-AddActiveCredentialSlot.js";
 export { AddOutcomeToSession1779000000000 } from "./1779000000000-AddOutcomeToSession.js";
 export { AddIssuanceSetIdToDeferredTransaction1780000000000 } from "./1780000000000-AddIssuanceSetIdToDeferredTransaction.js";
-
 export { AddConfigImportRun1781000000000 } from "./1781000000000-AddConfigImportRun.js";
 export { AddOauthBindingsToSession1782000000000 } from "./1782000000000-AddOauthBindingsToSession.js";
 export { AddDpopProofJti1783000000000 } from "./1783000000000-AddDpopProofJti.js";
@@ -119,4 +118,5 @@ export { AddChainedAsSessionServer1790000000000 } from "./1790000000000-AddChain
 export { AddSessionLastIssuanceError1790100000000 } from "./1790100000000-AddSessionLastIssuanceError.js";
 export { AddDeferredClaimsValidUntil1790200000000 } from "./1790200000000-AddDeferredClaimsValidUntil.js";
 export { AddSessionRequestedConfigurationIds1790300000000 } from "./1790300000000-AddSessionRequestedConfigurationIds.js";
+export { AddWebhookEndpointOfferUse1790400000000 } from "./1790400000000-AddWebhookEndpointOfferUse.js";
 export { SeparateFormerTenants1790420000000 } from "./1790420000000-SeparateFormerTenants.js";

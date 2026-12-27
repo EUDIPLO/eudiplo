@@ -215,7 +215,10 @@ Completing, failing, approving or rejecting a deferred credential
 `/reject`) or reading it (`GET /api/issuer/deferred/:transactionId`) for a
 configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
 transaction pending; the list (`GET /api/issuer/deferred`) leaves such
-transactions out. The lists do not limit reading the configurations
+transactions out. Completing the web step of an
+[interactive authorization](../issuance/interactive-authorization.md) that
+grants a configuration outside `allowedIssuanceConfigs`, or none, answers
+`{"error": "not_found"}` with HTTP 200 and leaves the step open. The lists do not limit reading the configurations
 themselves.
 
 The lists limit what the client does with its own token, not what it can hand
@@ -295,13 +298,38 @@ provider credentials and decides where the tenant's keys are held, needs
 chain leaves the API only when the operator sets
 `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 ([key chain export](../trust/keys-and-certificates.md#export-a-key-chain)). Configuration bundles need
-`tenant:admin`.
+`tenant:admin`, and so does [shortening session retention](data-retention.md#change-the-settings).
 
 A caller hands out only roles it has, including those its roles include, so
 `tenant:admin` hands out every role except `tenants:manage` and
 `tenant:admin`. It cannot change or take over a
 client or user with more rights than its own
 ([granting roles](../reference/roles.md#granting-roles)).
+
+### Resources both sides use
+
+`issuance:manage` and `presentation:manage` both manage
+[webhook endpoints](../reference/webhooks.md#who-may-change-an-endpoint),
+[trust lists](../trust/trust-lists.md#publish-a-managed-trust-list) and
+[federation trust anchors](../trust/federation.md#register-trust-anchors). Once
+one of them is in use, changing it needs the role of every side that uses it:
+`issuance:manage` when issuance does, `presentation:manage` when presentations
+do, and both when both do. `tenant:admin` includes both roles. So a client of
+one side cannot redirect the events of the other side or decide whom the other
+side trusts. A resource that neither side uses is open to either role.
+
+| Resource | Used by issuance | Used by presentations |
+| --- | --- | --- |
+| Webhook endpoint | A credential configuration or an offer named it, or a stored session or event of issuance does ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it |
+| Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
+| Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
+
+Other requests answer `403` with `errorCode: "REFERENCED_BY_OTHER_SIDE"` and
+name the missing role, but not what uses the resource. The rule also covers
+creating a resource under an ID, or a trust anchor with an entity ID, that is
+still named although it was deleted. A trust list or trust anchor in use cannot
+be deleted by any role (`409`). Configuration bundles need `tenant:admin` and
+therefore both roles.
 
 ### Revoke access
 

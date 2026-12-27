@@ -5,6 +5,8 @@ import { AuditLogModule } from "../audit-log/audit-log.module.js";
 import { AuditLogService } from "../audit-log/audit-log.service.js";
 import { AuthModule } from "../auth/auth.module.js";
 import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
+import { WebhookEndpointModule } from "../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
+import { provideWebhookEndpointReferenceSource } from "../issuer/configuration/webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { StatusListModule } from "../issuer/status-list/status-list.module.js";
 import { NestSessionEventPublisher } from "./adapters/nest-session-event-publisher.js";
 import { OtelSessionMetrics } from "./adapters/otel-session-metrics.js";
@@ -14,6 +16,7 @@ import {
     SESSION_MAINTENANCE_SETTINGS,
     SessionMaintenanceJob,
 } from "./adapters/session-maintenance.job.js";
+import { sessionWebhookEndpointReferences } from "./adapters/session-webhook-endpoint-references.js";
 import { TypeOrmLegalHoldRepository } from "./adapters/typeorm-legal-hold.repository.js";
 import { TypeOrmSessionRepository } from "./adapters/typeorm-session.repository.js";
 import { TypeOrmSessionRetentionPolicies } from "./adapters/typeorm-session-retention-policies.js";
@@ -95,6 +98,7 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
         SessionLoggingModule,
         AuthModule,
         AuditLogModule,
+        WebhookEndpointModule,
     ],
     providers: [
         { provide: SESSION_CONTEXT, useClass: RequestSessionContext },
@@ -295,6 +299,10 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
             }),
         },
         SessionEventsService,
+        provideWebhookEndpointReferenceSource(
+            Session,
+            sessionWebhookEndpointReferences,
+        ),
         { provide: SESSION_REPOSITORY, useClass: TypeOrmSessionRepository },
     ],
     exports: [

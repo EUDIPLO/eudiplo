@@ -4174,6 +4174,17 @@ export type ResolveSchemaMetadataDto = {
     schemaMetadataUrl: string;
 };
 
+export type ResolvedSchemaMetadataSignerDto = {
+    /**
+     * Subject of the certificate whose key signed the JWT (first entry of its x5c header), empty when the certificate has none. The JWT brings this certificate itself, so anyone can choose the name while verified is false.
+     */
+    subject: string;
+    /**
+     * Whether the certificate was verified against a trust anchor. Always false: EUDIPLO has no trust anchor for schema metadata.
+     */
+    verified: boolean;
+};
+
 export type ResolvedSchemaMetadataSchemaUriDto = {
     /**
      * Optional format identifier
@@ -4281,12 +4292,16 @@ export type ResolvedSchemaMetadataResponseDto = {
      * Signed JWT returned by the resolver
      */
     signedJwt: string;
+    /**
+     * Who signed the JWT, as stated by the JWT itself
+     */
+    signer: ResolvedSchemaMetadataSignerDto;
     schema: ResolvedSchemaMetadataSchemaDto;
 };
 
 export type ResolveSchemaMetadataJwtDto = {
     /**
-     * Signed schema metadata JWT to resolve server-side. The JWT will be verified, resolved, and converted to DCQL.
+     * Signed schema metadata JWT to resolve server-side. Its signature is checked with the certificate in its own x5c header, which is not verified; then it is resolved and converted to DCQL.
      */
     signedJwt: string;
 };
@@ -11222,7 +11237,7 @@ export type PresentationManagementControllerResolveIssuerMetadataData = {
 
 export type PresentationManagementControllerResolveIssuerMetadataErrors = {
     /**
-     * Invalid issuer URL or metadata could not be resolved
+     * Invalid issuer URL, the metadata could not be loaded or is invalid, or its credential_issuer is not the requested issuer. The server log has the reason of a failed download.
      */
     400: unknown;
 };
@@ -11381,6 +11396,10 @@ export type TrustListControllerCreateTrustListErrors = {
      */
     400: unknown;
     /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
      * The tenant already has a trust list with the ID in the body (change it with PUT), or the body sets no keyChainId, and the tenant has no trustList key chain or the one EUDIPLO picks has no valid certificate
      */
     409: unknown;
@@ -11455,6 +11474,10 @@ export type TrustListControllerUpdateTrustListErrors = {
      * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field. An entity key chain of another usage type that the stored list already names in the same field is accepted
      */
     400: unknown;
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * The tenant has no trust list with this ID
      */
@@ -11645,6 +11668,10 @@ export type FederationTrustAnchorControllerCreateData = {
 
 export type FederationTrustAnchorControllerCreateErrors = {
     /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
      * The ID or entity ID is already registered
      */
     409: unknown;
@@ -11725,6 +11752,10 @@ export type FederationTrustAnchorControllerUpdateData = {
 };
 
 export type FederationTrustAnchorControllerUpdateErrors = {
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Trust anchor not found
      */
@@ -11866,6 +11897,10 @@ export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
 
 export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
     /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
      * Webhook endpoint not found
      */
     404: unknown;
@@ -11890,6 +11925,10 @@ export type WebhookEndpointDeliveryControllerResumeData = {
 };
 
 export type WebhookEndpointDeliveryControllerResumeErrors = {
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12259,7 +12298,7 @@ export type SessionConfigControllerResetConfigData = {
 
 export type SessionConfigControllerResetConfigErrors = {
     /**
-     * `keepIssuanceRecords` is stored and the caller lacks `tenant:admin`
+     * `keepIssuanceRecords` is stored, or a global default is shorter or deletes sessions the stored settings anonymize, and the caller lacks `tenant:admin`; nothing is changed
      */
     403: unknown;
 };
@@ -12298,7 +12337,7 @@ export type SessionConfigControllerUpdateConfigData = {
 
 export type SessionConfigControllerUpdateConfigErrors = {
     /**
-     * The request changes `keepIssuanceRecords` without `tenant:admin`
+     * The request shortens a retention period, switches `cleanupMode` to `full` or changes `keepIssuanceRecords` without `tenant:admin`; nothing is changed
      */
     403: unknown;
 };
@@ -12708,6 +12747,10 @@ export type WebhookEndpointControllerCreateErrors = {
      */
     400: unknown;
     /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
      * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -12732,6 +12775,10 @@ export type WebhookEndpointControllerDeleteData = {
 };
 
 export type WebhookEndpointControllerDeleteErrors = {
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12786,6 +12833,10 @@ export type WebhookEndpointControllerUpdateErrors = {
      * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
      */
     400: unknown;
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
     /**
      * Webhook endpoint not found
      */

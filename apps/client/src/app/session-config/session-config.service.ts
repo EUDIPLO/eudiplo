@@ -3,6 +3,8 @@ import {
   sessionConfigControllerGetConfig,
   sessionConfigControllerUpdateConfig,
   sessionConfigControllerResetConfig,
+  sessionControllerGetSessionStats,
+  SessionRetentionDto,
   SessionStorageConfig,
   UpdateSessionConfigDto,
 } from '@eudiplo/sdk-core';
@@ -28,6 +30,15 @@ export class SessionConfigService {
   async getConfig(): Promise<SessionStorageConfig | null> {
     const response = await sessionConfigControllerGetConfig<true>({});
     return response.data;
+  }
+
+  /**
+   * The retention in effect, with the global defaults applied to what the tenant does not set.
+   * It comes with the session counts, which every caller who may change the settings can read.
+   */
+  async getRetentionInEffect(): Promise<SessionRetentionDto> {
+    const response = await sessionControllerGetSessionStats<true>({});
+    return response.data.retention;
   }
 
   /**

@@ -671,11 +671,13 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
      */
     private async removeTenant(
         tenantId: string,
-        progress = { accountsKept: false },
+        progress?: { accountsKept: boolean },
     ) {
         const removedClients = await this.clients.removeTenantClients(tenantId);
         const removedUsers = await this.users.removeTenantUsers(tenantId);
-        progress.accountsKept = removedClients + removedUsers === 0;
+        if (progress) {
+            progress.accountsKept = removedClients + removedUsers === 0;
+        }
         await this.filesService.deleteByTenant(tenantId);
         // Deletes everything that belongs to the tenant by cascade.
         await this.tenantRepository.delete(tenantId);

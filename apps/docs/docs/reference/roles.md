@@ -15,7 +15,10 @@ import RoleReference from "@site/src/components/RoleReference";
 ## How the role check works
 
 - A caller passes the role check if it has **any** of an endpoint's roles;
-  where the roles are joined with "and", it needs **all** of them.
+  where the roles are joined with "and", it needs **all** of them. Changing a
+  webhook endpoint, trust list or federation trust anchor that is in use also
+  needs the role of each side that uses it
+  ([resources both sides use](../operate/tenants-and-access.md#resources-both-sides-use)).
 - With the built-in OAuth2 server these are the client's current roles
   ([revoke access](../operate/tenants-and-access.md#revoke-access)), with an
   external provider the roles in the token. In both cases a role brings the
