@@ -224,6 +224,8 @@ describe("Resources shared by issuance and presentation", () => {
                 .set("Authorization", `Bearer ${issuer}`)
                 .expect(200);
             expect(JSON.stringify(stored)).not.toMatch(/offerUse|usedBy/i);
+            // What is shown is the side recorded on the endpoint.
+            expect(stored.sides).toEqual(["issuance"]);
         });
 
         test("one a finished issuance session names needs issuance:manage while it is stored", async () => {
@@ -309,9 +311,28 @@ describe("Resources shared by issuance and presentation", () => {
                     await events.update({ webhookEndpointId: id }, { status });
                     await allRefused(other, id, role);
                 }
-                await allAccepted(own, id);
+                // The side of the events changes the endpoint alone, here
+                // one of its own with an event of the same kind.
+                await create(`${id}-own`);
+                await events.insert(
+                    event(`${id}-own`, { sessionType, sequence: 900_001 }),
+                );
+                await allAccepted(own, `${id}-own`);
+                await events.delete({ webhookEndpointId: `${id}-own` });
+                // A caller that manages both sides records no side.
+                await allAccepted(both, id);
+                // An event counts only while it is stored.
                 await events.delete({ webhookEndpointId: id });
                 await allAccepted(other, id);
+                // The side that created it again alone keeps it from then
+                // on: it is recorded on the endpoint.
+                await allRefused(
+                    own,
+                    id,
+                    role === Role.Issuances
+                        ? Role.Presentations
+                        : Role.Issuances,
+                );
             },
         );
 
@@ -369,10 +390,225 @@ describe("Resources shared by issuance and presentation", () => {
             await allAccepted(issuer, "open-request");
         });
 
-        test("an unreferenced one stays open to either role", async () => {
+        test("an unreferenced one is open to either role, and stays with the one that creates it again alone", async () => {
             await create("unused");
             await allAccepted(issuer, "unused");
-            await allAccepted(verifier, "unused");
+            await allRefused(verifier, "unused", Role.Issuances);
+
+            await create("unused-too");
+            await allAccepted(verifier, "unused-too");
+            await allRefused(issuer, "unused-too", Role.Presentations);
+        });
+
+        describe("sides recorded on the endpoint", () => {
+            /** Creates offers and manages nothing. */
+            let offers: string;
+
+            beforeAll(async () => {
+                offers = await clientToken(app, admin, "only-offers", [
+                    Role.IssuanceOffer,
+                ]);
+            });
+
+            const sidesOf = async (id: string) =>
+                (await read(`${path}/${id}`)).sides;
+            const offer = (token: string, webhookEndpointId: string) =>
+                send(token, "post", "/issuer/offer", {
+                    response_type: "uri",
+                    credentialConfigurationIds: ["pid-no-key"],
+                    flow: "pre_authorized_code",
+                    webhookEndpointId,
+                });
+            const sideEntries = async () =>
+                (
+                    await read(
+                        "/admin/audit-logs/search?actionType=webhook_endpoint_updated&pageSize=100",
+                    )
+                ).items;
+
+            test("one created with one manage role is recorded for its side, one created with both for none", async () => {
+                const own = await send(
+                    verifier,
+                    "post",
+                    path,
+                    body("verifier-own"),
+                ).expect(201);
+                expect(own.body.sides).toEqual(["presentation"]);
+                // Before any configuration names it.
+                await allRefused(issuer, "verifier-own", Role.Presentations);
+
+                for (const [token, id] of [
+                    [both, "created-by-both"],
+                    [admin, "created-by-admin"],
+                ]) {
+                    const created = await send(
+                        token,
+                        "post",
+                        path,
+                        body(id),
+                    ).expect(201);
+                    expect(created.body.sides).toEqual([]);
+                }
+            });
+
+            test("an offer cannot take one recorded for the presentation side alone", async () => {
+                // Also when the test above did not run.
+                await send(verifier, "post", path, body("verifier-own"));
+                expect(await sidesOf("verifier-own")).toEqual(["presentation"]);
+                await refused(
+                    offer(offers, "verifier-own"),
+                    name("verifier-own"),
+                    Role.Presentations,
+                );
+
+                // Nothing is kept: no session, and the presentation side
+                // still changes the endpoint alone.
+                const sessions = app.get(DataSource).getRepository(Session);
+                expect(
+                    await sessions.countBy({
+                        webhookEndpointId: "verifier-own",
+                    }),
+                ).toBe(0);
+                await send(verifier, "patch", `${path}/verifier-own`, {
+                    name: "Still for presentations",
+                }).expect(200);
+                expect(await sidesOf("verifier-own")).toEqual(["presentation"]);
+
+                // A caller that manages presentations shares it with
+                // issuance. From then on every offer may name it.
+                await offer(admin, "verifier-own").expect(201);
+                expect(await sidesOf("verifier-own")).toEqual([
+                    "issuance",
+                    "presentation",
+                ]);
+                await offer(offers, "verifier-own").expect(201);
+                await allRefused(verifier, "verifier-own", Role.Issuances);
+            });
+
+            test("the manage role that first changes one of no side keeps it for its side", async () => {
+                await create("first-change");
+                // A caller that manages both sides records none.
+                const described = await send(
+                    admin,
+                    "patch",
+                    `${path}/first-change`,
+                    { description: "For whoever needs it" },
+                ).expect(200);
+                expect(described.body.sides).toEqual([]);
+
+                const moved = await send(
+                    verifier,
+                    "patch",
+                    `${path}/first-change`,
+                    { url: "http://localhost:8791/moved" },
+                )
+                    .set("X-Request-Id", "sides-change-1")
+                    .expect(200);
+
+                expect(moved.body.sides).toEqual(["presentation"]);
+                expect(await sideEntries()).toContainEqual(
+                    expect.objectContaining({
+                        actorId: "only-verifier",
+                        requestId: "sides-change-1",
+                        changedFields: ["sides"],
+                        before: { id: "first-change", sides: [] },
+                        after: { id: "first-change", sides: ["presentation"] },
+                    }),
+                );
+                await allRefused(issuer, "first-change", Role.Presentations);
+                // Issuance no longer sends to the address it did not choose.
+                await refused(
+                    offer(offers, "first-change"),
+                    name("first-change"),
+                    Role.Presentations,
+                );
+            });
+
+            test("a new signing secret keeps it too; a resume and a request that changes nothing do not", async () => {
+                await create("rekeyed");
+                await send(
+                    issuer,
+                    "post",
+                    `${path}/rekeyed/signing-secret`,
+                ).expect(200);
+                expect(await sidesOf("rekeyed")).toEqual(["issuance"]);
+                await allRefused(verifier, "rekeyed", Role.Issuances);
+
+                await create("resumed");
+                // Nothing is paused and nothing has failed: nothing is sent.
+                await send(verifier, "post", `${path}/resumed/resume`).expect(
+                    200,
+                );
+                await send(verifier, "patch", `${path}/resumed`, {
+                    name: "resumed",
+                }).expect(200);
+                expect(await sidesOf("resumed")).toEqual([]);
+                // So the offers of the other side still name it.
+                await offer(offers, "resumed").expect(201);
+            });
+
+            test("an offer records the issuance side, also on one of no side that a presentation configuration names", async () => {
+                await create("shared");
+                await send(
+                    admin,
+                    "post",
+                    "/verifier/config",
+                    presentationConfig("uses-shared", {
+                        webhookEndpointId: "shared",
+                    }),
+                ).expect(201);
+                // The backend of the tenant: it creates offers and
+                // presentation requests and manages neither side.
+                const backend = await clientToken(app, admin, "shop-backend", [
+                    Role.IssuanceOffer,
+                    Role.PresentationRequest,
+                ]);
+
+                await offer(backend, "shared")
+                    .set("X-Request-Id", "sides-offer-1")
+                    .expect(201);
+
+                expect(await sidesOf("shared")).toEqual(["issuance"]);
+                expect(await sideEntries()).toContainEqual(
+                    expect.objectContaining({
+                        actorId: "shop-backend",
+                        requestId: "sides-offer-1",
+                        changedFields: ["sides"],
+                        before: { id: "shared", sides: [] },
+                        after: { id: "shared", sides: ["issuance"] },
+                    }),
+                );
+                // Both sides use it now.
+                await allRefused(verifier, "shared", Role.Issuances);
+                await allRefused(issuer, "shared", Role.Presentations);
+            });
+
+            test("one created again under an ID that an offer named is recorded for issuance", async () => {
+                await create("named-before");
+                await offer(admin, "named-before").expect(201);
+                await send(admin, "delete", `${path}/named-before`).expect(204);
+
+                const again = await send(
+                    admin,
+                    "post",
+                    path,
+                    body("named-before"),
+                ).expect(201);
+
+                expect(again.body.sides).toEqual(["issuance"]);
+            });
+
+            test("a request cannot set the sides", async () => {
+                await send(admin, "post", path, {
+                    ...body("set-by-request"),
+                    sides: ["presentation"],
+                }).expect(400);
+                await create("set-by-request");
+                await send(admin, "patch", `${path}/set-by-request`, {
+                    sides: ["presentation"],
+                }).expect(400);
+                expect(await sidesOf("set-by-request")).toEqual([]);
+            });
         });
     });
 

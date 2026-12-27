@@ -104,6 +104,7 @@ describe('WebhookEndpointShowComponent', () => {
     ]);
     expect(details).toEqual([
       ['URL', 'https://hooks.example.com/orders'],
+      ['Recorded for', 'None: either manage role can change it unless a side uses it'],
       ['Type', 'API key'],
       ['Header name', 'X-Key'],
       ['Header value', 'Stored encrypted and never shown'],
@@ -210,8 +211,106 @@ describe('WebhookEndpointShowComponent', () => {
       'No authentication'
     );
     expect([...element.querySelectorAll('.detail dt')].map((dt) => dt.textContent?.trim())).toEqual(
-      ['URL', 'Type', 'Signed', 'State', 'Events']
+      ['URL', 'Recorded for', 'Type', 'Signed', 'State', 'Events']
     );
+  });
+
+  const recordedFor = (element: HTMLElement) =>
+    element.querySelector('[data-testid="endpoint-sides"]');
+  const lockedActions = (element: HTMLElement) =>
+    [...element.querySelectorAll('[aria-disabled="true"]')].map(
+      (action) => action.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+    );
+
+  it.each([
+    [['issuance'], 'Issuance: changing or deleting it needs at least issuance:manage'],
+    [
+      ['presentation'],
+      'Presentations: changing or deleting it needs at least presentation:manage, and so does naming it in a credential offer',
+    ],
+    [
+      ['issuance', 'presentation'],
+      'Issuance and presentations: changing or deleting it needs issuance:manage and presentation:manage',
+    ],
+  ])('says which sides the endpoint is recorded for: %j', async (sides, label) => {
+    const { fixture, element } = render({
+      getById: async () => ({ ...endpoint, sides }) as never,
+    });
+    await loaded(fixture);
+
+    expect(recordedFor(element)?.textContent?.trim()).toBe(label);
+    expect(recordedFor(element)?.classList.contains('muted')).toBe(false);
+    expect(lockedActions(element)).toEqual([]);
+  });
+
+  it('locks the actions that change an endpoint recorded for a side the caller does not manage', async () => {
+    grantRoles(['issuance:manage']);
+    const { fixture, element } = render({
+      getById: async () => ({ ...endpoint, sides: ['presentation'] }) as never,
+    });
+    await loaded(fixture);
+
+    const locked = lockedActions(element);
+    expect(locked.some((text) => text.includes('Edit'))).toBe(true);
+    expect(locked.some((text) => text.includes('Delete'))).toBe(true);
+    expect(locked.some((text) => text.includes('signing secret'))).toBe(true);
+    // The lock names the role of the recorded side, not either manage role.
+    expect(fixture.componentInstance.writeRoles).toEqual(['presentation:manage']);
+  });
+
+  it('leaves the actions to a caller of the side the endpoint is recorded for', async () => {
+    grantRoles(['presentation:manage']);
+    const { fixture, element } = render({
+      getById: async () => ({ ...endpoint, sides: ['presentation'] }) as never,
+    });
+    await loaded(fixture);
+
+    expect(lockedActions(element)).toEqual([]);
+  });
+
+  it('tells a caller that manages one side that its change or signing secret records that side', async () => {
+    grantRoles(['presentation:manage']);
+    const rotateSigningSecret = vi.fn().mockResolvedValue('whsec_new');
+    const { fixture, element } = render({
+      getById: async () => ({ ...endpoint, sides: [] }) as never,
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+
+    expect(recordedFor(element)?.textContent?.trim()).toBe(
+      'None: either manage role can change it unless a side uses it. If you change it or generate a signing secret, it is recorded for presentations; changing or deleting it then needs at least presentation:manage.'
+    );
+    expect(recordedFor(element)?.classList.contains('muted')).toBe(true);
+
+    const confirmed = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fixture.componentInstance.rotateSigningSecret();
+
+    expect(confirmed.mock.calls[0][0]).toContain(
+      'This also records the endpoint for presentations: from then on changing or deleting it needs at least presentation:manage. Only deleting the endpoint removes that.'
+    );
+    // The page shows the side that the new secret recorded.
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.endpoint?.sides).toEqual(['presentation'])
+    );
+    fixture.detectChanges();
+    expect(recordedFor(element)?.textContent?.trim()).toMatch(/^Presentations: /);
+    TestBed.inject(MatDialog).closeAll();
+  });
+
+  it('records no side for a caller that manages both sides, and says nothing about it', async () => {
+    const rotateSigningSecret = vi.fn().mockResolvedValue('whsec_new');
+    const { fixture, element } = render({
+      getById: async () => ({ ...endpoint, sides: [] }) as never,
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+
+    expect(recordedFor(element)?.textContent?.trim()).toBe(
+      'None: either manage role can change it unless a side uses it'
+    );
+    const confirmed = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fixture.componentInstance.rotateSigningSecret();
+    expect(confirmed.mock.calls[0][0]).not.toContain('records the endpoint');
   });
 
   it('lists the default events of an endpoint without events', async () => {

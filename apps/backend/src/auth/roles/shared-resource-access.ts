@@ -33,11 +33,43 @@ export function assertMayChangeSharedResource(
     referencedBy: Iterable<ConfigurationSide>,
 ): void {
     for (const side of new Set(referencedBy)) {
-        const { role, usedFor } = SIDES[side];
-        if (callerRoles?.includes(role)) continue;
-        throw new ForbiddenException(
-            `${resource} is used for ${usedFor}, so this also needs the role ${role}.`,
-            { errorCode: REFERENCED_BY_OTHER_SIDE },
-        );
+        if (callerRoles?.includes(SIDES[side].role)) continue;
+        throw referencedByOtherSide(resource, side);
     }
+}
+
+/**
+ * The 403 for a change of `resource` by a caller without the role of
+ * `side`, which uses it.
+ */
+export function referencedByOtherSide(
+    resource: string,
+    side: ConfigurationSide,
+): ForbiddenException {
+    const { role, usedFor } = SIDES[side];
+    return new ForbiddenException(
+        `${resource} is used for ${usedFor}, so this also needs the role ${role}.`,
+        { errorCode: REFERENCED_BY_OTHER_SIDE },
+    );
+}
+
+/** The sides whose manage role is among `callerRoles`. */
+export function sidesManagedBy(
+    callerRoles: readonly string[] | undefined,
+): ConfigurationSide[] {
+    return (Object.keys(SIDES) as ConfigurationSide[]).filter((side) =>
+        callerRoles?.includes(SIDES[side].role),
+    );
+}
+
+/**
+ * The side of a caller that manages one side alone. The roles of a caller
+ * that manages both, `tenant:admin` included, do not say which side a
+ * shared resource is for.
+ */
+export function soleSideManagedBy(
+    callerRoles: readonly string[] | undefined,
+): ConfigurationSide | undefined {
+    const sides = sidesManagedBy(callerRoles);
+    return sides.length === 1 ? sides[0] : undefined;
 }

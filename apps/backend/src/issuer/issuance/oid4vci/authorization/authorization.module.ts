@@ -40,8 +40,14 @@ import {
     type CredentialConfigurationRepository,
 } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import { WebhookEndpointSides } from "../../../configuration/webhook-endpoint/application/webhook-endpoint-sides.js";
+import {
+    WEBHOOK_ENDPOINT_OFFER_USE,
+    type WebhookEndpointOfferUse,
+} from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
+import { RecordedIssuanceWebhookEndpoints } from "../adapters/recorded-issuance-webhook-endpoints.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { CredentialNonceModule } from "../credential-nonce.module.js";
 import { DpopProofModule } from "../dpop-proof.module.js";
@@ -55,6 +61,10 @@ import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
 } from "../ports/dpop-proof-replay-registry.js";
+import {
+    ISSUANCE_WEBHOOK_ENDPOINTS,
+    type IssuanceWebhookEndpoints,
+} from "../ports/issuance-webhook-endpoints.js";
 import {
     UNKNOWN_CREDENTIAL_CONFIGURATIONS,
     type UnknownCredentialConfigurations,
@@ -237,6 +247,14 @@ export const builtInAuthorizationServerProviders = [
             ),
     },
     {
+        provide: ISSUANCE_WEBHOOK_ENDPOINTS,
+        inject: [WebhookEndpointSides, WEBHOOK_ENDPOINT_OFFER_USE],
+        useFactory: (
+            sides: WebhookEndpointSides,
+            offerUse: WebhookEndpointOfferUse,
+        ) => new RecordedIssuanceWebhookEndpoints(sides, offerUse),
+    },
+    {
         provide: HostedSealedRefresh,
         inject: [
             REFRESH_TOKEN_SEALER,
@@ -244,6 +262,7 @@ export const builtInAuthorizationServerProviders = [
             SessionStore,
             CreateSession,
             REFRESH_GRANT_CREDENTIAL_STATUSES,
+            ISSUANCE_WEBHOOK_ENDPOINTS,
         ],
         useFactory: (
             sealer: RefreshTokenSealer,
@@ -251,6 +270,7 @@ export const builtInAuthorizationServerProviders = [
             sessions: SessionStore,
             createSession: CreateSession,
             statuses: RefreshGrantCredentialStatuses,
+            endpoints: IssuanceWebhookEndpoints,
         ) =>
             new HostedSealedRefresh(
                 sealer,
@@ -258,6 +278,7 @@ export const builtInAuthorizationServerProviders = [
                 sessions,
                 createSession,
                 statuses,
+                endpoints,
             ),
     },
     {
@@ -280,6 +301,7 @@ export const builtInAuthorizationServerProviders = [
             ResolveSealedClaims,
             CreateSession,
             REFRESH_GRANT_CREDENTIAL_STATUSES,
+            ISSUANCE_WEBHOOK_ENDPOINTS,
         ],
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
@@ -299,6 +321,7 @@ export const builtInAuthorizationServerProviders = [
             claims: ResolveSealedClaims,
             createSession: CreateSession,
             statuses: RefreshGrantCredentialStatuses,
+            endpoints: IssuanceWebhookEndpoints,
         ) =>
             new ExchangeAccessToken(
                 servers,
@@ -319,6 +342,7 @@ export const builtInAuthorizationServerProviders = [
                     claims,
                     sessions: createSession,
                     statuses,
+                    endpoints,
                 },
             ),
     },
@@ -470,6 +494,8 @@ export const builtInAuthorizationServerProviders = [
         DISABLED_CREDENTIAL_CONFIGURATIONS,
         // The credential endpoint stops by the rule of the refresh check.
         REFRESH_GRANT_CREDENTIAL_STATUSES,
+        // Credential offers keep their endpoint for the issuance side.
+        ISSUANCE_WEBHOOK_ENDPOINTS,
         AuthorizeService,
         InteractiveAuthorizationService,
         ChainedAsService,

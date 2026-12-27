@@ -817,18 +817,21 @@ function sealedPorts(
             ...session,
         })),
     };
+    const endpoints = { usableForRenewal: vi.fn(async () => true) };
     return {
         sealer,
         grants,
         resolve,
         createSession,
         statuses,
+        endpoints,
         ports: {
             sealer,
             grants,
             claims: resolve,
             sessions: createSession,
             statuses,
+            endpoints,
         } as unknown as SealedRefreshTokens,
     };
 }
@@ -1169,6 +1172,34 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         );
     });
 
+    it("names the grant's webhook endpoint on the renewal session only when the issuance side may send to it", async () => {
+        const renewalOf = async (usable: boolean) => {
+            const sealed = sealedPorts(undefined);
+            sealed.endpoints.usableForRenewal.mockResolvedValue(usable);
+            const { token } = await sealedToken(sealed, { wh: "hook" });
+            const { execute } = exchange(
+                SEALED_CONFIG,
+                sealedRefreshRequest(token),
+                issuanceSession(),
+                { sealed: sealed.ports },
+            );
+            await execute();
+            expect(sealed.endpoints.usableForRenewal).toHaveBeenCalledWith(
+                "tenant-1",
+                "hook",
+            );
+            return sealed.createSession.execute.mock.calls[0][0];
+        };
+
+        expect((await renewalOf(true)).webhookEndpointId).toBe("hook");
+        // Recorded for the presentation side alone: created anew under the ID.
+        const dropped = await renewalOf(false);
+        expect(dropped).not.toHaveProperty("webhookEndpointId");
+        expect(dropped.credentialPayload).not.toHaveProperty(
+            "webhookEndpointId",
+        );
+    });
+
     it("keeps the claims of a renewal while the configured access token lives", async () => {
         const sealed = sealedPorts(undefined);
         const { token } = await sealedToken(sealed);
@@ -1387,9 +1418,9 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         expect(sealed.createSession.execute).not.toHaveBeenCalled();
     });
 
-    it("creates no session when a later check refuses the refresh", async () => {
+    it("creates no session when a later check refuses the refresh, and records no side on its webhook endpoint", async () => {
         const sealed = sealedPorts(undefined);
-        const { token } = await sealedToken(sealed);
+        const { token } = await sealedToken(sealed, { wh: "hook" });
         const { execute, server, events } = exchange(
             SEALED_CONFIG,
             sealedRefreshRequest(token),
@@ -1402,6 +1433,8 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
 
         await expect(execute()).rejects.toBeDefined();
         expect(sealed.createSession.execute).not.toHaveBeenCalled();
+        // Asking would record the issuance side on an endpoint without one.
+        expect(sealed.endpoints.usableForRenewal).not.toHaveBeenCalled();
         // Nothing is recorded for a session that was never created.
         expect(events.recordQuietly).not.toHaveBeenCalledWith(
             expect.objectContaining({ type: "issuance.rejected" }),

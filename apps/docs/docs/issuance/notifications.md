@@ -30,6 +30,8 @@ Set `webhookEndpointId` when you [create the offer](credential-offers.md):
 }
 ```
 
+The offer records the issuance side on the endpoint, so changing it needs `issuance:manage` from then on. An offer that names an endpoint recorded for the presentation side alone, such as one a client with only `presentation:manage` created or changed, answers `403` unless its caller has `presentation:manage` as well; see [sides recorded on the endpoint](../reference/webhooks.md#sides-recorded-on-the-endpoint).
+
 Only the offer's `webhookEndpointId` is used. The field of the same name on a credential configuration is stored but ignored for notifications. Without a webhook endpoint, EUDIPLO still records the events on the session.
 
 ## 3. Handle the events

@@ -11,7 +11,11 @@ import { REFERENCED_BY_OTHER_SIDE_DESCRIPTION } from "../auth/roles/shared-resou
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, type TokenPayload } from "../auth/token.decorator.js";
 import { WebhookEndpointReferences } from "../issuer/configuration/webhook-endpoint/application/webhook-endpoint-references.js";
-import { assertMayChangeWebhookEndpoint } from "../issuer/configuration/webhook-endpoint/webhook-endpoint-access.js";
+import { WebhookEndpointSides } from "../issuer/configuration/webhook-endpoint/application/webhook-endpoint-sides.js";
+import {
+    assertMayChangeWebhookEndpoint,
+    recordSideOfChange,
+} from "../issuer/configuration/webhook-endpoint/webhook-endpoint-access.js";
 import { WebhookOutbox } from "./application/webhook-outbox.js";
 import {
     WebhookEndpointDeliveryDto,
@@ -33,6 +37,7 @@ export class WebhookEndpointDeliveryController {
         @Inject(WebhookOutbox) private readonly outbox: WebhookOutbox,
         private readonly auditLog: AuditLogService,
         private readonly references: WebhookEndpointReferences,
+        private readonly sides: WebhookEndpointSides,
     ) {}
 
     @Get(":id/delivery")
@@ -77,6 +82,9 @@ export class WebhookEndpointDeliveryController {
     ): Promise<WebhookSigningSecretDto> {
         const tenantId = token.entity!.id;
         await assertMayChangeWebhookEndpoint(this.references, token, id);
+        // The receiver checks deliveries with it, so a new one is a change
+        // of the endpoint like a new address.
+        await recordSideOfChange(this.sides, tenantId, id, token, requestMeta);
         const signingSecret = await this.outbox.rotateSigningSecret(
             tenantId,
             id,

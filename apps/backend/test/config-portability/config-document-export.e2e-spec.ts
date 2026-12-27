@@ -484,6 +484,24 @@ describe("single-resource configuration documents", () => {
         expect(after.planFingerprint).toBe(before.planFingerprint);
     });
 
+    it("keeps a plan current when a side is recorded on a webhook endpoint", async () => {
+        const service = app.get(ConfigBundleService);
+        const endpoints = app
+            .get(DataSource)
+            .getRepository(WebhookEndpointEntity);
+        const { tenantId, id } = await endpoints.findOneByOrFail({});
+        const bundle = await service.exportBundle(tenantId);
+        const before = await service.plan(tenantId, bundle, "upsert");
+        // What a credential offer that names the endpoint does.
+        await endpoints.update({ tenantId, id }, { sides: ["issuance"] });
+        try {
+            const after = await service.plan(tenantId, bundle, "upsert");
+            expect(after.planFingerprint).toBe(before.planFingerprint);
+        } finally {
+            await endpoints.update({ tenantId, id }, { sides: [] });
+        }
+    });
+
     it("exports allowUntrustedIssuers only when a presentation configuration opts in", async () => {
         const repository = app
             .get(DataSource)

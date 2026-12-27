@@ -28,7 +28,9 @@ import {
 import { claimsUnavailable } from "./sealed-claims-error.js";
 import {
     inlineSealedClaims,
+    type RenewalWebhookEndpoints,
     type ResolveSealedClaims,
+    renewalForEndpoints,
     renewalSession,
     sealedGrantContext,
 } from "./sealed-refresh-claims.js";
@@ -50,6 +52,7 @@ export class HostedSealedRefresh {
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly createSession: Pick<CreateSession, "execute">,
         private readonly statuses: RefreshGrantCredentialStatuses,
+        private readonly endpoints: RenewalWebhookEndpoints,
     ) {}
 
     /**
@@ -124,13 +127,16 @@ export class HostedSealedRefresh {
         accessTokenLifetimeSeconds: number,
     ): Promise<void> {
         const renewal = await this.createSession.execute(
-            renewalSession(
-                grant,
-                {
-                    dpopJkt: session.dpopJkt,
-                    walletInstanceStatus: grant.wis,
-                },
-                new Date(Date.now() + accessTokenLifetimeSeconds * 1000),
+            await renewalForEndpoints(
+                renewalSession(
+                    grant,
+                    {
+                        dpopJkt: session.dpopJkt,
+                        walletInstanceStatus: grant.wis,
+                    },
+                    new Date(Date.now() + accessTokenLifetimeSeconds * 1000),
+                ),
+                this.endpoints,
             ),
         );
         session.issuerState = renewal.id;

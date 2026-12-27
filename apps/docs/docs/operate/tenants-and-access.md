@@ -269,11 +269,15 @@ one of them is in use, changing it needs the role of every side that uses it:
 `issuance:manage` when issuance does, `presentation:manage` when presentations
 do, and both when both do. `tenant:admin` includes both roles. So a client of
 one side cannot redirect the events of the other side or decide whom the other
-side trusts. A resource that neither side uses is open to either role.
+side trusts. A resource that neither side uses is open to either role. A
+webhook endpoint then stays with the one of the two roles that creates or
+changes it alone: the endpoint
+[records that side](../reference/webhooks.md#sides-recorded-on-the-endpoint),
+which counts as use from then on.
 
 | Resource | Used by issuance | Used by presentations |
 | --- | --- | --- |
-| Webhook endpoint | A credential configuration or an offer named it, or a stored session or event of issuance does ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it |
+| Webhook endpoint | A credential configuration or an offer named it, a stored session or event of issuance does, or it is recorded for issuance ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it, or it is recorded for presentations |
 | Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
 | Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
 
@@ -283,6 +287,10 @@ creating a resource under an ID, or a trust anchor with an entity ID, that is
 still named although it was deleted. A trust list or trust anchor in use cannot
 be deleted by any role (`409`). Configuration bundles need `tenant:admin` and
 therefore both roles.
+
+A credential offer (`issuance:offer`) that names a webhook endpoint recorded
+for the presentation side alone answers the same `403` unless its caller has
+`presentation:manage`: the offer would make the endpoint one of issuance.
 
 ### Revoke access
 

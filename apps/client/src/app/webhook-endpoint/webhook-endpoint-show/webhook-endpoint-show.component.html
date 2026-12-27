@@ -123,6 +123,12 @@
                 </button>
               </dd>
             </div>
+            <div class="detail">
+              <dt>Recorded for</dt>
+              <dd [class.muted]="!endpoint.sides?.length" data-testid="endpoint-sides">
+                {{ sidesLabel }}
+              </dd>
+            </div>
           </dl>
         </mat-card-content>
       </mat-card>

@@ -164,7 +164,7 @@ export class OfferRequestDto
     credentialClaims?: Record<string, ClaimsSource>;
 
     /**
-     * ID of the webhook endpoint to notify about the status of the issuance process.
+     * ID of the webhook endpoint to notify about the status of the issuance process. The offer records the issuance side on the endpoint (`sides`); an endpoint recorded for the presentation side alone needs presentation:manage as well.
      */
     webhookEndpointId?: string;
 

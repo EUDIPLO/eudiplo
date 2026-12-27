@@ -54,10 +54,6 @@ import {
     WEBHOOK_ENDPOINT_REPOSITORY,
     type WebhookEndpointRepository,
 } from "../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
-import {
-    WEBHOOK_ENDPOINT_OFFER_USE,
-    type WebhookEndpointOfferUse,
-} from "../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { WebhookEndpointModule } from "../configuration/webhook-endpoint/webhook-endpoint.module.js";
 import { StatusListModule } from "../status-list/status-list.module.js";
 import { StatusListService } from "../status-list/status-list.service.js";
@@ -173,6 +169,10 @@ import {
     DISABLED_CREDENTIAL_CONFIGURATIONS,
     type DisabledCredentialConfigurations,
 } from "./oid4vci/ports/disabled-credential-configurations.js";
+import {
+    ISSUANCE_WEBHOOK_ENDPOINTS,
+    type IssuanceWebhookEndpoints,
+} from "./oid4vci/ports/issuance-webhook-endpoints.js";
 import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
@@ -464,7 +464,7 @@ interface OfferSessionResolvers {
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
                 OFFER_SESSION_RESOLVERS,
-                WEBHOOK_ENDPOINT_OFFER_USE,
+                ISSUANCE_WEBHOOK_ENDPOINTS,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -478,7 +478,7 @@ interface OfferSessionResolvers {
                     credentialLifetimes,
                     credentialConfigVersions,
                 }: OfferSessionResolvers,
-                webhookEndpointUse: WebhookEndpointOfferUse,
+                endpoints: IssuanceWebhookEndpoints,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -494,7 +494,7 @@ interface OfferSessionResolvers {
                     issuancePolicies,
                     credentialLifetimes,
                     credentialConfigVersions,
-                    webhookEndpointUse,
+                    endpoints,
                     events,
                 ),
         },

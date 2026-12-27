@@ -120,3 +120,4 @@ export { AddSessionLastIssuanceError1790100000000 } from "./1790100000000-AddSes
 export { AddDeferredClaimsValidUntil1790200000000 } from "./1790200000000-AddDeferredClaimsValidUntil.js";
 export { AddSessionRequestedConfigurationIds1790300000000 } from "./1790300000000-AddSessionRequestedConfigurationIds.js";
 export { AddWebhookEndpointOfferUse1790400000000 } from "./1790400000000-AddWebhookEndpointOfferUse.js";
+export { AddWebhookEndpointSides1790500000000 } from "./1790500000000-AddWebhookEndpointSides.js";
