@@ -355,6 +355,22 @@ keys of a `db` key chain only when the operator sets
 `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`; otherwise its `keySource` is `required`,
 as in a bundle, and the Web Client says so after the download.
 
+**JSON View** on the edit page of the issuance configuration and on the create
+and edit pages of a credential or presentation configuration, a webhook
+endpoint and an attribute provider also takes the file: paste it whole, and
+the editor shows its `spec`. Nothing is stored until you apply the changes and
+save the page. An edited resource keeps its ID, whatever ID the file has. JSON
+View names the settings of the file that the page cannot set, such as
+`skewSeconds` of a presentation configuration or `disabled` of a credential
+configuration, unless the file has the default value; an edited resource keeps
+its stored value of them. An import under **Settings > Config Portability**,
+which needs `tenant:admin`, applies every setting. JSON View takes only the
+current format version; import an older file there, or
+[upgrade it](#upgrade-old-files) first.
+Placeholders such as `${EUDIPLO_ACME__SHOP_URL}` are not filled in, as they are
+in the config folder; replace them with the values. An image the file names by
+file name has to be uploaded in the tenant already, or it is left out.
+
 ## Upgrade old files
 
 After a backend upgrade, files and bundles in an older format keep working on

@@ -927,7 +927,9 @@ secret reference or `regenerate`. The singletons use their fixed IDs `tenant`, `
 and `issuance`; the tenant's encryption key chain is not configuration and
 answers `404`. The **Download configuration** buttons of the Web Client save
 this document as `<id>.json`, and the import of **Settings > Config
-Portability** accepts it in place of a bundle.
+Portability** accepts it in place of a bundle. The Web Client's **JSON View**
+of the kinds it edits also takes it and shows its `spec`
+([Download one resource](../operate/configuration-as-code.md#download-one-resource)).
 
 Secrets are secret references as in a bundle export
 ([exported secrets](#exported-secrets)): set the variables, which are the

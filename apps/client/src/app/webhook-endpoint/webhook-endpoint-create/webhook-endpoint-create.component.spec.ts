@@ -228,6 +228,9 @@ describe('WebhookEndpointCreateComponent JSON View', () => {
     expect(component.jsonViewUnavailableReason).toBe('');
     component.viewAsJson();
     expect(open).toHaveBeenCalledOnce();
+    expect((open.mock.calls[0] as unknown[])[1]).toMatchObject({
+      data: { resource: { kind: 'WebhookEndpoint', id: 'example' } },
+    });
   });
 
   it('marks the form as changed after JSON View applied its JSON', () => {
@@ -303,6 +306,9 @@ describe('WebhookEndpointCreateComponent JSON View', () => {
     expect(component.jsonViewUnavailableReason).toBe('');
     component.viewAsJson();
     expect(open).toHaveBeenCalledOnce();
+    expect((open.mock.calls[0] as unknown[])[1]).toMatchObject({
+      data: { resource: { kind: 'WebhookEndpoint', id: undefined } },
+    });
 
     // A successful save leaves the screen, so the dialog would stay open over the next one.
     component.form.patchValue({ id: 'example', name: 'Example', url: 'https://a' });

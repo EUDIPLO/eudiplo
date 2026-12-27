@@ -1,3 +1,4 @@
+import { issuanceSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
 import { ApplicationRef, ElementRef, Injector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { FormBuilder } from '@angular/forms';
@@ -391,6 +392,9 @@ describe('issuer settings guided setup', () => {
     expect(component.jsonViewUnavailableReason).toBe('');
     component.viewAsJson();
     expect(open).toHaveBeenCalledOnce();
+    expect((open.mock.calls[0] as unknown[])[1]).toMatchObject({
+      data: { resource: { kind: 'IssuanceConfig' }, settingsNotInForm: issuanceSettingsNotInForm },
+    });
 
     // The button stays clickable while it cannot be used, so the handler checks again.
     service.getConfig.mockRejectedValueOnce({ statusCode: 500, message: 'Unavailable' });

@@ -75,7 +75,7 @@ export class EditorComponent implements ControlValueAccessor, Validator, OnChang
   private editorInitialized = false;
   private themeSubscription: Subscription;
   private markerListener?: { dispose(): void };
-  private monacoEditor?: { focus(): void };
+  private monacoEditor?: { focus(): void; hasTextFocus?(): boolean };
   /** Set by `focus()` before Monaco has loaded: the element that had the focus then. */
   private focusRequestedFrom?: Element | null;
   /** A form that moves focus to this field focuses Monaco's input (see `focusField`). */
@@ -108,6 +108,8 @@ export class EditorComponent implements ControlValueAccessor, Validator, OnChang
     if (!this.model) {
       this.rebuildModel();
     } else {
+      // A new model recreates Monaco; a user typing or pasting in it keeps the focus.
+      if (this.monacoEditor?.hasTextFocus?.()) this.focusRequestedFrom = document.activeElement;
       this.model = { ...this.model, value: this.value };
     }
   }

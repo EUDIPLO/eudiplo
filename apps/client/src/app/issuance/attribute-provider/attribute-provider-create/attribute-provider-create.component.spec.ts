@@ -230,6 +230,9 @@ describe('AttributeProviderCreateComponent JSON View', () => {
     expect(component.jsonViewUnavailableReason).toBe('');
     component.viewAsJson();
     expect(open).toHaveBeenCalledOnce();
+    expect((open.mock.calls[0] as unknown[])[1]).toMatchObject({
+      data: { resource: { kind: 'AttributeProvider', id: 'example' } },
+    });
   });
 
   it('opens JSON View right away when creating an attribute provider, but not while it saves', async () => {
@@ -252,6 +255,9 @@ describe('AttributeProviderCreateComponent JSON View', () => {
     expect(component.jsonViewUnavailableReason).toBe('');
     component.viewAsJson();
     expect(open).toHaveBeenCalledOnce();
+    expect((open.mock.calls[0] as unknown[])[1]).toMatchObject({
+      data: { resource: { kind: 'AttributeProvider', id: undefined } },
+    });
 
     // A successful save leaves the screen, so the dialog would stay open over the next one.
     component.form.patchValue({ id: 'example', name: 'Example', url: 'https://a' });

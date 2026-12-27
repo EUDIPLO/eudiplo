@@ -49,6 +49,7 @@ export class AttributeProviderCreateComponent extends ApiKeyEndpointFormComponen
   protected readonly detailsTitle = 'Provider Details';
   protected readonly jsonTitle = 'Attribute Provider JSON';
   protected readonly jsonSchema = attributeProviderSchema;
+  protected readonly resourceKind = 'AttributeProvider';
 
   constructor(
     service: AttributeProviderService,
