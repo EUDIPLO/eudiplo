@@ -1130,9 +1130,9 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
                 "tenant-1",
                 wh,
             );
-            expect(
-                sealed.createSession.execute.mock.calls[0][0].webhookEndpointId,
-            ).toBe(expected);
+            const stored = sealed.createSession.execute.mock.calls[0][0];
+            expect(stored.webhookEndpointId).toBe(expected);
+            expect(stored.credentialPayload?.webhookEndpointId).toBe(expected);
         },
     );
 
@@ -1417,9 +1417,9 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         expect(sealed.createSession.execute).not.toHaveBeenCalled();
     });
 
-    it("creates no session when a later check refuses the refresh", async () => {
+    it("creates no session when a later check refuses the refresh, and keeps its webhook endpoint for nobody", async () => {
         const sealed = sealedPorts(undefined);
-        const { token } = await sealedToken(sealed);
+        const { token } = await sealedToken(sealed, { wh: "hook" });
         const { execute, server, events } = exchange(
             SEALED_CONFIG,
             sealedRefreshRequest(token),
@@ -1432,6 +1432,7 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
 
         await expect(execute()).rejects.toBeDefined();
         expect(sealed.createSession.execute).not.toHaveBeenCalled();
+        expect(sealed.resolve.markedEndpoint).not.toHaveBeenCalled();
         // Nothing is recorded for a session that was never created.
         expect(events.recordQuietly).not.toHaveBeenCalledWith(
             expect.objectContaining({ type: "issuance.rejected" }),

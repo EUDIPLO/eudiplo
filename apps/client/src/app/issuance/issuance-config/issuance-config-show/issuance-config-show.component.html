@@ -246,6 +246,12 @@
                     <th mat-header-cell *matHeaderCellDef>Details</th>
                     <td mat-cell *matCellDef="let row">
                       {{ row.details }}
+                      @if (row.missingSessionBinding) {
+                        <span class="missing-session-binding warning-text"
+                          >No session binding claim: every access token of this server is
+                          refused</span
+                        >
+                      }
                       @if (row.walletInitiated) {
                         <span class="wallet-initiated"
                           >Accepts requests without an offer

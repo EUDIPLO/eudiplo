@@ -17,18 +17,22 @@ import { WalletAttestationService } from "../../../../trust/wallet-attestation.s
 import { CREDENTIAL_CLAIMS_PROVIDER } from "../../../configuration/credentials/domain/credential-claims.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
+import { WebhookEndpointSides } from "../../../configuration/webhook-endpoint/application/webhook-endpoint-sides.js";
 import { WEBHOOK_ENDPOINT_OFFER_USE } from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { StatusListService } from "../../../status-list/status-list.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
+import { RecordedIssuanceWebhookEndpoints } from "../adapters/recorded-issuance-webhook-endpoints.js";
 import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { OID4VCI_SETTINGS } from "../oid4vci-settings.js";
 import { DISABLED_CREDENTIAL_CONFIGURATIONS } from "../ports/disabled-credential-configurations.js";
 import { DPOP_PROOF_REPLAY_REGISTRY } from "../ports/dpop-proof-replay-registry.js";
+import { ISSUANCE_WEBHOOK_ENDPOINTS } from "../ports/issuance-webhook-endpoints.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
 import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-built-in-authorization-server-metadata.js";
 import { ExchangeAccessToken } from "./application/exchange-access-token.js";
 import { HostedSealedRefresh } from "./application/hosted-sealed-refresh.js";
 import { PushAuthorizationRequest } from "./application/push-authorization-request.js";
+import { ResolveSealedClaims } from "./application/sealed-refresh-claims.js";
 import { builtInAuthorizationServerProviders } from "./authorization.module.js";
 import { RefreshGrantEntity } from "./shared/entities/refresh-grant.entity.js";
 
@@ -40,9 +44,13 @@ describe("AuthorizationModule wiring", () => {
         };
         const dpopProofs = { register: vi.fn() };
         const events = { ...NO_EVENTS };
+        const endpointSides = {
+            claimUnrecorded: vi.fn().mockResolvedValue(false),
+        };
         const moduleRef = await Test.createTestingModule({
             providers: [
                 ...builtInAuthorizationServerProviders,
+                { provide: WebhookEndpointSides, useValue: endpointSides },
                 {
                     provide: ConfigService,
                     useValue: {
@@ -128,6 +136,30 @@ describe("AuthorizationModule wiring", () => {
         expect(statusLists.sessionRefreshStatuses).toHaveBeenCalledWith(
             "t",
             "s",
+        );
+
+        // A refresh token names a webhook endpoint only when the recorded
+        // sides let the issuance side use it. Both servers ask the same
+        // use case.
+        const sealedClaims = moduleRef.get(ResolveSealedClaims);
+        expect(moduleRef.get(ExchangeAccessToken)).toHaveProperty(
+            "sealed.claims",
+            sealedClaims,
+        );
+        expect(moduleRef.get(HostedSealedRefresh)).toHaveProperty(
+            "claims",
+            sealedClaims,
+        );
+        const endpoints = moduleRef.get(ISSUANCE_WEBHOOK_ENDPOINTS);
+        expect(endpoints).toBeInstanceOf(RecordedIssuanceWebhookEndpoints);
+        await expect(
+            moduleRef.get(ResolveSealedClaims).markedEndpoint("t", "hook"),
+        ).resolves.toBeUndefined();
+        expect(endpointSides.claimUnrecorded).toHaveBeenCalledWith(
+            "t",
+            "hook",
+            "issuance",
+            { type: "system", display: "Refresh token" },
         );
 
         expect(moduleRef.get(OID4VCI_SETTINGS)).toEqual({

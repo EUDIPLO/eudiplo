@@ -67,7 +67,11 @@ import {
   type WalletAttestationStatusCheckMode,
 } from '../issuance-config.service';
 import { issuanceConfigSchema } from '../../../utils/schemas';
-import { JsonViewDialogComponent } from '../../credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
+import { issuanceSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
+import {
+  JsonViewDialogComponent,
+  type JsonViewDialogData,
+} from '../../credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSlideToggle, MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { ImageFieldComponent } from '../../../utils/image-field/image-field.component';
@@ -105,6 +109,9 @@ import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /** A managed list of this tenant, or an external list given by URL and signer certificate. */
 type WalletProviderTrustListMode = 'managed' | 'external';
+
+/** The claim a new external server starts with, named after the offer parameter it has to hold. */
+const DEFAULT_SESSION_BINDING_CLAIM = 'issuer_state';
 
 /** A stored wallet provider trust list entry; older entries may hold the JWK as a JSON string. */
 type WalletProviderTrustListEntry = Omit<WalletProviderTrustListRefDto, 'verifierKey' | 'url'> & {
@@ -824,7 +831,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
               issuer: server.issuer ?? '',
               label: server.label ?? server.issuer ?? '',
               enabled: server.enabled ?? true,
-              sessionBinding: server.sessionBinding,
+              sessionBindingClaim: server.sessionBinding?.claim ?? '',
             })
           );
         } else if (server?.type === 'oid4vp' || server?.type === 'chained') {
@@ -1027,15 +1034,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
           })
           .map((server: any) => {
             if (server.type === 'external') {
-              const issuer = server.issuer.trim();
-              return {
-                id: server.id.trim(),
-                type: 'external',
-                issuer,
-                label: server.label?.trim() || issuer,
-                enabled: server.enabled ?? true,
-                ...(server.sessionBinding ? { sessionBinding: server.sessionBinding } : {}),
-              };
+              return externalServerPayload(server);
             }
 
             if (server.type === 'built-in') {
@@ -1309,8 +1308,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
         issuer: [value?.issuer ?? '', Validators.required],
         label: [value?.label ?? ''],
         enabled: [value?.enabled ?? true],
-        // Has no field: without it, no token of the server finds its offer.
-        sessionBinding: this.fb.control(value?.sessionBinding ?? null),
+        sessionBindingClaim: [value?.sessionBindingClaim ?? ''],
       });
     }
 
@@ -1545,6 +1543,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     if (type === 'external') {
       nextValue.issuer = current.issuer ?? '';
       nextValue.label = current.label ?? '';
+      nextValue.sessionBindingClaim = current.sessionBindingClaim ?? DEFAULT_SESSION_BINDING_CLAIM;
     }
 
     if (type === 'chained' && !nextValue.label) {
@@ -1573,8 +1572,8 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     // The panel is rendered anew for the new group: keep it open and give its Type back the focus.
     const next = this.createAuthorizationServerGroup(nextValue);
     // Only an external server uses its session binding: keep it for a change back.
-    if (current.sessionBinding && !next.contains('sessionBinding')) {
-      next.addControl('sessionBinding', this.fb.control(current.sessionBinding));
+    if (current.sessionBindingClaim !== undefined && !next.contains('sessionBindingClaim')) {
+      next.addControl('sessionBindingClaim', this.fb.control(current.sessionBindingClaim));
     }
     if (this.expandedServers.delete(this.authorizationServers.at(index))) {
       this.expandedServers.add(next);
@@ -1889,7 +1888,9 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
         jsonData: currentConfig,
         readonly: false,
         schema: issuanceConfigSchema,
-      },
+        resource: { kind: 'IssuanceConfig' },
+        settingsNotInForm: issuanceSettingsNotInForm,
+      } satisfies JsonViewDialogData,
       disableClose: true,
       minWidth: '60vw',
       maxWidth: '95vw',
@@ -1909,6 +1910,20 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       }
     });
   }
+}
+
+/** The API settings of an external authorization server of the form. */
+function externalServerPayload(server: any): Record<string, unknown> {
+  const issuer = server.issuer.trim();
+  const claim = server.sessionBindingClaim?.trim();
+  return {
+    id: server.id.trim(),
+    type: 'external',
+    issuer,
+    label: server.label?.trim() || issuer,
+    enabled: server.enabled ?? true,
+    ...(claim ? { sessionBinding: { method: 'access_token_claim', claim } } : {}),
+  };
 }
 
 /** The redirect URIs of a text with one per line, or undefined when there is none. */

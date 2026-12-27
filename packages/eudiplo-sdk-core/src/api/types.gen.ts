@@ -2762,6 +2762,10 @@ export type WebhookEndpointEntity = {
      * Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.
      */
     events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
+    /**
+     * The sides the endpoint is recorded for. Set by EUDIPLO, not by a request: the side of a creator that holds only one of issuance:manage and presentation:manage, the side of such a caller that changes an endpoint without a side or gives it a new signing secret, and the issuance side once a credential offer names the endpoint, or a refresh token that carries the claims of such an offer is issued or redeemed for an endpoint without a side. A recorded side stays; changing the endpoint needs its manage role.
+     */
+    sides: Array<'issuance' | 'presentation'>;
     tenant: TenantEntity;
 };
 
@@ -5882,7 +5886,7 @@ export type OfferRequestDto = {
      */
     credentialConfigurationIds: Array<string>;
     /**
-     * ID of the webhook endpoint to notify about the status of the issuance process.
+     * ID of the webhook endpoint to notify about the status of the issuance process. The offer records the issuance side on the endpoint (`sides`); an endpoint recorded for the presentation side alone needs presentation:manage as well.
      */
     webhookEndpointId?: string;
 };
@@ -12860,6 +12864,13 @@ export type CredentialOfferControllerGetOfferData = {
     path?: never;
     query?: never;
     url: '/api/issuer/offer';
+};
+
+export type CredentialOfferControllerGetOfferErrors = {
+    /**
+     * The client's allow-list does not cover a credential configuration of the offer. Or (errorCode REFERENCED_BY_OTHER_SIDE) `webhookEndpointId` names an endpoint that is recorded for the presentation side alone (its `sides`), and the caller lacks presentation:manage; the message names the missing role. Naming an endpoint in an offer records the issuance side on it.
+     */
+    403: unknown;
 };
 
 export type CredentialOfferControllerGetOfferResponses = {

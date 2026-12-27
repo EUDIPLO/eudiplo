@@ -1,12 +1,14 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { schemaUrl } from '@eudiplo/config-format/config-format.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { JwtService } from '../../../../services/jwt.service';
 import { registerFieldFocus } from '../../../../common/field-to-fix.util';
 import { EditorComponent } from '../../../../utils/editor/editor.component';
 import { EditorStub } from '../../../../utils/editor/editor.testing';
-import { JsonViewDialogComponent } from './json-view-dialog.component';
+import { JsonViewDialogComponent, type JsonViewDialogData } from './json-view-dialog.component';
 
 describe('JsonViewDialogComponent copy', () => {
   afterEach(() => {
@@ -17,7 +19,8 @@ describe('JsonViewDialogComponent copy', () => {
     new JsonViewDialogComponent(
       {} as never,
       { title: 'Config', jsonData: { id: 'pid' }, readonly: false } as never,
-      { open } as never
+      { open } as never,
+      {} as never
     );
 
   it('copies what the editor shows, including edits', async () => {
@@ -47,16 +50,21 @@ describe('JsonViewDialogComponent copy', () => {
 });
 
 describe('JsonViewDialogComponent Apply Changes', () => {
-  async function render(save?: (json: unknown) => Promise<boolean | string>) {
+  async function render(
+    save?: JsonViewDialogData['save'],
+    more: Partial<JsonViewDialogData> = {},
+    canImport = true
+  ) {
     const close = vi.fn();
     const snackBar = { open: vi.fn() };
     await TestBed.configureTestingModule({
       imports: [JsonViewDialogComponent],
       providers: [
         { provide: MatDialogRef, useValue: { close } },
+        { provide: JwtService, useValue: { canUseConfigPortability: () => canImport } },
         {
           provide: MAT_DIALOG_DATA,
-          useValue: { title: 'Config', jsonData: { id: 'pid' }, readonly: false, save },
+          useValue: { title: 'Config', jsonData: { id: 'pid' }, readonly: false, save, ...more },
         },
       ],
     })
@@ -184,5 +192,123 @@ describe('JsonViewDialogComponent Apply Changes', () => {
 
     expect(close).toHaveBeenCalledWith({ id: 'pid' });
     expect(focusEditor).not.toHaveBeenCalled();
+  });
+
+  describe('with a configuration document', () => {
+    const resource = { kind: 'PresentationConfig', id: 'pid' } as const;
+    const notes = (fixture: { nativeElement: HTMLElement }) =>
+      fixture.nativeElement.querySelector('[role="status"]')!.textContent;
+
+    it('shows and applies the settings of a pasted document', async () => {
+      const { fixture, close, apply } = await render(undefined, { resource });
+      const { jsonControl } = fixture.componentInstance;
+      expect(notes(fixture)?.trim()).toBe('');
+
+      // The editor hands over JSON it could parse as the parsed value.
+      jsonControl.setValue({
+        $schema: schemaUrl('PresentationConfig'),
+        spec: { id: 'pid', description: 'From the file' },
+      } as never);
+      fixture.detectChanges();
+
+      const spec = { id: 'pid', description: 'From the file' };
+      expect(jsonControl.value).toBe(JSON.stringify(spec, null, 2));
+      expect(fixture.componentInstance.editorErrors).toBeNull();
+      expect(notes(fixture)).toContain('Configuration file recognized');
+
+      apply.click();
+      expect(close).toHaveBeenCalledWith(spec);
+    });
+
+    it('says only why a document of another kind cannot be applied, until it is replaced', async () => {
+      const { fixture, close, snackBar, apply, focusEditor } = await render(undefined, {
+        resource,
+      });
+      const { jsonControl } = fixture.componentInstance;
+      const document = { $schema: schemaUrl('CredentialConfig'), spec: { id: 'pid' } };
+      jsonControl.setValue(document as never);
+      jsonControl.setErrors({ invalidSchema: "root must have required property 'id'" });
+      const problem =
+        'This file configures a credential config, but this page edits a verification config.';
+      fixture.detectChanges();
+      const alert = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
+      expect(alert()?.textContent).toBe(problem);
+      expect(fixture.componentInstance.editorErrors).toBeNull();
+      expect(jsonControl.value).toBe(document);
+
+      apply.click();
+
+      expect(close).not.toHaveBeenCalled();
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(problem);
+      expect(focusEditor).toHaveBeenCalledOnce();
+
+      jsonControl.setValue({ id: 'pid' } as never);
+      fixture.detectChanges();
+      expect(alert()).toBeNull();
+      apply.click();
+      expect(close).toHaveBeenCalledWith({ id: 'pid' });
+    });
+
+    it('leaves a document as it is in a view that edits no such resource', async () => {
+      const { fixture } = await render();
+      const document = { $schema: schemaUrl('PresentationConfig'), spec: { id: 'pid' } };
+      fixture.componentInstance.jsonControl.setValue(document as never);
+
+      expect(fixture.componentInstance.jsonControl.value).toBe(document);
+      expect(fixture.componentInstance.editorErrors).toBeNull();
+    });
+
+    const settingsNotInForm = () => ['skewSeconds'];
+    const paste = (fixture: ComponentFixture<JsonViewDialogComponent>, json: unknown) => {
+      fixture.componentInstance.jsonControl.setValue(json as never);
+      fixture.detectChanges();
+    };
+    const document = (spec: Record<string, unknown>) => ({
+      $schema: schemaUrl('PresentationConfig'),
+      spec,
+    });
+
+    it('names settings the form cannot hold and where to import them', async () => {
+      const { fixture } = await render(undefined, { resource, settingsNotInForm });
+      paste(fixture, document({ id: 'pid', skewSeconds: 5 }));
+      expect(notes(fixture)).toContain('This page cannot set skewSeconds, so');
+      expect(notes(fixture)).not.toContain('administrator');
+    });
+
+    it('sends a caller who may not import files to a tenant administrator', async () => {
+      const { fixture } = await render(undefined, { resource, settingsNotInForm }, false);
+      paste(fixture, document({ id: 'pid', skewSeconds: 5 }));
+      expect(notes(fixture)).toContain('ask a tenant administrator to import');
+    });
+
+    it('names images given by file name, until a file it refuses replaces the settings', async () => {
+      const { fixture } = await render(undefined, { resource: { kind: 'CredentialConfig' } });
+      const display = [{ logo: { uri: 'logo.png' } }];
+      paste(fixture, { $schema: schemaUrl('CredentialConfig'), spec: { config: { display } } });
+      expect(notes(fixture)).toContain('Images are named by file name (logo.png)');
+
+      paste(fixture, document({ id: 'pid' }));
+      expect(fixture.componentInstance.documentProblem).not.toBe('');
+      expect(notes(fixture)?.trim()).toBe('');
+    });
+
+    it('drops what it said about the file once that no longer holds', async () => {
+      const { fixture } = await render(undefined, { resource });
+      const spec = { id: 'other', redirectUri: '${SHOP}/a', description: '${NAME}' };
+      paste(fixture, document(spec));
+      expect(notes(fixture)).toContain('Its ID other is not used: the ID stays pid.');
+      expect(notes(fixture)).toContain('Replace ${SHOP}, ${NAME} with the value');
+
+      paste(fixture, { ...spec, redirectUri: 'https://shop.example/a' });
+      expect(notes(fixture)).not.toContain('Its ID');
+      expect(notes(fixture)).toContain('Replace ${NAME} with the value');
+
+      // Text that does not parse is JSON being typed.
+      paste(fixture, '{ "id": ');
+      expect(notes(fixture)).toContain('Replace ${NAME} with the value');
+
+      paste(fixture, { id: 'pid' });
+      expect(notes(fixture)?.trim()).toBe('');
+    });
   });
 });

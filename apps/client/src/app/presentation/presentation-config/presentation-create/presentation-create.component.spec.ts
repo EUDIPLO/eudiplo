@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '@eudiplo/sdk-core';
 import { ALLOW_OVERASKING_LABEL } from '../../../utils/registration-cert-status';
 import { PresentationCreateComponent } from './presentation-create.component';
+import type { JsonViewDialogData } from '../../../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
 import { PresentationManagementService } from '../presentation-management.service';
 import { EditorComponent } from '../../../utils/editor/editor.component';
 import { ThemeService } from '../../../services/theme.service';
@@ -1502,6 +1503,26 @@ describe('Verification config editor', () => {
       expect(jsonViewButton().getAttribute('aria-disabled')).not.toBe('true');
       component.viewAsJson();
       expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('takes a configuration file, which keeps the ID of an edited configuration', async () => {
+      const resource = () => (open.mock.lastCall![1] as { data: JsonViewDialogData }).data.resource;
+      route.snapshot.params = { id: 'age-check' };
+      route.snapshot.url = [{ path: 'age-check' }, { path: 'edit' }];
+      service.getPresentationById.mockResolvedValue({
+        id: 'age-check',
+        description: 'Age check',
+        dcql_query: query,
+      });
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(component.loadingConfig).toBe(false));
+      component.viewAsJson();
+      expect(resource()).toEqual({ kind: 'PresentationConfig', id: 'age-check' });
+
+      // A new configuration, also a copy, takes the ID of the file.
+      component.create = true;
+      component.viewAsJson();
+      expect(resource()).toEqual({ kind: 'PresentationConfig', id: undefined });
     });
 
     it('opens right away when creating a configuration, but not while it saves', async () => {

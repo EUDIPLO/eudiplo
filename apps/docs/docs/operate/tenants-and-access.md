@@ -297,11 +297,15 @@ one of them is in use, changing it needs the role of every side that uses it:
 `issuance:manage` when issuance does, `presentation:manage` when presentations
 do, and both when both do. `tenant:admin` includes both roles. So a client of
 one side cannot redirect the events of the other side or decide whom the other
-side trusts. A resource that neither side uses is open to either role.
+side trusts. A resource that neither side uses is open to either role. A
+webhook endpoint then stays with the one of the two roles that creates or
+changes it alone: the endpoint
+[records that side](../reference/webhooks.md#sides-recorded-on-the-endpoint),
+which counts as use from then on.
 
 | Resource | Used by issuance | Used by presentations |
 | --- | --- | --- |
-| Webhook endpoint | A credential configuration or an offer named it, or a stored session or event of issuance does ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it |
+| Webhook endpoint | A credential configuration names it or an offer named it while it existed, a stored session or event of issuance does, or it is recorded for issuance ([details](../reference/webhooks.md#who-may-change-an-endpoint)) | A presentation configuration, an unfinished presentation session or a stored event of one names it, or it is recorded for presentations |
 | Trust list | The issuance configuration names it in `walletProviderTrustLists`, shared or of an authorization server, or a credential configuration in `schemaMeta.trustedAuthorities` | A presentation configuration names it in an `etsi_tl` entry |
 | Federation trust anchor | The issuance configuration names its entity ID in `federation.trustAnchors` | A presentation configuration names its entity ID in an `openid_federation` entry that decides trust |
 
@@ -312,6 +316,10 @@ still named although it was deleted. A trust list or trust anchor in use cannot
 be deleted by any role (`409`). Configuration bundles need `tenant:admin` and
 therefore both roles.
 
+A credential offer (`issuance:offer`) that names a webhook endpoint recorded
+for the presentation side alone answers the same `403` unless its caller has
+`presentation:manage`: the offer would make the endpoint one of issuance.
+
 In the Web Client, the pages of a trust list and of a federation trust anchor
 say it before you edit, when your roles let the page read the configurations
 of the side you do not manage: the details page and the form name that side,
@@ -320,8 +328,11 @@ how many of its configurations use the resource and the missing role, and
 configurations. Without that read role, the details page says that a
 configuration it cannot see may use the resource, and the form of a stored
 resource keeps the refusal above its fields once a save was refused. A webhook
-endpoint's pages cannot see who uses the endpoint: its details page keeps a
-refusal on screen, its form and the list show it once.
+endpoint's pages show the sides the endpoint is
+[recorded for](../reference/webhooks.md#sides-recorded-on-the-endpoint) and
+lock the actions for a caller without the role of one. What else uses the
+endpoint they cannot see: its details page keeps a refusal on screen, its form
+and the list show it once.
 
 ### Revoke access
 
