@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-    BadRequestException,
-    Inject,
-    Injectable,
-    Logger,
-} from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
     type AuthorizationServerMetadata,
     Oauth2ErrorCodes,
@@ -84,6 +79,13 @@ import {
     type InteractiveAuthorizationResponse,
     type Openid4vpRequestDto,
 } from "./dto/interactive-authorization.dto.js";
+
+/**
+ * What the wallet gets for an unexpected error. Its message can name internals
+ * such as KMS providers or hosts, so only the log has it, next to this text.
+ */
+const REQUEST_FAILED = "The interactive authorization request failed";
+const PRESENTATION_REQUEST_FAILED = "Failed to create presentation request";
 
 /**
  * Initial interactive authorization request from wallet.
@@ -224,7 +226,8 @@ export class InteractiveAuthorizationService {
         }
 
         if (!body.interaction_types_supported) {
-            throw new BadRequestException(
+            throw new OAuthError(
+                Oauth2ErrorCodes.InvalidRequest,
                 "Missing required parameter: interaction_types_supported",
             );
         }
@@ -300,20 +303,10 @@ export class InteractiveAuthorizationService {
                     error_description: error.description,
                 };
             }
-            this.logger.error(
-                "Error handling interactive authorization request:",
-                error,
-            );
-            if (error instanceof BadRequestException) {
-                return {
-                    error: Oauth2ErrorCodes.InvalidRequest,
-                    error_description: error.message,
-                };
-            }
+            this.logger.error(REQUEST_FAILED, error);
             return {
                 error: Oauth2ErrorCodes.ServerError,
-                error_description:
-                    error instanceof Error ? error.message : "Unknown error",
+                error_description: REQUEST_FAILED,
             };
         }
     }
@@ -1044,7 +1037,7 @@ export class InteractiveAuthorizationService {
                 configId,
             );
         } catch (error) {
-            this.logger.error("Failed to create OpenID4VP interaction:", error);
+            this.logger.error(PRESENTATION_REQUEST_FAILED, error);
             await this.logPresentationRequestFailure(
                 tenantId,
                 authSession,
@@ -1052,7 +1045,7 @@ export class InteractiveAuthorizationService {
             );
             return {
                 error: Oauth2ErrorCodes.ServerError,
-                error_description: `Failed to create presentation request: ${error instanceof Error ? error.message : "Unknown error"}`,
+                error_description: PRESENTATION_REQUEST_FAILED,
             };
         }
     }
@@ -1113,7 +1106,7 @@ export class InteractiveAuthorizationService {
                 openid4vp_request: openid4vpRequest,
             };
         } catch (error) {
-            this.logger.error("Failed to create OpenID4VP interaction:", error);
+            this.logger.error(PRESENTATION_REQUEST_FAILED, error);
             await this.logPresentationRequestFailure(
                 tenantId,
                 authSession,
@@ -1121,7 +1114,7 @@ export class InteractiveAuthorizationService {
             );
             return {
                 error: Oauth2ErrorCodes.ServerError,
-                error_description: `Failed to create presentation request: ${error instanceof Error ? error.message : "Unknown error"}`,
+                error_description: PRESENTATION_REQUEST_FAILED,
             };
         }
     }

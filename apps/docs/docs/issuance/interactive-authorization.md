@@ -88,4 +88,4 @@ The IAE answers errors with HTTP 400 and `{ "error", "error_description" }`:
 | `invalid_scope` | `scope` names only configurations outside the offer. |
 | `access_denied` | The presentation could not be verified, or the web step was not completed. |
 | `invalid_grant` | `code_verifier` does not match the `code_challenge`. |
-| `server_error` | No presentation configuration available, or the presentation request could not be created. |
+| `server_error` | No presentation configuration available, the presentation request could not be created, or another unexpected failure. For a failure, `error_description` names no reason; the backend's log does. |

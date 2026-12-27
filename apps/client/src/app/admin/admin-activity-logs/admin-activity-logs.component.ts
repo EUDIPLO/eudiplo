@@ -140,7 +140,8 @@ const MAX_TEXT_LENGTH = 255;
  */
 const RETENTION_GROUPS =
   'The groups are: reads, refused requests and presentation requests; exports of the event ' +
-  'register and the tenant; exports of configuration; all other entries.';
+  'register and the tenant; exports of configuration; exports of key chains; actions on ' +
+  'sessions, credentials and webhook deliveries; all other entries.';
 
 /** Text the backend accepts: it trims before it checks the length. */
 function textLength(control: AbstractControl): ValidationErrors | null {

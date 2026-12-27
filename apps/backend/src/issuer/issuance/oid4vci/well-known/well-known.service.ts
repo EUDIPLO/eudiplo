@@ -28,25 +28,6 @@ import { Oid4vciSdkFactory } from "../oid4vci-sdk.factory.js";
 import { CredentialIssuerMetadataDto } from "./dto/credential-issuer-metadata.dto.js";
 import { EC_Public, JwksResponseDto } from "./dto/jwks-response.dto.js";
 
-/**
- * The error a well-known endpoint answers with. A `WellKnownException` passes
- * as is. A tenant without Issuer Settings does not issue, so it has no
- * metadata: 404. Everything else, including a missing key chain or another
- * not-found error behind an issuing tenant's config, is a broken setup: 500.
- */
-function wellKnownFailure(what: string, error: unknown): WellKnownException {
-    if (error instanceof WellKnownException) {
-        return error;
-    }
-    const reason = error instanceof Error ? error.message : "Unknown error";
-    return new WellKnownException(
-        `${what}: ${reason}`,
-        error instanceof IssuanceConfigurationNotFound
-            ? HttpStatus.NOT_FOUND
-            : HttpStatus.INTERNAL_SERVER_ERROR,
-    );
-}
-
 /** The Credential Issuer metadata and the media type it is served as. */
 export type IssuerMetadataResponse =
     | {
@@ -78,6 +59,28 @@ export class WellKnownService {
         private readonly chainedAsService: ChainedAsService,
         private readonly issuanceService: IssuanceService,
     ) {}
+
+    /**
+     * The error a well-known endpoint answers with. A `WellKnownException`
+     * passes as is. A tenant without Issuer Settings does not issue, so it has
+     * no metadata: 404. Everything else, including a missing key chain or
+     * another not-found error behind an issuing tenant's config, is a broken
+     * setup: 500. Anyone can call these endpoints, so only the log has the
+     * reason, which can name KMS providers, hosts or key chains.
+     */
+    private failure(what: string, error: unknown): WellKnownException {
+        if (error instanceof WellKnownException) {
+            return error;
+        }
+        if (error instanceof IssuanceConfigurationNotFound) {
+            return new WellKnownException(
+                `${what}: ${error.message}`,
+                HttpStatus.NOT_FOUND,
+            );
+        }
+        this.logger.error(what, error);
+        return new WellKnownException(what, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
 
     /**
      * The Credential Issuer metadata of a tenant (OpenID4VCI 1.0 Section
@@ -133,7 +136,7 @@ export class WellKnownService {
             }
             return { mediaType: MediaType.APPLICATION_JWT, body: jwt };
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve issuer metadata for tenant ${tenantId}`,
                 error,
             );
@@ -218,7 +221,7 @@ export class WellKnownService {
         try {
             return await this.authorizeService.authzMetadata(tenantId);
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve authorization server metadata for tenant ${tenantId}`,
                 error,
             );
@@ -247,7 +250,7 @@ export class WellKnownService {
 
             return { keys: keys as EC_Public[] };
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve JWKS for tenant ${tenantId}`,
                 error,
             );
@@ -267,7 +270,7 @@ export class WellKnownService {
         try {
             return await this.chainedAsService.getMetadata(tenantId);
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve Chained AS metadata for tenant ${tenantId}`,
                 error,
             );
@@ -285,7 +288,7 @@ export class WellKnownService {
         try {
             return await this.chainedAsService.getJwks(tenantId);
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve Chained AS JWKS for tenant ${tenantId}`,
                 error,
             );
@@ -302,7 +305,7 @@ export class WellKnownService {
                 authorizationServerId,
             );
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve managed authorization server metadata for tenant ${tenantId}`,
                 error,
             );
@@ -319,7 +322,7 @@ export class WellKnownService {
                 authorizationServerId,
             );
         } catch (error) {
-            throw wellKnownFailure(
+            throw this.failure(
                 `Failed to retrieve managed authorization server JWKS for tenant ${tenantId}`,
                 error,
             );

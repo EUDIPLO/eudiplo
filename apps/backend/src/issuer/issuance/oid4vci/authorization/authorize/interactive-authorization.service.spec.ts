@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { BadRequestException, Logger } from "@nestjs/common";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { Oid4vciRequestContext } from "../../request-context.js";
 import type { InteractiveAuthSession } from "../domain/interactive-auth-session.js";
@@ -116,6 +117,59 @@ describe("InteractiveAuthorizationService without a built-in server", () => {
         });
         expect(authSessionRepository.create).not.toHaveBeenCalled();
         expect(authSessionRepository.updateForTenant).not.toHaveBeenCalled();
+    });
+});
+
+describe("InteractiveAuthorizationService request errors", () => {
+    it("tells the wallet which parameter is missing", async () => {
+        const { handle } = interactiveAuthorization();
+
+        await expect(
+            handle({
+                ...initialRequest,
+                interaction_types_supported: undefined,
+            } as unknown as InteractiveAuthorizationRequestDto),
+        ).resolves.toEqual({
+            error: "invalid_request",
+            error_description:
+                "Missing required parameter: interaction_types_supported",
+        });
+    });
+
+    it("does not pass on the text of a bad request the wallet did not cause", async () => {
+        const failure = new BadRequestException(
+            "Unknown KMS provider 'hsm'. Configured providers: db, vault",
+        );
+        const logged = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        try {
+            const { handle } = interactiveAuthorization(undefined, {
+                unknownConfigurations: {
+                    unknownAmong: vi.fn().mockRejectedValue(failure),
+                    scopes: vi.fn().mockRejectedValue(failure),
+                },
+            });
+
+            await expect(
+                handle({
+                    ...initialRequest,
+                    scope: "pid",
+                    code_challenge: CODE_CHALLENGE,
+                    code_challenge_method: "S256",
+                } as InteractiveAuthorizationRequestDto),
+            ).resolves.toEqual({
+                error: "server_error",
+                error_description:
+                    "The interactive authorization request failed",
+            });
+            expect(logged).toHaveBeenCalledExactlyOnceWith(
+                "The interactive authorization request failed",
+                failure,
+            );
+        } finally {
+            logged.mockRestore();
+        }
     });
 });
 
@@ -360,13 +414,16 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
     });
 
     it("shows a presentation request that failed in the log of the issuance session", async () => {
+        const failure = new Error("no access key chain");
+        const logged = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        onTestFinished(() => logged.mockRestore());
         const { handle, sessionLog, authSessionRepository } =
             interactiveAuthorization(presentationStep, {
                 createSession: { execute: vi.fn() },
                 oid4vpService: {
-                    createRequest: vi
-                        .fn()
-                        .mockRejectedValue(new Error("no access key chain")),
+                    createRequest: vi.fn().mockRejectedValue(failure),
                 },
                 presentationConfigService: {
                     getPresentationConfigs: vi
@@ -382,8 +439,16 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
                 code_challenge: CODE_CHALLENGE,
                 code_challenge_method: "S256",
             } as InteractiveAuthorizationRequestDto),
-        ).resolves.toMatchObject({ error: "server_error" });
+        ).resolves.toEqual({
+            error: "server_error",
+            // The reason is for the logs only.
+            error_description: "Failed to create presentation request",
+        });
 
+        expect(logged).toHaveBeenCalledWith(
+            "Failed to create presentation request",
+            failure,
+        );
         expect(authSessionRepository.findForTenant).toHaveBeenCalled();
         expect(
             sessionLog.logFailedAuthorization,
@@ -391,6 +456,38 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
             { sessionId: "offer-1", tenantId: "tenant-1" },
             "The presentation for the authorization could not be requested: no access key chain",
         );
+    });
+
+    it("does not tell the wallet why the presentation configurations cannot be read", async () => {
+        const failure = new Error("connect ECONNREFUSED 10.0.0.5:5432");
+        const logged = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        try {
+            const { handle } = interactiveAuthorization(presentationStep, {
+                presentationConfigService: {
+                    getPresentationConfigs: vi.fn().mockRejectedValue(failure),
+                },
+            });
+
+            await expect(
+                handle({
+                    ...initialRequest,
+                    interaction_types_supported: "openid4vp_presentation",
+                    code_challenge: CODE_CHALLENGE,
+                    code_challenge_method: "S256",
+                } as InteractiveAuthorizationRequestDto),
+            ).resolves.toEqual({
+                error: "server_error",
+                error_description: "Failed to create presentation request",
+            });
+            expect(logged).toHaveBeenCalledWith(
+                "Failed to create presentation request",
+                failure,
+            );
+        } finally {
+            logged.mockRestore();
+        }
     });
 
     it("creates no presentation request for an auth session that is gone", async () => {
@@ -812,14 +909,26 @@ describe("InteractiveAuthorizationService redirect_to_web step", () => {
 
     it("returns a server_error instead of a request_uri that was not stored", async () => {
         const { handle, authSessionRepository } = interactiveAuthorization();
-        authSessionRepository.updateForTenant.mockRejectedValue(
-            new Error("database unavailable"),
-        );
+        const failure = new Error("connect ECONNREFUSED 10.0.0.5:5432");
+        authSessionRepository.updateForTenant.mockRejectedValue(failure);
+        const logged = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
 
-        const response = await handle(pkceRequest);
-
-        expect(response).toMatchObject({ error: "server_error" });
-        expect(response).not.toHaveProperty("request_uri");
+        try {
+            // The reason is for the log only.
+            await expect(handle(pkceRequest)).resolves.toEqual({
+                error: "server_error",
+                error_description:
+                    "The interactive authorization request failed",
+            });
+            expect(logged).toHaveBeenCalledWith(
+                "The interactive authorization request failed",
+                failure,
+            );
+        } finally {
+            logged.mockRestore();
+        }
     });
 
     it("fails a configured redirect_to_web action whose request_uri cannot be stored", async () => {
