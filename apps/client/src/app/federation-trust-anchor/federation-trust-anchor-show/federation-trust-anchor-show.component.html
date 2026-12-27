@@ -149,7 +149,11 @@
           <mat-card-subtitle>Configurations that trust this federation</mat-card-subtitle>
         </mat-card-header>
         <mat-card-content class="reference-list">
-          @if (!references.canReadIssuanceConfig) {
+          @if (references.issuance.loading) {
+            <p class="hint"><output>Loading the issuance configuration…</output></p>
+          } @else if (references.issuance.failed) {
+            <p class="hint" role="alert">Could not load the issuance configuration.</p>
+          } @else if (references.issuanceConfigLookup === 'needs-read-role') {
             <p class="hint">
               You need the <code>issuance:read</code> role to see whether the issuance configuration
               names this trust anchor.
@@ -158,10 +162,15 @@
                 <code>issuance:manage</code> role.
               }
             </p>
-          } @else if (references.issuance.loading) {
-            <p class="hint"><output>Loading the issuance configuration…</output></p>
-          } @else if (references.issuance.failed) {
-            <p class="hint" role="alert">Could not load the issuance configuration.</p>
+          } @else if (references.issuanceConfigLookup === 'not-read') {
+            <!-- Reading it with issuance:manage could store the default configuration. -->
+            <p class="hint">
+              <app-issuance-config-not-read
+                >names this trust anchor (Trust tab, OpenID
+                Federation)</app-issuance-config-not-read
+              >
+              If it does, deleting the trust anchor or changing its entity ID is refused.
+            </p>
           } @else if (references.issuance.found) {
             <div class="reference">
               <mat-icon class="label-icon" aria-hidden="true">badge</mat-icon>
@@ -211,6 +220,11 @@
             }
           } @else {
             <p class="hint">No verification config names this trust anchor.</p>
+          }
+
+          @if (references.refusal) {
+            <!-- The snackbar announced it; it stays here for what the page did not find. -->
+            <p class="hint refusal">The last delete was refused: {{ references.refusal }}</p>
           }
         </mat-card-content>
       </mat-card>

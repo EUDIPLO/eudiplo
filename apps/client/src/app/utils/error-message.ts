@@ -73,6 +73,15 @@ export function getApiErrorMessage(
 }
 
 /**
+ * The sentence of a refusal with this `errorCode`, for a page that keeps it on screen because
+ * the reason outlasts the snackbar: what the backend said, `fallback` when it sent no sentence,
+ * and '' for any other error.
+ */
+export function refusalSentence(error: unknown, code: string, fallback: string): string {
+  return errorCodeOf(error) === code ? (apiErrorDetail(error) ?? fallback) : '';
+}
+
+/**
  * The message as a sentence, for text that goes on after it, so a backend
  * message that already ends with a period does not get a second one.
  */

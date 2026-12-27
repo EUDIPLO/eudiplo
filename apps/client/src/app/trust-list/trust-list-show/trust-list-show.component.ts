@@ -31,7 +31,11 @@ import { FormControl } from '@angular/forms';
 import { ApiService } from '../../core';
 import { emailValidators } from '../trust-list-edit/trust-list-electronic-address';
 import { CredentialConfigService } from '../../issuance/credential-config/credential-config.service';
-import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
+import { IssuanceConfigNotReadComponent } from '../../issuance/issuance-config/issuance-config-not-read.component';
+import {
+  type IssuanceConfigLookup,
+  IssuanceConfigService,
+} from '../../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../../presentation/presentation-config/presentation-management.service';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
@@ -40,27 +44,29 @@ import { LoadErrorComponent } from '../../common/load-error.component';
 import { FrontendConfigService } from '../../services/frontend-config.service';
 import { JwtService } from '../../services/jwt.service';
 import { trustListUrl } from '../../utils/public-url';
-import { getApiErrorMessage, hasHttpStatus } from '../../utils/error-message';
+import { getApiErrorMessage, hasHttpStatus, refusalSentence } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { copyToClipboard } from '../../utils/copy-to-clipboard';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
 import {
   credentialConfigReferencesTrustList,
-  issuanceConfigReferencesTrustList,
-  type WalletProviderTrustListSource,
   presentationConfigReferencesTrustList,
 } from '../trust-list-reference';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
-import { SHARED_WRITE_ROLES, SIDE_MANAGE_ROLE } from '../../services/resource-roles';
+import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 import {
   type TrustListReferencesFound,
+  lookUpIssuanceConfigReference,
   trustListOtherSideReason,
   trustListUses,
   trustListUsesBySide,
 } from '../trust-list-other-side';
 import { RestrictionNoticeComponent } from '../../common/restriction-notice.component';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
+
+/** `errorCode` of the 409 that refuses a delete while configurations reference the list. */
+const TRUST_LIST_IN_USE = 'TRUST_LIST_IN_USE';
 
 interface EntityInfo {
   name: string;
@@ -117,6 +123,7 @@ type TrustListEntity = InternalEntity | ExternalEntity;
     ConfigOwnershipDirective,
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
+    IssuanceConfigNotReadComponent,
     LoadErrorComponent,
     RestrictionNoticeComponent,
     DocsLinkComponent,
@@ -362,25 +369,26 @@ export class TrustListShowComponent implements OnInit {
   }
 
   /**
-   * The issuance configuration is looked up for a caller who reads the issuance side without
-   * managing it: with `issuance:manage` the request would store the default configuration of a
-   * tenant that has none, and the backend names the reference when it refuses.
+   * How the last lookup of the issuance configuration that did not fail ended; undefined before
+   * the first one ends. A tenant without a stored one (`none-stored`) references
+   * no list; for `not-read` the page says why it shows no answer.
    */
-  get looksUpIssuanceConfig(): boolean {
-    return this.canReadCredentialConfigs && !this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance);
-  }
+  issuanceConfigLookup?: IssuanceConfigLookup;
 
   /** Whether the issuance configuration checks wallet attestations against the list. */
   private async loadIssuanceConfigReference(): Promise<void> {
     const trustList = this.trustList;
     this.issuanceConfigReferences = false;
     this.issuanceConfigFailed = false;
-    if (!trustList || !this.looksUpIssuanceConfig) return;
+    if (!trustList) return;
     this.issuanceConfigLoading = true;
     try {
-      const config = (await this.issuanceConfigService.getConfig()) as
-        WalletProviderTrustListSource | undefined;
-      this.issuanceConfigReferences = issuanceConfigReferencesTrustList(config, trustList);
+      const { lookup, references } = await lookUpIssuanceConfigReference(
+        this.issuanceConfigService,
+        trustList
+      );
+      this.issuanceConfigLookup = lookup;
+      this.issuanceConfigReferences = references;
     } catch {
       this.issuanceConfigFailed = true;
     } finally {
@@ -468,6 +476,13 @@ export class TrustListShowComponent implements OnInit {
     );
   }
 
+  /**
+   * What the backend said when it refused the last delete because configurations reference
+   * the list (`TRUST_LIST_IN_USE`); '' otherwise. Kept on the page, since it names what the
+   * page did not find, such as an issuance configuration it did not look into.
+   */
+  deleteRefusal = '';
+
   delete() {
     // `disabledInteractive` keeps Delete clickable while it looks disabled.
     if (this.deleting) return;
@@ -480,6 +495,8 @@ export class TrustListShowComponent implements OnInit {
       return;
     }
     this.deleting = true;
+    // It describes the last delete, so it goes when another one starts.
+    this.deleteRefusal = '';
     trustListControllerDeleteTrustList({ path: { id: this.id } }).then(
       () => {
         this.snackBar.open('Trust list deleted', 'Close', { duration: 3000 });
@@ -487,6 +504,11 @@ export class TrustListShowComponent implements OnInit {
       },
       (error) => {
         this.deleting = false;
+        this.deleteRefusal = refusalSentence(
+          error,
+          TRUST_LIST_IN_USE,
+          'Configurations still reference this trust list.'
+        );
         openErrorSnackBar(this.snackBar, getApiErrorMessage(error, 'Error deleting trust list'));
         // The backend found references this page did not show; show its current state.
         if (hasHttpStatus(error, 409)) {

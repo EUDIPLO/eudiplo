@@ -35,7 +35,7 @@ import { ReturnToFormComponent } from '../../common/return-to-form.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import { EditorComponent } from '../../utils/editor/editor.component';
-import { getApiErrorMessage, hasHttpStatus } from '../../utils/error-message';
+import { asSentence, getApiErrorMessage, hasHttpStatus } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
 import { schemaFormValidator } from '../../utils/schema-form-validator';
@@ -45,6 +45,7 @@ import {
   isFederationEntityId,
 } from '../federation-trust-anchor.service';
 import { FederationTrustAnchorReferences } from '../federation-trust-anchor-references';
+import { IssuanceConfigNotReadComponent } from '../../issuance/issuance-config/issuance-config-not-read.component';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
 
@@ -71,6 +72,7 @@ type JwksValue = CreateFederationTrustAnchorDto['jwks'];
     EditorComponent,
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
+    IssuanceConfigNotReadComponent,
     LoadErrorComponent,
     RestrictionNoticeComponent,
     ReturnToFormComponent,
@@ -208,20 +210,47 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
    */
   private async blockedByOtherSide(): Promise<boolean> {
     if (!this.references.otherSideNotice()) return false;
+    await this.lookAgain();
+    const reason = this.references.otherSideNotice();
+    if (reason) openErrorSnackBar(this.snackBar, reason);
+    return !!reason;
+  }
+
+  /**
+   * Says, and returns true, when configurations still name the stored entity ID. The caller
+   * may have removed the references in another tab since the page loaded, so the page looks
+   * again before it refuses; Save is busy meanwhile. A lookup that fails leaves the answer to
+   * the backend.
+   */
+  private async entityIdChangeStillBlocked(): Promise<boolean> {
+    await this.lookAgain();
+    if (!this.entityIdChangeBlocked) return false;
+    // What the page sees now is newer than what the backend said about an earlier save. A page
+    // that did not look everywhere keeps the backend's answer, which names the rest.
+    if (this.references.complete) this.references.keepRefusal();
+    openErrorSnackBar(this.snackBar, this.entityIdChangeWarning);
+    return true;
+  }
+
+  /** Whether this Save has looked up the configurations again; one lookup serves both checks. */
+  private lookedAgain = false;
+
+  /** Looks up once per Save which configurations name the stored entity ID now. */
+  private async lookAgain(): Promise<void> {
+    if (this.lookedAgain) return;
+    this.lookedAgain = true;
     this.saving = true;
     try {
       await this.references.load(this.storedEntityId);
     } finally {
       this.saving = false;
     }
-    const reason = this.references.otherSideNotice();
-    if (reason) openErrorSnackBar(this.snackBar, reason);
-    return !!reason;
   }
 
   async onSubmit(): Promise<void> {
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving) return;
+    this.lookedAgain = false;
     // What no field can fix comes first, as the tooltip of Save says it.
     if (this.references.otherSideNotice() && (await this.blockedByOtherSide())) return;
     if (this.form.invalid) {
@@ -238,10 +267,7 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
       return;
     }
     // The backend refuses an entity ID change while configurations name the stored one.
-    if (this.entityIdChangeBlocked) {
-      openErrorSnackBar(this.snackBar, this.entityIdChangeWarning);
-      return;
-    }
+    if (this.entityIdChangeBlocked && (await this.entityIdChangeStillBlocked())) return;
     const value = this.form.getRawValue();
     // The form is valid, so the editor holds a parsed JWK set, maybe with its schema reference.
     const jwks = { ...(value.jwks as JwksValue) };
@@ -253,6 +279,7 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
     };
 
     this.saving = true;
+    this.references.keepRefusal();
     try {
       const saved = this.anchorId
         ? await this.service.update(this.anchorId, body)
@@ -280,6 +307,8 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
       // new one can take another entity ID.
       if (this.anchorId) {
         this.refusedByOtherSide = referencedByOtherSide(error) ?? this.refusedByOtherSide;
+        // Names what the page did not find, such as an issuance configuration it did not read.
+        this.references.keepRefusal(error);
       }
       openErrorSnackBar(
         this.snackBar,
@@ -324,14 +353,23 @@ export class FederationTrustAnchorEditComponent implements OnInit, PageWithUnsav
 
   /**
    * Shown while the entity ID differs from the stored one: the backend refuses the change while
-   * a configuration names the stored entity ID, so the warning says how to move.
+   * a configuration names the stored entity ID, so the warning says how to move. It gives what
+   * the backend said when it refused the last save, else the configurations the page found.
+   * The template adds where the issuance configuration names it, or where to look when the page
+   * did not look into the issuance configuration.
    */
   get entityIdChangeWarning(): string {
     if (!this.entityIdChanged) return '';
     const uses = this.references.describe();
-    const refused = uses
-      ? `${this.storedEntityId} is named by ${uses}, so the change is refused.`
-      : `If a configuration names ${this.storedEntityId}, the change is refused.`;
+    const refusal = this.references.refusal;
+    let refused = `If a configuration names ${this.storedEntityId}, the change is refused.`;
+    // The backend's answer comes first: it names every configuration, also one the page did
+    // not look into.
+    if (refusal) {
+      refused = `The last save was refused: ${asSentence(refusal)}`;
+    } else if (uses) {
+      refused = `${this.storedEntityId} is named by ${uses}, so the change is refused.`;
+    }
     return `${refused} To move, register the new entity ID as another trust anchor and switch the configurations to it.`;
   }
 

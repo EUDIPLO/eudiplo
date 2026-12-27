@@ -152,6 +152,11 @@ h3 {
   margin: 0;
   font: var(--mat-sys-body-medium);
   color: var(--mat-sys-on-surface-variant);
+
+  // Carries IDs from the backend's message, which have no place to break.
+  &.refusal {
+    overflow-wrap: anywhere;
+  }
 }
 
 .reference-list {

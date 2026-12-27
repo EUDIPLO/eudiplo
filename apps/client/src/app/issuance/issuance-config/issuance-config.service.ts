@@ -9,11 +9,42 @@ import {
   UpdateIssuanceDto,
 } from '@eudiplo/sdk-core';
 import { JwtService } from '../../services/jwt.service';
+import { SIDE_MANAGE_ROLE, SIDE_READ_ROLE } from '../../services/resource-roles';
 
 /** `error` of the backend's own error answers for a tenant's issuer metadata (`WellKnownException`). */
 const WELL_KNOWN_ERROR = 'well_known_error';
 /** `error_description` of that answer; older backends send it with status 500. */
 const MISSING_CONFIG = /Issuance configuration for tenant .* not found/;
+
+/**
+ * `getStoredConfig()` rejects with this when a proxy answered the request for the tenant's
+ * issuer metadata instead of the backend: it is unknown whether the tenant has an issuance
+ * configuration, so nothing was read.
+ */
+export class IssuerMetadataUnanswered extends Error {
+  constructor(status: number) {
+    super(
+      `the backend did not answer the request for the issuer metadata of the tenant (status ${status}), so it is unknown whether the tenant has issuer settings`
+    );
+  }
+}
+
+/**
+ * How a page's lookup in the issuance configuration ended (`lookUpStoredConfig()`):
+ * - `read`: it was read: the tenant has one, or a proxy kept the page from learning that and
+ *   the caller's read stores nothing (`config` is then what the backend returns, which is its
+ *   unsaved default for a tenant without one);
+ * - `none-stored`: the tenant has none, so nothing references anything;
+ * - `needs-read-role`: the caller lacks `issuance:read`;
+ * - `not-read`: it is unknown whether the tenant has one, so it was not read, and the caller
+ *   manages it and can look in Issuer Settings (`<app-issuance-config-not-read>`).
+ */
+export type IssuanceConfigLookup = 'read' | 'none-stored' | 'needs-read-role' | 'not-read';
+
+/** The result of `lookUpStoredConfig()`; `config` only when it was read. */
+export type IssuanceConfigLookupResult =
+  | { lookup: 'read'; config: IssuanceConfig }
+  | { lookup: Exclude<IssuanceConfigLookup, 'read'>; config?: undefined };
 
 /**
  * Access token lifetime (seconds) applied when an authorization server has no
@@ -128,9 +159,27 @@ export class IssuanceConfigService {
     if (!response) throw error;
     // Answered by a proxy: nothing is known, and a read could store the default. An error without
     // status code, as a retry helps once the proxy lets the request through.
-    throw new Error(
-      `the backend did not answer the request for the issuer metadata of the tenant (status ${response.status}), so it is unknown whether the tenant has issuer settings`
-    );
+    throw new IssuerMetadataUnanswered(response.status);
+  }
+
+  /**
+   * `getStoredConfig()` for a page that looks for what the issuance configuration references,
+   * such as a trust list or a federation trust anchor, and says where the answer is when it
+   * could not look. Sends nothing without `issuance:read`. When a proxy answers for the issuer
+   * metadata, so that it is unknown whether the tenant has a configuration, a caller with
+   * `issuance:manage` gets `not-read` and the page points to Issuer Settings. Any other caller's
+   * read stores nothing, so it is sent. Any other failure rejects.
+   */
+  async lookUpStoredConfig(): Promise<IssuanceConfigLookupResult> {
+    if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return { lookup: 'needs-read-role' };
+    try {
+      const config = await this.getStoredConfig();
+      return config ? { lookup: 'read', config } : { lookup: 'none-stored' };
+    } catch (error) {
+      if (!(error instanceof IssuerMetadataUnanswered)) throw error;
+      if (this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance)) return { lookup: 'not-read' };
+      return { lookup: 'read', config: await this.getConfig() };
+    }
   }
 
   /**

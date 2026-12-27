@@ -11,6 +11,7 @@ import {
   trustListUses,
   trustListUsesSeen,
 } from './trust-list-other-side';
+import { answerIssuerMetadata } from '../issuance/issuance-config/issuance-config.testing';
 
 const list = { id: 'membership-issuers', tenantId: 'membership-demo' };
 
@@ -47,16 +48,21 @@ function setup(
         provide: JwtService,
         useValue: {
           hasRole: (role: string | string[]) => [role].flat().some((r) => held.includes(r)),
+          getTenantId: () => 'tenant',
         },
       },
       { provide: CredentialConfigService, useValue: { loadConfigurations: credentialConfigs } },
-      { provide: IssuanceConfigService, useValue: { getConfig: issuance } },
+      // The real service, which decides whether the configuration is read at all.
+      { provide: IssuanceConfigService },
       {
         provide: PresentationManagementService,
         useValue: { loadConfigurations: presentationConfigs },
       },
     ],
   });
+  // The tenant has a stored issuance configuration, so a caller with the role reads it.
+  answerIssuerMetadata(injector.get(IssuanceConfigService), true);
+  vi.spyOn(injector.get(IssuanceConfigService), 'getConfig').mockImplementation(issuance as never);
   return { injector, credentialConfigs, issuance, presentationConfigs };
 }
 
@@ -93,6 +99,19 @@ describe('trustListUsesSeen', () => {
     expect(await trustListOtherSideNotice(injector, list)).toBe(
       'This trust list is used for issuance (1 credential config and the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
     );
+  });
+
+  // Such a caller's read stores nothing, so a proxy in front of the issuer metadata costs no answer.
+  it('names the issuance configuration when a proxy answers for the issuer metadata', async () => {
+    const { injector, issuance } = setup(['presentation:manage', 'issuance:read'], {
+      issuanceConfig: async () => issuanceConfig,
+    });
+    answerIssuerMetadata(injector.get(IssuanceConfigService), 'unknown');
+
+    expect(await trustListOtherSideNotice(injector, list)).toBe(
+      'This trust list is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.'
+    );
+    expect(issuance).toHaveBeenCalledOnce();
   });
 
   it('asks nothing of the backend for a caller who manages both sides', async () => {

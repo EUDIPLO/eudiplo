@@ -3,9 +3,11 @@ import { client } from '@eudiplo/sdk-core';
 import { vi } from 'vitest';
 
 import { JwtService } from '../../services/jwt.service';
+import { effectiveRoles, type Role } from '../../services/role-grants';
 
 import {
   IssuanceConfigService,
+  IssuerMetadataUnanswered,
   sealedRefreshTokenClaims,
   statusCheckModeLabel,
   statusCheckModeOverride,
@@ -14,6 +16,8 @@ import {
 describe('IssuanceConfigService', () => {
   let service: IssuanceConfigService;
   let tenantId: string | null;
+  /** The caller's roles, for `lookUpStoredConfig()`. */
+  let roles: Role[];
   /** Status and body per path; a path without answer fails like an unreachable backend. */
   let answers: Record<string, { status: number; body: unknown }>;
   let requests: { path: string; authorization: string | null }[];
@@ -24,6 +28,7 @@ describe('IssuanceConfigService', () => {
 
   beforeEach(() => {
     tenantId = 'acme';
+    roles = ['tenant:admin'];
     answers = { '/api/issuer/config': { status: 200, body: stored } };
     requests = [];
     client.setConfig({
@@ -42,7 +47,16 @@ describe('IssuanceConfigService', () => {
       }),
     });
     TestBed.configureTestingModule({
-      providers: [{ provide: JwtService, useValue: { getTenantId: () => tenantId } }],
+      providers: [
+        {
+          provide: JwtService,
+          useValue: {
+            getTenantId: () => tenantId,
+            hasRole: (role: Role | Role[]) =>
+              [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+          },
+        },
+      ],
     });
     service = TestBed.inject(IssuanceConfigService);
   });
@@ -114,7 +128,7 @@ describe('IssuanceConfigService', () => {
 
       // Without status code, so that the dashboard offers a retry.
       const failure = await service.getStoredConfig().catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toBeInstanceOf(IssuerMetadataUnanswered);
       expect(failure).toMatchObject({
         message: `the backend did not answer the request for the issuer metadata of the tenant (status ${answer.status}), so it is unknown whether the tenant has issuer settings`,
       });
@@ -165,6 +179,85 @@ describe('IssuanceConfigService', () => {
       await expect(service.getStoredConfig()).resolves.toEqual(stored);
 
       expect(paths()).toEqual(['/api/issuer/config']);
+    });
+  });
+
+  describe('lookUpStoredConfig', () => {
+    const managers = [[['tenant:admin']], [['issuance:manage', 'presentation:read']]] as [Role[]][];
+    const reader: Role[] = ['issuance:read', 'presentation:manage'];
+    const servedMetadata = { status: 200, body: { credential_issuer: 'http://localhost:3000' } };
+    const noneStored = { status: 404, body: { error: 'well_known_error' } };
+    const proxy = { status: 502, body: 'Bad Gateway' };
+
+    it.each([...managers, [reader]])('reads a stored configuration as %j', async (held) => {
+      roles = held;
+      answers[metadata] = servedMetadata;
+
+      expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'read', config: stored });
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it.each([...managers, [reader]])(
+      'does not read the configuration of a tenant that has none as %j',
+      async (held) => {
+        roles = held;
+        answers[metadata] = noneStored;
+
+        expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'none-stored' });
+        expect(paths()).toEqual([metadata]);
+      }
+    );
+
+    it('sends nothing without the role that reads the configuration', async () => {
+      roles = ['presentation:manage'];
+      answers[metadata] = servedMetadata;
+
+      expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'needs-read-role' });
+      expect(paths()).toEqual([]);
+    });
+
+    // Such a caller can look in Issuer Settings, so the page points there.
+    it.each(managers)(
+      'tells %j that it did not read when a proxy answers for the issuer metadata',
+      async (held) => {
+        roles = held;
+        answers[metadata] = proxy;
+
+        expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'not-read' });
+        expect(paths()).toEqual([metadata]);
+      }
+    );
+
+    // Such a read stores nothing, so the caller keeps the answer.
+    it('reads for a caller who does not manage the configuration when a proxy answers for the issuer metadata', async () => {
+      roles = reader;
+      answers[metadata] = proxy;
+
+      expect(await service.lookUpStoredConfig()).toEqual({ lookup: 'read', config: stored });
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it('rejects when that read fails', async () => {
+      roles = reader;
+      answers[metadata] = proxy;
+      answers['/api/issuer/config'] = { status: 500, body: { message: 'down' } };
+
+      await expect(service.lookUpStoredConfig()).rejects.toMatchObject({ message: 'down' });
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it.each(managers)('rejects as %j when the backend cannot be reached', async (held) => {
+      roles = held;
+
+      await expect(service.lookUpStoredConfig()).rejects.toEqual(new TypeError('Failed to fetch'));
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it('rejects when reading the stored configuration fails', async () => {
+      answers[metadata] = servedMetadata;
+      answers['/api/issuer/config'] = { status: 500, body: { message: 'down' } };
+
+      await expect(service.lookUpStoredConfig()).rejects.toMatchObject({ message: 'down' });
     });
   });
 });

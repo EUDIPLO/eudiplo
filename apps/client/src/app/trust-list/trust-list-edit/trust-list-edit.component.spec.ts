@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ErrorStateMatcher } from '@angular/material/core';
 import { MatExpansionPanel } from '@angular/material/expansion';
@@ -441,6 +442,25 @@ describe('TrustListEditComponent loading the trust list', () => {
   let keyChainRequests: number;
   /** Creates and updates the page sent. */
   let saveRequests: number;
+  /**
+   * What the tenant's issuer metadata tells about its issuance configuration: stored, none
+   * stored (404) or nothing (502).
+   */
+  let issuerMetadata: 'stored' | 'none' | 'unknown';
+
+  /** The answer of the issuer metadata endpoint; undefined for any other path. */
+  function issuerMetadataAnswer(path: string): Response | undefined {
+    if (!path.includes('/.well-known/openid-credential-issuer/')) return undefined;
+    if (issuerMetadata === 'none') {
+      return json({ status: 404, body: { error: 'well_known_error' } });
+    }
+    return issuerMetadata === 'stored'
+      ? json({
+          status: 200,
+          body: { credential_issuer: 'https://issuer.example/issuers/membership-demo' },
+        })
+      : json({ status: 502, body: {} });
+  }
 
   function json(answer: { status: number; body: object }): Response {
     return new Response(JSON.stringify(answer.body), {
@@ -458,9 +478,13 @@ describe('TrustListEditComponent loading the trust list', () => {
     saveRequests = 0;
     roles = undefined;
     verificationConfigs = [];
+    issuerMetadata = 'stored';
     client.setConfig({
+      baseUrl: 'http://localhost:3000',
       fetch: async (input: RequestInfo | URL) => {
         const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+        const metadata = issuerMetadataAnswer(path);
+        if (metadata) return metadata;
         const isKeyChains = path.endsWith('/api/key-chain');
         if (isKeyChains) keyChainRequests++;
         if (input instanceof Request && input.method !== 'GET') saveRequests++;
@@ -496,6 +520,7 @@ describe('TrustListEditComponent loading the trust list', () => {
             canUseConfigPortability: () => false,
             hasRole: (role: Role | Role[]) =>
               !roles || [role].flat().some((r) => effectiveRoles(roles!).includes(r)),
+            getTenantId: () => 'membership-demo',
           },
         },
         {
@@ -762,70 +787,420 @@ describe('TrustListEditComponent loading the trust list', () => {
     );
   });
 
-  it('says that the issuance configuration blocks moving its wallet providers list, and shows the backend refusal', async () => {
+  describe('a wallet providers list the issuance configuration checks attestations against', () => {
     const stored = {
       ...trustList,
       profile: 'wallet-providers',
       entityConfig: [trustList.entityConfig[1]],
     };
-    const refusal = 'Trust list "membership-issuers" publishes the wallet providers that ...';
-    let puts = 0;
-    client.setConfig({
-      fetch: async (input: RequestInfo | URL) => {
-        const request = input instanceof Request ? input : new Request(input);
-        const path = new URL(request.url).pathname;
-        if (path.endsWith('/api/key-chain')) return json({ status: 200, body: keyChains });
-        if (path.endsWith('/api/issuer/config')) {
-          return json({
-            status: 200,
-            body: { walletProviderTrustLists: [{ trustListId: stored.id }] },
-          });
-        }
-        if (request.method === 'PUT') {
-          puts++;
-          return json({
-            status: 409,
-            body: { statusCode: 409, code: 'TRUST_LIST_PROFILE_IN_USE', message: refusal },
-          });
-        }
-        return json({ status: 200, body: stored });
-      },
+    const refusal =
+      'Trust list "membership-issuers" publishes the wallet providers that the issuance configuration (wallet provider trust lists) checks wallet and key attestations against. Keep profile "wallet-providers", or remove these references first.';
+    const inUse = { statusCode: 409, errorCode: 'TRUST_LIST_PROFILE_IN_USE', message: refusal };
+    /** Requests for the issuance configuration, and saves, that the form sent. */
+    let issuanceConfigReads: number;
+    let puts: number;
+    /** Requests for the issuer metadata that the form sent. */
+    let issuerMetadataRequests: number;
+    /** What the backend answers to a read of the issuance configuration. */
+    let issuanceConfigAnswer: { status: number; body: object };
+    /** What the backend answers to a save. */
+    let saveAnswer: { status: number; body: object };
+
+    beforeEach(() => {
+      issuanceConfigReads = 0;
+      puts = 0;
+      issuerMetadataRequests = 0;
+      issuanceConfigAnswer = {
+        status: 200,
+        body: { walletProviderTrustLists: [{ trustListId: stored.id }] },
+      };
+      saveAnswer = { status: 409, body: inUse };
+      client.setConfig({
+        fetch: async (input: RequestInfo | URL) => {
+          const request = input instanceof Request ? input : new Request(input);
+          const path = new URL(request.url).pathname;
+          const metadata = issuerMetadataAnswer(path);
+          if (metadata) {
+            issuerMetadataRequests++;
+            return metadata;
+          }
+          if (path.endsWith('/api/key-chain')) return json({ status: 200, body: keyChains });
+          if (path.endsWith('/api/issuer/config')) {
+            issuanceConfigReads++;
+            return json(issuanceConfigAnswer);
+          }
+          if (path.endsWith('/api/issuer/credentials')) return json({ status: 200, body: [] });
+          if (request.method === 'PUT') {
+            puts++;
+            return json(saveAnswer);
+          }
+          return json({ status: 200, body: stored });
+        },
+      });
     });
-    const { harness, component, page, snackBar } = await render();
+
+    const warning = (page: HTMLElement) =>
+      page.querySelector('.profile-warning')?.textContent?.replace(/\s+/g, ' ').trim();
+
+    const managers = [[['tenant:admin']], [['issuance:manage', 'presentation:read']]] as [Role[]][];
+
+    // Reading a stored issuance configuration stores nothing, also with issuance:manage.
+    const definite =
+      'The issuance configuration checks wallet and key attestations against this list, so saving it without Wallet providers is refused until the issuance configuration no longer references the list.';
+    const conditional =
+      'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused';
+
+    it.each(managers)(
+      'reads the stored issuance configuration as %j: Profile says before the save that it is refused and where to remove the reference, and Save looks again before it refuses',
+      async (held) => {
+        roles = held;
+        const { harness, component, page, snackBar } = await render();
+        await vi.waitFor(() => expect(component.loading).toBe(false));
+        // Keeping Wallet providers takes nothing from the list, so nothing is looked up.
+        expect(issuanceConfigReads).toBe(0);
+
+        component.form.patchValue({ profile: 'eaa-providers' });
+        await vi.waitFor(() => expect(issuanceConfigReads).toBe(1));
+        await vi.waitFor(() => {
+          harness.detectChanges();
+          expect(warning(page)).toContain(definite);
+        });
+        expect(page.querySelector('app-issuance-config-not-read')).toBeNull();
+        // In a new tab, so that the form keeps what was entered.
+        expect(warning(page)).toContain(
+          'Remove the reference in Issuer Settings (opens in a new tab): choose Edit (in guided setup, then Show all settings), then the wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab.'
+        );
+        const link = page.querySelector('.profile-warning a');
+        expect(link?.getAttribute('href')).toBe('/issuance-config');
+        expect(link?.getAttribute('target')).toBe('_blank');
+
+        // Save looks again, and neither asks nor sends while the reference is there.
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+        await component.onSubmit();
+        harness.detectChanges();
+        expect(issuanceConfigReads).toBe(2);
+        expect(confirm).not.toHaveBeenCalled();
+        expect(puts).toBe(0);
+        expect(snackBar.mock.lastCall?.[0]).toBe(definite);
+        expect(component.saving).toBe(false);
+
+        // Another profile change does not look again.
+        component.form.patchValue({ profile: 'wallet-providers' });
+        component.form.patchValue({ profile: 'pid-providers' });
+        harness.detectChanges();
+        expect(issuanceConfigReads).toBe(2);
+      }
+    );
+
+    it.each(managers)(
+      'sends the save as %j once the issuance configuration no longer references the list',
+      async (held) => {
+        roles = held;
+        saveAnswer = { status: 200, body: stored };
+        const { harness, component, page } = await render();
+        await vi.waitFor(() => expect(component.loading).toBe(false));
+        component.form.patchValue({ profile: 'eaa-providers' });
+        await vi.waitFor(() => {
+          harness.detectChanges();
+          expect(warning(page)).toContain(definite);
+        });
+
+        // Removed in Issuer Settings, in another tab, since the form looked.
+        issuanceConfigAnswer = { status: 200, body: { walletProviderTrustLists: [] } };
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+        await component.onSubmit();
+        harness.detectChanges();
+
+        expect(issuanceConfigReads).toBe(2);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(puts).toBe(1);
+      }
+    );
+
+    it('leaves the save to the backend when looking again at Save fails', async () => {
+      roles = ['tenant:admin'];
+      const { harness, component, page } = await render();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      component.form.patchValue({ profile: 'eaa-providers' });
+      await vi.waitFor(() => {
+        harness.detectChanges();
+        expect(warning(page)).toContain(definite);
+      });
+
+      issuanceConfigAnswer = { status: 500, body: { message: 'down' } };
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      await component.onSubmit();
+      harness.detectChanges();
+
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(puts).toBe(1);
+      expect(component.saving).toBe(false);
+      // The backend refused for the reference, so the way to it stays.
+      expect(warning(page)).toContain(`The last save was refused: ${refusal}`);
+      expect(page.querySelector('.profile-warning a')?.getAttribute('href')).toBe(
+        '/issuance-config'
+      );
+    });
+
+    it('links to Issuer Settings after a refusal for a reference the form had not found', async () => {
+      roles = ['tenant:admin'];
+      issuanceConfigAnswer = { status: 200, body: { walletProviderTrustLists: [] } };
+      const { harness, component, page } = await render();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      component.form.patchValue({ profile: 'eaa-providers' });
+      await vi.waitFor(() => expect(issuanceConfigReads).toBe(1));
+      harness.detectChanges();
+      expect(page.querySelector('.profile-warning a')).toBeNull();
+
+      // Added to the issuance configuration since the form looked.
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      await component.onSubmit();
+      harness.detectChanges();
+
+      expect(puts).toBe(1);
+      expect(warning(page)).toContain(`The last save was refused: ${refusal}`);
+      const link = page.querySelector('.profile-warning a');
+      expect(link?.getAttribute('href')).toBe('/issuance-config');
+      expect(link?.getAttribute('target')).toBe('_blank');
+    });
+
+    it('sends a save after a failed lookup without looking again', async () => {
+      roles = ['tenant:admin'];
+      issuanceConfigAnswer = { status: 500, body: { message: 'down' } };
+      const { harness, component, page } = await render();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      component.form.patchValue({ profile: 'eaa-providers' });
+      await vi.waitFor(() => {
+        harness.detectChanges();
+        expect(warning(page)).toContain(conditional);
+      });
+
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      await component.onSubmit();
+
+      expect(issuanceConfigReads).toBe(1);
+      expect(puts).toBe(1);
+    });
+
+    it('says what the backend would do after a read of the issuance configuration that failed, and looks again with the next profile change', async () => {
+      roles = ['tenant:admin'];
+      issuanceConfigAnswer = { status: 500, body: { message: 'down' } };
+      const { harness, component, page } = await render();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+
+      component.form.patchValue({ profile: 'eaa-providers' });
+      await vi.waitFor(() => {
+        harness.detectChanges();
+        expect(warning(page)).toContain(conditional);
+      });
+      expect(issuanceConfigReads).toBe(1);
+      // The form tried to read, so it does not say that it did not.
+      expect(page.querySelector('app-issuance-config-not-read')).toBeNull();
+      expect(page.querySelector('.profile-warning a')).toBeNull();
+
+      issuanceConfigAnswer = {
+        status: 200,
+        body: { walletProviderTrustLists: [{ trustListId: stored.id }] },
+      };
+      component.form.patchValue({ profile: 'pid-providers' });
+      await vi.waitFor(() => {
+        harness.detectChanges();
+        expect(warning(page)).toContain(definite);
+      });
+      expect(issuanceConfigReads).toBe(2);
+    });
+
+    // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
+    it.each(managers)(
+      'does not read the issuance configuration of a tenant that has none as %j, and says nothing about it',
+      async (held) => {
+        roles = held;
+        issuerMetadata = 'none';
+        const { harness, component, page } = await render();
+        await vi.waitFor(() => expect(component.loading).toBe(false));
+
+        const lookup = vi.spyOn(TestBed.inject(IssuanceConfigService), 'lookUpStoredConfig');
+        component.form.patchValue({ profile: 'eaa-providers' });
+        // The lookup ran to its end, without a request for the configuration.
+        await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+        expect(await lookup.mock.results[0].value).toEqual({ lookup: 'none-stored' });
+        expect(issuerMetadataRequests).toBe(1);
+        // The form has taken the answer before the page is read.
+        await vi.waitFor(() =>
+          expect(
+            (component as unknown as { walletReferenceLookup?: string }).walletReferenceLookup
+          ).toBe('none-stored')
+        );
+        harness.detectChanges();
+
+        expect(warning(page)).toContain('Published as Wallet providers');
+        expect(warning(page)).not.toContain('issuance configuration');
+        expect(page.querySelector('app-issuance-config-not-read')).toBeNull();
+        expect(issuanceConfigReads).toBe(0);
+      }
+    );
+
+    it.each(managers)(
+      'does not read the issuance configuration as %j when it cannot tell whether one is stored: Profile says where to look, and the backend refusal stays on screen',
+      async (held) => {
+        roles = held;
+        issuerMetadata = 'unknown';
+        const { harness, component, page, snackBar } = await render();
+        await vi.waitFor(() => expect(component.loading).toBe(false));
+
+        component.form.patchValue({ profile: 'eaa-providers' });
+
+        await vi.waitFor(() => {
+          harness.detectChanges();
+          expect(warning(page)).toContain(
+            'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused until the issuance configuration no longer references the list. This form could not find out whether the tenant has an issuance configuration, because the backend did not answer the request for the issuer metadata of the tenant (a proxy has to let /.well-known/openid-credential-issuer through). So with the issuance:manage role it did not read the configuration: that would create a default one for a tenant that has none, and so does opening Issuer Settings. To see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab), open Issuer Settings (opens in a new tab) and choose Edit (in guided setup, then Show all settings).'
+          );
+        });
+        const link = page.querySelector('.profile-warning a')!;
+        expect(link.getAttribute('href')).toBe('/issuance-config');
+        expect(link.getAttribute('target')).toBe('_blank');
+
+        // The form cannot know, so the save goes out and the backend's refusal is shown.
+        vi.spyOn(window, 'confirm').mockReturnValue(true);
+        await component.onSubmit();
+        harness.detectChanges();
+        expect(puts).toBe(1);
+        expect(snackBar.mock.lastCall?.[0]).toBe(`Failed to save trust list: ${refusal}`);
+        expect(warning(page)).toContain(`The last save was refused: ${refusal}`);
+        expect(warning(page)).not.toContain('If the issuance configuration checks');
+        // The reference is known now, so the form says where to remove it, not where to look.
+        expect(warning(page)).toContain('Remove the reference in Issuer Settings');
+        expect(page.querySelector('app-issuance-config-not-read')).toBeNull();
+        expect(page.querySelector('.profile-warning a')?.getAttribute('href')).toBe(
+          '/issuance-config'
+        );
+
+        // The reference may be gone by now, so Save sends again.
+        const save = buttons(page, 'Save Changes')[0];
+        expect(save.getAttribute('aria-disabled')).not.toBe('true');
+        await component.onSubmit();
+        expect(puts).toBe(2);
+
+        // Keeping Wallet providers needs no warning.
+        component.form.patchValue({ profile: 'wallet-providers' });
+        harness.detectChanges();
+        expect(page.querySelector('.profile-warning')).toBeNull();
+        expect(issuanceConfigReads).toBe(0);
+      }
+    );
+
+    it('says in its own words why the save was refused when the backend sends no sentence', async () => {
+      roles = ['tenant:admin'];
+      // The form does not read the reference, so the save reaches the backend.
+      issuerMetadata = 'unknown';
+      // The backend names the code `code`; the client reads either name.
+      saveAnswer = { status: 409, body: { statusCode: 409, code: 'TRUST_LIST_PROFILE_IN_USE' } };
+      const { harness, component, page } = await render();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      component.form.patchValue({ profile: 'eaa-providers' });
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+      await component.onSubmit();
+      harness.detectChanges();
+
+      expect(puts).toBe(1);
+      expect(warning(page)).toContain(
+        'The last save was refused: The issuance configuration checks wallet and key attestations against this list. Remove the list there first, or keep Wallet providers.'
+      );
+    });
+
+    it('forgets the refusal of the last save when the next one fails for another reason', async () => {
+      roles = ['tenant:admin'];
+      issuerMetadata = 'unknown';
+      const { harness, component, page } = await render();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      component.form.patchValue({ profile: 'eaa-providers' });
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      await component.onSubmit();
+      harness.detectChanges();
+      expect(warning(page)).toContain('The last save was refused');
+
+      saveAnswer = { status: 500, body: { statusCode: 500, message: 'Internal server error' } };
+      await component.onSubmit();
+      harness.detectChanges();
+
+      expect(puts).toBe(2);
+      expect(warning(page)).not.toContain('The last save was refused');
+      // What may still hold is said again.
+      expect(warning(page)).toContain('If the issuance configuration checks');
+    });
+
+    it('keeps any save from a caller who reads the issuance configuration without managing it', async () => {
+      roles = ['presentation:manage', 'issuance:read'];
+      const reason =
+        'This trust list is used for issuance (the issuance configuration), so changing it also needs the issuance:manage role, which you do not have. tenant:admin includes it.';
+      const { harness, component, page, snackBar } = await render();
+      await vi.waitFor(() => expect(component.saveBlockedByOtherSide).toBe(reason));
+
+      const readsForTheNotice = issuanceConfigReads;
+      // The form starts a lookup of its own while the profile changes, but not for this caller.
+      const lookup = vi.spyOn(TestBed.inject(IssuanceConfigService), 'lookUpStoredConfig');
+      component.form.patchValue({ profile: 'eaa-providers' });
+      expect(lookup).not.toHaveBeenCalled();
+      harness.detectChanges();
+
+      // That reason covers the profile too, so Profile adds nothing about the issuance configuration.
+      expect(warning(page)).toContain('Published as Wallet providers');
+      expect(warning(page)).not.toContain('issuance configuration');
+      expect(page.querySelector('.profile-warning a')).toBeNull();
+      expect(issuanceConfigReads).toBe(readsForTheNotice);
+      await component.onSubmit();
+      expect(puts).toBe(0);
+      expect(snackBar.mock.lastCall?.[0]).toBe(reason);
+    });
+
+    it('says nothing about the issuance configuration while a new list is created', async () => {
+      roles = ['tenant:admin'];
+      const { harness, component, page } = await render('/trust-list/create');
+
+      component.form.patchValue({ profile: 'wallet-providers' });
+      component.form.patchValue({ profile: 'eaa-providers' });
+      harness.detectChanges();
+
+      expect(page.querySelector('.profile-warning')).toBeNull();
+      expect(issuanceConfigReads).toBe(0);
+    });
+  });
+
+  /** A list of 10.x that mixes an attestation provider with a wallet provider. */
+  const mixedList = {
+    ...trustList,
+    entityConfig: [
+      trustList.entityConfig[0],
+      { ...trustList.entityConfig[1], providerType: 'wallet-provider' },
+    ],
+    upgradeIssues: [
+      { path: 'entities', code: 'TRUST_LIST_PROFILE_MIXED', message: 'Split the list.' },
+    ],
+  };
+
+  it('says for a mixed 10.x list, to a caller who manages the issuance configuration, that saving may be refused', async () => {
+    answers.trustList = { status: 200, body: mixedList };
+    roles = ['tenant:admin'];
+    // The form cannot tell whether an issuance configuration is stored, so it does not read it.
+    issuerMetadata = 'unknown';
+    const { harness, component, page } = await render();
     await vi.waitFor(() => expect(component.loading).toBe(false));
 
-    component.form.patchValue({ profile: 'eaa-providers' });
-    await vi.waitFor(() => expect(component.walletAttestationReference).toBe(true));
-    harness.detectChanges();
-    expect(page.querySelector('.profile-warning')?.textContent).toContain(
-      'saving it without Wallet providers is refused'
-    );
-    await component.onSubmit();
-    expect(puts).toBe(0);
-    expect(snackBar.mock.lastCall?.[0]).toContain('Remove the list there first');
-
-    // Without knowing the reference, the save goes out and the backend's refusal is shown.
-    component.walletAttestationReference = undefined;
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    await component.onSubmit();
-    expect(puts).toBe(1);
-    expect(snackBar.mock.lastCall?.[0]).toContain(refusal);
+    // Saved as it is, the list no longer publishes its wallet providers as such.
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.querySelector('.profile-warning')?.textContent?.replace(/\s+/g, ' ')).toContain(
+        'If the issuance configuration checks wallet and key attestations against this list, saving it without Wallet providers is refused'
+      );
+    });
+    expect(page.querySelector('.profile-warning a')?.getAttribute('href')).toBe('/issuance-config');
   });
 
   it('suggests Wallet providers when a mixed 10.x list holds only its former wallet providers', async () => {
-    answers.trustList = {
-      status: 200,
-      body: {
-        ...trustList,
-        entityConfig: [
-          trustList.entityConfig[0],
-          { ...trustList.entityConfig[1], providerType: 'wallet-provider' },
-        ],
-        upgradeIssues: [
-          { path: 'entities', code: 'TRUST_LIST_PROFILE_MIXED', message: 'Split the list.' },
-        ],
-      },
-    };
+    answers.trustList = { status: 200, body: mixedList };
+    // Without a role for the issuance side, Profile says nothing about its configuration.
+    roles = ['presentation:manage'];
     const { harness, component, page } = await render();
     await vi.waitFor(() => expect(component.loading).toBe(false));
     harness.detectChanges();

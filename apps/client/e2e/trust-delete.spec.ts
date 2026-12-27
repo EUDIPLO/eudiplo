@@ -20,7 +20,8 @@ test.beforeEach(async () => {
     !hasRootCredentials,
     'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
   );
-  // Both manage roles, so the pages see every configuration that could reference them.
+  // Both manage roles, so no other side keeps the pages from changing them. The new tenant has
+  // no issuance configuration, which the pages then do not read (issuance-config-not-read.spec.ts).
   tenant = await createTenant('trust-delete', 'Trust Delete', [
     'issuance:manage',
     'presentation:manage',

@@ -17,6 +17,7 @@ import { TrustListShowComponent } from './trust-list-show.component';
 import { expectAvailable, expectUnavailable } from '../../common/unavailable-action.testing';
 import { grantEveryRole } from '../../common/role-lock.testing';
 import { effectiveRoles } from '../../services/role-grants';
+import { answerIssuerMetadata } from '../../issuance/issuance-config/issuance-config.testing';
 
 // The tests are about what the actions do; role locks have their own tests.
 beforeEach(() => grantEveryRole());
@@ -310,6 +311,11 @@ describe('TrustListShowComponent references', () => {
       credentialConfigs?: () => Promise<unknown[]>;
       presentationConfigs?: () => Promise<unknown[]>;
       issuanceConfig?: () => Promise<unknown>;
+      /**
+       * What the issuer metadata tells about the issuance configuration: stored (the default),
+       * none stored (false) or nothing ('unknown').
+       */
+      issuanceConfigStored?: boolean | 'unknown';
     } = {}
   ) {
     serveTrustList(trustList);
@@ -327,10 +333,6 @@ describe('TrustListShowComponent references', () => {
         { provide: FrontendConfigService, useValue: { getConfig: async () => undefined } },
         { provide: CredentialConfigService, useValue: { loadConfigurations: load } },
         {
-          provide: IssuanceConfigService,
-          useValue: { getConfig: loaders.issuanceConfig ?? (async () => undefined) },
-        },
-        {
           provide: PresentationManagementService,
           useValue: { loadConfigurations: loadPresentations },
         },
@@ -340,10 +342,17 @@ describe('TrustListShowComponent references', () => {
             hasRole: (role: Role | Role[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
             canUseConfigPortability: () => false,
+            getTenantId: () => 'tenant',
           },
         },
       ],
     }).compileComponents();
+    // The real service decides whether the issuance configuration is read at all.
+    const stored = loaders.issuanceConfigStored ?? true;
+    answerIssuerMetadata(TestBed.inject(IssuanceConfigService), stored);
+    vi.spyOn(TestBed.inject(IssuanceConfigService), 'getConfig').mockImplementation(
+      (loaders.issuanceConfig ?? (async () => undefined)) as never
+    );
 
     const fixture = TestBed.createComponent(TrustListShowComponent);
     fixture.detectChanges();
@@ -518,7 +527,10 @@ describe('TrustListShowComponent references', () => {
       issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: trustList.id }] }),
     });
 
-    const card = await referencesCard(fixture, 'Issuance configuration (wallet attestations)');
+    const card = await referencesCard(
+      fixture,
+      'Issuance configuration (wallet and key attestations)'
+    );
     expect(card.querySelector('a[aria-label="Open issuance configuration"]')).not.toBeNull();
     // The row says what references the list, so the card does not claim that nothing does.
     expect(card.textContent).not.toContain('No credential configs');
@@ -542,7 +554,7 @@ describe('TrustListShowComponent references', () => {
       presentationConfigs: async () => [checkById],
       issuanceConfig: async () => ({ walletProviderTrustLists: [{ trustListId: trustList.id }] }),
     });
-    await referencesCard(fixture, 'Issuance configuration (wallet attestations)');
+    await referencesCard(fixture, 'Issuance configuration (wallet and key attestations)');
     await referencesCard(fixture, 'Door check', presentationsTitle);
 
     const snackBar = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
@@ -555,18 +567,85 @@ describe('TrustListShowComponent references', () => {
     );
   });
 
-  // GET /api/issuance-config stores the default configuration for a caller with issuance:manage.
-  it('does not read the issuance configuration for a caller who manages the issuance side', async () => {
+  // Such a caller's read stores nothing, so a proxy in front of the issuer metadata costs no answer.
+  it('lists the issuance configuration for a caller who does not manage it when it cannot tell whether one is stored', async () => {
     const issuanceConfig = vi.fn(async () => ({
       walletProviderTrustLists: [{ trustListId: trustList.id }],
     }));
-    for (const roles of [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][]) {
+    const { fixture } = await render(['presentation:manage', 'issuance:read'], {
+      issuanceConfig,
+      issuanceConfigStored: 'unknown',
+    });
+
+    const card = await referencesCard(
+      fixture,
+      'Issuance configuration (wallet and key attestations)'
+    );
+    expect(card.querySelector('a[aria-label="Open issuance configuration"]')).not.toBeNull();
+    expect(card.querySelector('app-issuance-config-not-read')).toBeNull();
+    expect(issuanceConfig).toHaveBeenCalled();
+  });
+
+  const issuanceManagers = [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][];
+
+  // Reading a stored issuance configuration stores nothing, also with issuance:manage.
+  it('lists a stored issuance configuration that checks against the list for a caller who manages the issuance side, and keeps Delete from asking', async () => {
+    for (const roles of issuanceManagers) {
+      const issuanceConfig = vi.fn(async () => ({
+        walletProviderTrustLists: [{ trustListId: trustList.id }],
+      }));
       const { fixture } = await render(roles, { issuanceConfig });
-      const text = await referencesText(fixture, 'No credential configs');
-      expect(text).not.toContain('Issuance configuration');
+
+      const card = await referencesCard(
+        fixture,
+        'Issuance configuration (wallet and key attestations)'
+      );
+      expect(issuanceConfig).toHaveBeenCalledOnce();
+      expect(card.querySelector('app-issuance-config-not-read')).toBeNull();
+
+      const confirm = vi.spyOn(globalThis, 'confirm');
+      const snackBar = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+      fixture.componentInstance.delete();
+
+      expect(confirm).not.toHaveBeenCalled();
+      expect(snackBar.mock.lastCall?.[0]).toBe(
+        'Trust list "Membership issuers" (membership-issuers) is still referenced by' +
+          ' the issuance configuration. Remove these references before deleting it.'
+      );
+      vi.restoreAllMocks();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
+  it('does not read the issuance configuration of a tenant that has none for a caller who manages the issuance side: it references no list', async () => {
+    const issuanceConfig = vi.fn(async () => ({
+      walletProviderTrustLists: [{ trustListId: trustList.id }],
+    }));
+    for (const roles of issuanceManagers) {
+      const { fixture } = await render(roles, { issuanceConfig, issuanceConfigStored: false });
+      const text = await referencesText(
+        fixture,
+        'The issuance configuration does not check wallet and key attestations against this list.'
+      );
+      expect(text).not.toContain('could not find out');
+      TestBed.resetTestingModule();
+    }
+
+    expect(issuanceConfig).not.toHaveBeenCalled();
+  });
+
+  it('does not read the issuance configuration for a caller who manages the issuance side when it cannot tell whether one is stored', async () => {
+    const issuanceConfig = vi.fn(async () => ({
+      walletProviderTrustLists: [{ trustListId: trustList.id }],
+    }));
+    for (const roles of issuanceManagers) {
+      const { fixture } = await render(roles, { issuanceConfig, issuanceConfigStored: 'unknown' });
+      const text = await referencesText(fixture, 'could not find out');
+      expect(text).not.toContain('Issuance configuration (wallet');
       // The page says what it leaves out, and where to look.
       expect(text.replace(/\s+/g, ' ')).toContain(
-        'This page does not read the issuance configuration for a role that manages it. Open the issuance configuration to see whether it checks wallet attestations against this list.'
+        'This page could not find out whether the tenant has an issuance configuration, because the backend did not answer the request for the issuer metadata of the tenant (a proxy has to let /.well-known/openid-credential-issuer through). So with the issuance:manage role it did not read the configuration: that would create a default one for a tenant that has none, and so does opening Issuer Settings. To see whether it checks wallet and key attestations against this list (wallet provider trust lists on the Trust tab, or of an authorization server on the Wallet access tab), open Issuer Settings and choose Edit (in guided setup, then Show all settings).'
       );
       TestBed.resetTestingModule();
     }
@@ -908,7 +987,7 @@ describe('TrustListShowComponent references', () => {
       vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
       fixture.componentInstance.delete();
 
-      await referencesCard(fixture, 'Issuance configuration (wallet attestations)');
+      await referencesCard(fixture, 'Issuance configuration (wallet and key attestations)');
       expect(issuanceConfig).toHaveBeenCalledTimes(2);
     });
   });
@@ -997,6 +1076,41 @@ describe('TrustListShowComponent delete', () => {
       )
     );
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the refusal that names the references on the page until the next delete', async () => {
+    const kept = `The last delete was refused: ${refusal.message}`;
+    serve(409, refusal);
+    const { fixture, component, snackBar } = await render();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const text = () => {
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).textContent;
+    };
+
+    component.delete();
+    await vi.waitFor(() => expect(text()).toContain(kept));
+    // Above both cards, as the refusal can name configurations of either.
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('p.refusal')?.textContent).toContain(kept);
+    expect(page.querySelector('.references p.refusal')).toBeNull();
+
+    // A declined question starts no delete, so the answer to the last one stays.
+    confirm.mockReturnValueOnce(false);
+    component.delete();
+    expect(text()).toContain(kept);
+
+    // Another failure says nothing about the references.
+    serve(500, { statusCode: 500, message: 'Internal server error' });
+    component.delete();
+    await vi.waitFor(() =>
+      expect(snackBar).toHaveBeenLastCalledWith(
+        'Error deleting trust list: Internal server error',
+        'Close',
+        expect.anything()
+      )
+    );
+    expect(text()).not.toContain('The last delete was refused');
   });
 
   it('keeps Delete focusable while the list is deleted: a second click sends one request', async () => {
