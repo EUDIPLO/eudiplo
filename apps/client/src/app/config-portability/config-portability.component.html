@@ -191,7 +191,7 @@
               @if (!item.issues.length) {
                 <span class="muted">None</span>
               }
-              @for (issue of item.issues; track issue.code + issue.path) {
+              @for (issue of item.issues; track $index) {
                 <div class="issue" [class.warning]="issue.severity === 'warning'">
                   <strong>{{ issue.code }}</strong>: {{ issue.message }}
                   <code>{{ issue.path }}</code>

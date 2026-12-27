@@ -12,6 +12,7 @@ import { provideTrustListReferenceSource } from "../../trust-list/trust-list-ref
 import { TrustListModule } from "../../trust-list/trustlist.module.js";
 import { CredentialConfigModule } from "../credentials/credential-config.module.js";
 import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
+import { WalletUnitSourceModule } from "../wallet-unit-source/wallet-unit-source.module.js";
 import { TypeOrmIssuanceConfigRepository } from "./adapters/typeorm-issuance-config.repository.js";
 import { TypeOrmIssuanceConfigFederationTrustAnchorReferences } from "./adapters/typeorm-issuance-config-federation-trust-anchor-references.js";
 import { TypeOrmIssuanceConfigKeyChainReferences } from "./adapters/typeorm-issuance-config-key-chain-references.js";
@@ -32,6 +33,7 @@ import { ISSUANCE_CONFIG_REPOSITORY } from "./ports/issuance-config.repository.j
         OutboundUrlPolicyModule,
         SecretsModule,
         TenantSecretModule,
+        WalletUnitSourceModule,
     ],
     controllers: [IssuanceConfigController],
     providers: [

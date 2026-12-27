@@ -1110,7 +1110,12 @@ export class StatusListService implements OnApplicationBootstrap {
         if (keyAttestation) followed.push(["key", keyAttestation]);
         if (session.walletInstanceStatus)
             followed.push(["wallet", session.walletInstanceStatus]);
-        if (followed.length === 0) return;
+        if (followed.length === 0) {
+            this.logger.warn(
+                `[${session.tenantId}] A credential of configuration ${credentialConfigurationId} in session ${session.id} is not revoked with its wallet unit: neither a key attestation nor a wallet attestation accepted by the built-in authorization server names a status`,
+            );
+            return;
+        }
         await this.credentialWalletUnitRepository.insert(
             followed.map(([attestationKind, reference]) => ({
                 tenantId: session.tenantId,

@@ -65,6 +65,7 @@ import {
     SubjectBindingRejected,
     SubjectBindingSessionMismatch,
 } from "../../configuration/credentials/domain/subject-binding.js";
+import { WalletUnitUnknown } from "../../configuration/credentials/domain/wallet-unit-revocation-policy.js";
 import { CredentialProofType } from "../../configuration/credentials/entities/credential.entity.js";
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
@@ -503,8 +504,12 @@ export class Oid4vciService {
         // The validity the claim source gave has ended, or the maintenance
         // period of the attestations the credential follows has: the issuer
         // refuses this credential (OID4VCI 1.0 Section 8.3.1.2), and the
-        // same request would fail again.
-        if (error instanceof CredentialLifetimeExhausted) {
+        // same request would fail again. So would one whose wallet unit is
+        // unknown.
+        if (
+            error instanceof CredentialLifetimeExhausted ||
+            error instanceof WalletUnitUnknown
+        ) {
             throw new CredentialRequestException(
                 "credential_request_denied",
                 error.message,
@@ -1645,6 +1650,7 @@ function isRefusal(error: unknown): boolean {
     return (
         error instanceof InvalidCredentialProof ||
         error instanceof CredentialLifetimeExhausted ||
+        error instanceof WalletUnitUnknown ||
         error instanceof CredentialNotificationNotFound
     );
 }
@@ -1657,6 +1663,7 @@ const EXPECTED_ERRORS: (abstract new (...args: never[]) => Error)[] = [
     UnsupportedClaimPattern,
     InvalidCredentialProof,
     CredentialLifetimeExhausted,
+    WalletUnitUnknown,
     CredentialOutlivesSigningCertificate,
     CredentialSigningFailed,
 ];

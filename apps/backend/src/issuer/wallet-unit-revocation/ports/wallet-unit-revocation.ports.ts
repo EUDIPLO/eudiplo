@@ -117,8 +117,15 @@ export interface IssuedCredentialStatus {
 
 /** The tenant settings the check depends on. */
 export interface WalletUnitRevocationSettingsSource {
-    /** The wallet-provider trust lists of the tenant's issuance configuration. */
-    walletProviderTrustLists(tenantId: string): Promise<TrustListRef[]>;
+    /**
+     * The wallet-provider trust lists attestations of this kind are accepted
+     * against: the issuance configuration's for key attestations, those of
+     * the built-in authorization server for wallet attestations.
+     */
+    walletProviderTrustLists(
+        tenantId: string,
+        attestationKind: AttestationKind,
+    ): Promise<TrustListRef[]>;
     /**
      * Whether the credential configuration still revokes its credentials
      * with their wallet unit; false when it no longer exists.

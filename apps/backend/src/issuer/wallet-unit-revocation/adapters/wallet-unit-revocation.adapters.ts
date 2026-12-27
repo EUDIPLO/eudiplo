@@ -1,6 +1,7 @@
 import { Logger } from "@nestjs/common";
 import type { SessionStore } from "../../../session/application/session-store.js";
 import type { SessionData } from "../../../session/domain/session-data.js";
+import type { AttestationKind } from "../../../trust/domain/attestation-status-claims.js";
 import type { TrustListRef } from "../../../trust/types.js";
 import type { WalletAttestationService } from "../../../trust/wallet-attestation.service.js";
 import type { WebhookEventsService } from "../../../webhook/application/webhook-events.service.js";
@@ -9,7 +10,10 @@ import type { WebhookConfig } from "../../../webhook/webhook.dto.js";
 import type { CredentialConfigurationRepository } from "../../configuration/credentials/ports/credential-configuration.repository.js";
 import type { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import type { WebhookEndpointRepository } from "../../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
-import { resolveWalletAttestationPolicy } from "../../issuance/oid4vci/authorization/domain/wallet-attestation-policy.js";
+import {
+    resolveWalletAttestationPolicy,
+    type WalletAttestationPolicyConfig,
+} from "../../issuance/oid4vci/authorization/domain/wallet-attestation-policy.js";
 import type { StatusListService } from "../../status-list/status-list.service.js";
 import type {
     CredentialStatusEntry,
@@ -99,10 +103,23 @@ export class ConfigurationWalletUnitRevocationSettings
         >,
     ) {}
 
-    async walletProviderTrustLists(tenantId: string): Promise<TrustListRef[]> {
+    async walletProviderTrustLists(
+        tenantId: string,
+        attestationKind: AttestationKind,
+    ): Promise<TrustListRef[]> {
         const config = await this.issuance.getIssuanceConfiguration(tenantId);
-        // The lists the credential endpoint checks key attestations against.
-        return resolveWalletAttestationPolicy(config).walletProviderTrustLists;
+        // The lists the attestation was accepted against: the credential
+        // endpoint uses the issuance configuration's, the token endpoint
+        // those of the built-in authorization server. That also holds for
+        // credentials issued before the server was disabled.
+        const server =
+            attestationKind === "wallet"
+                ? (config.authorizationServers?.find(
+                      (entry) => entry.type === "built-in",
+                  ) as WalletAttestationPolicyConfig | undefined)
+                : undefined;
+        return resolveWalletAttestationPolicy(config, server)
+            .walletProviderTrustLists;
     }
 
     async revokesWithWalletUnit(

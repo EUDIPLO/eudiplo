@@ -309,7 +309,8 @@ export class CredentialConfig {
      * with each credential and checked every `WALLET_UNIT_STATUS_CHECK_INTERVAL`
      * seconds until the credential is revoked or expires.
      *
-     * Requires `statusManagement` and `config.keyAttestationsRequired`.
+     * Requires `statusManagement`, and `config.keyAttestationsRequired` or a
+     * wallet attestation required by the built-in authorization server.
      * Applies to credentials issued while it is enabled.
      */
     @Column("boolean", { default: false })

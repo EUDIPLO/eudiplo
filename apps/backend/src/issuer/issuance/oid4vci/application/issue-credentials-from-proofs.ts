@@ -13,6 +13,7 @@ import {
     assertMaintenancePeriodOpen,
     maintenancePeriodEnd,
 } from "../../../configuration/credentials/domain/maintenance-period.js";
+import { assertWalletUnitKnown } from "../../../configuration/credentials/domain/wallet-unit-revocation-policy.js";
 import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import { InvalidCredentialProof } from "../domain/credential-proof-errors.js";
@@ -74,7 +75,7 @@ export class IssueCredentialsFromProofs {
         command: IssueCredentialsFromProofsCommand,
     ): Promise<{ credential: string }[]> {
         if (!command.proofs) {
-            this.assertMaintenancePeriodOpen(command, undefined);
+            this.assertRevocable(command, undefined);
             return this.issueAll(command, [{}]);
         }
         const { values: proofs, proofType } = command.proofs;
@@ -100,10 +101,7 @@ export class IssueCredentialsFromProofs {
                     );
             }
             await this.checkKeyAttestation(command, verified);
-            this.assertMaintenancePeriodOpen(
-                command,
-                verified.keyAttestation?.walletUnit,
-            );
+            this.assertRevocable(command, verified.keyAttestation?.walletUnit);
             verifiedProofs.push({
                 holderKeys,
                 walletUnit: verified.keyAttestation?.walletUnit,
@@ -153,16 +151,22 @@ export class IssueCredentialsFromProofs {
     }
 
     /**
-     * Refuses the request before anything is issued: a status maintenance
-     * period that has ended leaves no credential of the batch any validity.
+     * Refuses the request before anything is issued: a credential that
+     * follows its wallet unit needs an attestation to follow, and a status
+     * maintenance period that has ended leaves it no validity.
      */
-    private assertMaintenancePeriodOpen(
+    private assertRevocable(
         command: Pick<
             IssueCredentialsFromProofsCommand,
-            "revokeWithWalletUnit" | "session"
+            "revokeWithWalletUnit" | "keyAttestationsRequired" | "session"
         >,
         walletUnit: WalletUnitReference | undefined,
     ): void {
+        assertWalletUnitKnown(
+            command,
+            walletUnit,
+            command.session.walletInstanceStatus,
+        );
         const bound = maintenancePeriodEnd(
             command.revokeWithWalletUnit,
             walletUnit,

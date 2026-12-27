@@ -28,6 +28,7 @@ import { loadConfigDto } from "../../../../shared/utils/config-file-loader.util.
 import { FilesService } from "../../../../storage/files.service.js";
 import { PresentationConfigService } from "../../../../verifier/presentations/configuration/presentation-config.service.js";
 import { IssuancePolicyService } from "../../issuance-policy/issuance-policy.service.js";
+import { WalletUnitSourceService } from "../../wallet-unit-source/wallet-unit-source.service.js";
 import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     type ActiveCredentialPolicySettings,
@@ -99,6 +100,7 @@ export class CredentialConfigService {
         @Inject(ISSUED_CREDENTIAL_REVOCATION)
         private readonly issuedCredentials: IssuedCredentialRevocation,
         private readonly issuancePolicies: IssuancePolicyService,
+        private readonly walletUnitSource: WalletUnitSourceService,
     ) {
         this.configImportOrchestrator.register(
             "credentials",
@@ -382,6 +384,14 @@ export class CredentialConfigService {
             config.id,
             config,
         );
+        // An import may change the issuance configuration as well: its plan
+        // warns for the state it leaves (WALLET_UNIT_NOT_FOLLOWED).
+        if (!replace) {
+            await this.walletUnitSource.assertCredentialConfigHasSource(
+                tenantId,
+                config,
+            );
+        }
         await this.replaceImageReferences(tenantId, config);
         await this.validateAttestationKeyChain(tenantId, config.keyChainId);
         if (!skipValidation) {
@@ -652,6 +662,11 @@ export class CredentialConfigService {
             tenantId,
             id,
             { ...existing, ...config },
+        );
+        await this.walletUnitSource.assertCredentialConfigHasSource(
+            tenantId,
+            withCredentialConfigChange(existing, config),
+            existing,
         );
         const keyChainId =
             config.keyChainId !== undefined

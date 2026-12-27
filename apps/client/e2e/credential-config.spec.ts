@@ -759,14 +759,19 @@ test('turns Revoke with Wallet Unit on and off with the settings it needs', asyn
     await expect(statusManagement).toBeChecked();
     await expect(statusManagement).toBeDisabled();
     await expect(statusManagement).toHaveAccessibleName(/Required by Revoke with Wallet Unit/);
-    await expect(keyAttestation).toBeChecked();
-    await expect(keyAttestation).toBeDisabled();
+    // Independent of key attestation, which is one of two ways to know the wallet unit.
+    await expect(keyAttestation).not.toBeChecked();
+    await expect(keyAttestation).toBeEnabled();
+    const sourceMissing = page.getByText(/No required attestation names the wallet unit/);
+    await expect(sourceMissing).toBeVisible();
+    await page.getByRole('button', { name: 'Save Configuration' }).click();
+    await expect(page.getByText(/revokeWithWalletUnit needs an attestation/)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/credential-config/${id}/edit$`));
+    await keyAttestation.click();
+    await expect(sourceMissing).toBeHidden();
     // Locked, but still reachable with Tab so that the reason can be read.
     await statusManagement.focus();
     await expect(statusManagement).toBeFocused();
-    await keyAttestation.focus();
-    await expect(keyAttestation).toBeFocused();
-    await expect(keyAttestation).toHaveAccessibleName(/Required by Revoke with Wallet Unit/);
     await page.getByRole('button', { name: 'Save Configuration' }).click();
     await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
     expect(await stored()).toMatchObject({
@@ -787,7 +792,6 @@ test('turns Revoke with Wallet Unit on and off with the settings it needs', asyn
     await openFeatures();
     await expect(revoke).toBeChecked();
     await revoke.click();
-    await expect(keyAttestation).toBeEnabled();
     await keyAttestation.click();
     await statusManagement.click();
     await page.getByRole('button', { name: 'Save Configuration' }).click();

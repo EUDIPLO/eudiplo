@@ -73,6 +73,7 @@ import { KmsKeyOwnershipService } from "../../crypto/key/kms/kms-key-ownership.s
 import { KmsTenantConfigService } from "../../crypto/key/kms/kms-tenant-config.service.js";
 import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
+import { WALLET_UNIT_SOURCE_REMEDY } from "../../issuer/configuration/credentials/domain/wallet-unit-revocation-policy.js";
 import { authenticSourceKeyChainUsageRefusal } from "../../issuer/configuration/issuance/domain/authentic-source-key-chain.js";
 import { withoutRemovedChainedVp } from "../../issuer/configuration/issuance/domain/removed-authorization-servers.js";
 import {
@@ -81,6 +82,7 @@ import {
 } from "../../issuer/configuration/issuance/domain/signed-metadata.js";
 import type { IssuancePolicyRules } from "../../issuer/configuration/issuance-policy/domain/issuance-policy.js";
 import { issuancePolicyImportConflicts } from "../../issuer/configuration/issuance-policy/domain/issuance-policy-plan.js";
+import { importedWithoutWalletUnitSource } from "../../issuer/configuration/wallet-unit-source/domain/wallet-unit-source-plan.js";
 import {
     type ConfigurationChange,
     TrustListReferences,
@@ -310,6 +312,35 @@ function planActions(
     items: ConfigImportPlanItem[],
 ): Map<string, ConfigImportPlanItem> {
     return new Map(items.map((item) => [`${item.kind}/${item.id}`, item]));
+}
+
+/** The documents an import writes and the IDs it deletes, by kind. */
+function importedResources(
+    documents: ConfigDocument[],
+    items: ConfigImportPlanItem[],
+) {
+    const actions = planActions(items);
+    return {
+        written: (kind: ConfigResourceKind) =>
+            documents.filter((document) => {
+                const action = actions.get(
+                    `${kind}/${resourceId(document)}`,
+                )?.action;
+                return (
+                    document.kind === kind &&
+                    (action === "create" || action === "update")
+                );
+            }),
+        deleted: (kind: ConfigResourceKind) =>
+            new Set(
+                items
+                    .filter(
+                        (item) =>
+                            item.action === "delete" && item.kind === kind,
+                    )
+                    .map((item) => item.id),
+            ),
+    };
 }
 
 /** Records a blocking issue on its plan item, if any, and in `issues`. */
@@ -1348,6 +1379,11 @@ export class ConfigBundleService {
                 upgradedDocuments,
                 items,
             )),
+            ...(await this.warnWalletUnitsNotFollowed(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
         );
         if (revision !== (await this.configurationRevision(tenantId)))
             throw new ConflictException(
@@ -1796,25 +1832,7 @@ export class ConfigBundleService {
         items: ConfigImportPlanItem[],
     ): Promise<ConfigMigrationIssue[]> {
         const actions = planActions(items);
-        const written = (kind: ConfigResourceKind) =>
-            documents.filter((document) => {
-                const action = actions.get(
-                    `${kind}/${resourceId(document)}`,
-                )?.action;
-                return (
-                    document.kind === kind &&
-                    (action === "create" || action === "update")
-                );
-            });
-        const deleted = (kind: ConfigResourceKind) =>
-            new Set(
-                items
-                    .filter(
-                        (item) =>
-                            item.action === "delete" && item.kind === kind,
-                    )
-                    .map((item) => item.id),
-            );
+        const { written, deleted } = importedResources(documents, items);
         const policyDocuments = written("IssuancePolicy");
         const credentialDocuments = written("CredentialConfig");
         const [issuanceDocument] = written("IssuanceConfig");
@@ -1885,6 +1903,67 @@ export class ConfigBundleService {
             });
         }
         return issues;
+    }
+
+    /**
+     * Warns for credential configurations that have `revokeWithWalletUnit`
+     * without a required attestation that names the wallet unit once the
+     * import is applied (WALLET_UNIT_NOT_FOLLOWED). The API refuses them.
+     */
+    private async warnWalletUnitsNotFollowed(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const { written, deleted } = importedResources(documents, items);
+        const credentialDocuments = written("CredentialConfig");
+        const [issuanceDocument] = written("IssuanceConfig");
+        const issuanceDeleted = deleted("IssuanceConfig").size > 0;
+        if (
+            credentialDocuments.length === 0 &&
+            !issuanceDocument &&
+            !issuanceDeleted
+        )
+            return [];
+        const storedConfigs = await this.credentialConfigs.find({
+            where: { tenantId },
+        });
+        const ids = importedWithoutWalletUnitSource(
+            {
+                credentialConfigs: new Map(
+                    storedConfigs.map((config) => [config.id, config]),
+                ),
+                issuance: await this.issuanceConfigs.findOneBy({ tenantId }),
+            },
+            {
+                credentialConfigs: new Map(
+                    credentialDocuments.map((document) => [
+                        resourceId(document),
+                        document.spec,
+                    ]),
+                ),
+                deletedCredentialConfigs: deleted("CredentialConfig"),
+                issuance: issuanceDocument?.spec,
+                issuanceDeleted,
+            },
+        );
+        const actions = planActions(items);
+        return ids.map((id) => {
+            const issue: ConfigMigrationIssue = {
+                severity: "warning",
+                code: "WALLET_UNIT_NOT_FOLLOWED",
+                path: "/spec/revokeWithWalletUnit",
+                message: `Credential configuration ${JSON.stringify(id)} has revokeWithWalletUnit, but no required attestation names the wallet unit, so its credentials may not be revoked with it: ${WALLET_UNIT_SOURCE_REMEDY}.`,
+                resource: { kind: "CredentialConfig", id },
+            };
+            // A stored configuration the bundle leaves out has no item: the
+            // change of the issuance configuration causes the warning.
+            const item =
+                actions.get(`CredentialConfig/${id}`) ??
+                items.find(({ kind }) => kind === "IssuanceConfig");
+            item?.issues.push(issue);
+            return issue;
+        });
     }
 
     /**

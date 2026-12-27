@@ -220,6 +220,22 @@ describe("StatusListService SQLite concurrency", () => {
         expect(mappings).toHaveLength(1);
     });
 
+    test("warns when a credential that should follow its wallet unit has none to follow", async () => {
+        const warn = vi.fn();
+        Object.assign(service, { logger: { warn } });
+        await service.createEntry(
+            { id: "session-1", tenantId: "tenant-1" } as never,
+            "config-1",
+            { statusManagement: true, revokeWithWalletUnit: true },
+        );
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining("is not revoked with its wallet unit"),
+        );
+        expect(
+            await dataSource.getRepository(CredentialWalletUnit).find(),
+        ).toEqual([]);
+    });
+
     describe("releasing the entries of credentials that were not issued", () => {
         const session = { id: "session-1", tenantId: "tenant-1" } as never;
 

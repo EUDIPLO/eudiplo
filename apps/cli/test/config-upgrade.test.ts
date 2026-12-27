@@ -669,7 +669,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 12));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 13));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,7 +706,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 12));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 13));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
     });
 
@@ -736,7 +736,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 12));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 13));
         expect(result.spec).toEqual(spec({ type: "string", format: "byte" }));
         expect(
             await runCli(["config", "upgrade", upgraded, "--check"], context),
@@ -1043,7 +1043,48 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 12));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(upgraded.spec).toEqual(bare);
+    });
+    it("wraps a bare credential configuration that revokes with the wallet attestation alone as v13", async () => {
+        const { cwd, context } = await setup();
+        const source = join(cwd, "wallet-attestation-folder");
+        await mkdir(join(source, "issuance", "credentials"), {
+            recursive: true,
+        });
+        await writeFile(
+            join(source, "info.json"),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: "Example" },
+            }),
+        );
+        const bare = {
+            id: "membership",
+            config: { format: "dc+sd-jwt", display: [] },
+            fields: [],
+            statusManagement: true,
+            revokeWithWalletUnit: true,
+        };
+        await writeFile(
+            join(source, "issuance", "credentials", "membership.json"),
+            JSON.stringify(bare),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        const upgraded = JSON.parse(
+            await readFile(
+                join(
+                    `${source}.upgraded`,
+                    "issuance",
+                    "credentials",
+                    "membership.json",
+                ),
+                "utf8",
+            ),
+        );
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 13));
         expect(upgraded.spec).toEqual(bare);
     });
     it("wraps a bare credential configuration with disabled as v10", async () => {
@@ -1083,7 +1124,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 12));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 13));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {

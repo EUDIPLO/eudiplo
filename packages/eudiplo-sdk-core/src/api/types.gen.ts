@@ -3409,7 +3409,8 @@ export type CredentialConfig = {
      * with each credential and checked every `WALLET_UNIT_STATUS_CHECK_INTERVAL`
      * seconds until the credential is revoked or expires.
      *
-     * Requires `statusManagement` and `config.keyAttestationsRequired`.
+     * Requires `statusManagement`, and `config.keyAttestationsRequired` or a
+     * wallet attestation required by the built-in authorization server.
      * Applies to credentials issued while it is enabled.
      */
     revokeWithWalletUnit?: boolean;
@@ -3542,7 +3543,8 @@ export type CredentialConfigCreate = {
      * with each credential and checked every `WALLET_UNIT_STATUS_CHECK_INTERVAL`
      * seconds until the credential is revoked or expires.
      *
-     * Requires `statusManagement` and `config.keyAttestationsRequired`.
+     * Requires `statusManagement`, and `config.keyAttestationsRequired` or a
+     * wallet attestation required by the built-in authorization server.
      * Applies to credentials issued while it is enabled.
      */
     revokeWithWalletUnit?: boolean;
@@ -3650,7 +3652,8 @@ export type CredentialConfigUpdate = {
      * with each credential and checked every `WALLET_UNIT_STATUS_CHECK_INTERVAL`
      * seconds until the credential is revoked or expires.
      *
-     * Requires `statusManagement` and `config.keyAttestationsRequired`.
+     * Requires `statusManagement`, and `config.keyAttestationsRequired` or a
+     * wallet attestation required by the built-in authorization server.
      * Applies to credentials issued while it is enabled.
      */
     revokeWithWalletUnit?: boolean;
@@ -10881,6 +10884,10 @@ export type CredentialConfigControllerStoreCredentialConfigurationData = {
 
 export type CredentialConfigControllerStoreCredentialConfigurationErrors = {
     /**
+     * The body is invalid, or revokeWithWalletUnit is on without a required key attestation or a wallet attestation required by the built-in authorization server
+     */
+    400: unknown;
+    /**
      * The tenant already has a credential configuration with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -10941,7 +10948,7 @@ export type CredentialConfigControllerUpdateCredentialConfigurationData = {
 
 export type CredentialConfigControllerUpdateCredentialConfigurationErrors = {
     /**
-     * The body is invalid, or revokeOnDisclosurePolicyChange is neither true nor false
+     * The body is invalid, revokeOnDisclosurePolicyChange is neither true nor false, or the update leaves revokeWithWalletUnit without a required key attestation or a wallet attestation required by the built-in authorization server
      */
     400: unknown;
     /**
@@ -12855,6 +12862,13 @@ export type IssuanceConfigControllerStoreIssuanceConfigurationData = {
     path?: never;
     query?: never;
     url: '/api/issuer/config';
+};
+
+export type IssuanceConfigControllerStoreIssuanceConfigurationErrors = {
+    /**
+     * The body is invalid, or the built-in authorization server would no longer require the wallet attestation that credential configurations with revokeWithWalletUnit rely on
+     */
+    400: unknown;
 };
 
 export type IssuanceConfigControllerStoreIssuanceConfigurationResponses = {

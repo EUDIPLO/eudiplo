@@ -299,6 +299,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   issuancePolicies: IssuancePolicy[] = [];
   /** Authentic sources of the tenant's issuance configuration, offered by the authorization step. */
   authenticSources: AuthenticSourceDto[] = [];
+  /** Whether the enabled built-in authorization server requires a wallet attestation. */
+  builtInRequiresWalletAttestation = false;
 
   /**
    * The policies to choose from; the stored one stays an option while the list misses it. A
@@ -412,9 +414,17 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   private publicUrl: string | null = null;
   private tenantId: string | null = null;
 
+  /** Set while the Issuer Settings are read again, so that the warning stays. */
+  private issuerSettingsStateBeforeCheck: SourceLoadState | null = null;
+  /** The configuration being edited is stored without a required attestation, by an import. */
+  storedWithoutWalletUnitSource = false;
+
   /** Takes the focus after a successful Retry, which removed the focused Retry button. */
   @ViewChild('pageHeading', { read: ElementRef })
   private readonly pageHeading?: ElementRef<HTMLElement>;
+  /** Takes the focus when the Issuer Settings button is gone after a check. */
+  @ViewChild('revokeWithWalletUnitToggle', { read: ElementRef })
+  private readonly revokeWithWalletUnitToggle?: ElementRef<HTMLElement>;
   // Where focus goes when the row holding it is removed or moved, in the order of the rows.
   @ViewChildren('claimHeader', { read: ElementRef })
   private readonly claimHeaders?: QueryList<ElementRef<HTMLElement>>;
@@ -570,9 +580,15 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
         this.issuancePolicies = await this.issuancePolicyService.getAll();
       }),
     authenticSources: () =>
-      loadSource(this.loadState, 'authenticSources', 'authentic sources', async () => {
+      loadSource(this.loadState, 'authenticSources', 'issuer settings', async () => {
         const response = await issuanceConfigControllerGetIssuanceConfigurations({});
         this.authenticSources = response.data?.authenticSources ?? [];
+        this.builtInRequiresWalletAttestation = (response.data?.authorizationServers ?? []).some(
+          (server) =>
+            server.type === 'built-in' &&
+            server.enabled !== false &&
+            (server.walletAttestationRequired ?? response.data?.walletAttestationRequired) === true
+        );
       }),
   };
 
@@ -639,6 +655,11 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
           }
 
           this.patchFormFromConfig(config);
+          // The backend lets it be saved again, but not a copy of it.
+          this.storedWithoutWalletUnitSource =
+            !this.copyMode &&
+            !!config.revokeWithWalletUnit &&
+            !config.config?.keyAttestationsRequired;
           if (this.copyMode) {
             // The copy gets its own ID, which stays editable; the rest of the form is the source's.
             await this.applyCopyId(config.id);
@@ -920,8 +941,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
 
   /**
    * Single Active Credential and Revoke with Wallet Unit revoke credentials via the status
-   * list, so status management is forced on (and locked) while either is enabled. Revoke with
-   * Wallet Unit follows the key attestation of the proof, so it also forces key attestation on.
+   * list, so status management is forced on (and locked) while either is enabled.
    */
   private syncRequiredSettings(): void {
     const statusManagement = this.form.get('statusManagement');
@@ -931,13 +951,60 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     } else {
       statusManagement?.enable();
     }
-    const keyAttestation = this.form.get('keyAttestationEnabled');
-    if (this.form.get('revokeWithWalletUnit')?.value) {
-      keyAttestation?.setValue(true);
-      keyAttestation?.disable();
-    } else {
-      keyAttestation?.enable();
+  }
+
+  /**
+   * Whether Revoke with Wallet Unit is on, but no attestation that names the wallet unit is
+   * known to be required: neither the key attestation here nor the wallet attestation at the
+   * built-in authorization server (Issuer Settings).
+   */
+  get walletUnitSourceMissing(): boolean {
+    return (
+      !!this.form.get('revokeWithWalletUnit')?.value &&
+      !this.form.get('keyAttestationEnabled')?.value &&
+      this.issuerSettingsState === 'loaded' &&
+      !this.builtInRequiresWalletAttestation
+    );
+  }
+
+  /** Whether that cannot be told, because the Issuer Settings failed to load. */
+  get walletUnitSourceUnknown(): boolean {
+    return (
+      !!this.form.get('revokeWithWalletUnit')?.value &&
+      !this.form.get('keyAttestationEnabled')?.value &&
+      this.issuerSettingsState === 'failed'
+    );
+  }
+
+  /** What the Issuer Settings said last, also while they are read again. */
+  private get issuerSettingsState(): SourceLoadState {
+    return this.issuerSettingsStateBeforeCheck ?? this.loadState.authenticSources;
+  }
+
+  get checkingWalletUnitSource(): boolean {
+    return this.issuerSettingsStateBeforeCheck !== null;
+  }
+
+  /** Reads the Issuer Settings again, for example after they were changed in another tab. */
+  async checkWalletUnitSource(): Promise<void> {
+    if (this.checkingWalletUnitSource) return;
+    this.issuerSettingsStateBeforeCheck = this.loadState.authenticSources;
+    try {
+      await this.retrySource('authenticSources');
+    } finally {
+      this.issuerSettingsStateBeforeCheck = null;
     }
+    this.focusWalletUnitToggle();
+  }
+
+  /** The button is gone when the wallet attestation is required by now. */
+  private focusWalletUnitToggle(): void {
+    focusAfterRenderIfLost(
+      this.injector,
+      () =>
+        this.revokeWithWalletUnitToggle?.nativeElement.querySelector<HTMLElement>('button') ??
+        undefined
+    );
   }
 
   /**
@@ -1681,8 +1748,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
           ],
         },
       }),
-      // Key attestation requirements (if enabled). The toggle is disabled (and thus missing
-      // from form.value) while Revoke with Wallet Unit requires it.
+      // Key attestation requirements (if enabled).
       ...(this.form.get('keyAttestationEnabled')?.value && {
         keyAttestationsRequired: {
           key_storage: formValue.keyStorageTypes?.length ? formValue.keyStorageTypes : undefined,

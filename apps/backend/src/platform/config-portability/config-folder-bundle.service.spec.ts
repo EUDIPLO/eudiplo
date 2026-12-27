@@ -690,6 +690,31 @@ describe("ConfigFolderBundleService", () => {
         }
     });
 
+    it("logs that a startup import left a wallet unit without attestation", async () => {
+        const { service, warn } = folderService(
+            vi.fn().mockResolvedValue({
+                items: [],
+                issues: [
+                    {
+                        severity: "warning",
+                        code: "WALLET_UNIT_NOT_FOLLOWED",
+                        path: "/spec/revokeWithWalletUnit",
+                        message: "pid is not followed.",
+                    },
+                ],
+            }),
+        );
+        try {
+            await service.applyTenantFolder("demo", "upsert");
+
+            expect(warn.mock.calls.map(([message]) => String(message))).toEqual(
+                ["[demo] pid is not followed."],
+            );
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
     it("names clients that got a generated secret before a startup apply failed", async () => {
         const failure = new InternalServerErrorException({
             code: "CONFIG_APPLY_FAILED",
