@@ -47,6 +47,7 @@ import {
     CredentialRequestException,
 } from "./exceptions/index.js";
 import { Oid4vciService } from "./oid4vci.service.js";
+import { WebhookEndpointOfOtherSide } from "./ports/issuance-webhook-endpoints.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
 
 const issuerMetadata = {
@@ -1529,8 +1530,21 @@ describe("Oid4vciService authorization server errors", () => {
                     createCredentialOffer: {
                         execute: vi.fn().mockRejectedValue(error),
                     },
-                }).createOffer("tenant", {} as never),
+                }).createOffer("tenant", {} as never, {
+                    manages: [],
+                    actor: { type: "client", id: "offers" },
+                }),
             );
+
+        // An offer may not take an endpoint of the presentation side.
+        expect(
+            await offer(new WebhookEndpointOfOtherSide("hook", "presentation")),
+        ).toMatchObject({
+            status: 403,
+            message:
+                'Webhook endpoint "hook" is used for presentations, so this also needs the role presentation:manage.',
+            response: { errorCode: "REFERENCED_BY_OTHER_SIDE" },
+        });
 
         expect(await offer(new InvalidCredentialOffer())).toBeInstanceOf(
             ConflictException,

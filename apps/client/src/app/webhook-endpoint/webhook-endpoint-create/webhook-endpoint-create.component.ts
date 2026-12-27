@@ -56,6 +56,7 @@ export class WebhookEndpointCreateComponent extends ApiKeyEndpointFormComponent 
   protected readonly detailsTitle = 'Endpoint';
   protected readonly jsonTitle = 'Webhook Endpoint JSON';
   protected readonly jsonSchema = webhookEndpointSchema;
+  protected readonly resourceKind = 'WebhookEndpoint';
   protected override readonly choosesEvents = true;
   readonly eventOptions = WEBHOOK_EVENT_OPTIONS;
   readonly defaultEventLabels = DEFAULT_WEBHOOK_EVENT_LABELS;

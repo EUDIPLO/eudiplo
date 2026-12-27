@@ -71,7 +71,11 @@ import {
 import { KEY_ATTESTATION_LEVELS } from '../credential-config.types';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
-import { JsonViewDialogComponent } from './json-view-dialog/json-view-dialog.component';
+import { credentialSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
+import {
+  JsonViewDialogComponent,
+  type JsonViewDialogData,
+} from './json-view-dialog/json-view-dialog.component';
 import { configs } from './pre-config';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import {
@@ -1681,7 +1685,12 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
         jsonData: currentConfig,
         readonly: false,
         schema: credentialConfigSchema,
-      },
+        resource: {
+          kind: 'CredentialConfig',
+          id: this.create ? undefined : this.route.snapshot.params['id'],
+        },
+        settingsNotInForm: credentialSettingsNotInForm,
+      } satisfies JsonViewDialogData,
       disableClose: true,
       minWidth: '60vw',
       maxWidth: '95vw',

@@ -54,10 +54,6 @@ import {
     WEBHOOK_ENDPOINT_REPOSITORY,
     type WebhookEndpointRepository,
 } from "../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
-import {
-    WEBHOOK_ENDPOINT_OFFER_USE,
-    type WebhookEndpointOfferUse,
-} from "../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { WebhookEndpointModule } from "../configuration/webhook-endpoint/webhook-endpoint.module.js";
 import { StatusListModule } from "../status-list/status-list.module.js";
 import { StatusListService } from "../status-list/status-list.service.js";
@@ -174,6 +170,10 @@ import {
     type DisabledCredentialConfigurations,
 } from "./oid4vci/ports/disabled-credential-configurations.js";
 import {
+    ISSUANCE_WEBHOOK_ENDPOINTS,
+    type IssuanceWebhookEndpoints,
+} from "./oid4vci/ports/issuance-webhook-endpoints.js";
+import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
 } from "./oid4vci/ports/issuer-metadata-sources.js";
@@ -199,7 +199,7 @@ interface OfferPreparation {
     issuancePolicies: ResolveSessionIssuancePolicies;
     credentialLifetimes: ResolveSessionCredentialLifetimes;
     credentialConfigVersions: ResolveSessionCredentialConfigVersions;
-    webhookEndpointUse: WebhookEndpointOfferUse;
+    endpoints: IssuanceWebhookEndpoints;
 }
 
 @Module({
@@ -443,20 +443,20 @@ interface OfferPreparation {
                 ResolveSessionIssuancePolicies,
                 ResolveSessionCredentialLifetimes,
                 CREDENTIAL_CONFIGURATION_REPOSITORY,
-                WEBHOOK_ENDPOINT_OFFER_USE,
+                ISSUANCE_WEBHOOK_ENDPOINTS,
             ],
             useFactory: (
                 issuancePolicies: ResolveSessionIssuancePolicies,
                 credentialLifetimes: ResolveSessionCredentialLifetimes,
                 configurations: CredentialConfigurationRepository,
-                webhookEndpointUse: WebhookEndpointOfferUse,
+                endpoints: IssuanceWebhookEndpoints,
             ): OfferPreparation => ({
                 issuancePolicies,
                 credentialLifetimes,
                 // Refuses offers of disabled configurations.
                 credentialConfigVersions:
                     new ResolveSessionCredentialConfigVersions(configurations),
-                webhookEndpointUse,
+                endpoints,
             }),
         },
         {
@@ -480,7 +480,7 @@ interface OfferPreparation {
                     issuancePolicies,
                     credentialLifetimes,
                     credentialConfigVersions,
-                    webhookEndpointUse,
+                    endpoints,
                 }: OfferPreparation,
                 events: EventRecorder,
             ) =>
@@ -497,7 +497,7 @@ interface OfferPreparation {
                     issuancePolicies,
                     credentialLifetimes,
                     credentialConfigVersions,
-                    webhookEndpointUse,
+                    endpoints,
                     events,
                 ),
         },

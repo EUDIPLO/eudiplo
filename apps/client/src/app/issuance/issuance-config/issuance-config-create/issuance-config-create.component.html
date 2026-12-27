@@ -293,6 +293,29 @@
                                   placeholder="Friendly name"
                                 />
                               </mat-form-field>
+                              <mat-form-field subscriptSizing="dynamic">
+                                <mat-label>Session binding claim</mat-label>
+                                <input
+                                  (keydown.enter)="onInputEnter($event)"
+                                  matInput
+                                  formControlName="sessionBindingClaim"
+                                  placeholder="issuer_state"
+                                />
+                                <mat-hint
+                                  >Top-level claim of the access token that links it to an offer.
+                                  Your server has to copy the offer's issuer_state into it
+                                  unchanged.</mat-hint
+                                >
+                              </mat-form-field>
+                              <div role="status">
+                                @if (!server.get('sessionBindingClaim')?.value?.trim()) {
+                                  <p class="warning-hint">
+                                    <mat-icon aria-hidden="true">warning</mat-icon>
+                                    Without a session binding claim, EUDIPLO refuses every access
+                                    token of this server, so wallets get no credentials with it.
+                                  </p>
+                                }
+                              </div>
                               <mat-slide-toggle formControlName="enabled">Enabled</mat-slide-toggle>
                             </div>
                           } @else {

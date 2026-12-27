@@ -15,9 +15,11 @@ const session = {
 } as unknown as SessionData;
 const identity = { iss: "https://as", sub: "session-1", token_claims: {} };
 const withoutApproval = { findForTenant: vi.fn(async () => null) };
-/** Marks only "hook", the endpoint the tenant has. */
-const offerUse = {
-    mark: vi.fn(async (_tenantId: string, id: string) => id === "hook"),
+/** Keeps only "hook", the endpoint the tenant has, for issuance. */
+const endpoints = {
+    usableForRenewal: vi.fn(
+        async (_tenantId: string, id: string) => id === "hook",
+    ),
 };
 
 describe("ResolveSealedClaims", () => {
@@ -41,7 +43,7 @@ describe("ResolveSealedClaims", () => {
             claims,
             subjectBinding,
             withoutApproval,
-            offerUse,
+            endpoints,
         ).execute({
             session,
             credentialConfigurationIds: ["pid", "static"],
@@ -80,7 +82,7 @@ describe("ResolveSealedClaims", () => {
             },
             { execute: vi.fn() },
             withoutApproval,
-            offerUse,
+            endpoints,
         );
         await expect(
             deferring.execute({
@@ -99,7 +101,7 @@ describe("ResolveSealedClaims", () => {
             },
             { execute: vi.fn(async () => ({ action: "defer" }) as any) },
             withoutApproval,
-            offerUse,
+            endpoints,
         );
         await expect(
             held.execute({
@@ -116,26 +118,43 @@ describe("ResolveSealedClaims with a webhook endpoint", () => {
         ["hook", { claims: {}, webhookEndpointId: "hook" }],
         ["invented", { claims: {} }],
     ])(
-        "seals %s only when it is marked as used by offers",
+        "seals %s only when it is kept for the issuance side",
         async (webhookEndpointId, expected) => {
             await expect(
                 new ResolveSealedClaims(
                     { resolveClaims: vi.fn(async () => undefined) },
                     { execute: vi.fn(async () => undefined) },
                     withoutApproval,
-                    offerUse,
+                    endpoints,
                 ).execute({
                     session: { ...session, webhookEndpointId },
                     credentialConfigurationIds: ["pid"],
                     identity,
                 }),
             ).resolves.toEqual(expected);
-            expect(offerUse.mark).toHaveBeenLastCalledWith(
+            expect(endpoints.usableForRenewal).toHaveBeenLastCalledWith(
                 "tenant-1",
                 webhookEndpointId,
             );
         },
     );
+});
+
+describe("ResolveSealedClaims.markedEndpoint", () => {
+    it("asks for no endpoint when the grant names none", async () => {
+        endpoints.usableForRenewal.mockClear();
+
+        await expect(
+            new ResolveSealedClaims(
+                { resolveClaims: vi.fn() },
+                { execute: vi.fn() },
+                withoutApproval,
+                endpoints,
+            ).markedEndpoint("tenant-1", undefined),
+        ).resolves.toBeUndefined();
+
+        expect(endpoints.usableForRenewal).not.toHaveBeenCalled();
+    });
 });
 
 describe("ResolveSealedClaims with approval", () => {
@@ -153,7 +172,7 @@ describe("ResolveSealedClaims with approval", () => {
                 claims,
                 subjectBinding,
                 configurations,
-                offerUse,
+                endpoints,
             ).execute({
                 session,
                 credentialConfigurationIds: ["pid", "reviewed"],

@@ -108,6 +108,7 @@ import {
     renewalSession,
     type SealedClaims,
     sealedGrantContext,
+    withoutWebhookEndpoint,
 } from "./sealed-refresh-claims.js";
 
 /** The grants the built-in token endpoint serves. */
@@ -724,8 +725,19 @@ export class ExchangeAccessToken {
         if (pendingRenewal) {
             // Every check passed: the new batch gets its issuance session,
             // following the wallet attestation presented now or the sealed one.
+            // Its webhook endpoint is asked for only now: asking keeps the
+            // endpoint for issuance, which a refused refresh must not.
+            const endpointId = await this.sealed.claims.markedEndpoint(
+                tenantId,
+                pendingRenewal.webhookEndpointId,
+            );
+            const renewal = endpointId
+                ? pendingRenewal
+                : withoutWebhookEndpoint(pendingRenewal);
+            session.webhookEndpointId = renewal.webhookEndpointId;
+            session.credentialPayload = renewal.credentialPayload;
             await this.sealed.sessions.execute({
-                ...pendingRenewal,
+                ...renewal,
                 ...(walletInstanceStatus ? { walletInstanceStatus } : {}),
             });
             found.session = session;
@@ -1060,10 +1072,8 @@ export class ExchangeAccessToken {
                 dpopJkt: grant.dpop_jkt,
                 clientKeyJkt: grant.client_key_jkt,
                 walletInstanceStatus: grant.wis,
-                webhookEndpointId: await this.sealed.claims.markedEndpoint(
-                    tenantId,
-                    grant.wh,
-                ),
+                // Checked once the request passed its checks.
+                webhookEndpointId: grant.wh,
             },
             new Date(now.getTime() + lifetimeSeconds * 1000),
         );

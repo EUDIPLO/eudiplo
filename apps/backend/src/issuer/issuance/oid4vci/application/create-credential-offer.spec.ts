@@ -82,7 +82,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             { execute: vi.fn().mockResolvedValue([]) },
             credentialLifetimes,
             credentialConfigVersions,
-            { mark },
+            { claimForOffer: mark },
         ),
     };
 }
@@ -100,36 +100,68 @@ describe("CreateCredentialOffer", () => {
         },
         tx_code: "1234",
     };
-    it("marks the webhook endpoint of the offer as used by issuance before the session is stored", async () => {
+    const creator = {
+        manages: [],
+        actor: { type: "client" as const, id: "shop-backend" },
+        requestId: "request-1",
+    };
+    it("keeps the webhook endpoint of the offer for issuance, for its creator, before the session is stored", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", {
-            ...request,
-            webhookEndpointId: "shop",
-        });
-        expect(f.mark).toHaveBeenCalledExactlyOnceWith("tenant", "shop");
+        await f.useCase.execute(
+            "tenant",
+            { ...request, webhookEndpointId: "shop" },
+            creator,
+        );
+        expect(f.mark).toHaveBeenCalledExactlyOnceWith(
+            "tenant",
+            "shop",
+            creator,
+        );
         expect(f.mark.mock.invocationCallOrder[0]).toBeLessThan(
             f.execute.mock.invocationCallOrder[0],
         );
+        // The session names its creator for the four-eyes rule.
+        expect(f.execute.mock.calls[0][0]).toMatchObject({
+            createdBy: "client:shop-backend",
+        });
     });
-    it("marks nothing without a webhook endpoint or for a refused offer", async () => {
+    it("stores no session for an offer that may not name its webhook endpoint", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", request);
+        f.mark.mockRejectedValue(new Error("kept for presentations"));
+        await expect(
+            f.useCase.execute(
+                "tenant",
+                { ...request, webhookEndpointId: "shop" },
+                creator,
+            ),
+        ).rejects.toThrow("kept for presentations");
+        expect(f.execute).not.toHaveBeenCalled();
+    });
+    it("keeps nothing without a webhook endpoint or for a refused offer", async () => {
+        const f = fixture();
+        await f.useCase.execute("tenant", request, creator);
         const refused = fixture();
         refused.credentialConfigVersions.execute.mockRejectedValue(
             new Error("disabled"),
         );
         await expect(
-            refused.useCase.execute("tenant", {
-                ...request,
-                webhookEndpointId: "shop",
-            }),
+            refused.useCase.execute(
+                "tenant",
+                {
+                    ...request,
+                    webhookEndpointId: "shop",
+                },
+                creator,
+            ),
         ).rejects.toThrow("disabled");
         expect(f.mark).not.toHaveBeenCalled();
         expect(refused.mark).not.toHaveBeenCalled();
     });
     it("validates before persistence and persists the encoded offer afterward", async () => {
         const f = fixture();
-        await expect(f.useCase.execute("tenant", request)).resolves.toEqual({
+        await expect(
+            f.useCase.execute("tenant", request, creator),
+        ).resolves.toEqual({
             session: "session",
             uri: "openid-credential-offer://offer",
         });
@@ -153,12 +185,16 @@ describe("CreateCredentialOffer", () => {
     });
     it("stores the offered configuration ids and the reference in plaintext", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", {
-            ...request,
-            credentialConfigurationIds: ["pid", "mdl"],
-            credentialClaims: undefined,
-            reference: "order-4711",
-        });
+        await f.useCase.execute(
+            "tenant",
+            {
+                ...request,
+                credentialConfigurationIds: ["pid", "mdl"],
+                credentialClaims: undefined,
+                reference: "order-4711",
+            },
+            creator,
+        );
         expect(f.execute).toHaveBeenCalledWith(
             expect.objectContaining({
                 credentialConfigurationIds: ["pid", "mdl"],
@@ -168,10 +204,14 @@ describe("CreateCredentialOffer", () => {
     });
     it("records the checked credential lifetimes on the session", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", {
-            ...request,
-            credentialLifetimeSeconds: { pid: 3600 },
-        });
+        await f.useCase.execute(
+            "tenant",
+            {
+                ...request,
+                credentialLifetimeSeconds: { pid: 3600 },
+            },
+            creator,
+        );
         expect(f.credentialLifetimes.execute).toHaveBeenCalledWith("tenant", {
             pid: 3600,
         });
@@ -181,7 +221,7 @@ describe("CreateCredentialOffer", () => {
     });
     it("records no credential lifetimes when the offer sets none", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", request);
+        await f.useCase.execute("tenant", request, creator);
         expect(f.execute.mock.calls[0][0]).not.toHaveProperty(
             "credentialLifetimes",
         );
@@ -192,25 +232,33 @@ describe("CreateCredentialOffer", () => {
             new Error("too long"),
         );
         await expect(
-            f.useCase.execute("tenant", {
-                ...request,
-                credentialLifetimeSeconds: { pid: 10 },
-            }),
+            f.useCase.execute(
+                "tenant",
+                {
+                    ...request,
+                    credentialLifetimeSeconds: { pid: 10 },
+                },
+                creator,
+            ),
         ).rejects.toThrow("too long");
         expect(f.execute).not.toHaveBeenCalled();
     });
     it("builds authorization-code offers without a pre-authorized code", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", {
-            ...request,
-            flow: "authorization_code",
-            credentialClaims: {
-                pid: {
-                    type: "attributeProvider",
-                    attributeProviderId: "provider",
+        await f.useCase.execute(
+            "tenant",
+            {
+                ...request,
+                flow: "authorization_code",
+                credentialClaims: {
+                    pid: {
+                        type: "attributeProvider",
+                        attributeProviderId: "provider",
+                    },
                 },
             },
-        });
+            creator,
+        );
         expect(f.ids).toHaveBeenCalledTimes(2);
         expect(f.protocol.validateClaims).not.toHaveBeenCalled();
         expect(f.protocol.encode.mock.calls[0][2]).toEqual({
@@ -228,10 +276,14 @@ describe("CreateCredentialOffer", () => {
             sessionServerId: "selected",
             nameInOffer: false,
         });
-        await f.useCase.execute("tenant", {
-            ...request,
-            flow: "authorization_code",
-        });
+        await f.useCase.execute(
+            "tenant",
+            {
+                ...request,
+                flow: "authorization_code",
+            },
+            creator,
+        );
         expect(f.protocol.encode.mock.calls[0][2]).toEqual({
             authorization_code: { issuer_state: "wallet-nonce" },
         });
@@ -244,32 +296,32 @@ describe("CreateCredentialOffer", () => {
         f.protocol.validateClaims.mockRejectedValue(
             new Error("invalid claims"),
         );
-        await expect(f.useCase.execute("tenant", request)).rejects.toThrow(
-            "invalid claims",
-        );
+        await expect(
+            f.useCase.execute("tenant", request, creator),
+        ).rejects.toThrow("invalid claims");
         expect(f.execute).not.toHaveBeenCalled();
         expect(f.protocol.encode).not.toHaveBeenCalled();
     });
     it("preserves the created session after encoding fails without saving an offer", async () => {
         const f = fixture();
         f.protocol.encode.mockRejectedValue(new Error("invalid configuration"));
-        await expect(f.useCase.execute("tenant", request)).rejects.toThrow(
-            "invalid configuration",
-        );
+        await expect(
+            f.useCase.execute("tenant", request, creator),
+        ).rejects.toThrow("invalid configuration");
         expect(f.execute).toHaveBeenCalledOnce();
         expect(f.update).not.toHaveBeenCalled();
     });
 
     it("keeps offers without a configured or requested lifetime unbounded", async () => {
         const f = fixture();
-        await f.useCase.execute("tenant", request);
+        await f.useCase.execute("tenant", request, creator);
         expect(f.execute.mock.calls[0][0]).not.toHaveProperty("expiresAt");
     });
     it("expires the offer after the configured lifetime", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-01-01T12:00:00Z"));
         const f = fixture(600);
-        await f.useCase.execute("tenant", request);
+        await f.useCase.execute("tenant", request, creator);
         expect(f.issuanceConfigs.getForTenant).toHaveBeenCalledWith("tenant");
         expect(f.execute).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -281,10 +333,14 @@ describe("CreateCredentialOffer", () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-01-01T12:00:00Z"));
         const f = fixture(600);
-        await f.useCase.execute("tenant", {
-            ...request,
-            offerLifetimeSeconds: 30,
-        });
+        await f.useCase.execute(
+            "tenant",
+            {
+                ...request,
+                offerLifetimeSeconds: 30,
+            },
+            creator,
+        );
         expect(f.issuanceConfigs.getForTenant).not.toHaveBeenCalled();
         expect(f.execute).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -320,14 +376,14 @@ describe("CreateCredentialOffer", () => {
             { execute },
             { execute: vi.fn().mockResolvedValue(undefined) },
             f.credentialConfigVersions,
-            { mark: vi.fn() },
+            { claimForOffer: vi.fn() },
             {
                 record,
                 recordQuietly: vi.fn(),
                 keyedDigest: vi.fn(),
             } as never,
         );
-        await useCase.execute("tenant", request);
+        await useCase.execute("tenant", request, creator);
         expect(execute).toHaveBeenCalledWith("tenant", ["pid"], true);
         expect(f.execute).toHaveBeenCalledWith(
             expect.objectContaining({ issuancePolicies: policies }),
@@ -367,13 +423,17 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
             f.credentialConfigVersions,
-            { mark: vi.fn() },
+            { claimForOffer: vi.fn() },
             { record, recordQuietly: vi.fn(), keyedDigest: vi.fn() } as never,
         );
-        await useCase.execute("tenant", {
-            ...request,
-            credentialLifetimeSeconds: { pid: 3600 },
-        });
+        await useCase.execute(
+            "tenant",
+            {
+                ...request,
+                credentialLifetimeSeconds: { pid: 3600 },
+            },
+            creator,
+        );
         expect(record.mock.calls[0][0].details).toMatchObject({
             credentialLifetimeSeconds: { pid: 3600 },
         });
@@ -396,13 +456,13 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             without.credentialLifetimes,
             without.credentialConfigVersions,
-            { mark: vi.fn() },
+            { claimForOffer: vi.fn() },
             {
                 record: plain,
                 recordQuietly: vi.fn(),
                 keyedDigest: vi.fn(),
             } as never,
-        ).execute("tenant", request);
+        ).execute("tenant", request, creator);
         expect(plain.mock.calls[0][0].details).not.toHaveProperty(
             "credentialLifetimeSeconds",
         );
@@ -427,14 +487,14 @@ describe("CreateCredentialOffer", () => {
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
             f.credentialConfigVersions,
-            { mark: vi.fn() },
+            { claimForOffer: vi.fn() },
             {
                 record,
                 recordQuietly: vi.fn(),
                 keyedDigest: vi.fn(),
             } as never,
         );
-        await useCase.execute("tenant", request);
+        await useCase.execute("tenant", request, creator);
         expect(f.credentialConfigVersions.execute).toHaveBeenCalledWith(
             "tenant",
             ["pid"],
@@ -463,7 +523,9 @@ describe("CreateCredentialOffer", () => {
         f.credentialConfigVersions.execute.mockRejectedValue(
             new CredentialConfigurationDisabled(["pid"]),
         );
-        await expect(f.useCase.execute("tenant", request)).rejects.toThrow(
+        await expect(
+            f.useCase.execute("tenant", request, creator),
+        ).rejects.toThrow(
             "Credential configuration 'pid' is disabled and cannot be offered",
         );
         expect(f.execute).not.toHaveBeenCalled();

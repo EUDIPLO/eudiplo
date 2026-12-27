@@ -14,6 +14,14 @@ import { SchemaValidation } from '../../../../utils/schemas';
 import { copyToClipboard } from '../../../../utils/copy-to-clipboard';
 import { openErrorSnackBar } from '../../../../utils/error-snackbar';
 import { focusField } from '../../../../common/field-to-fix.util';
+import {
+  imageFileNames,
+  importAdvice,
+  readConfigDocument,
+  type JsonViewResource,
+} from '../../../../config-portability/config-document-json';
+import type { SettingsNotInForm } from '../../../../config-portability/settings-not-in-form';
+import { JwtService } from '../../../../services/jwt.service';
 
 export interface JsonViewDialogData {
   title: string;
@@ -33,6 +41,13 @@ export interface JsonViewDialogData {
    * Runs before the schema check and is shown under the editor like a refused save.
    */
   check?: (json: unknown) => string | undefined;
+  /**
+   * What the JSON configures. With it, the editor also takes the configuration document of such a
+   * resource, the file "Download configuration" saves, and shows its `spec` instead.
+   */
+  resource?: JsonViewResource;
+  /** The settings in the JSON the caller's form cannot hold; the dialog names them. */
+  settingsNotInForm?: SettingsNotInForm;
 }
 
 @Component({
@@ -64,6 +79,14 @@ export class JsonViewDialogComponent {
   private refusal?: { reason: string; json: unknown };
   /** The editor's errors, with the refusal of the last save while the JSON is unchanged. */
   editorErrors: ValidationErrors | null = null;
+  /** Why the configuration document in the editor cannot be used, while it is there. */
+  documentProblem = '';
+  /** What happened to the configuration document just pasted, until its settings change. */
+  private documentNotes: string[] = [];
+  /** The placeholders of the last configuration document. */
+  private placeholders: string[] = [];
+  /** What to know about the settings in the editor before they are applied. */
+  notes: string[] = [];
 
   editorOptions = {
     language: 'json',
@@ -76,7 +99,8 @@ export class JsonViewDialogComponent {
   constructor(
     public dialogRef: MatDialogRef<JsonViewDialogComponent>,
     @Inject(MAT_DIALOG_DATA) public data: JsonViewDialogData,
-    private snackBar: MatSnackBar
+    private snackBar: MatSnackBar,
+    private jwt: JwtService
   ) {
     this.formattedJson = JSON.stringify(data.jsonData, null, 2);
     this.jsonControl.setValue(this.formattedJson);
@@ -85,11 +109,67 @@ export class JsonViewDialogComponent {
     }
     // The control belongs to the dialog, so the subscription ends with it. One object per
     // change keeps the binding stable between change detection passes.
+    this.jsonControl.valueChanges.subscribe((value: unknown) => this.readEditedJson(value));
     this.jsonControl.statusChanges.subscribe(() => this.updateEditorErrors());
     this.updateEditorErrors();
   }
 
+  /**
+   * Replaces a pasted configuration document with its settings, so that the schema checks them and
+   * not the document around them. The editor's value is the parsed JSON, or text that is none.
+   */
+  private readEditedJson(value: unknown): void {
+    const { resource } = this.data;
+    if (!resource) return;
+    const reading = readConfigDocument(value, resource, this.jwt.canUseConfigPortability());
+    this.documentProblem = reading?.problem ?? '';
+    this.documentNotes = [];
+    if (reading && reading.problem === undefined) {
+      this.placeholders = reading.placeholders;
+      // This reads the settings as a change of their own, before the notes below.
+      this.jsonControl.setValue(JSON.stringify(reading.spec, null, 2));
+      this.documentNotes = reading.notes;
+      this.updateNotes(reading.spec);
+    } else if (reading) {
+      this.notes = [];
+    } else if (value && typeof value === 'object') {
+      this.updateNotes(value);
+    }
+    // JSON that does not parse is being edited: the notes about its settings stay.
+  }
+
+  private updateNotes(settings: Record<string, any>): void {
+    this.notes = [...this.documentNotes];
+    const text = JSON.stringify(settings);
+    const placeholders = this.placeholders.filter((placeholder) => text.includes(placeholder));
+    if (placeholders.length) {
+      this.notes.push(
+        `Replace ${placeholders.join(', ')} with the value: only files in the config folder have placeholders filled in.`
+      );
+    }
+    const images = imageFileNames(settings);
+    if (images.length) {
+      this.notes.push(
+        `Images are named by file name (${images.join(', ')}). An image that is not uploaded in this tenant is left out when you save.`
+      );
+    }
+    const ignored = this.data.settingsNotInForm?.(settings) ?? [];
+    if (ignored.length) {
+      const them = ignored.length === 1 ? 'it' : 'them';
+      const advice = importAdvice('a configuration file', this.jwt.canUseConfigPortability());
+      this.notes.push(
+        `This page cannot set ${ignored.join(', ')}, so Apply Changes ignores ${them}. To set ${them}, use the API or ${advice}.`
+      );
+    }
+  }
+
   private updateEditorErrors(): void {
+    if (this.documentProblem) {
+      // Shown above the editor. The schema describes the settings, so its errors about the
+      // document around them would mislead.
+      this.editorErrors = null;
+      return;
+    }
     this.editorErrors =
       this.refusal && this.refusal.json === this.jsonControl.value
         ? { ...this.jsonControl.errors, refused: this.refusal.reason }
@@ -176,6 +256,7 @@ export class JsonViewDialogComponent {
 
   /** Why the JSON in the editor cannot be applied, as the editor says under it; '' when it can. */
   private jsonProblem(): string {
+    if (this.documentProblem) return this.documentProblem;
     const errors = this.jsonControl.errors;
     if (errors?.['invalidJson']) return 'Fix the JSON first: it is not valid JSON.';
     if (errors?.['invalidSchema']) return `Fix the JSON first: ${errors['invalidSchema']}`;

@@ -94,6 +94,34 @@ describe('IssuanceConfigShowComponent page', () => {
     return fixture;
   }
 
+  it('names the external servers without a session binding claim', async () => {
+    const external = { type: 'external', issuer: 'https://as.example' };
+    const fixture = await render(
+      vi.fn().mockResolvedValue({
+        display: [],
+        authorizationServers: [
+          { type: 'built-in', id: 'built-in' },
+          { ...external, id: 'unbound' },
+          {
+            ...external,
+            id: 'bound',
+            sessionBinding: { method: 'access_token_claim', claim: 'issuer_state' },
+          },
+        ],
+      })
+    );
+    await vi.waitFor(() => expect(fixture.componentInstance.config).toBeTruthy());
+    // The authorization servers are on the second tab.
+    fixture.componentInstance.selectedTab = 1;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const noted = [...fixture.nativeElement.querySelectorAll('tr[mat-row]')]
+      .filter((row) => row.textContent.includes('No session binding claim'))
+      .map((row) => row.querySelector('.mat-column-id').textContent.trim());
+    expect(noted).toEqual(['unbound']);
+  });
+
   it('shows the settings under an h1 with Edit and the guided setup', async () => {
     const fixture = await render(
       vi.fn().mockResolvedValue({ display: [{ name: 'Example Issuer', locale: 'en' }] })

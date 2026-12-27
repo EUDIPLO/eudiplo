@@ -11,6 +11,11 @@
   gap: 16px;
 }
 
+.notes p,
+.document-problem {
+  margin: 0 0 8px;
+}
+
 mat-dialog-content {
   box-sizing: border-box;
   width: min(1200px, 90vw);
