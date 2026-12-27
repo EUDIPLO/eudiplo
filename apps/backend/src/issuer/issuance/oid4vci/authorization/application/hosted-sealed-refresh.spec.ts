@@ -7,6 +7,7 @@ import type {
 import type { ChainedAsSession } from "../domain/chained-as-session.js";
 import type { SealedRefreshGrant } from "../domain/sealed-refresh-grant.js";
 import { HostedSealedRefresh } from "./hosted-sealed-refresh.js";
+import type { SealedClaims } from "./sealed-refresh-claims.js";
 
 const chained = {
     id: "chained-1",
@@ -43,10 +44,15 @@ function helper(
         open: vi.fn(async () => options.opened),
     };
     const claims = {
-        execute: vi.fn(async () => ({
-            claims: { pid: { given_name: "Erika" } },
-            validUntil: { pid: "2027-01-01T00:00:00.000Z" },
-        })),
+        execute: vi.fn(
+            async (): Promise<SealedClaims> => ({
+                claims: { pid: { given_name: "Erika" } },
+                validUntil: { pid: "2027-01-01T00:00:00.000Z" },
+            }),
+        ),
+        markedEndpoint: vi.fn(async (_tenantId: string, id?: string) =>
+            id === "hook" ? id : undefined,
+        ),
         requiresApproval: vi.fn(async () => false),
     };
     const sessions = {
@@ -224,6 +230,44 @@ describe("HostedSealedRefresh", () => {
             // Its claims go a minute after the access token of the refresh expired.
             claimsExpireAt: new Date("2026-12-21T12:11:00Z"),
         });
+    });
+
+    it.each([
+        ["hook", "hook"],
+        ["unmarked", undefined],
+    ])(
+        "renews with the webhook endpoint %s only when it is marked",
+        async (wh, expected) => {
+            const { hosted, createSession, claims } = helper();
+            await hosted.renew({ ...grant, wh }, { ...chained }, 600);
+            expect(claims.markedEndpoint).toHaveBeenCalledWith("tenant-1", wh);
+            const created = createSession.execute.mock.calls[0][0];
+            expect(created.webhookEndpointId).toBe(expected);
+            expect(created.credentialPayload.webhookEndpointId).toBe(expected);
+        },
+    );
+
+    it("seals the webhook endpoint of the checked claims, not of the session", async () => {
+        const { hosted, claims, sealer } = helper({
+            issuance: { id: "issuance-1", webhookEndpointId: "invented" },
+        });
+        const seal = async () => {
+            await hosted.sealFirst({
+                tenantId: "tenant-1",
+                server: "chained",
+                session: { ...chained },
+                redemption: {},
+                identity: { iss: "https://as", sub: "s", token_claims: {} },
+                expiresAt: new Date(2_000_000_000_000),
+            });
+            return sealer.seal.mock.lastCall?.[0];
+        };
+        expect(await seal()).not.toHaveProperty("wh");
+        claims.execute.mockResolvedValue({
+            claims: {},
+            webhookEndpointId: "hook",
+        });
+        expect(await seal()).toMatchObject({ wh: "hook" });
     });
 
     it("seals the first token from the issuance session and stores the claims inline", async () => {
