@@ -434,31 +434,45 @@ export class CredentialChainValidationService {
     }
 
     /**
-     * The match of `leaf` as a pinned end-entity certificate, or null when no
-     * entity pins it. Only the entities that pin it are searched, so a
-     * certificate of another entity that does not parse cannot fail a
-     * credential that also matches a listed CA. One of a pinning entity
-     * does: its status list signers cannot be told.
+     * The match of `leaf` as a pinned end-entity certificate instead of
+     * `firstListed`, when the path as built goes on past the listed CA it
+     * was cut at (`pastListedCa`): the CA matches only because of that cut,
+     * whichever of the two the trust list names first. `firstListed` in every
+     * other case, also when no entity pins `leaf`.
+     *
+     * Only the entities that pin `leaf` are searched, so a certificate of
+     * another entity that does not parse cannot fail a credential that also
+     * matches a listed CA. One of a pinning entity does: its status list
+     * signers cannot be told.
      */
-    private async matchPinnedLeaf(
+    private async preferPinnedLeaf(
+        firstListed: MatchedTrustedEntity,
         leaf: x509.X509Certificate,
+        pastListedCa: boolean,
         entities: TrustedEntity[],
+        pinnedCertMode: "leaf" | "pathEnd",
         serviceTypeFilter: ServiceTypeFilter,
-    ): Promise<MatchedTrustedEntity | null> {
-        if (this.x509v.isCaCert(leaf)) {
-            return null;
+    ): Promise<MatchedTrustedEntity> {
+        if (
+            !pastListedCa ||
+            firstListed.matchMode !== "ca" ||
+            pinnedCertMode !== "leaf" ||
+            this.x509v.isCaCert(leaf)
+        ) {
+            return firstListed;
         }
         const pinning = entities.filter((entity) =>
             this.x509v
                 .listedCertificates([entity], serviceTypeFilter)
                 .some((cert) => cert.equal(leaf)),
         );
-        return this.x509v.pathMatchesTrustedEntities(
+        const pinned = await this.x509v.pathMatchesTrustedEntities(
             [leaf],
             pinning,
             "leaf",
             serviceTypeFilter,
         );
+        return pinned ?? firstListed;
     }
 
     /**
@@ -610,20 +624,15 @@ export class CredentialChainValidationService {
             };
         }
 
-        // When the path as built goes on past the listed CA, a pinned signing
-        // certificate matches instead of that CA, whichever the trust list
-        // names first: the CA matches only because the path was cut there.
-        const pinned =
-            firstListed.matchMode === "ca" &&
-            path.length < builtPath.length &&
-            pinnedCertMode === "leaf"
-                ? await this.matchPinnedLeaf(
-                      leaf,
-                      store.entities,
-                      serviceTypeFilter,
-                  )
-                : null;
-        const matchedEntity = pinned ?? firstListed;
+        const pastListedCa = path.length < builtPath.length;
+        const matchedEntity = await this.preferPinnedLeaf(
+            firstListed,
+            leaf,
+            pastListedCa,
+            store.entities,
+            pinnedCertMode,
+            serviceTypeFilter,
+        );
 
         // 8) RFC 5280 constraints of the trusted part of the path
         const violation = pathConstraintViolation(
