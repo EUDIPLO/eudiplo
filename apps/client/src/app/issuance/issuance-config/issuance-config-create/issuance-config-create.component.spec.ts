@@ -112,7 +112,7 @@ describe('issuer settings guided setup', () => {
     expect(service.saveConfiguration.mock.calls[0][0]).toMatchObject(config);
   });
 
-  it('saves the settings of external servers and display entries it has no field for', async () => {
+  it('saves external servers unchanged and the display settings it has no field for', async () => {
     const stored = {
       ...config,
       display: [
@@ -168,7 +168,7 @@ describe('issuer settings guided setup', () => {
       issuer: 'https://auth.example.com',
       label: 'Login',
       enabled: true,
-      sessionBinding: { method: 'access_token_claim', claim: 'issuer_state' },
+      sessionBinding: { method: 'access_token_claim', claim: 'offer_reference' },
     };
     // A setting new in the schema fails here: the form has to load and save it, too.
     const schema = issuanceConfigSchema
@@ -177,6 +177,11 @@ describe('issuer settings guided setup', () => {
         (server: any) => server.properties.type.const === 'external'
       );
     expect(Object.keys(external).sort()).toEqual(Object.keys(schema.properties).sort());
+    expect(Object.keys(external.sessionBinding)).toEqual(
+      Object.keys(schema.properties.sessionBinding.properties)
+    );
+    // The form writes this method itself: a second one needs a choice.
+    expect(schema.properties.sessionBinding.properties.method.const).toBe('access_token_claim');
     service.getConfig.mockResolvedValue({ ...config, authorizationServers: [external] });
     await component.loadConfigForEdit();
     const payload = () => component['buildConfigurationPayload']().authorizationServers![0];
@@ -184,10 +189,45 @@ describe('issuer settings guided setup', () => {
     for (const type of ['chained', 'built-in'] as const) {
       component.onAuthorizationServerTypeChange(0, type);
       expect(payload()).not.toHaveProperty('sessionBinding');
+      expect(payload()).not.toHaveProperty('sessionBindingClaim');
     }
     component.onAuthorizationServerTypeChange(0, 'external');
     component.authorizationServers.at(0).get('issuer')!.setValue(external.issuer);
     expect(payload()).toEqual(external);
+  });
+
+  it('starts a new external server with the usual session binding claim, which can be changed', async () => {
+    await component.loadConfigForEdit();
+    component.addAuthorizationServer();
+    component.onAuthorizationServerTypeChange(1, 'external');
+    const server = component.authorizationServers.at(1);
+    const claim = server.get('sessionBindingClaim')!;
+    expect(claim.value).toBe('issuer_state');
+    server.patchValue({ id: 'idp', issuer: 'https://auth.example.com' });
+    const saved = () => component['buildConfigurationPayload']().authorizationServers![1];
+
+    claim.setValue(' offer_reference ');
+    expect(saved()).toHaveProperty('sessionBinding', {
+      method: 'access_token_claim',
+      claim: 'offer_reference',
+    });
+    claim.setValue(' ');
+    expect(saved()).not.toHaveProperty('sessionBinding');
+  });
+
+  it('shows a stored external server without a session binding as it is and still saves', async () => {
+    const external = { type: 'external', id: 'idp', issuer: 'https://auth.example.com' };
+    service.getConfig.mockResolvedValue({ ...config, authorizationServers: [external] });
+    await component.loadConfigForEdit();
+    component.onAuthorizationServerTypeChange(0, 'chained');
+    component.onAuthorizationServerTypeChange(0, 'external');
+    expect(component.authorizationServers.at(0).get('sessionBindingClaim')!.value).toBe('');
+
+    component.authorizationServers.at(0).get('issuer')!.setValue(external.issuer);
+    component.submitSettings();
+    const [saved] = service.saveConfiguration.mock.calls[0][0].authorizationServers;
+    expect(saved).toMatchObject(external);
+    expect(saved).not.toHaveProperty('sessionBinding');
   });
 
   it('saves the session binding and logo text applied in JSON View', async () => {

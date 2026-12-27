@@ -161,6 +161,7 @@ mat-card-content h3 {
 
 // The secret a chained server names, on its own line below the issuer and client
 .client-secret-ref,
+.missing-session-binding,
 .wallet-initiated {
   display: block;
 }
