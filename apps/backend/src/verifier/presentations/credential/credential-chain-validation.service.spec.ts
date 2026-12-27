@@ -1553,6 +1553,503 @@ describe("CredentialChainValidationService — status list signer", () => {
                 pidIssuer: true,
             });
         });
+
+        // The path goes past the listed CA, so only the pin matches it as
+        // built. Cutting it at the CA must not turn that into a match of the
+        // CA because the trust list names it first.
+        describe("with the signing certificate pinned as well", () => {
+            let root: Cert;
+            let issuerCa: Cert;
+            let signer: Cert;
+            let x5c: string[];
+
+            beforeEach(async () => {
+                root = await selfSigned("Unlisted Root", true);
+                issuerCa = await intermediate(root, "Issuer CA");
+                signer = await issuedBy(issuerCa, "Signer");
+                x5c = [b64(signer), b64(issuerCa), b64(root)];
+            });
+
+            const orders = [
+                { order: "CA listed first", caFirst: true },
+                { order: "pin listed first", caFirst: false },
+            ];
+
+            for (const { order, caFirst } of orders) {
+                it(`matches the pin within one entity (${order})`, async () => {
+                    const services = [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                    ];
+                    const service = serviceWith([
+                        {
+                            entityId: "issuer",
+                            services: caFirst ? services : services.reverse(),
+                        },
+                    ]);
+
+                    const matched = await credentialMatch(service, x5c);
+
+                    expect(matched?.matchMode).toBe("leaf-pinned");
+                    expect(matched?.issuanceCert.equal(signer.cert)).toBe(true);
+                    // The entity lists no revocation service, so the matched
+                    // certificate signs the status list, not another one
+                    // under the CA.
+                    await expect(
+                        service.checkStatusListSignature(
+                            x5c,
+                            matched,
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toMatchObject({ verified: true });
+                    await expect(
+                        service.checkStatusListSignature(
+                            [
+                                b64(await issuedBy(issuerCa, "Other Signer")),
+                                b64(issuerCa),
+                                b64(root),
+                            ],
+                            matched,
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toMatchObject({ verified: false });
+                });
+
+                it(`takes the status list signers of the entity that pins it (${order})`, async () => {
+                    const caRevocation = await selfSigned(
+                        "CA Revocation",
+                        true,
+                    );
+                    const pinRevocation = await selfSigned(
+                        "Pin Revocation",
+                        true,
+                    );
+                    const entity = (
+                        entityId: string,
+                        issuance: Cert,
+                        revocation: Cert,
+                    ) => ({
+                        entityId,
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: issuance },
+                            {
+                                serviceTypeIdentifier: REVOCATION,
+                                cert: revocation,
+                            },
+                        ],
+                    });
+                    const entities = [
+                        entity("lists-ca", issuerCa, caRevocation),
+                        entity("pins-signer", signer, pinRevocation),
+                    ];
+                    const service = serviceWith(
+                        caFirst ? entities : entities.reverse(),
+                    );
+
+                    const matched = await credentialMatch(service, x5c);
+
+                    expect(matched).toMatchObject({
+                        entity: { entityId: "pins-signer" },
+                        matchMode: "leaf-pinned",
+                    });
+                    for (const [revocationCa, verified] of [
+                        [pinRevocation, true],
+                        [caRevocation, false],
+                    ] as const) {
+                        await expect(
+                            service.checkStatusListSignature(
+                                [b64(await issuedBy(revocationCa, "Status"))],
+                                matched,
+                                LOTE_SOURCE,
+                            ),
+                        ).resolves.toMatchObject({ verified });
+                    }
+                });
+
+                it(`checks the path constraints of the pinned certificate only (${order})`, async () => {
+                    const notCa = await issuedBy(issuerCa, "Not a CA");
+                    const pinned = await issuedBy(notCa, "Pinned Signer");
+                    const services = [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        { serviceTypeIdentifier: ISSUANCE, cert: pinned },
+                    ];
+                    const service = serviceWith([
+                        {
+                            entityId: "issuer",
+                            services: caFirst ? services : services.reverse(),
+                        },
+                    ]);
+
+                    await expect(
+                        service.validateChain(
+                            [b64(pinned), b64(notCa), b64(issuerCa), b64(root)],
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toMatchObject({
+                        verified: true,
+                        matchedEntity: { matchMode: "leaf-pinned" },
+                    });
+                });
+
+                it(`accepts a status list whose pinned signer has an issuer that is no CA (${order})`, async () => {
+                    const revocationCa = await intermediate(
+                        root,
+                        "Revocation CA",
+                    );
+                    const notCa = await issuedBy(revocationCa, "Not a CA");
+                    const statusSigner = await issuedBy(notCa, "Status List");
+                    const revocation = [
+                        {
+                            serviceTypeIdentifier: REVOCATION,
+                            cert: revocationCa,
+                        },
+                        {
+                            serviceTypeIdentifier: REVOCATION,
+                            cert: statusSigner,
+                        },
+                    ];
+                    const service = serviceWith([
+                        {
+                            entityId: "issuer",
+                            services: [
+                                {
+                                    serviceTypeIdentifier: ISSUANCE,
+                                    cert: issuerCa,
+                                },
+                                ...(caFirst
+                                    ? revocation
+                                    : revocation.reverse()),
+                            ],
+                        },
+                    ]);
+                    const matched = await credentialMatch(
+                        service,
+                        x5c.slice(0, 2),
+                    );
+
+                    await expect(
+                        service.checkStatusListSignature(
+                            [
+                                b64(statusSigner),
+                                b64(notCa),
+                                b64(revocationCa),
+                                b64(root),
+                            ],
+                            matched,
+                            LOTE_SOURCE,
+                        ),
+                    ).resolves.toMatchObject({ verified: true });
+                });
+
+                it(`keeps the PID rules and takes the pin's signers when the CA is listed as PID issuer (${order})`, async () => {
+                    const pidRevocation = await selfSigned("PID Status", true);
+                    const eaaRevocation = await selfSigned("EAA Status", true);
+                    const issuance = [
+                        { serviceTypeIdentifier: PID_ISSUANCE, cert: issuerCa },
+                        { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                    ];
+                    const service = serviceWith([
+                        {
+                            entityId: "issuer",
+                            services: [
+                                ...(caFirst ? issuance : issuance.reverse()),
+                                {
+                                    serviceTypeIdentifier: PID_REVOCATION,
+                                    cert: pidRevocation,
+                                },
+                                {
+                                    serviceTypeIdentifier: REVOCATION,
+                                    cert: eaaRevocation,
+                                },
+                            ],
+                        },
+                    ]);
+
+                    const result = await service.validateChain(
+                        x5c,
+                        LOTE_SOURCE,
+                    );
+
+                    expect(result).toMatchObject({
+                        verified: true,
+                        matchedEntity: { issuanceServiceType: ISSUANCE },
+                        pidIssuer: true,
+                    });
+                    for (const [revocationCa, verified] of [
+                        [eaaRevocation, true],
+                        [pidRevocation, false],
+                    ] as const) {
+                        await expect(
+                            service.checkStatusListSignature(
+                                [b64(await issuedBy(revocationCa, "Status"))],
+                                result.matchedEntity,
+                                LOTE_SOURCE,
+                            ),
+                        ).resolves.toMatchObject({ verified });
+                    }
+                });
+
+                it(`does not match the pinned signing certificate in pathEnd mode (${order})`, async () => {
+                    const services = [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                    ];
+                    const service = serviceWith([
+                        {
+                            entityId: "issuer",
+                            services: caFirst ? services : services.reverse(),
+                        },
+                    ]);
+
+                    await expect(
+                        credentialMatch(service, x5c, {
+                            pinnedCertMode: "pathEnd",
+                        }),
+                    ).resolves.toMatchObject({ matchMode: "ca" });
+                });
+            }
+
+            it("counts as PID issuer when only listed certificates connect the pin to the PID issuer CA", async () => {
+                const eaaCa = await intermediate(issuerCa, "EAA CA");
+                const pinned = await issuedBy(eaaCa, "Pinned Signer");
+                const service = serviceWith([
+                    {
+                        entityId: "issuer",
+                        services: [
+                            {
+                                serviceTypeIdentifier: PID_ISSUANCE,
+                                cert: issuerCa,
+                            },
+                            { serviceTypeIdentifier: ISSUANCE, cert: eaaCa },
+                            { serviceTypeIdentifier: ISSUANCE, cert: pinned },
+                        ],
+                    },
+                ]);
+
+                await expect(
+                    service.validateChain(
+                        [b64(pinned), b64(root)],
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toMatchObject({
+                    verified: true,
+                    matchedEntity: {
+                        matchMode: "leaf-pinned",
+                        issuanceServiceType: ISSUANCE,
+                    },
+                    pidIssuer: true,
+                });
+            });
+
+            it("matches the pin when only the trust list continues the path, with a root of another service type", async () => {
+                const service = serviceWith([
+                    {
+                        entityId: "issuer",
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                            { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                            { serviceTypeIdentifier: REVOCATION, cert: root },
+                        ],
+                    },
+                ]);
+
+                await expect(
+                    credentialMatch(service, x5c.slice(0, 2)),
+                ).resolves.toMatchObject({ matchMode: "leaf-pinned" });
+            });
+
+            it("takes the status list signers of every entity that pins it", async () => {
+                const revocationCa = await selfSigned("Second Status", true);
+                const service = serviceWith([
+                    {
+                        entityId: "lists-ca",
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        ],
+                    },
+                    {
+                        entityId: "pins-first",
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                        ],
+                    },
+                    {
+                        entityId: "pins-second",
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                            {
+                                serviceTypeIdentifier: REVOCATION,
+                                cert: revocationCa,
+                            },
+                        ],
+                    },
+                ]);
+                const matched = await credentialMatch(service, x5c);
+
+                expect(matched?.entity.entityId).toBe("pins-first");
+                await expect(
+                    service.checkStatusListSignature(
+                        [b64(await issuedBy(revocationCa, "Status"))],
+                        matched,
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toMatchObject({ verified: true });
+            });
+
+            it("matches the topmost listed CA when the signing certificate is a listed CA itself", async () => {
+                const signingCa = await intermediate(issuerCa, "Signing CA");
+                const service = serviceWith([
+                    {
+                        entityId: "lists-signer",
+                        services: [
+                            {
+                                serviceTypeIdentifier: ISSUANCE,
+                                cert: signingCa,
+                            },
+                        ],
+                    },
+                    {
+                        entityId: "lists-ca",
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                        ],
+                    },
+                ]);
+
+                await expect(
+                    credentialMatch(service, [
+                        b64(signingCa),
+                        b64(issuerCa),
+                        b64(root),
+                    ]),
+                ).resolves.toMatchObject({ entity: { entityId: "lists-ca" } });
+            });
+
+            it("matches the first listed when the path ends at the listed CA", async () => {
+                const services = [
+                    { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    { serviceTypeIdentifier: ISSUANCE, cert: signer },
+                ];
+                const withoutRoot = x5c.slice(0, 2);
+
+                await expect(
+                    credentialMatch(
+                        serviceWith([{ entityId: "issuer", services }]),
+                        withoutRoot,
+                    ),
+                ).resolves.toMatchObject({ matchMode: "ca" });
+                await expect(
+                    credentialMatch(
+                        serviceWith([
+                            {
+                                entityId: "issuer",
+                                services: [...services].reverse(),
+                            },
+                        ]),
+                        withoutRoot,
+                    ),
+                ).resolves.toMatchObject({ matchMode: "leaf-pinned" });
+            });
+
+            it("still checks a status list against its signer CA when another entity pins the status list's signer", async () => {
+                const revocationCa = await intermediate(root, "Revocation CA");
+                const statusSigner = await issuedBy(revocationCa, "Status");
+                const service = serviceWith([
+                    {
+                        entityId: "issuer",
+                        services: [
+                            { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                            {
+                                serviceTypeIdentifier: REVOCATION,
+                                cert: revocationCa,
+                            },
+                        ],
+                    },
+                    {
+                        entityId: "other",
+                        services: [
+                            {
+                                serviceTypeIdentifier: REVOCATION,
+                                cert: statusSigner,
+                            },
+                        ],
+                    },
+                ]);
+                const matched = await credentialMatch(service, x5c);
+
+                await expect(
+                    service.checkStatusListSignature(
+                        [b64(statusSigner), b64(revocationCa), b64(root)],
+                        matched,
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toMatchObject({ verified: true });
+            });
+        });
+
+        it("matches the listed CA although a later entity lists a certificate that does not parse", async () => {
+            const root = await selfSigned("Unlisted Root", true);
+            const issuerCa = await intermediate(root, "Issuer CA");
+            const unparseable = {
+                cert: { rawData: new Uint8Array(3) },
+            } as unknown as Cert;
+            const service = serviceWith([
+                {
+                    entityId: "issuer",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    ],
+                },
+                {
+                    entityId: "broken",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: unparseable },
+                    ],
+                },
+            ]);
+
+            await expect(
+                credentialMatch(service, [
+                    b64(await issuedBy(issuerCa, "Signer")),
+                    b64(issuerCa),
+                    b64(root),
+                ]),
+            ).resolves.toMatchObject({ matchMode: "ca" });
+        });
+
+        it("ends the path at the listed CA in pathEnd mode, also below a pinned certificate that is no CA", async () => {
+            const notCaRoot = await selfSigned("Pinned Root", false);
+            const issuerCa = await intermediate(notCaRoot, "Issuer CA");
+            const service = serviceWith([
+                {
+                    entityId: "pins-root",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: notCaRoot },
+                    ],
+                },
+                {
+                    entityId: "lists-ca",
+                    services: [
+                        { serviceTypeIdentifier: ISSUANCE, cert: issuerCa },
+                    ],
+                },
+            ]);
+
+            await expect(
+                credentialMatch(
+                    service,
+                    [
+                        b64(await issuedBy(issuerCa, "Signer")),
+                        b64(issuerCa),
+                        b64(notCaRoot),
+                    ],
+                    { pinnedCertMode: "pathEnd" },
+                ),
+            ).resolves.toMatchObject({
+                entity: { entityId: "lists-ca" },
+                matchMode: "ca",
+            });
+        });
     });
 
     describe("issuance certificate listed by more than one entity", () => {
@@ -2356,7 +2853,7 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
      * certificates of a path with `revocation`.
      */
     function serviceListing(
-        listed: Cert,
+        listed: Cert | Cert[],
         revocation: CertificatePathRevocation,
     ) {
         const warn = vi.fn();
@@ -2366,12 +2863,10 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
                     entities: [
                         {
                             entityId: "pid-provider",
-                            services: [
-                                {
-                                    serviceTypeIdentifier: ISSUANCE,
-                                    certValue: b64(listed),
-                                },
-                            ],
+                            services: [listed].flat().map((cert) => ({
+                                serviceTypeIdentifier: ISSUANCE,
+                                certValue: b64(cert),
+                            })),
                         },
                     ],
                     discarded: [],
@@ -2501,6 +2996,40 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             const [cert, issuer] = revocation.checkRevocation.mock.calls[0];
             expect(cert.equal(signer.cert)).toBe(true);
             expect(issuer.equal(intermediate.cert)).toBe(true);
+        });
+
+        it("lets the list order alone decide whether a pinned signing certificate below a listed CA is checked", async () => {
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const pastCa = [b64(signer), b64(intermediate), b64(root)];
+
+            for (const { listed, revoked } of [
+                { listed: [intermediate, signer], revoked: true },
+                { listed: [signer, intermediate], revoked: false },
+            ]) {
+                // The unsigned x5chain of an mDOC can be cut or continued.
+                for (const x5c of [
+                    pastCa.slice(0, 1),
+                    pastCa.slice(0, 2),
+                    pastCa,
+                ]) {
+                    const { service } = serviceListing(
+                        listed,
+                        revocationOf([[signer, { isValid: false, revokedAt }]]),
+                    );
+                    await expect(
+                        service.validateChain(x5c, LOTE_SOURCE, strict),
+                    ).resolves.toMatchObject(
+                        revoked
+                            ? { verified: false, error: "certificate_revoked" }
+                            : { verified: true },
+                    );
+                }
+            }
         });
 
         it("checks each certificate below the listed one against the next", async () => {
