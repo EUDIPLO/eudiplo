@@ -320,6 +320,20 @@ A credential offer (`issuance:offer`) that names a webhook endpoint recorded
 for the presentation side alone answers the same `403` unless its caller has
 `presentation:manage`: the offer would make the endpoint one of issuance.
 
+In the Web Client, the pages of a trust list and of a federation trust anchor
+say it before you edit, when your roles let the page read the configurations
+of the side you do not manage: the details page and the form name that side,
+how many of its configurations use the resource and the missing role, and
+**Save Changes** says so instead of sending. The details page also lists those
+configurations. Without that read role, the details page says that a
+configuration it cannot see may use the resource, and the form of a stored
+resource keeps the refusal above its fields once a save was refused. A webhook
+endpoint's pages show the sides the endpoint is
+[recorded for](../reference/webhooks.md#sides-recorded-on-the-endpoint) and
+lock the actions for a caller without the role of one. What else uses the
+endpoint they cannot see: its details page keeps a refusal on screen, its form
+and the list show it once.
+
 ### Revoke access
 
 With the built-in server, EUDIPLO reads the client on every request: a token is

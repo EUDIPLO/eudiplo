@@ -734,6 +734,97 @@ describe('WebhookEndpointShowComponent', () => {
       'hook'
     );
   });
+
+  /** The 403 for an endpoint that a side the caller does not manage uses. */
+  const usedForPresentations = {
+    statusCode: 403,
+    errorCode: 'REFERENCED_BY_OTHER_SIDE',
+    code: 'REFERENCED_BY_OTHER_SIDE',
+    message:
+      'Webhook endpoint "hook" is used for presentations, so this also needs the role presentation:manage.',
+  };
+
+  it.each([
+    [
+      'delete',
+      'Failed to delete webhook endpoint',
+      (c: WebhookEndpointShowComponent) => c.deleteEndpoint(),
+    ],
+    ['resume', 'Failed to resume deliveries', (c: WebhookEndpointShowComponent) => c.resume()],
+    [
+      'rotateSigningSecret',
+      'Failed to generate a signing secret',
+      (c: WebhookEndpointShowComponent) => c.rotateSigningSecret(),
+    ],
+  ])(
+    'keeps the reason on the page when %s is refused because the other side uses the endpoint',
+    async (method, failed, act) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const { fixture, element, snackBar, navigate } = render({
+        getById: async () => endpoint as never,
+        [method]: vi.fn().mockRejectedValue(usedForPresentations),
+      });
+      await loaded(fixture);
+      // Nothing says so before: the page cannot look up which sessions and events use it.
+      expect(element.querySelector('app-restriction-notice p')).toBeNull();
+
+      act(fixture.componentInstance);
+      await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+      fixture.detectChanges();
+
+      expect(snackBar.open.mock.lastCall?.[0]).toBe(`${failed}: ${usedForPresentations.message}`);
+      expect(navigate).not.toHaveBeenCalled();
+      // The refusal holds for the other actions too, so it stays on the page.
+      const notice = element.querySelector('app-restriction-notice [role="status"] span');
+      expect(notice?.textContent?.trim()).toBe(usedForPresentations.message);
+    }
+  );
+
+  it('drops the notice once a change succeeds, since the caller manages that side now', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const rotateSigningSecret = vi
+      .fn()
+      .mockRejectedValueOnce(usedForPresentations)
+      .mockResolvedValue('whsec_new');
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.rotateSigningSecret();
+    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+    fixture.detectChanges();
+    expect(element.querySelector('app-restriction-notice [role="status"]')).not.toBeNull();
+
+    fixture.componentInstance.rotateSigningSecret();
+    await vi.waitFor(() => expect(rotateSigningSecret).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(element.querySelector('app-restriction-notice [role="status"]')).toBeNull();
+    });
+  });
+
+  it('shows no notice about another side after a change failed for another reason', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      delete: vi.fn().mockRejectedValue({ statusCode: 403, message: 'Forbidden resource' }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.deleteEndpoint();
+    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+    fixture.detectChanges();
+
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(
+      'Failed to delete webhook endpoint: Forbidden resource'
+    );
+    expect(element.querySelector('app-restriction-notice p')).toBeNull();
+  });
 });
 
 describe('WebhookEndpointShowComponent download button', () => {

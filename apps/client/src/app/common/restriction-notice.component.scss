@@ -1,0 +1,21 @@
+// Like the role lock notice: a restriction of the caller, not an error of the page
+.restriction-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--mat-sys-tertiary);
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-tertiary-container);
+  color: var(--mat-sys-on-tertiary-container);
+  font: var(--mat-sys-body-medium);
+
+  mat-icon {
+    flex: none;
+  }
+
+  span {
+    overflow-wrap: anywhere;
+  }
+}

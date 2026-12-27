@@ -2,6 +2,7 @@ import type { CredentialConfig, PresentationConfig } from '@eudiplo/sdk-core';
 
 import {
   credentialConfigReferencesTrustList,
+  issuanceConfigReferencesTrustList,
   presentationConfigReferencesTrustList,
   urlNamesTrustList,
 } from './trust-list-reference';
@@ -156,6 +157,59 @@ describe('presentationConfigReferencesTrustList', () => {
     expect(
       presentationConfigReferencesTrustList(
         { id: 'empty', dcql_query: {} } as PresentationConfig,
+        list
+      )
+    ).toBe(false);
+  });
+});
+
+describe('issuanceConfigReferencesTrustList', () => {
+  it('finds the list among the wallet provider trust lists, by ID or by URL', () => {
+    expect(
+      issuanceConfigReferencesTrustList(
+        { walletProviderTrustLists: [{ trustListId: ' membership-issuers ' }] },
+        list
+      )
+    ).toBe(true);
+    expect(
+      issuanceConfigReferencesTrustList(
+        { walletProviderTrustLists: [{ url: '<TENANT_URL>/trust-list/membership-issuers' }] },
+        list
+      )
+    ).toBe(true);
+  });
+
+  it('finds it among those of an authorization server', () => {
+    expect(
+      issuanceConfigReferencesTrustList(
+        {
+          walletProviderTrustLists: null,
+          authorizationServers: [
+            {},
+            { walletProviderTrustLists: [{ trustListId: 'membership-issuers' }] },
+          ],
+        },
+        list
+      )
+    ).toBe(true);
+  });
+
+  it('finds nothing without a configuration, without lists, or for another list', () => {
+    expect(issuanceConfigReferencesTrustList(undefined, list)).toBe(false);
+    expect(
+      issuanceConfigReferencesTrustList(
+        { walletProviderTrustLists: null, authorizationServers: null },
+        list
+      )
+    ).toBe(false);
+    expect(
+      issuanceConfigReferencesTrustList(
+        {
+          walletProviderTrustLists: [
+            { trustListId: 'membership-issuers-2' },
+            { url: 'https://other.example/issuers/other-tenant/trust-list/membership-issuers' },
+          ],
+        },
         list
       )
     ).toBe(false);

@@ -32,6 +32,7 @@ import {
 import { ConfigOwnershipDirective } from '../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../config-portability/config-ownership-notice.component';
 import { focusAfterRenderIfLost } from '../common/focus-if-lost.util';
+import { joinList } from '../utils/join-list';
 import { LoadErrorComponent } from '../common/load-error.component';
 import { showFieldsToFix } from '../common/field-to-fix.util';
 import { resetDefaultsTooltip, WAIT_FOR_CHANGE } from '../common/reset-defaults';
@@ -48,11 +49,6 @@ import { DocsLinkComponent } from '../docs/docs-link.component';
 
 /** Longest period the backend accepts: 100 years in seconds. */
 const MAX_RETENTION_SECONDS = 3153600000;
-
-/** "A", "A and B", "A, B and C". */
-function joinList(items: string[]): string {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
-}
 
 /** The retention fields that `null` resets to the instance default. */
 const RETENTION_FIELDS = [
