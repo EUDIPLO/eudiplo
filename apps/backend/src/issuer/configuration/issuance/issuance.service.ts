@@ -53,6 +53,7 @@ import {
 import { CredentialConfigService } from "../credentials/credential-config/credential-config.service.js";
 import type { PolicyIssuanceSettings } from "../issuance-policy/domain/issuance-policy.js";
 import { IssuancePolicyService } from "../issuance-policy/issuance-policy.service.js";
+import { authenticSourceKeyChainRefusal } from "./domain/authentic-source-key-chain.js";
 import {
     type IssuanceConfiguration as IssuanceConfig,
     IssuanceConfigurationNotFound,
@@ -73,6 +74,7 @@ import {
     ISSUANCE_CONFIG_REPOSITORY,
     type IssuanceConfigRepository,
 } from "./ports/issuance-config.repository.js";
+import type { AuthenticSourceConfig } from "./schemas/authentic-source.schema.js";
 import {
     IssuanceConfigSchema,
     unsupportedFederationOption,
@@ -503,6 +505,11 @@ export class IssuanceService {
             (filteredValue as Partial<IssuanceDto>).signedMetadata,
             existingConfig.signedMetadata,
         );
+        await this.assertAuthenticSourceKeyChains(
+            tenantId,
+            (filteredValue as Partial<IssuanceDto>).authenticSources,
+            existingConfig.authenticSources,
+        );
         // Only when this change sets authorizationServers, so other changes
         // are not refused for a reference the policy no longer grants; then
         // every server is checked, so a changed issuer is checked again.
@@ -640,6 +647,45 @@ export class IssuanceService {
         ]);
         const refusal = signedMetadataKeyChainRefusal(keyChainId, keyChain);
         if (refusal) throw new BadRequestException(refusal);
+    }
+
+    /**
+     * Refuses an `authenticSources[].keyChainId` that names no access key
+     * chain. Like `token.signingKeyId`, only values this change sets are
+     * checked; a stored one of another usage type signs no client assertion
+     * until it is fixed.
+     */
+    private async assertAuthenticSourceKeyChains(
+        tenantId: string,
+        sources: AuthenticSourceConfig[] | null | undefined,
+        stored: AuthenticSourceConfig[] | null | undefined,
+    ): Promise<void> {
+        const storedKeyChains = new Map(
+            (stored ?? []).map((source) => [source.id, source.keyChainId]),
+        );
+        const changed = (sources ?? []).filter(
+            (source) => storedKeyChains.get(source.id) !== source.keyChainId,
+        );
+        if (changed.length === 0) return;
+        const keyChains = new Map(
+            (
+                await this.keyChainService.getEntities(
+                    tenantId,
+                    changed.map((source) => source.keyChainId),
+                )
+            ).map((keyChain) => [keyChain.id, keyChain]),
+        );
+        for (const { id, keyChainId } of changed) {
+            const refusal = authenticSourceKeyChainRefusal(
+                keyChainId,
+                keyChains.get(keyChainId),
+            );
+            if (refusal) {
+                throw new BadRequestException(
+                    `Authentic source '${id}': ${refusal}`,
+                );
+            }
+        }
     }
 
     private sanitizeIssuanceConfigForLog(

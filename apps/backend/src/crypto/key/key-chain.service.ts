@@ -1437,11 +1437,6 @@ export class KeyChainService {
         return [...keys.values()];
     }
 
-    async getActiveCertificate(tenantId: string, id: string): Promise<string> {
-        const keyChain = await this.getEntity(tenantId, id);
-        return keyChain.activeCertificate;
-    }
-
     // ─────────────────────────────────────────────────────────
     // SIGNING OPERATIONS — delegated to KeyChainSigningService
     // ─────────────────────────────────────────────────────────

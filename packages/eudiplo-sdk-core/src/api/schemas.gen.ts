@@ -16599,7 +16599,7 @@ export const AuthenticSourceDtoSchema = {
         keyChainId: {
             type: 'string',
             minLength: 1,
-            description: 'Key chain whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server.'
+            description: 'ID of a key chain with usage type "access" whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server.'
         },
         sendCertificate: {
             type: 'boolean',

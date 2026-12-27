@@ -143,8 +143,9 @@
           <h2 id="ttl-heading">JWT Time-to-Live (TTL)</h2>
           <p>
             How long verifiers can cache the status list JWT before fetching a fresh copy. The JWT
-            will include <code>exp</code> and <code>ttl</code> claims per RFC 9528. Leave empty to
-            use the global default that the operator of this instance sets with STATUS_TTL.
+            will include <code>exp</code> and <code>ttl</code> claims per the Token Status List
+            specification, Section 5.1. Leave empty to use the global default that the operator of
+            this instance sets with STATUS_TTL.
           </p>
         </div>
         <mat-card appearance="outlined">
@@ -260,11 +261,13 @@
         <div class="section-intro">
           <h2 id="aggregation-heading">Status List Aggregation</h2>
           <p>
-            Per RFC 9528 Section 9, status list aggregation enables verifiers to pre-fetch all
-            status lists for offline validation. When enabled, each status list JWT includes an
-            <code>aggregation_uri</code> pointing to an endpoint that returns all status list URIs.
-            Without a choice, the global default that the operator of this instance sets with
-            STATUS_ENABLE_AGGREGATION applies.
+            Status list aggregation (Token Status List specification, Section 9) enables verifiers
+            to pre-fetch all status lists for offline validation. When enabled, each status list JWT
+            includes an <code>aggregation_uri</code> pointing to a public endpoint that returns all
+            status list URIs, and the metadata of the built-in authorization server names it. When
+            disabled, the endpoint is no longer advertised but still answers. Without a choice, the
+            global default that the operator of this instance sets with STATUS_ENABLE_AGGREGATION
+            applies.
           </p>
         </div>
         <mat-card appearance="outlined">
@@ -306,7 +309,7 @@
                     <span>
                       <strong>{{ aggregationLabel(false) }}</strong>
                       <span class="option-description">
-                        Verifiers must fetch each status list individually
+                        Status list JWTs carry no aggregation_uri; the endpoint still answers
                       </span>
                     </span>
                   </span>

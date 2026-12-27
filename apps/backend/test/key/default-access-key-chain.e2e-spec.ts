@@ -6,13 +6,16 @@ import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import request from "supertest";
 import type { App } from "supertest/types";
+import type { Repository } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
 import { KeyUsageType } from "../../src/crypto/key/types/key-usage-type.js";
+import { IssuanceConfig } from "../../src/issuer/configuration/issuance/entities/issuance-config.entity.js";
 import type {
     ConfigBundle,
     ConfigImportPlan,
@@ -450,6 +453,39 @@ describe("default access key chain in configuration imports", () => {
                 (issue) => issue.code === "KEY_CHAIN_USAGE_MISMATCH",
             ),
         ).toEqual([]);
+
+        // A value stored before the check only warns, for the same server.
+        const configs = app.get<Repository<IssuanceConfig>>(
+            getRepositoryToken(IssuanceConfig),
+        );
+        const store = (id: string) =>
+            configs.save({
+                tenantId: tenant,
+                authorizationServers: [
+                    {
+                        type: "built-in",
+                        id,
+                        token: { signingKeyId: attestation },
+                    },
+                ] as never,
+            });
+        const mismatches = (result: ConfigImportPlan) =>
+            result.issues
+                .filter((issue) => issue.code === "KEY_CHAIN_USAGE_MISMATCH")
+                .map((issue) => issue.severity);
+        expect(await configs.existsBy({ tenantId: tenant })).toBe(false);
+        try {
+            await store("issuer-built-in");
+            const unchanged = await plan(issuance(attestation));
+            expect(mismatches(unchanged)).toEqual(["warning"]);
+            expect(unchanged.applicable).toBe(true);
+            await store("other");
+            expect(mismatches(await plan(issuance(attestation)))).toEqual([
+                "error",
+            ]);
+        } finally {
+            await configs.delete({ tenantId: tenant });
+        }
     });
 
     test("accepts only a CA-issued access key chain as signedMetadata.keyChainId", async () => {
@@ -537,6 +573,130 @@ describe("default access key chain in configuration imports", () => {
         ).toEqual([
             expect.objectContaining({ code: "KEY_CHAIN_CERTIFICATE_REFUSED" }),
         ]);
+    });
+
+    test("accepts only an access key chain as authenticSources[].keyChainId", async () => {
+        const spec = (keyChainId: string, sourceId = "registry") => ({
+            authorizationServers: [{ type: "built-in", id: "issuer-built-in" }],
+            authenticSources: [
+                {
+                    type: "etsi-119478",
+                    id: sourceId,
+                    issuer: "https://as.registry.example",
+                    authorizationEndpoint:
+                        "https://as.registry.example/authorize",
+                    tokenEndpoint: "https://as.registry.example/token",
+                    jwksUri: "https://as.registry.example/jwks",
+                    retrieveEndpoint: "https://asip.registry.example/retrieve",
+                    clientId: "eudiplo",
+                    keyChainId,
+                    holderBinding: {
+                        fields: [
+                            {
+                                presented: ["family_name"],
+                                source: ["family_name"],
+                            },
+                        ],
+                    },
+                },
+            ],
+        });
+        const issuance = (
+            keyChainId: string,
+            keyChains: Array<Record<string, any>> = [],
+            sourceId?: string,
+        ) =>
+            bundleOf([
+                ...keyChains.map((keyChain) => ({
+                    kind: "KeyChain" as const,
+                    spec: keyChain,
+                })),
+                { kind: "IssuanceConfig", spec: spec(keyChainId, sourceId) },
+            ]);
+        const path = "/spec/authenticSources/0/keyChainId";
+        const refusals = (result: ConfigImportPlan) =>
+            result.issues.filter((issue) => issue.path === path);
+        const mismatch = (severity: string) =>
+            expect.objectContaining({
+                severity,
+                code: "KEY_CHAIN_USAGE_MISMATCH",
+                resource: { kind: "IssuanceConfig", id: "issuance" },
+            });
+        const save = (keyChainId: string) =>
+            api()
+                .post("/issuer/config")
+                .set("Authorization", auth)
+                .send(spec(keyChainId));
+
+        for (const keyChainId of [attestation, authorizationServer]) {
+            const refused = await save(keyChainId).expect(400);
+            expect(refused.body.message).toContain(
+                'authenticSources[].keyChainId needs a key chain with usage type "access"',
+            );
+            const wrong = await plan(issuance(keyChainId));
+            expect(wrong.applicable).toBe(false);
+            expect(refusals(wrong)).toEqual([mismatch("error")]);
+            // The import refuses what the plan refuses.
+            await api()
+                .post(
+                    `/config-bundles/import?mode=upsert&planFingerprint=${wrong.planFingerprint}`,
+                )
+                .set("Authorization", auth)
+                .send(issuance(keyChainId))
+                .expect(400)
+                .expect((response) =>
+                    expect(response.body.code).toBe("CONFIG_APPLY_BLOCKED"),
+                );
+        }
+        expect(refusals(await plan(issuance("missing")))).toEqual([
+            expect.objectContaining({ code: "MISSING_RESOURCE_REFERENCE" }),
+        ]);
+        await save("missing").expect(400);
+
+        // The usage type of a key chain in the same bundle.
+        const bundledAccess = fixtureKeyChainSpec("access");
+        const bundledAttestation = fixtureKeyChainSpec("attestation");
+        expect(
+            refusals(await plan(issuance(bundledAccess.id, [bundledAccess]))),
+        ).toEqual([]);
+        expect(
+            refusals(
+                await plan(
+                    issuance(bundledAttestation.id, [bundledAttestation]),
+                ),
+            ),
+        ).toEqual([mismatch("error")]);
+
+        await save(access).expect(201);
+        expect(refusals(await plan(issuance(access)))).toEqual([]);
+
+        // A value stored before the check only warns, and can be saved again.
+        const configs = app.get<Repository<IssuanceConfig>>(
+            getRepositoryToken(IssuanceConfig),
+        );
+        try {
+            await configs.update(
+                { tenantId: tenant },
+                {
+                    authenticSources: spec(attestation)
+                        .authenticSources as never,
+                },
+            );
+            const unchanged = await plan(issuance(attestation));
+            expect(refusals(unchanged)).toEqual([mismatch("warning")]);
+            expect(unchanged.applicable).toBe(true);
+            await save(attestation).expect(201);
+            // Another source cannot take the stored key chain.
+            const taken = await plan(issuance(attestation, [], "tax"));
+            expect(taken.applicable).toBe(false);
+            expect(refusals(taken)).toEqual([mismatch("error")]);
+        } finally {
+            await api()
+                .post("/issuer/config")
+                .set("Authorization", auth)
+                .send({ authenticSources: null })
+                .expect(201);
+        }
     });
 
     test("sets the default from key-chain-defaults.json and removes it with an empty one", async () => {

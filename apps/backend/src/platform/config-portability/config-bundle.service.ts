@@ -73,6 +73,7 @@ import { KmsKeyOwnershipService } from "../../crypto/key/kms/kms-key-ownership.s
 import { KmsTenantConfigService } from "../../crypto/key/kms/kms-tenant-config.service.js";
 import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
+import { authenticSourceKeyChainUsageRefusal } from "../../issuer/configuration/issuance/domain/authentic-source-key-chain.js";
 import { withoutRemovedChainedVp } from "../../issuer/configuration/issuance/domain/removed-authorization-servers.js";
 import {
     signedMetadataKeyChainRefusal,
@@ -2075,14 +2076,15 @@ export class ConfigBundleService {
 
     /**
      * The `token.signingKeyId` of each authorization server must name a key
-     * chain with usage type `authorizationServer`, else its token requests fail
-     * after the import. A missing key chain is reported as a missing
-     * reference. Like the API, the plan does not refuse a value the stored
-     * configuration already has, so an unchanged folder from before the
-     * check does not block the tenant's import; it warns instead, as that
-     * authorization server's token requests fail.
+     * chain with usage type `authorizationServer`, and the `keyChainId` of
+     * each authentic source one with usage type `access`, else the token
+     * requests of that server or the sign-in at that source fail after the
+     * import. A missing key chain is reported as a missing reference. Like
+     * the API, the plan does not refuse a value the stored configuration
+     * already has, so an unchanged folder from before the check does not
+     * block the tenant's import; it warns instead, as the requests fail.
      */
-    private async checkAuthorizationServerKeyChains(
+    private async checkIssuanceKeyChainUsages(
         tenantId: string,
         documents: ConfigDocument[],
         availableKeyChains: Set<string> | undefined,
@@ -2090,9 +2092,9 @@ export class ConfigBundleService {
         const named = documents
             .filter((document) => document.kind === "IssuanceConfig")
             .flatMap((document) =>
-                tokenSigningKeyIds(document.spec).map((server) => ({
+                issuanceKeyChainReferences(document.spec).map((reference) => ({
                     document,
-                    ...server,
+                    ...reference,
                 })),
             )
             .filter(({ keyChainId }) => availableKeyChains?.has(keyChainId));
@@ -2101,15 +2103,18 @@ export class ConfigBundleService {
             this.issuanceConfigs
                 .findOne({
                     where: { tenantId },
-                    select: { tenantId: true, authorizationServers: true },
+                    select: {
+                        tenantId: true,
+                        authorizationServers: true,
+                        authenticSources: true,
+                    },
                 })
                 .then(
                     (config) =>
                         new Map(
-                            tokenSigningKeyIds(config).map((server) => [
-                                server.serverId,
-                                server.keyChainId,
-                            ]),
+                            issuanceKeyChainReferences(config).map(
+                                ({ owner, keyChainId }) => [owner, keyChainId],
+                            ),
                         ),
                 ),
             Promise.all(
@@ -2120,22 +2125,19 @@ export class ConfigBundleService {
         ]);
         return named.flatMap(
             (
-                { document, index, serverId, keyChainId },
+                { document, owner, path, keyChainId, usageRefusal },
                 position,
             ): ConfigMigrationIssue[] => {
-                const refusal = authorizationServerKeyChainUsageRefusal(
-                    keyChainId,
-                    usageTypes[position],
-                );
+                const refusal = usageRefusal(keyChainId, usageTypes[position]);
                 if (!refusal) return [];
-                // A stored value does not block the import, but its token
-                // requests fail until it is changed.
-                const unchanged = stored.get(serverId) === keyChainId;
+                // A stored value does not block the import, but its requests
+                // fail until it is changed.
+                const unchanged = stored.get(owner) === keyChainId;
                 return [
                     {
                         severity: unchanged ? "warning" : "error",
                         code: "KEY_CHAIN_USAGE_MISMATCH",
-                        path: `/spec/authorizationServers/${index}/token/signingKeyId`,
+                        path,
                         message: refusal,
                         resource: {
                             kind: document.kind,
@@ -2682,7 +2684,7 @@ export class ConfigBundleService {
                 written,
                 available.get("KeyChain"),
             )),
-            ...(await this.checkAuthorizationServerKeyChains(
+            ...(await this.checkIssuanceKeyChainUsages(
                 tenantId,
                 written,
                 available.get("KeyChain"),
@@ -4309,20 +4311,63 @@ function signedMetadataKeyChainId(spec: unknown): string | undefined {
         : undefined;
 }
 
+/** A key chain an issuance configuration names, with the check of its usage type. */
+interface IssuanceKeyChainReference {
+    /** The authorization server or authentic source that names it. */
+    owner: string;
+    path: string;
+    keyChainId: string;
+    usageRefusal: (
+        keyChainId: string,
+        usageType: unknown,
+    ) => string | undefined;
+}
+
 /**
- * The `token.signingKeyId` of each authorization server of an issuance
- * configuration spec or entity, with the server's position and ID.
+ * The `token.signingKeyId` of each authorization server and the `keyChainId`
+ * of each authentic source of an issuance configuration spec or entity.
  */
-function tokenSigningKeyIds(
+function issuanceKeyChainReferences(
     spec: unknown,
-): { index: number; serverId: unknown; keyChainId: string }[] {
-    const servers = (spec as { authorizationServers?: unknown } | null)
-        ?.authorizationServers;
-    if (!Array.isArray(servers)) return [];
-    return servers.flatMap((server, index) => {
-        const keyChainId = server?.token?.signingKeyId;
-        return typeof keyChainId === "string"
-            ? [{ index, serverId: server?.id, keyChainId }]
-            : [];
-    });
+): IssuanceKeyChainReference[] {
+    const { authorizationServers, authenticSources } = (spec ?? {}) as {
+        authorizationServers?: unknown;
+        authenticSources?: unknown;
+    };
+    const references = (
+        field: string,
+        entries: unknown,
+        keyChainPath: string,
+        keyChainIdOf: (entry: any) => unknown,
+        usageRefusal: IssuanceKeyChainReference["usageRefusal"],
+    ): IssuanceKeyChainReference[] =>
+        (Array.isArray(entries) ? entries : []).flatMap((entry, index) => {
+            const keyChainId = keyChainIdOf(entry);
+            return typeof keyChainId === "string"
+                ? [
+                      {
+                          owner: JSON.stringify([field, entry.id]),
+                          path: `/spec/${field}/${index}/${keyChainPath}`,
+                          keyChainId,
+                          usageRefusal,
+                      },
+                  ]
+                : [];
+        });
+    return [
+        ...references(
+            "authorizationServers",
+            authorizationServers,
+            "token/signingKeyId",
+            (server) => server?.token?.signingKeyId,
+            authorizationServerKeyChainUsageRefusal,
+        ),
+        ...references(
+            "authenticSources",
+            authenticSources,
+            "keyChainId",
+            (source) => source?.keyChainId,
+            authenticSourceKeyChainUsageRefusal,
+        ),
+    ];
 }
