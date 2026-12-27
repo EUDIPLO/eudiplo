@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
 import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
+import { effectiveRoles, Role } from "../../../auth/roles/role.enum.js";
 import type { TokenPayload } from "../../../auth/token.decorator.js";
 import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
 import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import type { ConfigurationSide } from "../../../shared/domain/configuration-side.js";
+import { ConflictError } from "../../../shared/domain/conflict-error.js";
 import { AttributeProviderService } from "../attribute-provider/attribute-provider.service.js";
+import { WebhookEndpointKeptForOtherSide } from "./application/webhook-endpoint-sides.js";
 import { WebhookEndpointService } from "./webhook-endpoint.service.js";
 
 const token = { client: { clientId: "admin" } } as TokenPayload;
@@ -50,6 +54,9 @@ describe.each([
             references: { find: vi.fn().mockResolvedValue([]) },
             secrets,
             secretValues: new SecretFieldValues(secretStore.repo, secrets),
+            // Webhook endpoints only: the sides they are kept for.
+            sides: { claim: vi.fn() },
+            offerUse: { isMarked: vi.fn().mockResolvedValue(false) },
         }) as WebhookEndpointService;
         vi.spyOn(instance, "getById").mockResolvedValue(existing);
         return { instance, record };
@@ -347,5 +354,290 @@ describe.each([
             );
             expect(repo.deleteForTenant).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe("WebhookEndpointService recorded sides", () => {
+    const stored = {
+        id: "e",
+        tenantId: "t",
+        name: "Endpoint",
+        url: "https://endpoint.example",
+        description: null,
+        auth: { type: "none" as const },
+        sides: [] as ConfigurationSide[],
+    };
+    const fresh = { ...stored, id: "new", sides: undefined };
+    const caller = (...roles: Role[]) =>
+        ({
+            client: { clientId: "caller" },
+            roles: effectiveRoles(roles),
+        }) as unknown as TokenPayload;
+    const issuer = caller(Role.Issuances);
+
+    function service(marked = false) {
+        const secrets = new SecretReferences();
+        const instance = Object.assign(
+            Object.create(WebhookEndpointService.prototype),
+            {
+                repo: {
+                    findForTenant: vi.fn(async (_t: string, id: string) =>
+                        id === stored.id ? stored : null,
+                    ),
+                    existsForTenant: vi.fn(
+                        async (_t: string, id: string) => id === stored.id,
+                    ),
+                    create: vi.fn(async (value) => value),
+                    save: vi.fn(async (value) => value),
+                    deleteForTenant: vi.fn(),
+                },
+                tenantActionLogService: { record: vi.fn() },
+                outboundUrlPolicyService: { assertSafeUrl: vi.fn() },
+                secrets,
+                secretValues: new SecretFieldValues(
+                    memorySecretStore().repo,
+                    secrets,
+                ),
+                sides: { claim: vi.fn() },
+                offerUse: { isMarked: vi.fn().mockResolvedValue(marked) },
+            },
+        ) as WebhookEndpointService;
+        const internals = instance as unknown as {
+            repo: Record<
+                "create" | "save" | "deleteForTenant",
+                ReturnType<typeof vi.fn>
+            >;
+            sides: { claim: ReturnType<typeof vi.fn> };
+            tenantActionLogService: { record: ReturnType<typeof vi.fn> };
+            outboundUrlPolicyService: { assertSafeUrl: unknown };
+            configImportService: unknown;
+            importForTenant(tenantId: string): Promise<void>;
+        };
+        return { instance, internals };
+    }
+
+    it.each([
+        ["issuance:manage alone", [Role.Issuances], ["issuance"]],
+        ["presentation:manage alone", [Role.Presentations], ["presentation"]],
+        ["both manage roles", [Role.Issuances, Role.Presentations], []],
+        ["tenant:admin", [Role.TenantAdmin], []],
+    ] as [string, Role[], ConfigurationSide[]][])(
+        "records the side of a creator with %s",
+        async (_name, roles, sides) => {
+            const { instance, internals } = service();
+
+            await instance.create("t", fresh, caller(...roles));
+
+            expect(internals.repo.create).toHaveBeenCalledWith(
+                expect.objectContaining({ id: "new", sides }),
+            );
+        },
+    );
+
+    it("names the recorded sides in the entries of a creation and a deletion", async () => {
+        const { instance, internals } = service();
+        internals.repo.create.mockImplementation(async (data) => data);
+        internals.repo.deleteForTenant = vi.fn();
+        vi.spyOn(instance, "getById").mockResolvedValue({
+            ...stored,
+            sides: ["presentation"],
+        } as never);
+
+        await instance.create("t", fresh, issuer);
+        await instance.delete("t", "e", caller(Role.Presentations));
+
+        const [created, deleted] =
+            internals.tenantActionLogService.record.mock.calls.map(
+                ([entry]) => entry,
+            );
+        expect(created).toMatchObject({
+            actionType: "webhook_endpoint_created",
+            after: { id: "new", sides: ["issuance"] },
+        });
+        expect(created.changedFields).toContain("sides");
+        expect(deleted).toMatchObject({
+            actionType: "webhook_endpoint_deleted",
+            before: { id: "e", sides: ["presentation"] },
+        });
+    });
+
+    it("records no side for an endpoint that no API caller creates", async () => {
+        const { instance, internals } = service();
+
+        await instance.create("t", fresh);
+
+        expect(internals.repo.create).toHaveBeenCalledWith(
+            expect.objectContaining({ sides: [] }),
+        );
+    });
+
+    it.each([
+        ["both manage roles", [Role.Issuances, Role.Presentations]],
+        ["issuance:manage alone", [Role.Issuances]],
+    ] as [string, Role[]][])(
+        "keeps an endpoint created under an ID that offers named for issuance, with %s",
+        async (_name, roles) => {
+            const { instance, internals } = service(true);
+
+            await instance.create("t", fresh, caller(...roles));
+
+            expect(internals.repo.create).toHaveBeenCalledWith(
+                expect.objectContaining({ sides: ["issuance"] }),
+            );
+        },
+    );
+
+    it("records the side of a caller that manages one side alone on the endpoint it changes, before the change", async () => {
+        const { instance, internals } = service();
+
+        await instance.update("t", "e", { name: "Renamed" }, issuer, {
+            requestId: "request-1",
+        });
+
+        expect(internals.sides.claim).toHaveBeenCalledExactlyOnceWith(
+            "t",
+            "e",
+            "issuance",
+            {
+                manages: ["issuance"],
+                actor: expect.objectContaining({
+                    type: "client",
+                    id: "caller",
+                }),
+                requestId: "request-1",
+            },
+        );
+        expect(internals.sides.claim.mock.invocationCallOrder[0]).toBeLessThan(
+            internals.repo.save.mock.invocationCallOrder[0],
+        );
+    });
+
+    it.each([
+        [
+            "a caller that manages both sides",
+            (s: WebhookEndpointService) =>
+                s.update(
+                    "t",
+                    "e",
+                    { name: "Renamed" },
+                    caller(Role.Issuances, Role.Presentations),
+                ),
+        ],
+        [
+            "a request that changes nothing",
+            (s: WebhookEndpointService) =>
+                s.update("t", "e", { name: stored.name }, issuer),
+        ],
+        [
+            "a change that no API caller makes",
+            (s: WebhookEndpointService) =>
+                s.update("t", "e", { name: "Renamed" }),
+        ],
+    ])("records no side for %s", async (_name, change) => {
+        const { instance, internals } = service();
+
+        await change(instance);
+
+        expect(internals.sides.claim).not.toHaveBeenCalled();
+        expect(internals.repo.save).toHaveBeenCalled();
+    });
+
+    it("records no side for a change that its address check refuses", async () => {
+        const { instance, internals } = service();
+        internals.outboundUrlPolicyService.assertSafeUrl = vi.fn(async () => {
+            throw new Error("refused address");
+        });
+
+        await expect(
+            instance.update(
+                "t",
+                "e",
+                { url: "https://internal.example" },
+                issuer,
+            ),
+        ).rejects.toThrow("refused address");
+
+        expect(internals.sides.claim).not.toHaveBeenCalled();
+        expect(internals.repo.save).not.toHaveBeenCalled();
+    });
+
+    it("passes on the conflict of an endpoint that kept changing, and changes nothing", async () => {
+        const { instance, internals } = service();
+        const conflict = new ConflictError("changed meanwhile");
+        internals.sides.claim.mockRejectedValue(conflict);
+
+        await expect(
+            instance.update("t", "e", { name: "Renamed" }, issuer),
+        ).rejects.toBe(conflict);
+        expect(internals.repo.save).not.toHaveBeenCalled();
+    });
+
+    it("leaves the sides out of the entry of a change, which has an entry of its own for them", async () => {
+        const { instance, internals } = service();
+        internals.repo.save.mockResolvedValue({
+            ...stored,
+            name: "Renamed",
+            sides: ["issuance"],
+        });
+
+        await instance.update("t", "e", { name: "Renamed" }, issuer);
+
+        const entry = internals.tenantActionLogService.record.mock.calls[0][0];
+        expect(entry.changedFields).toEqual(["name"]);
+        expect(entry.before).not.toHaveProperty("sides");
+        expect(entry.after).not.toHaveProperty("sides");
+    });
+
+    it("answers 403 and changes nothing when the other side was recorded since the caller was checked", async () => {
+        const { instance, internals } = service();
+        internals.sides.claim.mockRejectedValue(
+            new WebhookEndpointKeptForOtherSide("e", "presentation"),
+        );
+
+        await expect(
+            instance.update("t", "e", { name: "Renamed" }, issuer),
+        ).rejects.toMatchObject({
+            status: 403,
+            response: {
+                errorCode: "REFERENCED_BY_OTHER_SIDE",
+                message:
+                    'Webhook endpoint "e" is used for presentations, so this also needs the role presentation:manage.',
+            },
+        });
+        expect(internals.repo.save).not.toHaveBeenCalled();
+    });
+
+    it("keeps the recorded sides of an endpoint that a folder file replaces", async () => {
+        const { instance, internals } = service();
+        const importConfigsForTenant = vi.fn();
+        internals.configImportService = { importConfigsForTenant };
+        vi.spyOn(instance, "getById").mockResolvedValue({
+            ...stored,
+            sides: ["presentation"],
+        } as never);
+        (
+            internals.repo as unknown as {
+                findForTenant: ReturnType<typeof vi.fn>;
+            }
+        ).findForTenant.mockResolvedValue({
+            ...stored,
+            sides: ["presentation"],
+        });
+        await internals.importForTenant("t");
+        const { deleteExisting, processItem } =
+            importConfigsForTenant.mock.calls[0][1];
+        const file = { ...stored, sides: undefined };
+
+        await deleteExisting("t", file);
+        (
+            internals.repo as unknown as {
+                existsForTenant: ReturnType<typeof vi.fn>;
+            }
+        ).existsForTenant.mockResolvedValue(false);
+        await processItem("t", file);
+
+        expect(internals.repo.create).toHaveBeenCalledWith(
+            expect.objectContaining({ id: "e", sides: ["presentation"] }),
+        );
     });
 });

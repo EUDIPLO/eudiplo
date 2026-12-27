@@ -119,7 +119,7 @@
               <span class="row-actions">
                 <a
                   matIconButton
-                  [appRequiresRole]="writeRoles"
+                  [appRequiresRole]="rolesToChange(endpoint)"
                   [routerLink]="endpoint.id | itemRoute: 'edit'"
                   appConfigManaged
                   managedKind="WebhookEndpoint"
@@ -135,7 +135,7 @@
                   (click)="deleteEndpoint(endpoint)"
                   [disabled]="deleting.has(endpoint.id)"
                   disabledInteractive
-                  [appRequiresRole]="writeRoles"
+                  [appRequiresRole]="rolesToChange(endpoint)"
                   appConfigManaged
                   managedKind="WebhookEndpoint"
                   [managedResourceId]="endpoint.id"

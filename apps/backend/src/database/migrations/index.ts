@@ -121,3 +121,4 @@ export { AddSessionRequestedConfigurationIds1790300000000 } from "./179030000000
 export { AddWebhookEndpointOfferUse1790400000000 } from "./1790400000000-AddWebhookEndpointOfferUse.js";
 export { CanonicalLegalHoldSessionIds1790410000000 } from "./1790410000000-CanonicalLegalHoldSessionIds.js";
 export { SeparateFormerTenants1790420000000 } from "./1790420000000-SeparateFormerTenants.js";
+export { AddWebhookEndpointSides1790500000000 } from "./1790500000000-AddWebhookEndpointSides.js";

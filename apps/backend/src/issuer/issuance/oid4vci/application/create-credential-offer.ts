@@ -6,9 +6,13 @@ import type { CreateSession } from "../../../../session/application/create-sessi
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
 import type { IssuanceConfigRepository } from "../../../configuration/issuance/ports/issuance-config.repository.js";
-import type { WebhookEndpointOfferUse } from "../../../configuration/webhook-endpoint/ports/webhook-endpoint-offer-use.js";
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
+import { actorKey } from "../domain/deferred-approval.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
+import type {
+    IssuanceWebhookEndpoints,
+    OfferCreator,
+} from "../ports/issuance-webhook-endpoints.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
 import type { ResolveSessionCredentialConfigVersions } from "./resolve-session-credential-config-versions.js";
 import type { ResolveSessionCredentialLifetimes } from "./resolve-session-credential-lifetimes.js";
@@ -41,17 +45,22 @@ export class CreateCredentialOffer {
             ResolveSessionCredentialConfigVersions,
             "execute"
         >,
-        private readonly webhookEndpointUse: Pick<
-            WebhookEndpointOfferUse,
-            "mark"
+        private readonly endpoints: Pick<
+            IssuanceWebhookEndpoints,
+            "claimForOffer"
         >,
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
+    /**
+     * @throws WebhookEndpointOfOtherSide when the offer names a webhook
+     * endpoint that is recorded for the presentation side alone and
+     * `creator` does not manage that side
+     */
     async execute(
         tenantId: string,
         request: SessionOfferRequest,
-        /** Who creates the offer: `user:<subject>` or `client:<client ID>`. */
-        createdBy?: string,
+        /** Who creates the offer, with the sides they manage. */
+        creator: OfferCreator,
     ): Promise<{ session: string; uri: string }> {
         // Disabled configurations are refused before anything is stored.
         const credentialConfigVersions =
@@ -108,13 +117,15 @@ export class CreateCredentialOffer {
             request.credentialLifetimeSeconds,
         );
         // Before the session exists: from now on the endpoint belongs to
-        // issuance, also once the session is deleted. An ID without an
-        // endpoint is not marked; the session protects it while it is
-        // stored, and sealing a refresh token marks it or leaves it out.
+        // issuance, also once the session is deleted. Last before the
+        // session: a refused offer stores nothing. An ID without an
+        // endpoint is not kept; the session protects it while it is
+        // stored, and sealing a refresh token keeps it or leaves it out.
         if (request.webhookEndpointId) {
-            await this.webhookEndpointUse.mark(
+            await this.endpoints.claimForOffer(
                 tenantId,
                 request.webhookEndpointId,
+                creator,
             );
         }
         const session = await this.sessions.execute({
@@ -127,7 +138,8 @@ export class CreateCredentialOffer {
             ...(credentialLifetimes ? { credentialLifetimes } : {}),
             credentialConfigVersions,
             reference: request.reference,
-            createdBy,
+            // `user:<subject>` or `client:<client ID>`.
+            createdBy: actorKey(creator.actor) ?? undefined,
             // The offer carries the code; the lookup column only its hash.
             authorization_code:
                 authorizationCode && hashAuthorizationCode(authorizationCode),

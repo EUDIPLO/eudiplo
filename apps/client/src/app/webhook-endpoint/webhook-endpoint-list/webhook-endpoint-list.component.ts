@@ -20,13 +20,14 @@ import { BaseAsyncListComponent } from '../../common/base-async-list.component';
 import { focusRowAfterRemoval } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
-import { JwtService } from '../../services/jwt.service';
+import { JwtService, type Role } from '../../services/jwt.service';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { rolesToChangeEndpoint } from '../webhook-endpoint-sides';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
@@ -68,6 +69,7 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
   private pausedGeneration = 0;
   /** Whether the caller may change webhook endpoints; read once instead of per row. */
   readonly canManage: boolean;
+  private readonly hasRole: (role: Role) => boolean;
 
   /** Takes the focus after a delete removed the last row. */
   @ViewChild('listHeading') private readonly heading?: ElementRef<HTMLElement>;
@@ -79,7 +81,13 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
     jwtService: JwtService
   ) {
     super();
+    this.hasRole = (role) => jwtService.hasRole(role);
     this.canManage = jwtService.hasRole(SHARED_WRITE_ROLES);
+  }
+
+  /** The roles that allow changing this endpoint, which a recorded side narrows. */
+  rolesToChange(endpoint: WebhookEndpointEntity): readonly Role[] {
+    return rolesToChangeEndpoint(endpoint, this.hasRole);
   }
 
   get endpoints(): WebhookEndpointEntity[] {

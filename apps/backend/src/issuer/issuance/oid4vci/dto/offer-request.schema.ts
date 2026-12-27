@@ -100,7 +100,7 @@ export const OfferRequestSchema = z
             .string()
             .optional()
             .describe(
-                "Webhook endpoint that receives the wallet's notification events for this offer.",
+                "Webhook endpoint that receives the wallet's notification events for this offer. Naming an endpoint records the issuance side on it (`sides` of the endpoint); an endpoint recorded for the presentation side alone needs presentation:manage as well.",
             ),
         offerLifetimeSeconds: z.coerce
             .number()
