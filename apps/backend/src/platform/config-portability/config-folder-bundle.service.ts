@@ -143,7 +143,11 @@ export class ConfigFolderBundleService {
             throw error;
         }
         this.warnGeneratedSecrets(tenantId, plan.generatedSecrets);
-        for (const issue of (plan.issues ?? []).filter(isRetiredConfigIssue)) {
+        for (const issue of (plan.issues ?? []).filter(
+            (issue) =>
+                isRetiredConfigIssue(issue) ||
+                issue.code === "WALLET_UNIT_NOT_FOLLOWED",
+        )) {
             this.logger.warn(`[${tenantId}] ${issue.message}`);
         }
         for (const item of plan.items) {

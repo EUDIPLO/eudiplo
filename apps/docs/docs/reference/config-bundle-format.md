@@ -51,7 +51,9 @@ required inputs of TrustList v3; one with `scheme` or `profile`, as the export
 of 11.0 writes it, becomes v3; a webhook endpoint file with `events` becomes
 v2 and one whose API key names a secret (`secretRef`) v3; an attribute
 provider file whose API key names a secret becomes v2; an issuance configuration file
-whose upstream client secret names a secret becomes v8. The upgrade leaves a bare `kms.json` as it is.
+whose upstream client secret names a secret becomes v8; a credential
+configuration file with `revokeWithWalletUnit` but without
+`config.keyAttestationsRequired` becomes v13. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -72,7 +74,7 @@ rejects versions newer than its own.
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 11              | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 12              |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 13              |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 3               |           |
@@ -337,6 +339,16 @@ object) carry the SD-JWT VC `display` and `claims` and the EUDI Wallet TS12
 The v11 to v12 step changes nothing, and `eudiplo config upgrade` wraps a bare
 credential configuration file whose `vct` object has one of these members as
 v12. Earlier versions cannot read v12 files.
+
+**CredentialConfig v13**, with EUDIPLO 12.0, allows `revokeWithWalletUnit`
+without `config.keyAttestationsRequired`: a wallet attestation required by the
+built-in authorization server can name the wallet unit instead
+([Revoke credentials with their wallet unit](../trust/attestation.md#revoke-credentials-with-their-wallet-unit)).
+The plan warns with `WALLET_UNIT_NOT_FOLLOWED` when neither is required once the
+import is applied, if the import changes the credential configuration or the
+issuance configuration. The v12 to v13 step changes nothing, and `eudiplo config
+upgrade` wraps a bare credential configuration file with the flag and without
+the key attestation as v13. Earlier versions cannot read v13 files.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key

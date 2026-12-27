@@ -384,6 +384,70 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
         expect(unbounded.transactions.create).toHaveBeenCalledOnce();
     });
 
+    it.each([true, false])(
+        "refuses a transaction that relies on the wallet attestation when none is known (proofs: %s)",
+        async (withProofs) => {
+            const request = (
+                service: DeferredCredentialService,
+                walletInstanceStatus?: object,
+            ) =>
+                service.createDeferredTransaction({
+                    parsedCredentialRequest: {
+                        proofs: withProofs
+                            ? {
+                                  proofType: "jwt",
+                                  values: [proof({ nonce: "n-1" })],
+                              }
+                            : undefined,
+                        credentialConfigurationId: "pid",
+                    },
+                    session: {
+                        id: "session",
+                        walletInstanceStatus,
+                    } as SessionData,
+                    tenantId: "tenant",
+                    issuanceSetId: "set",
+                    cause: "claims_source",
+                    revokeWithWalletUnit: true,
+                });
+
+            const refused = setup();
+            expect(await protocolError(request(refused.service))).toMatchObject(
+                { error: "credential_request_denied" },
+            );
+            expect(refused.transactions.create).not.toHaveBeenCalled();
+
+            const known = setup();
+            await request(known.service, {
+                statusUri: "https://wp.example/wia",
+                statusIdx: 1,
+                certificates: ["leaf"],
+            });
+            expect(known.transactions.create).toHaveBeenCalledOnce();
+        },
+    );
+
+    it("accepts a required key attestation without status, as its status check mode decides", async () => {
+        const holderKey = { kty: "EC", crv: "P-256", x: "x", y: "y" };
+        const { service, transactions } = setup({
+            holderKeys: [holderKey],
+            keyAttestation: { attestedKeys: [holderKey] },
+        });
+        await service.createDeferredTransaction({
+            parsedCredentialRequest: {
+                proofs: { proofType: "jwt", values: [proof({ nonce: "n-1" })] },
+                credentialConfigurationId: "pid",
+            },
+            session: { id: "session" } as SessionData,
+            tenantId: "tenant",
+            issuanceSetId: "set",
+            cause: "claims_source",
+            keyAttestationsRequired: {},
+            revokeWithWalletUnit: true,
+        });
+        expect(transactions.create).toHaveBeenCalledOnce();
+    });
+
     it("answers invalid_proof for a key attestation whose status rejects it", async () => {
         const { service, verify, transactions } = setup();
         verify.mockRejectedValueOnce(

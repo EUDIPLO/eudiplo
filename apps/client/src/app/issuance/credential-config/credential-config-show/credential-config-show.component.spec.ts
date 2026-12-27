@@ -128,8 +128,18 @@ describe('CredentialConfigShowComponent credential features', () => {
   }
 
   it('says when credentials are revoked with their wallet unit', async () => {
+    expect(
+      await businessLogic({
+        statusManagement: true,
+        revokeWithWalletUnit: true,
+        config: { format: 'dc+sd-jwt', keyAttestationsRequired: {} },
+      })
+    ).toContain('Enabled: credentials are revoked when their wallet unit attestation is revoked');
+  });
+
+  it('says that revocation relies on the wallet attestation without a key attestation', async () => {
     expect(await businessLogic({ statusManagement: true, revokeWithWalletUnit: true })).toContain(
-      'Enabled: credentials are revoked when their wallet unit attestation is revoked'
+      'revoked with their wallet attestation, which the built-in authorization server must require'
     );
   });
 

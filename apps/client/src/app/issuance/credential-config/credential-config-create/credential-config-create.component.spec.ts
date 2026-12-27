@@ -348,7 +348,7 @@ describe('CredentialConfigCreateComponent', () => {
     expect(statusManagement.enabled).toBe(true);
   });
 
-  it('keeps status management and key attestation on while Revoke with Wallet Unit is enabled', () => {
+  it('keeps only status management on while Revoke with Wallet Unit is enabled', () => {
     basics();
     const statusManagement = component.form.get('statusManagement')!;
     const keyAttestation = component.form.get('keyAttestationEnabled')!;
@@ -356,15 +356,13 @@ describe('CredentialConfigCreateComponent', () => {
     component.form.get('revokeWithWalletUnit')!.setValue(true);
     expect(statusManagement.value).toBe(true);
     expect(statusManagement.disabled).toBe(true);
-    expect(keyAttestation.value).toBe(true);
-    expect(keyAttestation.disabled).toBe(true);
+    expect(keyAttestation.value).toBe(false);
+    expect(keyAttestation.enabled).toBe(true);
     expect(component.statusManagementRequiredBy).toBe('Revoke with Wallet Unit');
     expect(component.settingsSummary).toContain('Revoke with wallet unit: On');
-    expect((component as any).buildConfigurationPayload()).toMatchObject({
-      statusManagement: true,
-      revokeWithWalletUnit: true,
-      config: { keyAttestationsRequired: {} },
-    });
+    const enabled = (component as any).buildConfigurationPayload();
+    expect(enabled).toMatchObject({ statusManagement: true, revokeWithWalletUnit: true });
+    expect(enabled.config).not.toHaveProperty('keyAttestationsRequired');
 
     component.form.get('activeCredentialsEnabled')!.setValue(true);
     expect(component.statusManagementRequiredBy).toBe(
@@ -375,12 +373,74 @@ describe('CredentialConfigCreateComponent', () => {
 
     component.form.get('revokeWithWalletUnit')!.setValue(false);
     expect(statusManagement.enabled).toBe(true);
-    expect(keyAttestation.enabled).toBe(true);
-    keyAttestation.setValue(false);
-    const payload = (component as any).buildConfigurationPayload();
-    expect(payload.revokeWithWalletUnit).toBe(false);
-    expect(payload.config).not.toHaveProperty('keyAttestationsRequired');
+    expect((component as any).buildConfigurationPayload().revokeWithWalletUnit).toBe(false);
   });
+
+  it('warns while no required attestation names the wallet unit', () => {
+    component.loadState.authenticSources = 'loaded';
+    expect(component.walletUnitSourceMissing).toBe(false);
+    component.form.get('revokeWithWalletUnit')!.setValue(true);
+    expect(component.walletUnitSourceMissing).toBe(true);
+
+    component.form.get('keyAttestationEnabled')!.setValue(true);
+    expect(component.walletUnitSourceMissing).toBe(false);
+
+    component.form.get('keyAttestationEnabled')!.setValue(false);
+    component.builtInRequiresWalletAttestation = true;
+    expect(component.walletUnitSourceMissing).toBe(false);
+  });
+
+  it('claims no missing attestation while the issuer settings are unknown', () => {
+    component.form.get('revokeWithWalletUnit')!.setValue(true);
+    component.loadState.authenticSources = 'loading';
+    expect(component.walletUnitSourceMissing).toBe(false);
+    expect(component.walletUnitSourceUnknown).toBe(false);
+
+    component.loadState.authenticSources = 'failed';
+    expect(component.walletUnitSourceMissing).toBe(false);
+    expect(component.walletUnitSourceUnknown).toBe(true);
+
+    component.form.get('keyAttestationEnabled')!.setValue(true);
+    expect(component.walletUnitSourceUnknown).toBe(false);
+  });
+
+  it('keeps the warning while the issuer settings are checked again', async () => {
+    component.form.get('revokeWithWalletUnit')!.setValue(true);
+    component.loadState.authenticSources = 'loaded';
+    let answer!: (value: unknown) => void;
+    vi.spyOn(client, 'get').mockReturnValue(new Promise((resolve) => (answer = resolve)) as any);
+
+    vi.spyOn(component as any, 'focusWalletUnitToggle').mockImplementation(() => undefined);
+    const check = component.checkWalletUnitSource();
+    expect(component.checkingWalletUnitSource).toBe(true);
+    expect(component.walletUnitSourceMissing).toBe(true);
+
+    answer({
+      data: { authorizationServers: [{ type: 'built-in', walletAttestationRequired: true }] },
+    });
+    await check;
+    expect(component.checkingWalletUnitSource).toBe(false);
+    expect(component.walletUnitSourceMissing).toBe(false);
+  });
+
+  it.each([
+    ['the inherited default', true, { type: 'built-in' }, false],
+    ['its own value', false, { type: 'built-in', walletAttestationRequired: true }, false],
+    ['an override', true, { type: 'built-in', walletAttestationRequired: false }, true],
+    ['a disabled server', true, { type: 'built-in', enabled: false }, true],
+    ['another server type', true, { type: 'chained' }, true],
+  ])(
+    'reads from the issuer settings whether the wallet attestation is required: %s',
+    async (_case, walletAttestationRequired, server, missing) => {
+      vi.spyOn(client, 'get').mockResolvedValue({
+        data: { walletAttestationRequired, authorizationServers: [server] },
+      } as any);
+      component.form.get('revokeWithWalletUnit')!.setValue(true);
+      await component.retrySource('authenticSources');
+      expect(component.loadState.authenticSources).toBe('loaded');
+      expect(component.walletUnitSourceMissing).toBe(missing);
+    }
+  );
 
   it('saves the approval rule from its toggles and loads it back', () => {
     basics();
@@ -422,7 +482,7 @@ describe('CredentialConfigCreateComponent', () => {
       fields: [],
     });
     expect(component.form.get('revokeWithWalletUnit')!.value).toBe(true);
-    expect(component.form.get('keyAttestationEnabled')!.disabled).toBe(true);
+    expect(component.form.get('keyAttestationEnabled')!.value).toBe(true);
     expect((component as any).buildConfigurationPayload()).toMatchObject({
       revokeWithWalletUnit: true,
       statusManagement: true,
@@ -437,7 +497,7 @@ describe('CredentialConfigCreateComponent', () => {
       fields: [],
     });
     expect(component.form.get('revokeWithWalletUnit')!.value).toBe(false);
-    expect(component.form.get('keyAttestationEnabled')!.enabled).toBe(true);
+    expect(component.form.get('keyAttestationEnabled')!.value).toBe(false);
   });
 
   it('loads every display entry and saves them back unchanged', () => {

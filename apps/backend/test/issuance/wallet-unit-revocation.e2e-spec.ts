@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import "reflect-metadata";
 import { INestApplication } from "@nestjs/common";
 import {
@@ -40,6 +41,7 @@ import {
     test,
     vi,
 } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import { CredentialWalletUnit } from "../../src/issuer/status-list/entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { WalletUnitStatusCheckJob } from "../../src/issuer/wallet-unit-revocation/adapters/wallet-unit-status-check.job.js";
@@ -208,7 +210,7 @@ describe("Issuance - revocation with the wallet unit", () => {
     const plainConfigId = `pid-key-attestation-${Date.now()}`;
 
     beforeAll(async () => {
-        ctx = await setupIssuanceTestApp();
+        ctx = await setupIssuanceTestApp({ extraRoles: [Role.TenantAdmin] });
         app = ctx.app;
         authToken = ctx.authToken;
 
@@ -287,7 +289,8 @@ describe("Issuance - revocation with the wallet unit", () => {
     });
 
     async function issue(
-        proofType: "attestation" | "jwt" = "attestation",
+        /** `none`: a `jwt` proof without a key attestation. */
+        proofType: "attestation" | "jwt" | "none" = "attestation",
         credentialConfigurationId = configId,
         options: {
             /**
@@ -419,7 +422,7 @@ describe("Issuance - revocation with the wallet unit", () => {
             issuedAt: new Date(),
             expiresAt: new Date(Date.now() + 300_000),
             use:
-                proofType === "jwt"
+                proofType !== "attestation"
                     ? "proof_type.jwt"
                     : "proof_type.attestation",
             attestedKeys: [holderPublicJwk as Jwk],
@@ -457,7 +460,7 @@ describe("Issuance - revocation with the wallet unit", () => {
             credentialConfigurationId,
             issuerMetadata,
             proofs:
-                proofType === "jwt"
+                proofType !== "attestation"
                     ? {
                           jwt: [
                               await new SignJWT({ nonce: c_nonce })
@@ -465,7 +468,10 @@ describe("Issuance - revocation with the wallet unit", () => {
                                       alg: "ES256",
                                       typ: "openid4vci-proof+jwt",
                                       jwk: holderPublicJwk,
-                                      key_attestation: walletUnitAttestation,
+                                      ...(proofType === "jwt" && {
+                                          key_attestation:
+                                              walletUnitAttestation,
+                                      }),
                                   })
                                   .setAudience(
                                       credentialOffer.credential_issuer,
@@ -875,6 +881,187 @@ describe("Issuance - revocation with the wallet unit", () => {
                     walletUnitStatusIdx: WALLET_UNIT_IDX,
                 }),
             ]);
+        });
+    });
+
+    describe("without a required key attestation", () => {
+        const walletOnlyId = `pid-wallet-attestation-${Date.now()}`;
+        const api = (method: "get" | "post" | "delete", path: string) =>
+            request(app.getHttpServer())
+                [method](path)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`);
+
+        test("follows the wallet attestation alone, which the built-in server must then require", async () => {
+            await useTrustedProvider();
+            const { body: issuance } = await api("get", "/issuer/config");
+            const { body: stored } = await api(
+                "get",
+                `/issuer/credentials/${configId}`,
+            );
+            const {
+                tenantId: _t,
+                tenant: _tenant,
+                version: _v,
+                ...base
+            } = stored;
+            const { keyAttestationsRequired: _k, ...config } = base.config;
+            const walletOnly = { ...base, id: walletOnlyId, config };
+            const requireWalletAttestation = (required: boolean) =>
+                api("post", "/issuer/config").send({
+                    authorizationServers: issuance.authorizationServers.map(
+                        (server: { type: string }) =>
+                            server.type === "built-in"
+                                ? {
+                                      ...server,
+                                      walletAttestationRequired: required,
+                                      // The only lists that name the provider.
+                                      walletProviderTrustLists:
+                                          issuance.walletProviderTrustLists,
+                                  }
+                                : server,
+                    ),
+                    walletProviderTrustLists: [],
+                });
+
+            try {
+                await requireWalletAttestation(false).expect(201);
+                const refused = await api("post", "/issuer/credentials")
+                    .send(walletOnly)
+                    .expect(400);
+                expect(refused.body.message).toContain(
+                    "revokeWithWalletUnit needs an attestation",
+                );
+
+                // An import stores it, but its plan warns.
+                const planned = async (
+                    kind: string,
+                    source: string,
+                    id: string,
+                    change: Record<string, unknown>,
+                ) => {
+                    const { $schema, metadata, spec } = (
+                        await api(
+                            "get",
+                            `/config-bundles/resources/${kind}/${source}/document`,
+                        ).expect(200)
+                    ).body;
+                    const document = {
+                        $schema,
+                        metadata,
+                        spec: { ...spec, ...change },
+                    };
+                    const { body: plan } = await api(
+                        "post",
+                        "/config-bundles/plan?mode=upsert",
+                    )
+                        .send({
+                            manifest: {
+                                format: "eudiplo.config-bundle",
+                                formatVersion: 2,
+                                sourceVersion: "e2e",
+                                exportedAt: new Date(0).toISOString(),
+                                tenant: "e2e",
+                                resources: [
+                                    {
+                                        kind,
+                                        id,
+                                        $schema,
+                                        path: `${id}.json`,
+                                        sha256: createHash("sha256")
+                                            .update(JSON.stringify(document))
+                                            .digest("hex"),
+                                        ownership: "unmanaged",
+                                        generation: metadata.generation,
+                                    },
+                                ],
+                                assets: [],
+                                requirements: [],
+                                warnings: [],
+                                counts: { resources: 1, assets: 0 },
+                            },
+                            documents: [document],
+                            assets: [],
+                        })
+                        .expect(201);
+                    return plan;
+                };
+                const notFollowed = expect.objectContaining({
+                    code: "WALLET_UNIT_NOT_FOLLOWED",
+                    severity: "warning",
+                    resource: { kind: "CredentialConfig", id: walletOnlyId },
+                });
+                const plan = await planned(
+                    "CredentialConfig",
+                    configId,
+                    walletOnlyId,
+                    { id: walletOnlyId, config },
+                );
+                expect(plan.applicable).toBe(true);
+                expect(plan.items[0].issues).toContainEqual(notFollowed);
+
+                await requireWalletAttestation(true).expect(201);
+                await api("post", "/issuer/credentials")
+                    .send(walletOnly)
+                    .expect(201);
+                const kept = await requireWalletAttestation(false).expect(400);
+                expect(kept.body.message).toContain(walletOnlyId);
+                expect(kept.body.message).not.toContain(configId);
+                const { body: current } = await api("get", "/issuer/config");
+                // The bundle leaves the credential configuration out.
+                const issuancePlan = await planned(
+                    "IssuanceConfig",
+                    "issuance",
+                    "issuance",
+                    {
+                        authorizationServers: current.authorizationServers.map(
+                            (server: object) => ({
+                                ...server,
+                                walletAttestationRequired: false,
+                            }),
+                        ),
+                    },
+                );
+                expect(issuancePlan.items[0].issues).toContainEqual(
+                    notFollowed,
+                );
+
+                serveStatusList(await walletUnitStatusList(provider, false));
+                const { sessionId, credential } = await issue(
+                    "none",
+                    walletOnlyId,
+                    { walletAttestation: true },
+                );
+                expect(
+                    await app
+                        .get(DataSource)
+                        .getRepository(CredentialWalletUnit)
+                        .findBy({ sessionId }),
+                ).toEqual([
+                    expect.objectContaining({
+                        attestationKind: "wallet",
+                        walletUnitStatusIdx: WALLET_INSTANCE_IDX,
+                    }),
+                ]);
+
+                nock.cleanAll();
+                app.get(StatusListVerifierService).clearCache();
+                serveStatusList(
+                    await walletUnitStatusList(provider, [WALLET_INSTANCE_IDX]),
+                );
+                nock(HOST).post("/revoked").reply(200);
+                await app.get(WalletUnitStatusCheckJob).run();
+                expect(await credentialStatus(credential)).toBe(1);
+            } finally {
+                await api("delete", `/issuer/credentials/${walletOnlyId}`);
+                await api("post", "/issuer/config")
+                    .send({
+                        authorizationServers: issuance.authorizationServers,
+                        walletProviderTrustLists:
+                            issuance.walletProviderTrustLists,
+                    })
+                    .expect(201);
+            }
         });
     });
 

@@ -796,7 +796,7 @@ export class ConfigBundleApplyService {
                     spec as any,
                     undefined,
                     undefined,
-                    { checkIssuancePolicies: false },
+                    { checkCredentialConfigs: false },
                 );
                 return;
             case "CredentialConfig":

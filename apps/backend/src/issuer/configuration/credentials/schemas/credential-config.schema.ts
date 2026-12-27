@@ -645,7 +645,7 @@ export const CredentialConfigCreateSchema = z
             .boolean()
             .optional()
             .describe(
-                "Revoke issued credentials when the wallet unit attestation (the key attestation of the proof) they were bound to is revoked. Requires statusManagement and config.keyAttestationsRequired.",
+                "Revoke issued credentials when a wallet unit attestation they were bound to is revoked: the key attestation of the proof, or the wallet attestation accepted at the token endpoint of the built-in authorization server. Requires statusManagement, and config.keyAttestationsRequired or a wallet attestation required by the built-in authorization server.",
             ),
         iaeActions: z
             .array(IaeActionSchema)

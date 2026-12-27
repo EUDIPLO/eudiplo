@@ -18,6 +18,10 @@ import {
     CredentialLifetimeExhausted,
     maintenancePeriodEnd,
 } from "../../configuration/credentials/domain/maintenance-period.js";
+import {
+    assertWalletUnitKnown,
+    WalletUnitUnknown,
+} from "../../configuration/credentials/domain/wallet-unit-revocation-policy.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import type { WalletUnitReference } from "../../status-list/domain/wallet-unit-reference.js";
 import { CorrelateCredentialTokenSession } from "./application/correlate-credential-token-session.js";
@@ -185,7 +189,14 @@ export class DeferredCredentialService {
             "oid4vci.interval": interval,
         });
 
-        // Without proofs, the credential is bound to no key and no wallet unit.
+        // Without proofs, the credential is bound to no key, and only the
+        // wallet attestation names its wallet unit.
+        if (!parsedCredentialRequest.proofs) {
+            this.assertRevocable(undefined, undefined, {
+                revokeWithWalletUnit,
+                session,
+            });
+        }
         const { holderCnf, walletUnit, keyAttested } =
             parsedCredentialRequest.proofs
                 ? await this.verifyDeferredProof(
@@ -378,24 +389,57 @@ export class DeferredCredentialService {
     ): void {
         try {
             assertKeyAttestationRequirements(keyAttestationsRequired, verified);
-            // Refused now rather than when the transaction is completed: a
-            // maintenance period that has ended leaves no validity.
-            const bound = maintenancePeriodEnd(
-                maintenance.revokeWithWalletUnit,
-                verified.keyAttestation?.walletUnit,
-                maintenance.session.walletInstanceStatus,
-            );
-            if (bound) assertMaintenancePeriodOpen(bound);
         } catch (error) {
-            if (error instanceof CredentialLifetimeExhausted) {
-                throw new CredentialRequestException(
-                    "credential_request_denied",
-                    error.message,
-                );
-            }
             if (error instanceof InvalidCredentialProof) {
                 throw new CredentialRequestException(
                     "invalid_proof",
+                    error.message,
+                );
+            }
+            throw error;
+        }
+        this.assertRevocable(
+            keyAttestationsRequired,
+            verified.keyAttestation?.walletUnit,
+            maintenance,
+        );
+    }
+
+    /**
+     * Refuses now rather than when the transaction is completed: a
+     * credential that follows its wallet unit needs an attestation to
+     * follow, and a maintenance period that has ended leaves it no validity.
+     */
+    private assertRevocable(
+        keyAttestationsRequired: KeyAttestationRequirements | undefined,
+        walletUnit: WalletUnitReference | undefined,
+        {
+            revokeWithWalletUnit,
+            session,
+        }: Pick<
+            CreateDeferredTransactionParams,
+            "revokeWithWalletUnit" | "session"
+        >,
+    ): void {
+        try {
+            assertWalletUnitKnown(
+                { revokeWithWalletUnit, keyAttestationsRequired },
+                walletUnit,
+                session.walletInstanceStatus,
+            );
+            const bound = maintenancePeriodEnd(
+                revokeWithWalletUnit,
+                walletUnit,
+                session.walletInstanceStatus,
+            );
+            if (bound) assertMaintenancePeriodOpen(bound);
+        } catch (error) {
+            if (
+                error instanceof CredentialLifetimeExhausted ||
+                error instanceof WalletUnitUnknown
+            ) {
+                throw new CredentialRequestException(
+                    "credential_request_denied",
                     error.message,
                 );
             }

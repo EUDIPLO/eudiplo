@@ -19,6 +19,7 @@ import {
 import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
+import { WalletUnitUnknown } from "../../configuration/credentials/domain/wallet-unit-revocation-policy.js";
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import {
     CorrelateCredentialTokenSession,
@@ -353,6 +354,7 @@ describe("Oid4vciService credential request error mapping", () => {
             true,
         ],
         ["an ended validity", new CredentialLifetimeExhausted("source"), true],
+        ["an unknown wallet unit", new WalletUnitUnknown(), true],
     ])("logs %s by who is at fault", async (_name, error, refused) => {
         const logFlowError = vi.fn();
         await rejection(
@@ -1252,6 +1254,18 @@ describe("Oid4vciService credential request error mapping", () => {
         expect(protocolError(error)).toEqual({
             error: "invalid_proof",
             error_description: "holder key rejected",
+        });
+    });
+
+    it("maps WalletUnitUnknown to credential_request_denied", async () => {
+        const error = await rejection(
+            setup({
+                issue: () => Promise.reject(new WalletUnitUnknown()),
+            }).getCredential(request, "tenant"),
+        );
+        expect(protocolError(error)).toEqual({
+            error: "credential_request_denied",
+            error_description: new WalletUnitUnknown().message,
         });
     });
 

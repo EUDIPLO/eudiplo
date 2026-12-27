@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { describe, expect, test, vi } from "vitest";
+import { WalletUnitSourceService } from "../../wallet-unit-source/wallet-unit-source.service.js";
 import type { CredentialConfigCreate } from "../dto/credential-config-create.dto.js";
 import { CredentialConfigService } from "./credential-config.service.js";
 
@@ -9,7 +10,10 @@ const credentialConfig = {
     fields: [],
 } as unknown as CredentialConfigCreate;
 
-function setup(stored: Record<string, unknown> = {}) {
+function setup(
+    stored: Record<string, unknown> = {},
+    builtInRequiresWalletAttestation = false,
+) {
     const repository = {
         getForTenant: vi.fn().mockResolvedValue({
             ...credentialConfig,
@@ -41,6 +45,13 @@ function setup(stored: Record<string, unknown> = {}) {
         auditLog as never,
         issuedCredentials,
         { assertCredentialConfigMeetsPolicy: vi.fn() } as never,
+        new WalletUnitSourceService({
+            issuanceConfig: async () => ({
+                walletAttestationRequired: builtInRequiresWalletAttestation,
+                authorizationServers: [{ type: "built-in" }],
+            }),
+            relyingOnWalletAttestation: async () => [],
+        }),
     );
     return { service, repository, issuedCredentials, auditLog };
 }
@@ -143,36 +154,64 @@ describe("CredentialConfigService revokeWithWalletUnit", () => {
         keyAttestationsRequired: {},
     } as CredentialConfigCreate["config"];
 
-    test("rejects creating it without status management and key attestations", async () => {
-        const { service, repository } = setup();
+    const enabled = { statusManagement: true, revokeWithWalletUnit: true };
+
+    test("rejects it without status management", async () => {
+        const { service, repository } = setup({}, true);
         const error = await rejection(
-            service.store("tenant", {
+            service.create("tenant", {
                 ...credentialConfig,
                 revokeWithWalletUnit: true,
             }),
         );
         expect(error).toBeInstanceOf(BadRequestException);
         expect((error as Error).message).toBe(
-            "statusManagement must be enabled when revokeWithWalletUnit is enabled. config.keyAttestationsRequired must be set when revokeWithWalletUnit is enabled.",
+            "statusManagement must be enabled when revokeWithWalletUnit is enabled.",
         );
-        expect(repository.save).not.toHaveBeenCalled();
+        expect(repository.create).not.toHaveBeenCalled();
     });
 
-    test("rejects removing the key attestation requirement while it is enabled", async () => {
-        const { service, repository } = setup({
-            config: withKeyAttestations,
-            statusManagement: true,
-            revokeWithWalletUnit: true,
-        });
+    test("creates it without key attestations only when the built-in server requires a wallet attestation", async () => {
+        const refused = setup();
         const error = await rejection(
-            service.update("tenant", "pid", {
-                config: credentialConfig.config,
+            refused.service.create("tenant", {
+                ...credentialConfig,
+                ...enabled,
             }),
         );
-        expect((error as Error).message).toBe(
-            "config.keyAttestationsRequired must be set when revokeWithWalletUnit is enabled.",
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as Error).message).toContain(
+            "revokeWithWalletUnit needs an attestation that names the wallet unit",
         );
-        expect(repository.save).not.toHaveBeenCalled();
+        expect(refused.repository.create).not.toHaveBeenCalled();
+
+        const accepted = setup({}, true);
+        await accepted.service.create("tenant", {
+            ...credentialConfig,
+            ...enabled,
+        });
+        expect(accepted.repository.create).toHaveBeenCalledOnce();
+    });
+
+    test("stores it for an import, whose plan warns instead", async () => {
+        const { service, repository } = setup();
+        await service.store("tenant", { ...credentialConfig, ...enabled });
+        expect(repository.save).toHaveBeenCalledOnce();
+    });
+
+    test("rejects removing the last attestation that names the wallet unit", async () => {
+        const stored = { config: withKeyAttestations, ...enabled };
+        const refused = setup(stored);
+        const update = { config: credentialConfig.config };
+        const error = await rejection(
+            refused.service.update("tenant", "pid", update),
+        );
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect(refused.repository.save).not.toHaveBeenCalled();
+
+        const accepted = setup(stored, true);
+        await accepted.service.update("tenant", "pid", update);
+        expect(accepted.repository.save).toHaveBeenCalledOnce();
     });
 
     test("enables it on a configuration with status management and key attestations", async () => {
@@ -181,6 +220,12 @@ describe("CredentialConfigService revokeWithWalletUnit", () => {
             statusManagement: true,
         });
         await service.update("tenant", "pid", { revokeWithWalletUnit: true });
+        expect(repository.save).toHaveBeenCalledOnce();
+    });
+
+    test("still changes other fields of a configuration imported without a source", async () => {
+        const { service, repository } = setup(enabled);
+        await service.update("tenant", "pid", { description: "Changed" });
         expect(repository.save).toHaveBeenCalledOnce();
     });
 });

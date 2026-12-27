@@ -70,7 +70,7 @@ describe("CredentialConfigCreateSchema active credential policy", () => {
 });
 
 describe("CredentialConfigCreateSchema revokeWithWalletUnit", () => {
-    test("requires status management and key attestations", () => {
+    test("requires status management", () => {
         const result = CredentialConfigCreateSchema.safeParse({
             ...credentialConfig,
             revokeWithWalletUnit: true,
@@ -83,23 +83,20 @@ describe("CredentialConfigCreateSchema revokeWithWalletUnit", () => {
                 message:
                     "statusManagement must be enabled when revokeWithWalletUnit is enabled.",
             }),
-            expect.objectContaining({
-                path: ["config", "keyAttestationsRequired"],
-                message:
-                    "config.keyAttestationsRequired must be set when revokeWithWalletUnit is enabled.",
-            }),
         ]);
     });
 
-    test("accepts it with status management and key attestations", () => {
-        const result = CredentialConfigCreateSchema.safeParse({
-            ...credentialConfig,
-            config: { ...credentialConfig.config, keyAttestationsRequired: {} },
-            statusManagement: true,
-            revokeWithWalletUnit: true,
-        });
+    test("accepts it with status management, with and without key attestations", () => {
+        for (const requirement of [{}, { keyAttestationsRequired: {} }]) {
+            const result = CredentialConfigCreateSchema.safeParse({
+                ...credentialConfig,
+                config: { ...credentialConfig.config, ...requirement },
+                statusManagement: true,
+                revokeWithWalletUnit: true,
+            });
 
-        expect(result.success).toBe(true);
+            expect(result.success).toBe(true);
+        }
     });
 
     test("accepts it disabled without either", () => {

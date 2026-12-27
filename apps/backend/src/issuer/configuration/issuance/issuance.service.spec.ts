@@ -20,6 +20,7 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
             issuancePolicies: {
                 assertIssuanceConfigMeetsPolicies: vi.fn(),
             },
+            walletUnitSource: { assertIssuanceConfigKeepsSource: vi.fn() },
             outboundUrlPolicy: { allowHttp: () => allowHttp },
             keyChainService: {
                 authorizationServerKeyChainRefusal: vi.fn(
@@ -190,10 +191,21 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
             { walletAttestationRequired: false },
             undefined,
             undefined,
-            { checkIssuancePolicies: false },
+            { checkCredentialConfigs: false },
         );
         expect(assert).not.toHaveBeenCalled();
         expect(save).toHaveBeenCalled();
+        expect(
+            (
+                issuance as unknown as {
+                    walletUnitSource: {
+                        assertIssuanceConfigKeepsSource: ReturnType<
+                            typeof vi.fn
+                        >;
+                    };
+                }
+            ).walletUnitSource.assertIssuanceConfigKeepsSource,
+        ).not.toHaveBeenCalled();
     });
 
     it("keeps accepting a stored token.signingKeyId from before the check", async () => {
@@ -465,6 +477,7 @@ describe("IssuanceService audit log", () => {
                 issuancePolicies: {
                     assertIssuanceConfigMeetsPolicies: vi.fn(),
                 },
+                walletUnitSource: { assertIssuanceConfigKeepsSource: vi.fn() },
                 federationTrustAnchors: {
                     unregistered: vi.fn().mockResolvedValue([]),
                 },

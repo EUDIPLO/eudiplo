@@ -53,6 +53,7 @@ import {
 import { CredentialConfigService } from "../credentials/credential-config/credential-config.service.js";
 import type { PolicyIssuanceSettings } from "../issuance-policy/domain/issuance-policy.js";
 import { IssuancePolicyService } from "../issuance-policy/issuance-policy.service.js";
+import { WalletUnitSourceService } from "../wallet-unit-source/wallet-unit-source.service.js";
 import { authenticSourceKeyChainRefusal } from "./domain/authentic-source-key-chain.js";
 import {
     type IssuanceConfiguration as IssuanceConfig,
@@ -111,6 +112,7 @@ export class IssuanceService {
         private readonly secretValues: SecretFieldValues,
         @Inject(SECRET_USAGE)
         secretUsage: SecretUsage,
+        private readonly walletUnitSource: WalletUnitSourceService,
     ) {
         secretUsage.register((tenantId, secretId) =>
             this.authorizationServersNaming(tenantId, secretId),
@@ -355,15 +357,16 @@ export class IssuanceService {
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
         {
-            checkIssuancePolicies = true,
+            checkCredentialConfigs = true,
         }: {
             /**
              * Refuse a configuration that contradicts an issuance policy a
-             * credential configuration references (default). A configuration
+             * credential configuration references, or that takes away the
+             * wallet attestation one relies on (default). A configuration
              * import turns it off: its plan checks the configurations as the
              * import leaves them.
              */
-            checkIssuancePolicies?: boolean;
+            checkCredentialConfigs?: boolean;
         } = {},
     ) {
         if (value.display) {
@@ -526,13 +529,18 @@ export class IssuanceService {
                   )
                 : undefined;
 
-        if (checkIssuancePolicies) {
+        if (checkCredentialConfigs) {
             await this.issuancePolicies.assertIssuanceConfigMeetsPolicies(
                 tenantId,
                 {
                     ...existingConfig,
                     ...filteredValue,
                 } as PolicyIssuanceSettings,
+            );
+            await this.walletUnitSource.assertIssuanceConfigKeepsSource(
+                tenantId,
+                { ...existingConfig, ...filteredValue },
+                existingConfig,
             );
         }
 

@@ -457,4 +457,87 @@ describe("IssueCredentialsFromProofs", () => {
             await expect(result).resolves.toHaveLength(2);
         });
     });
+
+    describe("credentials that rely on the wallet attestation", () => {
+        const HOLDER_KEY = { kty: "EC", crv: "P-256", x: "x", y: "y" };
+        const wallet = {
+            statusUri: "https://wp.example/wia",
+            statusIdx: 1,
+            certificates: ["leaf"],
+        };
+        function run(options: {
+            proofs: boolean;
+            revokeWithWalletUnit?: boolean;
+            keyAttestationsRequired?: object;
+            walletInstanceStatus?: object;
+            walletUnit?: object;
+        }) {
+            const issue = vi.fn().mockResolvedValue(["credential"]);
+            const verify = vi.fn().mockResolvedValue({
+                holderKeys: [HOLDER_KEY],
+                keyAttestation:
+                    options.walletUnit || options.keyAttestationsRequired
+                        ? {
+                              attestedKeys: [HOLDER_KEY],
+                              walletUnit: options.walletUnit,
+                          }
+                        : undefined,
+            });
+            const result = new IssueCredentialsFromProofs(
+                {
+                    prepare: vi.fn().mockResolvedValue({ verify }),
+                } as unknown as CredentialProofVerifier,
+                { execute: issue } as any,
+            ).execute({
+                proofs: options.proofs
+                    ? { values: ["proof-1"], proofType: "jwt" }
+                    : undefined,
+                session: {
+                    ...session,
+                    walletInstanceStatus: options.walletInstanceStatus,
+                } as any,
+                credentialConfigurationId: "config-1",
+                issuanceSetId: "set-1",
+                trustLists: [],
+                keyAttestationStatusCheckMode: RevocationCheckMode.BestEffort,
+                revokeWithWalletUnit: options.revokeWithWalletUnit ?? true,
+                keyAttestationsRequired: options.keyAttestationsRequired,
+                onIssued: vi.fn(),
+            });
+            return { result, issue };
+        }
+
+        it.each([{ proofs: true }, { proofs: false }])(
+            "refuses to issue when nothing names the wallet unit (%o)",
+            async (options) => {
+                const { result, issue } = run(options);
+
+                await expect(result).rejects.toMatchObject({
+                    name: "WalletUnitUnknown",
+                });
+                expect(issue).not.toHaveBeenCalled();
+            },
+        );
+
+        it.each([
+            [
+                "a wallet attestation",
+                { proofs: false, walletInstanceStatus: wallet },
+            ],
+            [
+                "an optional key attestation",
+                { proofs: true, walletUnit: wallet },
+            ],
+            [
+                "a required key attestation without status, as its status check mode decides",
+                { proofs: true, keyAttestationsRequired: {} },
+            ],
+            [
+                "a configuration that does not follow the wallet unit",
+                { proofs: true, revokeWithWalletUnit: false },
+            ],
+        ])("issues with %s", async (_case, options) => {
+            await expect(run(options).result).resolves.toHaveLength(1);
+        });
+    });
 });

@@ -1,3 +1,4 @@
+import type { AttestationKind } from "../../../trust/domain/attestation-status-claims.js";
 import { STATUS_REVOKED } from "../../status-list/domain/status-value.js";
 import type {
     CredentialBoundToWalletUnit,
@@ -79,8 +80,13 @@ export class CheckWalletUnitStatus {
 
     private async checkList(list: WalletUnitList, now: Date): Promise<void> {
         const { tenantId } = list;
-        const trustLists =
-            await this.settings.walletProviderTrustLists(tenantId);
+        const trustLists: Record<AttestationKind, TrustLists> = {
+            key: await this.settings.walletProviderTrustLists(tenantId, "key"),
+            wallet: await this.settings.walletProviderTrustLists(
+                tenantId,
+                "wallet",
+            ),
+        };
         let after: WalletUnitRecordKey | undefined;
         for (;;) {
             const page = await this.store.findByList(list, now, {
@@ -106,11 +112,14 @@ export class CheckWalletUnitStatus {
     private async checkPage(
         list: WalletUnitList,
         records: CredentialBoundToWalletUnit[],
-        trustLists: TrustLists,
+        trustLists: Record<AttestationKind, TrustLists>,
     ): Promise<void> {
         const revoked: CredentialBoundToWalletUnit[] = [];
         for (const group of groupBy(records, (record) =>
-            JSON.stringify(record.walletUnit.certificates),
+            JSON.stringify([
+                record.attestationKind,
+                record.walletUnit.certificates,
+            ]),
         )) {
             try {
                 revoked.push(
@@ -118,12 +127,12 @@ export class CheckWalletUnitStatus {
                         ? await this.revokedInStatusList(
                               list,
                               group,
-                              trustLists,
+                              trustLists[group[0].attestationKind],
                           )
                         : await this.revokedInIdentifierList(
                               list,
                               group,
-                              trustLists,
+                              trustLists[group[0].attestationKind],
                           )),
                 );
             } catch (error) {

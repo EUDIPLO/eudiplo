@@ -59,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 12,
+        version: 13,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -288,7 +288,8 @@ function namesWalletInitiated(spec: Record<string, unknown>): boolean {
  * `authentic_source_authorization` step in `iaeActions`, which
  * CredentialConfig v11 added, or hosted type metadata (`vct` object) with
  * `display`, `claims`, `category` or `transaction_data_types`, which
- * CredentialConfig v12 added, and a trust list with an entity whose
+ * CredentialConfig v12 added, or `revokeWithWalletUnit` without
+ * `config.keyAttestationsRequired`, which CredentialConfig v13 allows, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -332,6 +333,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if (revokesWithWalletAttestationOnly(spec)) return 13;
         if (hasTypeMetadataV12Member(spec.vct)) return 12;
         if ("claimSources" in spec || hasAuthenticSourceStep(spec)) return 11;
         if ("disabled" in spec) return 10;
@@ -376,6 +378,18 @@ export function bareFileVersion(
             : 1;
     }
     return 1;
+}
+/**
+ * Whether the configuration has `revokeWithWalletUnit` without a required key
+ * attestation, which CredentialConfig v12 refuses.
+ */
+function revokesWithWalletAttestationOnly(
+    spec: Record<string, unknown>,
+): boolean {
+    return (
+        spec.revokeWithWalletUnit === true &&
+        !(object(spec.config) && object(spec.config.keyAttestationsRequired))
+    );
 }
 /**
  * Whether an entity of the trust list spec has `info.website` or
@@ -1581,6 +1595,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // object): SD-JWT VC `display` and `claims`, and the TS12 `category`
         // and `transaction_data_types`. A v11 spec is a valid v12 spec whose
         // hosted document is the same as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v13-wallet-attestation-revocation",
+        kind: "CredentialConfig",
+        from: 12,
+        to: 13,
+        // v13 accepts `revokeWithWalletUnit` without
+        // `config.keyAttestationsRequired`: the wallet attestation can name
+        // the wallet unit too. A v12 spec is a valid v13 spec with the same
+        // meaning.
         migrate: (spec) => ({ spec }),
     },
     {

@@ -174,9 +174,11 @@ function setup(options: {
             `https://issuer.example/issuers/${tenantId}/status-management/status-list/${listId}`,
     };
     const settings = {
-        walletProviderTrustLists: vi.fn(async () => [
-            { trustListId: "providers", url: "" },
-        ]),
+        walletProviderTrustLists: vi.fn(
+            async (_tenant: string, kind: "key" | "wallet") => [
+                { trustListId: `${kind}-providers`, url: "" },
+            ],
+        ),
         revokesWithWalletUnit: vi.fn(
             async (_tenant: string, id: string) =>
                 !options.disabledConfigurations?.includes(id),
@@ -198,6 +200,32 @@ function setup(options: {
 }
 
 describe("CheckWalletUnitStatus", () => {
+    it("reads each kind of attestation against its own trust lists", async () => {
+        const { check, reader } = setup({
+            records: [
+                record(0),
+                record(1, { attestationKind: "wallet" }),
+                identifierListRecord(2, "a"),
+                identifierListRecord(3, "b", { attestationKind: "wallet" }),
+            ],
+        });
+
+        await check.execute();
+
+        const lists = (calls: unknown[][]) =>
+            calls
+                .map((call) => call[4])
+                .sort((a, b) =>
+                    JSON.stringify(a) < JSON.stringify(b) ? -1 : 1,
+                );
+        const expected = [
+            [{ trustListId: "key-providers", url: "" }],
+            [{ trustListId: "wallet-providers", url: "" }],
+        ];
+        expect(lists(reader.read.mock.calls)).toEqual(expected);
+        expect(lists(reader.readIdentifierList.mock.calls)).toEqual(expected);
+    });
+
     it("revokes the credentials of a revoked wallet unit, stops checking them and tells each session", async () => {
         const records = [
             record(0),
@@ -301,14 +329,14 @@ describe("CheckWalletUnitStatus", () => {
                 URI,
                 ["leaf"],
                 [7, 8],
-                [{ trustListId: "providers", url: "" }],
+                [{ trustListId: "key-providers", url: "" }],
             ],
             [
                 TENANT,
                 URI,
                 ["other-leaf"],
                 [9],
-                [{ trustListId: "providers", url: "" }],
+                [{ trustListId: "key-providers", url: "" }],
             ],
         ]);
         expect(credentials.revoke).toHaveBeenCalledWith(TENANT, [revoked]);
@@ -449,7 +477,7 @@ describe("CheckWalletUnitStatus", () => {
                 ID_URI,
                 ["leaf"],
                 ["AQI", "AwQ"],
-                [{ trustListId: "providers", url: "" }],
+                [{ trustListId: "key-providers", url: "" }],
             );
             expect(credentials.revoke).toHaveBeenCalledWith(TENANT, [listed]);
             expect(store.delete).toHaveBeenCalledWith(TENANT, [listed]);

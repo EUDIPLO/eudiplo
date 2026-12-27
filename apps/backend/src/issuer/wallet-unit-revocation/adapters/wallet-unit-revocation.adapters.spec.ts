@@ -1,6 +1,9 @@
 import { Logger } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
-import { WebhookWalletUnitRevocationNotifier } from "./wallet-unit-revocation.adapters.js";
+import {
+    ConfigurationWalletUnitRevocationSettings,
+    WebhookWalletUnitRevocationNotifier,
+} from "./wallet-unit-revocation.adapters.js";
 
 const event = {
     tenantId: "tenant-1",
@@ -132,6 +135,49 @@ describe("WebhookWalletUnitRevocationNotifier", () => {
             "tenant-1",
             stored("offer"),
             expect.anything(),
+        );
+    });
+});
+
+describe("ConfigurationWalletUnitRevocationSettings.walletProviderTrustLists", () => {
+    const issuanceLists = [{ trustListId: "issuance", url: "" }];
+    const serverLists = [{ trustListId: "built-in", url: "" }];
+    const read = (
+        kind: "key" | "wallet",
+        authorizationServers: Record<string, unknown>[],
+    ) =>
+        new ConfigurationWalletUnitRevocationSettings(
+            {
+                getIssuanceConfiguration: async () => ({
+                    walletProviderTrustLists: issuanceLists,
+                    authorizationServers,
+                }),
+            } as never,
+            {} as never,
+        ).walletProviderTrustLists("tenant-1", kind);
+
+    it("gives the lists each attestation was accepted against", async () => {
+        const servers = [
+            { type: "chained", walletProviderTrustLists: [] },
+            { type: "built-in", walletProviderTrustLists: serverLists },
+        ];
+        expect(await read("key", servers)).toEqual(issuanceLists);
+        expect(await read("wallet", servers)).toEqual(serverLists);
+        // Credentials issued before the server was disabled stay followed.
+        expect(
+            await read("wallet", [
+                {
+                    type: "built-in",
+                    enabled: false,
+                    walletProviderTrustLists: serverLists,
+                },
+            ]),
+        ).toEqual(serverLists);
+    });
+
+    it("gives the issuance lists a built-in server without own lists inherits", async () => {
+        expect(await read("wallet", [{ type: "built-in" }])).toEqual(
+            issuanceLists,
         );
     });
 });

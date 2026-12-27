@@ -100,6 +100,11 @@ export class CredentialConfigController {
     @ApiBody({ type: CredentialConfigCreate })
     @ApiResponse({ status: 201, type: CredentialConfig })
     @ApiResponse({
+        status: 400,
+        description:
+            "The body is invalid, or revokeWithWalletUnit is on without a required key attestation or a wallet attestation required by the built-in authorization server",
+    })
+    @ApiResponse({
         status: 409,
         description:
             "The tenant already has a credential configuration with this ID. Change it with PATCH.",
@@ -136,7 +141,7 @@ export class CredentialConfigController {
     @ApiResponse({
         status: 400,
         description:
-            "The body is invalid, or revokeOnDisclosurePolicyChange is neither true nor false",
+            "The body is invalid, revokeOnDisclosurePolicyChange is neither true nor false, or the update leaves revokeWithWalletUnit without a required key attestation or a wallet attestation required by the built-in authorization server",
     })
     @ApiResponse({
         status: 409,
