@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import {
   type IssuanceConfig,
   issuanceConfigControllerGetIssuanceConfigurations,
@@ -7,6 +7,8 @@ import {
   type OfferRequestDto,
   UpdateIssuanceDto,
 } from '@eudiplo/sdk-core';
+import { JwtService } from '../../services/jwt.service';
+import { SIDE_MANAGE_ROLE, SIDE_READ_ROLE } from '../../services/resource-roles';
 
 /**
  * Access token lifetime (seconds) applied when an authorization server has no
@@ -55,12 +57,47 @@ export function statusCheckModeLabel(
   }
 }
 
+/**
+ * Whether a page reads the issuance configuration only to find out what it references, such as
+ * a trust list or a federation trust anchor:
+ *
+ * - `read`: the caller reads it without managing it, so the request changes nothing.
+ * - `needs-read-role`: the caller lacks `issuance:read`.
+ * - `would-store-default`: the caller has `issuance:manage`, and with that role
+ *   `GET /api/issuer/config` stores the default configuration for a tenant that has none. The
+ *   page does not look: it says so with `<app-issuance-config-not-read>`, which links to the
+ *   issuance configuration, and leaves the answer to the backend, which names the reference
+ *   when it refuses a change.
+ */
+export type IssuanceConfigReferenceLookup = 'read' | 'needs-read-role' | 'would-store-default';
+
 @Injectable({
   providedIn: 'root',
 })
 export class IssuanceConfigService {
+  private readonly jwtService = inject(JwtService);
+
+  /**
+   * The issuance configuration, for a page that shows or edits it or works with its settings.
+   * With `issuance:manage` the request stores the default configuration for a tenant that has
+   * none, so a page that only looks for a reference uses {@link getConfigForReferences}.
+   */
   getConfig() {
     return issuanceConfigControllerGetIssuanceConfigurations().then((response) => response.data);
+  }
+
+  /** Whether {@link getConfigForReferences} reads the configuration, and why not. */
+  get referenceLookup(): IssuanceConfigReferenceLookup {
+    if (!this.jwtService.hasRole(SIDE_READ_ROLE.issuance)) return 'needs-read-role';
+    return this.jwtService.hasRole(SIDE_MANAGE_ROLE.issuance) ? 'would-store-default' : 'read';
+  }
+
+  /**
+   * The issuance configuration for a page that only looks for what it references. Unless
+   * {@link referenceLookup} is `read`, it sends no request and resolves to undefined.
+   */
+  async getConfigForReferences(): Promise<IssuanceConfig | undefined> {
+    return this.referenceLookup === 'read' ? this.getConfig() : undefined;
   }
 
   /**

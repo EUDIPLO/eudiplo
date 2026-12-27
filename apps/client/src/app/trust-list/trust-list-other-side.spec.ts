@@ -50,13 +50,15 @@ function setup(
         },
       },
       { provide: CredentialConfigService, useValue: { loadConfigurations: credentialConfigs } },
-      { provide: IssuanceConfigService, useValue: { getConfig: issuance } },
+      // The real service, which decides whether the configuration is read at all.
+      { provide: IssuanceConfigService },
       {
         provide: PresentationManagementService,
         useValue: { loadConfigurations: presentationConfigs },
       },
     ],
   });
+  vi.spyOn(injector.get(IssuanceConfigService), 'getConfig').mockImplementation(issuance as never);
   return { injector, credentialConfigs, issuance, presentationConfigs };
 }
 

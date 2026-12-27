@@ -47,16 +47,6 @@ describe('FederationTrustAnchorShowComponent', () => {
         },
         { provide: FederationTrustAnchorService, useValue: service },
         {
-          provide: IssuanceConfigService,
-          useValue: {
-            getConfig: async () => ({
-              federation: {
-                trustAnchors: [{ entityId: 'https://ta.example', entityConfigurationUri: 'x' }],
-              },
-            }),
-          },
-        },
-        {
           provide: PresentationManagementService,
           useValue: {
             loadConfigurations:
@@ -90,9 +80,17 @@ describe('FederationTrustAnchorShowComponent', () => {
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
       ],
     });
+    // The issuance configuration of the tenant names the trust anchor.
+    const getConfig = vi
+      .spyOn(TestBed.inject(IssuanceConfigService), 'getConfig')
+      .mockResolvedValue({
+        federation: {
+          trustAnchors: [{ entityId: 'https://ta.example', entityConfigurationUri: 'x' }],
+        },
+      } as never);
     const fixture = TestBed.createComponent(FederationTrustAnchorShowComponent);
     fixture.detectChanges();
-    return { fixture, component: fixture.componentInstance, service };
+    return { fixture, component: fixture.componentInstance, service, getConfig };
   }
 
   async function loaded(fixture: ReturnType<typeof render>['fixture']): Promise<HTMLElement> {
@@ -117,7 +115,7 @@ describe('FederationTrustAnchorShowComponent', () => {
   });
 
   it('lists the pinned keys and the configurations naming the entity ID', async () => {
-    const { fixture } = render();
+    const { fixture } = render({ roles: ['issuance:read', 'presentation:read'] });
     const element = await loaded(fixture);
 
     expect(element.textContent).toContain('https://ta.example');
@@ -131,7 +129,7 @@ describe('FederationTrustAnchorShowComponent', () => {
   });
 
   it('refuses up front to delete a trust anchor that known configurations name', async () => {
-    const { fixture, service } = render();
+    const { fixture, service } = render({ roles: ['issuance:read', 'presentation:manage'] });
     await loaded(fixture);
     const confirm = vi.spyOn(window, 'confirm');
     const open = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
@@ -159,6 +157,94 @@ describe('FederationTrustAnchorShowComponent', () => {
 
     expect(service['delete']).toHaveBeenCalledWith('eu-federation');
     expect(navigate).toHaveBeenCalledWith(['/federation-trust-anchor']);
+  });
+
+  // GET /api/issuer/config stores the default configuration for a caller with issuance:manage.
+  it('does not read the issuance configuration for a caller who manages it, and says where to look', async () => {
+    for (const roles of [['tenant:admin'], ['issuance:manage', 'presentation:read']] as Role[][]) {
+      const { fixture, getConfig } = render({ roles });
+      const element = await loaded(fixture);
+
+      expect(getConfig).not.toHaveBeenCalled();
+      expect(element.textContent?.replace(/\s+/g, ' ')).toContain(
+        'With the issuance:manage role, this page does not read the issuance configuration: that would create a default one for a tenant that has none. Open Issuer Settings and choose Edit to see whether it names this trust anchor (Trust tab, OpenID Federation). If it does, deleting the trust anchor or changing its entity ID is refused.'
+      );
+      expect(element.querySelector('app-issuance-config-not-read a')?.getAttribute('href')).toBe(
+        '/issuance-config'
+      );
+      expect(element.querySelector('[aria-label="Open issuance configuration"]')).toBeNull();
+      expect(element.textContent).not.toContain('does not name this trust anchor');
+      // The verification configs are still looked up.
+      expect(element.querySelector('[aria-label="Open verification config pid"]')).not.toBeNull();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('leaves it to the backend to refuse a delete for the issuance configuration it did not read', async () => {
+    const refusal =
+      'Federation trust anchor "eu-federation" (https://ta.example) is still named by the issuance configuration (federation.trustAnchors). Remove these references before deleting it.';
+    const service = {
+      getById: vi.fn().mockResolvedValue(anchor),
+      delete: vi.fn().mockRejectedValue({
+        statusCode: 409,
+        errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE',
+        message: refusal,
+        references: [{ kind: 'IssuanceConfig' }],
+      }),
+    };
+    const { fixture, getConfig } = render({
+      service,
+      roles: ['tenant:admin'],
+      presentations: async () => [],
+    });
+    await loaded(fixture);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const open = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+
+    await fixture.componentInstance.delete();
+    const element = await loaded(fixture);
+
+    expect(service.delete).toHaveBeenCalledWith('eu-federation');
+    expect(open.mock.calls[0][0]).toBe(`Error deleting trust anchor: ${refusal}`);
+    // Not even the reload after the refusal reads it.
+    expect(getConfig).not.toHaveBeenCalled();
+    // The answer outlasts the snackbar, next to the notice that the page did not look.
+    expect(element.querySelector('mat-card-content.reference-list')?.textContent).toContain(
+      `The last delete was refused: ${refusal}`
+    );
+  });
+
+  it('forgets the refusal of the last delete when the next one fails for another reason', async () => {
+    const service = {
+      getById: vi.fn().mockResolvedValue(anchor),
+      delete: vi
+        .fn()
+        .mockRejectedValueOnce({
+          statusCode: 409,
+          errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE',
+          message: 'Still named by the issuance configuration.',
+        })
+        .mockRejectedValueOnce({ statusCode: 500, message: 'Internal server error' }),
+    };
+    const { fixture } = render({
+      service,
+      roles: ['tenant:admin'],
+      presentations: async () => [],
+    });
+    await loaded(fixture);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    await fixture.componentInstance.delete();
+    expect((await loaded(fixture)).textContent).toContain('The last delete was refused');
+
+    // A declined question starts no delete, so the answer to the last one stays.
+    confirm.mockReturnValueOnce(false);
+    await fixture.componentInstance.delete();
+    expect((await loaded(fixture)).textContent).toContain('The last delete was refused');
+
+    await fixture.componentInstance.delete();
+    expect(service.delete).toHaveBeenCalledTimes(2);
+    expect((await loaded(fixture)).textContent).not.toContain('The last delete was refused');
   });
 
   it('reloads the references when the backend refuses the delete for references', async () => {

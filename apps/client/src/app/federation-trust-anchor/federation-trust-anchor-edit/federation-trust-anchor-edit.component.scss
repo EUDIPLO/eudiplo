@@ -71,4 +71,10 @@ app-config-ownership-notice {
     height: 20px;
     font-size: 20px;
   }
+
+  // The default link color does not stand out enough against the tinted box. The link belongs
+  // to the hint component, which the form's own styles do not reach otherwise.
+  ::ng-deep a {
+    color: inherit;
+  }
 }

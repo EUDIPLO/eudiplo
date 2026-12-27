@@ -5,7 +5,7 @@ import {
 } from '../services/resource-roles';
 import type { Role } from '../services/role-grants';
 import { joinList } from '../utils/join-list';
-import { apiErrorDetail, errorCodeOf } from '../utils/error-message';
+import { refusalSentence } from '../utils/error-message';
 
 /**
  * `errorCode` of the 403 that refuses a change to a resource both sides share (a
@@ -21,9 +21,12 @@ const REFERENCED_BY_OTHER_SIDE = 'REFERENCED_BY_OTHER_SIDE';
  * it on screen, since the reason outlasts the request.
  */
 export function referencedByOtherSide(error: unknown): string | undefined {
-  if (errorCodeOf(error) !== REFERENCED_BY_OTHER_SIDE) return undefined;
   return (
-    apiErrorDetail(error) ?? 'A side you do not manage uses this, so changing it needs its role.'
+    refusalSentence(
+      error,
+      REFERENCED_BY_OTHER_SIDE,
+      'A side you do not manage uses this, so changing it needs its role.'
+    ) || undefined
   );
 }
 

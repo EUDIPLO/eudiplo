@@ -1,14 +1,24 @@
 import { inject, Injectable } from '@angular/core';
 import type { PresentationConfig } from '@eudiplo/sdk-core';
-import { IssuanceConfigService } from '../issuance/issuance-config/issuance-config.service';
+import {
+  type IssuanceConfigReferenceLookup,
+  IssuanceConfigService,
+} from '../issuance/issuance-config/issuance-config.service';
 import { PresentationManagementService } from '../presentation/presentation-config/presentation-management.service';
 import { otherSideReason, otherSideUsesSeen } from '../common/other-side';
 import { type ConfigurationSide, SHARED_WRITE_ROLES } from '../services/resource-roles';
 import { JwtService } from '../services/jwt.service';
+import { refusalSentence } from '../utils/error-message';
 import {
   issuanceConfigNamesTrustAnchor,
   presentationConfigNamesTrustAnchor,
 } from './federation-trust-anchor-reference';
+
+/**
+ * `errorCode` of the 409 that refuses a delete or an entity ID change while configurations
+ * name the trust anchor.
+ */
+const FEDERATION_TRUST_ANCHOR_IN_USE = 'FEDERATION_TRUST_ANCHOR_IN_USE';
 
 /** What a page knows about the configurations of one kind that name the trust anchor. */
 export interface References<T> {
@@ -20,8 +30,9 @@ export interface References<T> {
 
 /**
  * The configurations that name a trust anchor's entity ID, as far as the caller's roles can
- * read them. Provided per page, which shows them or names them before a delete or entity ID
- * change that the backend refuses while they name it.
+ * read them and the page looks them up ({@link issuanceConfigLookup}). Provided per page, which shows
+ * them or names them before a delete or entity ID change that the backend refuses while they
+ * name it.
  */
 @Injectable()
 export class FederationTrustAnchorReferences {
@@ -36,9 +47,32 @@ export class FederationTrustAnchorReferences {
     found: [],
   };
 
-  /** The issuance configuration, and so its trust anchors, needs `issuance:read`. */
-  get canReadIssuanceConfig(): boolean {
-    return this.jwtService.hasRole('issuance:read');
+  /**
+   * Whether the issuance configuration, and so its trust anchors, is looked up: only for a
+   * caller who reads it without managing it. Otherwise nothing is found in it, and the pages
+   * say why.
+   */
+  get issuanceConfigLookup(): IssuanceConfigReferenceLookup {
+    return this.issuanceConfigService.referenceLookup;
+  }
+
+  /**
+   * What the backend said when it refused the last delete or entity ID change because
+   * configurations name the trust anchor; '' otherwise. The pages keep it on screen, since it
+   * names what they did not find, such as an issuance configuration they did not look into.
+   */
+  refusal = '';
+
+  /**
+   * Keeps such a refusal; forgets the last one for any other outcome, and when a delete or
+   * save starts.
+   */
+  keepRefusal(error?: unknown): void {
+    this.refusal = refusalSentence(
+      error,
+      FEDERATION_TRUST_ANCHOR_IN_USE,
+      'Configurations still name this trust anchor.'
+    );
   }
 
   /** Presentation configurations need `presentation:read`, as on their own page. */
@@ -93,11 +127,15 @@ export class FederationTrustAnchorReferences {
   }
 
   private async loadIssuance(entityId: string): Promise<void> {
-    if (!this.canReadIssuanceConfig) return;
-    this.issuance.loading = true;
     this.issuance.failed = false;
+    if (this.issuanceConfigLookup !== 'read') {
+      // What an earlier lookup found, with other roles, no longer counts.
+      this.issuance.found = false;
+      return;
+    }
+    this.issuance.loading = true;
     try {
-      const config = await this.issuanceConfigService.getConfig();
+      const config = await this.issuanceConfigService.getConfigForReferences();
       this.issuance.found = issuanceConfigNamesTrustAnchor(config, entityId);
     } catch {
       this.issuance.failed = true;

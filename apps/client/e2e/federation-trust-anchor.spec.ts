@@ -200,7 +200,8 @@ test('refuses configurations that add an unregistered trust anchor', async () =>
 test('refuses to delete a trust anchor that configurations name', async ({ page }) => {
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
   await page.goto(`/federation-trust-anchor/${anchorId}`);
-  // The page sees the configurations, so it refuses without asking.
+  // The page sees the verification config, so it refuses without asking. With issuance:manage
+  // it does not look into the issuance configuration (issuance-config-not-read.spec.ts).
   const dialogs: string[] = [];
   page.on('dialog', (dialog) => {
     dialogs.push(dialog.message());
@@ -208,7 +209,7 @@ test('refuses to delete a trust anchor that configurations name', async ({ page 
   });
   await page.getByRole('button', { name: 'Delete trust anchor' }).click();
 
-  await expect(page.getByText(/is still named by/)).toBeVisible();
+  await expect(page.getByText(/is still named by 1 verification config\./)).toBeVisible();
   expect(dialogs).toEqual([]);
   await expect(page).toHaveURL(new RegExp(`/federation-trust-anchor/${anchorId}$`));
   expect((await apiRequest('GET', `/federation-trust-anchor/${anchorId}`)).status).toBe(200);

@@ -28,6 +28,7 @@ import {
   FederationTrustAnchorService,
 } from '../federation-trust-anchor.service';
 import { FederationTrustAnchorReferences } from '../federation-trust-anchor-references';
+import { IssuanceConfigNotReadComponent } from '../../issuance/issuance-config/issuance-config-not-read.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
@@ -54,6 +55,7 @@ interface PinnedKey {
     ConfigOwnershipDirective,
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
+    IssuanceConfigNotReadComponent,
     LoadErrorComponent,
     RestrictionNoticeComponent,
     DocsLinkComponent,
@@ -130,8 +132,8 @@ export class FederationTrustAnchorShowComponent implements OnInit {
 
   /**
    * Asks before deleting a trust anchor that this page sees no references to. References it
-   * cannot see, not readable with the caller's roles, make the backend refuse the delete and
-   * name them.
+   * cannot see, not readable with the caller's roles or in an issuance configuration it did
+   * not look up, make the backend refuse the delete and name them.
    */
   deleteQuestion(): string {
     return (
@@ -150,12 +152,15 @@ export class FederationTrustAnchorShowComponent implements OnInit {
     }
     if (!confirm(this.deleteQuestion())) return;
     this.deleting = true;
+    // It describes the last delete, so it goes when another one starts.
+    this.references.keepRefusal();
     try {
       await this.service.delete(this.id);
       this.snackBar.open('Trust anchor deleted', 'Close', { duration: 3000 });
       await this.router.navigate(['/federation-trust-anchor']);
     } catch (error) {
       this.deleting = false;
+      this.references.keepRefusal(error);
       openErrorSnackBar(this.snackBar, getApiErrorMessage(error, 'Error deleting trust anchor'));
       // The backend found references this page did not show; show its current state.
       if (hasHttpStatus(error, 409) && this.anchor) void this.references.load(this.anchor.entityId);

@@ -20,7 +20,9 @@ test.beforeEach(async () => {
     !hasRootCredentials,
     'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
   );
-  // Both manage roles, so the pages see every configuration that could reference them.
+  // Both manage roles, so no other side keeps the pages from changing them. With
+  // issuance:manage the pages do not read the issuance configuration
+  // (issuance-config-not-read.spec.ts).
   tenant = await createTenant('trust-delete', 'Trust Delete', [
     'issuance:manage',
     'presentation:manage',
@@ -79,7 +81,7 @@ test('deletes a federation trust anchor that no configuration names', async ({ p
   await page.goto('/federation-trust-anchor/disposable-ta');
   const remove = page.getByRole('button', { name: 'Delete trust anchor', exact: true });
   await expect(remove).not.toHaveAttribute('aria-busy', 'true');
-  // The page has checked the configurations, which name no trust anchor in a new tenant.
+  // The page has looked into the verification configs, which name no trust anchor in a new tenant.
   await expect(page.getByText('Checking which configurations name this trust anchor')).toHaveCount(
     0
   );

@@ -256,12 +256,14 @@
           }
           @if (!canReadCredentialConfigs) {
             <!-- The hint above covers the issuance configuration too. -->
-          } @else if (!looksUpIssuanceConfig) {
+          } @else if (issuanceConfigLookup === 'would-store-default') {
             <!-- Reading it with issuance:manage would store the default configuration. -->
             <p class="url-description">
-              This page does not read the issuance configuration for a role that manages it. Open
-              the <a routerLink="/issuance-config">issuance configuration</a> to see whether it
-              checks wallet attestations against this list.
+              <app-issuance-config-not-read
+                >checks wallet and key attestations against this list (wallet provider trust lists
+                on the Trust tab, or of an authorization server on the Wallet access
+                tab)</app-issuance-config-not-read
+              >
             </p>
           } @else if (issuanceConfigLoading) {
             <p class="url-description"><output>Loading the issuance configuration…</output></p>
@@ -273,7 +275,7 @@
             <div class="reference-list card-content-top">
               <div class="reference">
                 <mat-icon class="label-icon" aria-hidden="true">badge</mat-icon>
-                <span class="value">Issuance configuration (wallet attestations)</span>
+                <span class="value">Issuance configuration (wallet and key attestations)</span>
                 <a
                   mat-icon-button
                   routerLink="/issuance-config"
@@ -286,8 +288,13 @@
             </div>
           } @else {
             <p class="url-description">
-              The issuance configuration does not check wallet attestations against this list.
+              The issuance configuration does not check wallet and key attestations against this
+              list.
             </p>
+          }
+          @if (deleteRefusal) {
+            <!-- Names what the page did not find, such as an issuance configuration it did not read. -->
+            <p class="url-description">The last delete was refused: {{ deleteRefusal }}</p>
           }
         </mat-card-content>
       </mat-card>

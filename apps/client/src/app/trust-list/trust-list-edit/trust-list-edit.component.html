@@ -143,7 +143,17 @@
               @if (profileChangeWarning; as warning) {
                 <output class="profile-warning">
                   <mat-icon class="hint-icon" aria-hidden="true">warning</mat-icon>
-                  <span>{{ warning }}</span>
+                  <span>
+                    {{ warning }}
+                    @if (issuanceConfigNotRead) {
+                      <!-- Reading it with issuance:manage would store the default configuration. -->
+                      <app-issuance-config-not-read form
+                        >checks wallet and key attestations against this list (wallet provider trust
+                        lists on the Trust tab, or of an authorization server on the Wallet access
+                        tab)</app-issuance-config-not-read
+                      >
+                    }
+                  </span>
                 </output>
               }
             </div>

@@ -9,6 +9,7 @@ import {
   getValidationIssues,
   groupUnreachable,
   joinFailures,
+  refusalSentence,
 } from './error-message';
 
 function badRequest(errors: unknown) {
@@ -362,6 +363,31 @@ describe('joinFailures', () => {
         (labels) => labels
       )
     ).toBe('a: Forbidden resource; b: Not found');
+  });
+});
+
+describe('refusalSentence', () => {
+  it.each([
+    [
+      'the sentence of the backend',
+      { errorCode: 'IN_USE', message: 'Still used by A.' },
+      'Still used by A.',
+    ],
+    [
+      'it for the code of an older backend',
+      { code: 'IN_USE', message: 'Still used by A.' },
+      'Still used by A.',
+    ],
+    ['the fallback without a sentence', { errorCode: 'IN_USE' }, 'Still in use.'],
+    ['nothing for another code', { errorCode: 'OTHER', message: 'Something else.' }, ''],
+    [
+      'nothing for an error without a code',
+      { statusCode: 500, message: 'Internal server error' },
+      '',
+    ],
+    ['nothing for no error', undefined, ''],
+  ])('gives %s', (_, error, expected) => {
+    expect(refusalSentence(error, 'IN_USE', 'Still in use.')).toBe(expected);
   });
 });
 

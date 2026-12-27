@@ -70,7 +70,11 @@ export function trustListOtherSideReason(
   return otherSideReason('This trust list', otherSideUsesSeen(hasRole, uses));
 }
 
-/** What the issuance side holds that references the list; a request that fails finds nothing. */
+/**
+ * What the issuance side holds that references the list; a request that fails finds nothing,
+ * and so does the issuance configuration when it is not looked up
+ * (`IssuanceConfigService.referenceLookup`).
+ */
 async function issuanceReferences(
   injector: Injector,
   list: ManagedTrustList
@@ -81,7 +85,7 @@ async function issuanceReferences(
       .loadConfigurations()
       .catch(() => []),
     (
-      injector.get(IssuanceConfigService).getConfig() as Promise<
+      injector.get(IssuanceConfigService).getConfigForReferences() as Promise<
         WalletProviderTrustListSource | undefined
       >
     ).catch(() => undefined),
@@ -113,8 +117,7 @@ async function presentationReferences(
  * For the form of a stored trust list: what references the list on the sides the caller reads
  * without managing, by side, for {@link trustListOtherSideReason}.
  *
- * Only such a side is looked up, so a caller who manages both sides sends no request, and none
- * reads the issuance configuration with `issuance:manage`, which would store the default one.
+ * Only such a side is looked up, so a caller who manages both sides sends no request.
  * A request that fails counts as nothing found: the backend still refuses such a save and says
  * why.
  */
