@@ -5224,10 +5224,6 @@ export type TrustList = {
      * The tenant ID for which the VP request is made.
      */
     tenantId: string;
-    /**
-     * The tenant that owns this object.
-     */
-    tenant: TenantEntity;
     keyChainId: string;
     keyChain: KeyChainEntity;
     /**

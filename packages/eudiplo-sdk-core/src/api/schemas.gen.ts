@@ -11466,14 +11466,6 @@ export const TrustListSchema = {
             type: 'string',
             description: 'The tenant ID for which the VP request is made.'
         },
-        tenant: {
-            description: 'The tenant that owns this object.',
-            allOf: [
-                {
-                    $ref: '#/components/schemas/TenantEntity'
-                }
-            ]
-        },
         keyChainId: {
             type: 'string'
         },
@@ -11511,7 +11503,6 @@ export const TrustListSchema = {
     required: [
         'id',
         'tenantId',
-        'tenant',
         'keyChainId',
         'keyChain',
         'sequenceNumber',

@@ -205,6 +205,17 @@ describe("Trust List e2e Tests", () => {
             expect(response.body.description).toBe("Test Trust List for CRUD");
             expect(response.body.jwt).toBeDefined();
             expect(response.body.sequenceNumber).toBe(1);
+
+            // Only fields of GET and the warnings, not the tenant with its
+            // API clients and their roles.
+            const stored = await request(ctx.app.getHttpServer())
+                .get(`/trust-list/${testTrustListId}`)
+                .set("Authorization", `Bearer ${ctx.authToken}`)
+                .expect(200);
+            const { warnings, ...created } = response.body;
+            expect(warnings).toEqual(expect.any(Array));
+            expect(created).not.toHaveProperty("tenant");
+            expect(stored.body).toMatchObject(created);
         });
 
         test("should get all trust lists", async () => {
@@ -259,6 +270,27 @@ describe("Trust List e2e Tests", () => {
             expect(response.body.keyChainId).toBe(
                 "570852d7-7e7f-40af-a0e3-a6ebffd75ed0",
             );
+        });
+
+        test("ignores the tenant of a create response of 11.0.0 in an update", async () => {
+            const { body: before } = await request(ctx.app.getHttpServer())
+                .get(`/trust-list/${testTrustListId}`)
+                .set("Authorization", `Bearer ${ctx.authToken}`)
+                .expect(200);
+
+            const response = await request(ctx.app.getHttpServer())
+                .put(`/trust-list/${testTrustListId}`)
+                .set("Authorization", `Bearer ${ctx.authToken}`)
+                .send({
+                    description: before.description,
+                    scheme: before.scheme,
+                    entities: before.entityConfig,
+                    tenant: { id: "other-tenant", clients: [] },
+                })
+                .expect(200);
+
+            expect(response.body).not.toHaveProperty("tenant");
+            expect(response.body.tenantId).toBe(before.tenantId);
         });
 
         test("refuses to create a trust list with a taken ID", async () => {
