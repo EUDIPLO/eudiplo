@@ -1,4 +1,8 @@
 import { TestBed } from '@angular/core/testing';
+import { client } from '@eudiplo/sdk-core';
+import { vi } from 'vitest';
+
+import { JwtService } from '../../services/jwt.service';
 
 import {
   IssuanceConfigService,
@@ -9,14 +13,157 @@ import {
 
 describe('IssuanceConfigService', () => {
   let service: IssuanceConfigService;
+  let tenantId: string | null;
+  /** Status and body per path; a path without answer fails like an unreachable backend. */
+  let answers: Record<string, { status: number; body: unknown }>;
+  let requests: { path: string; authorization: string | null }[];
+
+  const stored = { tenantId: 'acme', createdAt: '2026-10-01T08:00:00.000Z' };
+  const metadata = '/.well-known/openid-credential-issuer/issuers/acme';
+  const paths = () => requests.map((request) => request.path);
 
   beforeEach(() => {
-    TestBed.configureTestingModule({});
+    tenantId = 'acme';
+    answers = { '/api/issuer/config': { status: 200, body: stored } };
+    requests = [];
+    client.setConfig({
+      baseUrl: 'http://localhost:3000',
+      auth: () => 'token',
+      fetch: vi.fn<typeof fetch>(async (input) => {
+        const request = input as Request;
+        const path = new URL(request.url).pathname;
+        requests.push({ path, authorization: request.headers.get('Authorization') });
+        const answer = answers[path];
+        if (!answer) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    });
+    TestBed.configureTestingModule({
+      providers: [{ provide: JwtService, useValue: { getTenantId: () => tenantId } }],
+    });
     service = TestBed.inject(IssuanceConfigService);
+  });
+
+  afterEach(() => {
+    client.setConfig({ auth: undefined, fetch: () => new Promise<Response>(() => undefined) });
   });
 
   it('should be created', () => {
     expect(service).toBeTruthy();
+  });
+
+  describe('getStoredConfig', () => {
+    it('reads the configuration of a tenant whose issuer metadata is served', async () => {
+      answers[metadata] = { status: 200, body: { credential_issuer: 'http://localhost:3000' } };
+
+      await expect(service.getStoredConfig()).resolves.toEqual(stored);
+
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+      // The public metadata is asked without the access token.
+      expect(requests[0].authorization).toBeNull();
+      expect(requests[1].authorization).toBe('Bearer token');
+    });
+
+    it('does not read a configuration that does not exist, which could store the default', async () => {
+      answers[metadata] = { status: 404, body: { statusCode: 404, error: 'well_known_error' } };
+
+      await expect(service.getStoredConfig()).resolves.toBeUndefined();
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    // The backend builds the metadata from the stored configuration, so it is there to read.
+    it('reads the configuration of a tenant whose issuer metadata cannot be built', async () => {
+      answers[metadata] = {
+        status: 500,
+        body: {
+          error: 'well_known_error',
+          error_description: 'Failed to retrieve issuer metadata for tenant acme',
+        },
+      };
+
+      await expect(service.getStoredConfig()).resolves.toEqual(stored);
+
+      expect(paths()).toEqual([metadata, '/api/issuer/config']);
+    });
+
+    it('takes the 500 of an older backend that names the missing configuration for none', async () => {
+      answers[metadata] = {
+        status: 500,
+        body: {
+          error: 'well_known_error',
+          error_description:
+            "Failed to retrieve issuer metadata for tenant acme: Issuance configuration for tenant 'acme' not found",
+        },
+      };
+
+      await expect(service.getStoredConfig()).resolves.toBeUndefined();
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it.each([
+      ["a proxy's 404", { status: 404, body: { message: 'Not Found' } }],
+      ["a proxy's 502", { status: 502, body: 'Bad Gateway' }],
+      ['a refused request', { status: 403, body: 'Forbidden' }],
+    ])('reads nothing after %s, which says nothing about the tenant', async (_, answer) => {
+      answers[metadata] = answer;
+
+      // Without status code, so that the dashboard offers a retry.
+      await expect(service.getStoredConfig()).rejects.toEqual({
+        message: `the backend did not answer the request for the issuer metadata of the tenant (status ${answer.status}), so it is unknown whether the tenant has issuer settings`,
+      });
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    // A proxy that does not forward the path can answer with the Web Client's page.
+    it.each([
+      ['a page', '<!doctype html><html></html>', 'text/html'],
+      ['JSON that is no issuer metadata', JSON.stringify({ status: 'ok' }), 'application/json'],
+    ])('reads nothing after a 200 with %s', async (_, body, contentType) => {
+      client.setConfig({
+        fetch: vi.fn<typeof fetch>(async (input) => {
+          requests.push({ path: new URL((input as Request).url).pathname, authorization: null });
+          return new Response(body, { status: 200, headers: { 'Content-Type': contentType } });
+        }),
+      });
+
+      await expect(service.getStoredConfig()).rejects.toEqual({
+        message:
+          'the backend did not answer the request for the issuer metadata of the tenant (status 200), so it is unknown whether the tenant has issuer settings',
+      });
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it('reads nothing when the issuer metadata cannot be reached', async () => {
+      // The network error itself, so pages name it with their other unanswered requests.
+      await expect(service.getStoredConfig()).rejects.toEqual(new TypeError('Failed to fetch'));
+
+      expect(paths()).toEqual([metadata]);
+    });
+
+    it('escapes the tenant ID in the path', async () => {
+      tenantId = 'a/b c';
+      answers['/.well-known/openid-credential-issuer/issuers/a%2Fb%20c'] = {
+        status: 404,
+        body: { error: 'well_known_error' },
+      };
+
+      await expect(service.getStoredConfig()).resolves.toBeUndefined();
+    });
+
+    it('leaves the answer to the backend for a caller without tenant', async () => {
+      tenantId = null;
+
+      await expect(service.getStoredConfig()).resolves.toEqual(stored);
+
+      expect(paths()).toEqual(['/api/issuer/config']);
+    });
   });
 });
 
