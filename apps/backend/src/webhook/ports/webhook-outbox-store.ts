@@ -81,13 +81,15 @@ export interface WebhookOutboxStore {
     /** Holds every pending event of the target until it is requeued. */
     holdTarget(tenantId: string, targetKey: string): Promise<void>;
     /**
-     * Makes the target's pending and failed events pending and due now,
-     * with a new retry window and no last attempt or error.
+     * Makes the target's pending events and those of its failed events that
+     * `failed` names pending and due now, with a new retry window and no last
+     * attempt or error.
      * @returns how many events are now pending
      */
     requeueTarget(
         tenantId: string,
         targetKey: string,
+        failed: readonly string[],
         now: Date,
         retryUntil: Date,
     ): Promise<number>;

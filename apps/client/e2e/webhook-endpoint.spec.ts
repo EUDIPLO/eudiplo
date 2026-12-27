@@ -287,3 +287,60 @@ test('signs deliveries, resumes a paused endpoint and redelivers an event', asyn
   await expect(row).toContainText('Pending');
   await expect(row).toContainText('Goes out on the next run');
 });
+
+test('says which role is missing to change a webhook endpoint that presentations use', async ({
+  page,
+}) => {
+  const shared = await createTenant('webhook-shared', 'Webhook Shared', [
+    'issuance:manage',
+    'presentation:manage',
+    'clients:manage',
+  ]);
+  const created = async (path: string, body: unknown) => {
+    const response = await tenantRequest(shared, 'POST', path, body);
+    expect(response.status).toBe(201);
+    return response.json();
+  };
+  await created('/issuer/webhook-endpoints', {
+    id: 'results',
+    name: 'Results',
+    url: 'https://shop.example.com/results',
+    auth: { type: 'none' },
+  });
+  await created('/verifier/config', {
+    id: 'age-check',
+    description: 'Age check',
+    webhookEndpointId: 'results',
+    dcql_query: {
+      credentials: [
+        {
+          id: 'pid',
+          format: 'dc+sd-jwt',
+          meta: { vct_values: ['urn:eudi:pid:1'] },
+          claims: [{ path: ['given_name'] }],
+          trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: 'providers' }] }],
+        },
+      ],
+    },
+  });
+  const issuer = `${shared.id}-issuer`;
+  const { clientSecret } = await created('/client', {
+    clientId: issuer,
+    roles: ['issuance:manage'],
+  });
+
+  await loginWithClientCredentials(page, issuer, clientSecret);
+  await page.goto('/webhook-endpoints/results/edit');
+  const url = page.getByRole('textbox', { name: 'URL' });
+  await expect(url).toHaveValue('https://shop.example.com/results');
+  await url.fill('https://other.example.com/in');
+  const save = page.getByRole('button', { name: 'Update', exact: true });
+  await expect(save).not.toHaveAttribute('aria-busy', 'true');
+  await save.click();
+
+  await expect(
+    page.getByText('is used for presentations, so this also needs the role presentation:manage.')
+  ).toBeVisible();
+  // The entered value stays, for whoever holds the role to take over.
+  await expect(url).toHaveValue('https://other.example.com/in');
+});

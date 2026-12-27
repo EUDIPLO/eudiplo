@@ -55,13 +55,17 @@ export class LegalHolds {
     async set(command: SetLegalHoldCommand): Promise<LegalHoldData> {
         const { tenantId, target } = command;
         // A session hold names a stored session (404 otherwise); a reference
-        // hold also covers sessions created later.
-        if (target.sessionId !== undefined)
-            await this.sessions.getForTenant(tenantId, target.sessionId);
+        // hold also covers sessions created later. The hold stores the ID of
+        // the session found, not the caller's spelling: PostgreSQL finds a
+        // uuid by its other spellings too, but the retention compares text.
+        const session =
+            target.sessionId === undefined
+                ? undefined
+                : await this.sessions.getForTenant(tenantId, target.sessionId);
         const hold = await this.holds.create({
             id: randomUUID(),
             tenantId,
-            sessionId: target.sessionId ?? null,
+            sessionId: session?.id ?? null,
             reference: target.reference ?? null,
             reason: command.reason,
             createdBy: { type: command.actor.type, id: command.actor.id },

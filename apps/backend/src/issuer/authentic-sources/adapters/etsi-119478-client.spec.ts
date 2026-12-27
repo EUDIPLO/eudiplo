@@ -37,10 +37,12 @@ const signer = {
             .setProtectedHeader({ alg: "HS256", kid: "kc-key" })
             .sign(new Uint8Array(32)),
     ),
-    getActiveCertificate: vi.fn(
-        async () =>
+    getEntity: vi.fn(async (_tenantId: string, id: string) => ({
+        // The key chain ID is its usage type, except for the default "kc".
+        usageType: id === "kc" ? "access" : id,
+        activeCertificate:
             "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
-    ),
+    })),
 };
 
 const json = (status: number, body: unknown, headers = {}) =>
@@ -88,6 +90,60 @@ describe("Etsi119478Client", () => {
             "kc",
         );
     });
+
+    it.each([
+        "attestation",
+        "statusList",
+        "trustList",
+        "federation",
+        "authorizationServer",
+        "encrypt",
+    ])(
+        "signs no client assertion with a key chain of usage type %s",
+        async (keyChainId) => {
+            const fetch = vi.fn();
+            const client = new Etsi119478Client(
+                fetch as never,
+                signer,
+                () => NOW,
+            );
+            signer.signJWT.mockClear();
+            const refusal = `Key chain "${keyChainId}" has usage type "${keyChainId}"; authenticSources[].keyChainId needs a key chain with usage type "access".`;
+
+            // Without PAR nothing is signed yet, but the person must not sign
+            // in for a token request that cannot be made.
+            for (const pushedAuthorizationRequestEndpoint of [
+                "https://as.example/par",
+                undefined,
+            ]) {
+                await expect(
+                    client.authorizationUrl(
+                        "t",
+                        source({
+                            keyChainId,
+                            pushedAuthorizationRequestEndpoint,
+                        }),
+                        {
+                            redirectUri: "https://eudiplo/cb",
+                            state: "s",
+                            codeChallenge: "c",
+                            nonce: "n",
+                        },
+                    ),
+                ).rejects.toThrow(refusal);
+            }
+            await expect(
+                client.exchangeCode("t", source({ keyChainId }), {
+                    code: "code",
+                    codeVerifier: "v",
+                    redirectUri: "https://eudiplo/cb",
+                    nonce: "n",
+                }),
+            ).rejects.toThrow(refusal);
+            expect(signer.signJWT).not.toHaveBeenCalled();
+            expect(fetch).not.toHaveBeenCalled();
+        },
+    );
 
     it("sends the person directly to the authorization endpoint without PAR", async () => {
         const client = new Etsi119478Client(

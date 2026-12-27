@@ -35,7 +35,7 @@ const TENANT_CREDENTIALS_FAILURE = 'Failed to load credential configs';
 
 /**
  * Why the tenant's credential configs could not be loaded. The issuer metadata
- * endpoint puts its reason in an OAuth-style `error_description`, which the
+ * endpoint puts its text in an OAuth-style `error_description`, which the
  * HTTP error helper does not read, so the response body is passed on as is.
  */
 function tenantCredentialsErrorMessage(err: unknown): string {
@@ -153,7 +153,7 @@ export class IssuerMetadataBrowserComponent implements OnInit {
       } else if (err.status === 404) {
         this.error = 'Credential issuer metadata not found at the specified URL.';
       } else {
-        this.error = err.message || 'Failed to fetch issuer metadata.';
+        this.error = getHttpErrorMessage(err, 'Failed to fetch issuer metadata');
       }
     } finally {
       this.loading = false;

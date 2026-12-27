@@ -10,7 +10,7 @@ A key chain is a signing key together with its certificate chain. Each tenant ne
 
 | `usageType`   | Signs                                                                                          | Web Client option                 |
 | ------------- | ---------------------------------------------------------------------------------------------- | --------------------------------- |
-| `access`      | Presentation requests (it determines the `client_id`), signed issuer metadata, ISO 18013-7 `readerAuth` | Access Certificate                |
+| `access`      | Presentation requests (it determines the `client_id`), signed issuer metadata, ISO 18013-7 `readerAuth`, client assertions for [authentic sources](../issuance/authentic-sources.md#2-add-an-authentic-source) | Access Certificate                |
 | `authorizationServer` | The access tokens of EUDIPLO's [authorization servers](../issuance/authorization-servers.md) and the ID tokens of the [OpenID Provider](../presentation/openid-connect.md) ([details](#authorization-server-key-chain)) | Authorization Server              |
 | `attestation` | Issued credentials (SD-JWT VC and mDOC)                                                        | Credential Signing (Attestation)  |
 | `statusList`  | Status lists for [revocation](../issuance/revocation.md)                                       | Status List Signing               |

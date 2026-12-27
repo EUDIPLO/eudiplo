@@ -14,6 +14,7 @@ function createStore(
 ) {
     const repository = {
         findForTenant: vi.fn().mockResolvedValue(session),
+        findStatusForTenant: vi.fn().mockResolvedValue(null),
         findByIdForInternalFlow: vi.fn().mockResolvedValue(session),
         findForWalletRequest: vi.fn().mockResolvedValue(session),
         findIssuanceForWalletReference: vi.fn().mockResolvedValue(session),

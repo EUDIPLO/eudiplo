@@ -803,6 +803,9 @@ function sealedPorts(
             async (): Promise<SealedClaims | undefined> =>
                 claims ? { claims } : undefined,
         ),
+        markedEndpoint: vi.fn(async (_tenantId: string, id?: string) =>
+            id === "hook" ? id : undefined,
+        ),
         requiresApproval: vi.fn(async () => false),
     };
     const statuses = {
@@ -1105,6 +1108,33 @@ describe("ExchangeAccessToken with refreshTokenClaims token", () => {
         });
         expect(sealed.createSession.execute).not.toHaveBeenCalled();
     });
+
+    it.each([
+        ["hook", "hook"],
+        ["unmarked", undefined],
+    ])(
+        "renews with the webhook endpoint %s only when it is marked",
+        async (wh, expected) => {
+            const sealed = sealedPorts(undefined);
+            const { token } = await sealedToken(sealed, { wh });
+            const { execute } = exchange(
+                SEALED_CONFIG,
+                sealedRefreshRequest(token),
+                issuanceSession(),
+                { sealed: sealed.ports },
+            );
+
+            await execute();
+
+            expect(sealed.resolve.markedEndpoint).toHaveBeenCalledWith(
+                "tenant-1",
+                wh,
+            );
+            expect(
+                sealed.createSession.execute.mock.calls[0][0].webhookEndpointId,
+            ).toBe(expected);
+        },
+    );
 
     it("renews through a new issuance session after the first session is gone", async () => {
         const sealed = sealedPorts(undefined);

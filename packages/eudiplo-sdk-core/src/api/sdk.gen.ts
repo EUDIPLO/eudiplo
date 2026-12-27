@@ -811,7 +811,7 @@ export const presentationManagementControllerStorePresentationConfig = <ThrowOnE
 /**
  * Resolve external issuer metadata
  *
- * Fetches OpenID4VCI credential issuer metadata from an external issuer URL on the server side.
+ * Fetches OpenID4VCI credential issuer metadata from an external issuer URL on the server side. The response is limited to the members listed here, and its credential_issuer is the requested issuer. A redirect to another origin is refused.
  */
 export const presentationManagementControllerResolveIssuerMetadata = <ThrowOnError extends boolean = true>(options: Options<PresentationManagementControllerResolveIssuerMetadataData, ThrowOnError>): RequestResult<PresentationManagementControllerResolveIssuerMetadataResponses, PresentationManagementControllerResolveIssuerMetadataErrors, ThrowOnError> => (options.client ?? client).post<PresentationManagementControllerResolveIssuerMetadataResponses, PresentationManagementControllerResolveIssuerMetadataErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -826,7 +826,7 @@ export const presentationManagementControllerResolveIssuerMetadata = <ThrowOnErr
 /**
  * Resolve external schema metadata
  *
- * Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import.
+ * Fetches schema metadata from an external URL, extracts signedJwt, validates the JWT payload shape and returns normalized fields for presentation config import. A redirect to another origin is refused. The signature is checked with the certificate in the x5c header of the JWT only: that certificate is not verified, so the response does not show who published the schema.
  */
 export const presentationManagementControllerResolveSchemaMetadata = <ThrowOnError extends boolean = true>(options: Options<PresentationManagementControllerResolveSchemaMetadataData, ThrowOnError>): RequestResult<PresentationManagementControllerResolveSchemaMetadataResponses, PresentationManagementControllerResolveSchemaMetadataErrors, ThrowOnError> => (options.client ?? client).post<PresentationManagementControllerResolveSchemaMetadataResponses, PresentationManagementControllerResolveSchemaMetadataErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -841,7 +841,7 @@ export const presentationManagementControllerResolveSchemaMetadata = <ThrowOnErr
 /**
  * Resolve schema metadata JWT
  *
- * Validates and resolves a signed schema metadata JWT directly, building DCQL and resolving schema references. Useful for resolving catalog entries without requiring external URL accessibility.
+ * Resolves a signed schema metadata JWT directly, building DCQL and resolving schema references. Useful for resolving catalog entries without requiring external URL accessibility. The signature is checked with the certificate in the x5c header of the JWT only: that certificate is not verified, so the response does not show who published the schema.
  */
 export const presentationManagementControllerResolveSchemaMetadataJwt = <ThrowOnError extends boolean = true>(options: Options<PresentationManagementControllerResolveSchemaMetadataJwtData, ThrowOnError>): RequestResult<PresentationManagementControllerResolveSchemaMetadataJwtResponses, PresentationManagementControllerResolveSchemaMetadataJwtErrors, ThrowOnError> => (options.client ?? client).post<PresentationManagementControllerResolveSchemaMetadataJwtResponses, PresentationManagementControllerResolveSchemaMetadataJwtErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1131,7 +1131,7 @@ export const webhookEndpointDeliveryControllerRotateSigningSecret = <ThrowOnErro
 /**
  * Resume a paused webhook endpoint
  *
- * Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.
+ * Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Only failed events the caller may redeliver are sent again (`POST /api/webhook-events/{id}/redeliver`); a client limited to some configurations leaves the others failed. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.
  */
 export const webhookEndpointDeliveryControllerResume = <ThrowOnError extends boolean = true>(options: Options<WebhookEndpointDeliveryControllerResumeData, ThrowOnError>): RequestResult<WebhookEndpointDeliveryControllerResumeResponses, WebhookEndpointDeliveryControllerResumeErrors, ThrowOnError> => (options.client ?? client).post<WebhookEndpointDeliveryControllerResumeResponses, WebhookEndpointDeliveryControllerResumeErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1175,7 +1175,7 @@ export const sessionControllerDeleteSession = <ThrowOnError extends boolean = tr
 /**
  * Get a session
  *
- * A client that reads sessions of a type through `sessions:read` but cannot cancel or delete them (that needs `issuance:offer` or `presentation:request`, and `issuance:offer` or `issuance:manage` for issuance sessions, `presentation:request` or `presentation:manage` for presentation sessions) does not get the sessions of that type that a wallet can still redeem or answer (open status, not consumed): they are left out of the list and answer 404, since their ID is enough to redeem or answer them. It gets the other sessions of that type without `authorization_code`, `refresh_token`, `request_uri`, `auth_queries`, `offer`, `offerUrl`, `requestUrl`, `requestObject`, `responseEncryptionPrivateJwk`, `vp_nonce`, `walletNonce`, `responseUri`, `responseCode`, `credentialPayload.tx_code`. A client limited to some configurations (`allowedIssuanceConfigs`, `allowedPresentationConfigs`) gets only the sessions of those configurations: the others are left out of the list and the counts and answer 404.
+ * A client that reads sessions of a type through `sessions:read` but cannot cancel or delete them (that needs `issuance:offer` or `presentation:request`, and `issuance:offer` or `issuance:manage` for issuance sessions, `presentation:request` or `presentation:manage` for presentation sessions) does not get the sessions of that type that a wallet can still redeem or answer (open status, not consumed): they are left out of the list and answer 404, since their ID is enough to redeem or answer them. It gets the other sessions of that type without `authorization_code`, `refresh_token`, `request_uri`, `auth_queries`, `offer`, `offerUrl`, `requestUrl`, `requestObject`, `vp_nonce`, `walletNonce`, `responseUri`, `responseCode`, `credentialPayload.tx_code`. A client limited to some configurations (`allowedIssuanceConfigs`, `allowedPresentationConfigs`) gets only the sessions of those configurations: the others are left out of the list and the counts and answer 404.
  */
 export const sessionControllerGetSession = <ThrowOnError extends boolean = true>(options: Options<SessionControllerGetSessionData, ThrowOnError>): RequestResult<SessionControllerGetSessionResponses, SessionControllerGetSessionErrors, ThrowOnError> => (options.client ?? client).get<SessionControllerGetSessionResponses, SessionControllerGetSessionErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1288,7 +1288,7 @@ export const legalHoldControllerLift = <ThrowOnError extends boolean = true>(opt
 /**
  * Reset session storage configuration
  *
- * Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored.
+ * Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored, and when a global default loses data earlier than the stored settings: a shorter period, or `full` instead of `anonymize`. The audit log records the effective values before and after.
  */
 export const sessionConfigControllerResetConfig = <ThrowOnError extends boolean = true>(options?: Options<SessionConfigControllerResetConfigData, ThrowOnError>): RequestResult<SessionConfigControllerResetConfigResponses, SessionConfigControllerResetConfigErrors, ThrowOnError> => (options?.client ?? client).delete<SessionConfigControllerResetConfigResponses, SessionConfigControllerResetConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1310,7 +1310,7 @@ export const sessionConfigControllerGetConfig = <ThrowOnError extends boolean = 
 /**
  * Update session storage configuration
  *
- * Updates the session storage configuration for the current tenant. Changing `keepIssuanceRecords` needs `tenant:admin`, since it decides whether issuance records can be deleted.
+ * Updates the session storage configuration for the current tenant. The settings apply to the issuance and the presentation sessions of the tenant, so a change that loses data earlier needs `tenant:admin`: a shorter `ttlSeconds`, `evidenceRetentionSeconds` or `logRetentionSeconds`, or `cleanupMode` `full` instead of `anonymize`. The effective values are compared, so removing an override with `null` needs it when the global default is shorter. Changing `keepIssuanceRecords` needs `tenant:admin` as well, since it decides whether issuance records can be deleted. The audit log records the effective values before and after.
  */
 export const sessionConfigControllerUpdateConfig = <ThrowOnError extends boolean = true>(options: Options<SessionConfigControllerUpdateConfigData, ThrowOnError>): RequestResult<SessionConfigControllerUpdateConfigResponses, SessionConfigControllerUpdateConfigErrors, ThrowOnError> => (options.client ?? client).put<SessionConfigControllerUpdateConfigResponses, SessionConfigControllerUpdateConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1325,7 +1325,7 @@ export const sessionConfigControllerUpdateConfig = <ThrowOnError extends boolean
 /**
  * Subscribe to session status updates
  *
- * Server-Sent Events endpoint for real-time session status updates. The first event carries the current status; the stream ends after a terminal status (completed, expired, failed, cancelled). Authorized like GET /session/{id}: send the token in the Authorization header.
+ * Server-Sent Events endpoint for real-time session status updates. The first event carries the current status; the stream ends after a terminal status (completed, expired, failed, cancelled), when the session is deleted, when the access token expires, and within 30 seconds after the token is no longer accepted or no longer covers the session. Authorized like GET /session/{id}: send the token in the Authorization header.
  */
 export const sessionEventsControllerSubscribeToSessionEvents = <ThrowOnError extends boolean = true>(options: Options<SessionEventsControllerSubscribeToSessionEventsData, ThrowOnError, SessionEventsControllerSubscribeToSessionEventsResponse>): Promise<ServerSentEventsResult<SessionEventsControllerSubscribeToSessionEventsResponses>> => (options.client ?? client).sse.get<SessionEventsControllerSubscribeToSessionEventsResponses, SessionEventsControllerSubscribeToSessionEventsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

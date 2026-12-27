@@ -189,7 +189,9 @@ describe("Presentation - SD-JWT Credential", () => {
             .trustLocalhost()
             .set("Authorization", `Bearer ${authToken}`)
             .expect(200);
-        expect(sessionResponse.body.responseEncryptionPrivateJwk).toBeNull();
+        expect(sessionResponse.body).not.toHaveProperty(
+            "responseEncryptionPrivateJwk",
+        );
     });
 
     test("present sd jwt credential using claim_sets preference order", async () => {

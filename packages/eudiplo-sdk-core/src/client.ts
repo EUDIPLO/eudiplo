@@ -605,7 +605,9 @@ export class EudiploClient {
    * The stream is read with `fetch` and the client's access token in the
    * `Authorization` header, so it works in browsers and in Node.js 18+. The
    * first event carries the current status; the stream ends after a terminal
-   * status. Failed connections are retried up to three times in total.
+   * status. One that ends earlier, for example because the access token
+   * expired, is reported to `onError` and not opened again. Failed
+   * connections are retried up to three times in total.
    *
    * @example
    * ```typescript
@@ -659,7 +661,8 @@ export class EudiploClient {
    *
    * Returns a Promise that resolves when the session completes,
    * or rejects if it fails, expires or is cancelled, or the stream cannot
-   * be read.
+   * be read or ends before a final status, for example because the access
+   * token expired; the session may then still be open.
    *
    * @example
    * ```typescript

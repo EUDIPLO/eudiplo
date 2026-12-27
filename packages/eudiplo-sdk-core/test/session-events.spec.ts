@@ -92,6 +92,29 @@ describe("session events", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it("reports a stream that ends before a final status and does not reopen it", async () => {
+    const { client, eventRequests } = createClient(() => eventStream("active"));
+    const onError = vi.fn();
+    const onStatusChange = vi.fn();
+
+    await client.subscribeToSession("session-1", { onError, onStatusChange });
+    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+
+    expect(onStatusChange).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      new Error("Session event stream for session-1 ended before a final status"),
+    );
+    expect(eventRequests).toHaveLength(1);
+  });
+
+  it("rejects when the stream ends before a final status", async () => {
+    const { client } = createClient(() => eventStream("active"));
+
+    await expect(client.waitForSessionWithSse("session-1")).rejects.toThrow(
+      "Session event stream for session-1 ended before a final status",
+    );
+  });
+
   it("stops polling a cancelled session", async () => {
     // The helper hands every request but the token request to this callback.
     const { client, eventRequests: sessionRequests } = createClient(() =>

@@ -110,11 +110,17 @@ An authentic source is described once, in `authenticSources` of the [issuance co
 | `requireIssParameter` | Refuse a callback without `iss` (RFC 9207). A callback whose `iss` differs from `issuer` is always refused. |
 | `retrieveEndpoint`, `verifyEndpoint` | I3 Retrieve and I2 Verify of the ASIP. At least one. |
 | `clientId` | EUDIPLO's client ID at the authorization server. |
-| `keyChainId` | Key chain of the tenant whose key signs the `private_key_jwt` client assertions, through its [KMS provider](../operate/kms.md). Register its public key (or certificate) at the authorization server. While the issuance configuration names it, the key chain cannot be deleted. |
-| `sendCertificate` | Put the key chain's certificate chain, for example the access certificate, into the client assertion as `x5c`. |
+| `keyChainId` | Key chain of the tenant with usage type `access` whose key signs the `private_key_jwt` client assertions, through its [KMS provider](../operate/kms.md). Register its public key (or certificate) at the authorization server. While the issuance configuration names it, the key chain cannot be deleted. |
+| `sendCertificate` | Put the key chain's certificate chain, the access certificate, into the client assertion as `x5c`. |
 | `scope` | Default `verify retrieve`; `openid` is added for a holder binding from the ID token. |
 | `holderBinding` | Required: a subject-binding rule. See [Holder binding](#holder-binding). |
 | `attributes` | Claim path and attribute identifier (a URI) pairs that I3 Retrieve supplies. `member` names the member of the `attributeValue` object that holds the claim value; without it, the claim is the whole object. |
+
+`keyChainId` takes only a key chain with usage type `access`, so that a key that signs credentials, status lists, trust lists or access tokens never signs a client assertion for another server:
+
+- Saving an issuance configuration that names a key chain of another usage type, or one that does not exist, answers `400`.
+- A configuration bundle or config folder reports `KEY_CHAIN_USAGE_MISMATCH` for another usage type and `MISSING_RESOURCE_REFERENCE` for a missing key chain, and is not applied.
+- A value of another usage type that the stored configuration already has for the same source does not block saving or importing (the plan shows a warning), but EUDIPLO signs nothing with it: the authorization step fails, and the backend log names the key chain.
 
 There are no secrets to store: the client authenticates with the key chain's key, never a client secret. Every request to the authorization server, the JWKS and the ASIP follows the [outbound URL policy](../concepts/security-model.md#https-and-tls), with a 10-second limit and a 1 MiB answer limit. Mutual TLS, ISO 15000 messaging and signatures on Annex IV results are not supported.
 
