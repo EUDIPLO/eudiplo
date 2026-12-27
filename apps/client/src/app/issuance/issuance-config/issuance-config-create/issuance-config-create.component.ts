@@ -1612,6 +1612,13 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     return defaultAccessTokenLifetimeSeconds(type);
   }
 
+  /** Whether the server is external and has no session binding claim: all its tokens are refused. */
+  missesSessionBinding(server: AbstractControl): boolean {
+    return (
+      server.get('type')?.value === 'external' && !server.get('sessionBindingClaim')?.value?.trim()
+    );
+  }
+
   hasBuiltInAuthorizationServer(excludeIndex?: number): boolean {
     return this.authorizationServers.controls.some((control, index) => {
       if (excludeIndex !== undefined && index === excludeIndex) {

@@ -561,6 +561,47 @@ describe('IssuanceOfferComponent', () => {
   it.each([
     ['issuance:manage', true],
     ['issuance:offer', false],
+  ])('warns %s about a selected external server without a binding claim', async (_, manages) => {
+    vi.mocked(TestBed.inject(JwtService).hasRole).mockReturnValue(manages);
+    const external = { type: 'external', issuer: 'https://auth.example.com' };
+    vi.mocked(TestBed.inject(IssuanceConfigService).getConfig).mockResolvedValue({
+      authorizationServers: [
+        { ...external, id: 'unbound' },
+        {
+          ...external,
+          id: 'bound',
+          sessionBinding: { method: 'access_token_claim', claim: 'issuer_state' },
+        },
+        { type: 'chained', id: 'chained' },
+      ],
+    } as any);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component.flowStepForm.patchValue({ flow: 'authorization_code_external' });
+
+    const warning = () => {
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).querySelector('.server-warning')!;
+    };
+    expect(component.configStepForm.value.authorization_server).toBe('unbound');
+    expect(warning().textContent).toContain('No session binding claim');
+    // In a new tab, as leaving the page loses the offer that is being filled in.
+    expect(!!warning().querySelector('a[href="/issuance-config"][target="_blank"]')).toBe(manages);
+    expect(warning().textContent!.includes('Someone with the issuance:manage role')).toBe(!manages);
+
+    for (const [id, authenticates] of [
+      ['bound', 'The external AS will authenticate'],
+      ['chained', 'The chained AS will authenticate'],
+    ]) {
+      component.configStepForm.patchValue({ authorization_server: id });
+      expect(warning().textContent!.trim(), id).toBe('');
+      expect(fixture.nativeElement.textContent).toContain(authenticates);
+    }
+  });
+
+  it.each([
+    ['issuance:manage', true],
+    ['issuance:offer', false],
   ])('tells %s how to get the missing built-in server', async (role, manages) => {
     vi.mocked(TestBed.inject(JwtService).hasRole).mockReturnValue(manages);
     vi.mocked(TestBed.inject(IssuanceConfigService).getConfig).mockResolvedValue({
