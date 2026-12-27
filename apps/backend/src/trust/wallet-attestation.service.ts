@@ -1064,8 +1064,9 @@ export class WalletAttestationService {
             // revocation certificates: every WalletSolution/Revocation
             // service, or else every EAA/Revocation service. An entity
             // without one must sign it under the certificate that its wallet
-            // attestations are signed under. CA: the path must terminate at
-            // this cert. Pinned (non-CA): the leaf must match. Every
+            // attestations are signed under. CA: a path that continues past it
+            // is cut at the topmost listed signer CA. Pinned (non-CA): the leaf
+            // must match. Every
             // certificate up to that signer must be within its validity
             // period: a list signed under an expired or not yet valid key is
             // rejected with the reason.

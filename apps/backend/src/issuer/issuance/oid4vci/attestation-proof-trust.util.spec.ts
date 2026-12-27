@@ -324,6 +324,64 @@ describe("credential proof attestation trust with real certificates", () => {
         });
     });
 
+    it("accepts a key attestation whose x5c continues past a listed intermediate CA to an unlisted expired root", async () => {
+        const generateKeys = () =>
+            crypto.subtle.generateKey(algorithm, true, [
+                "sign",
+                "verify",
+            ]) as Promise<CryptoKeyPair>;
+        const rootKeys = await generateKeys();
+        const root = await x509.X509CertificateGenerator.createSelfSigned({
+            serialNumber: "01",
+            name: "CN=Unlisted Root CA",
+            ...periodsOutside.expired(),
+            keys: rootKeys,
+            signingAlgorithm: algorithm,
+            extensions: [new x509.BasicConstraintsExtension(true, 0, true)],
+        });
+        const interKeys = await generateKeys();
+        const intermediate = await x509.X509CertificateGenerator.create({
+            serialNumber: "02",
+            subject: "CN=Listed Intermediate CA",
+            issuer: root.subject,
+            ...currentPeriod(),
+            publicKey: interKeys.publicKey,
+            signingKey: rootKeys.privateKey,
+            signingAlgorithm: algorithm,
+            extensions: [
+                new x509.BasicConstraintsExtension(true, undefined, true),
+            ],
+        });
+        const leafKeys = await generateKeys();
+        const leaf = await x509.X509CertificateGenerator.create({
+            serialNumber: "03",
+            subject: "CN=Key Attestation Signer",
+            issuer: intermediate.subject,
+            ...currentPeriod(),
+            publicKey: leafKeys.publicKey,
+            signingKey: interKeys.privateKey,
+            signingAlgorithm: algorithm,
+            extensions: [
+                new x509.BasicConstraintsExtension(false, undefined, true),
+            ],
+        });
+
+        await expect(
+            validate(
+                jwt({ x5c: [der(leaf), der(intermediate), der(root)] }),
+                ServiceTypeIdentifiers.WalletSolutionIssuance,
+                der(intermediate),
+            ),
+        ).resolves.toMatchObject({
+            matchedEntity: {
+                matchMode: "ca",
+                entity: { entityId: "provider" },
+            },
+            trustStore: expect.any(Object),
+            certificates: [der(leaf), der(intermediate), der(root)],
+        });
+    });
+
     it("rejects a signer under a certificate listed only as WalletSolution/Revocation", async () => {
         const { ca, attestation } = await provider();
 

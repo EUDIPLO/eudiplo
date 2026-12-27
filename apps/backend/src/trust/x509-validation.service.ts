@@ -277,10 +277,16 @@ export class X509ValidationService {
 
     /**
      * Match the `x5c` chain of a wallet or key attestation against
-     * wallet-provider entities: the path must end at a certificate listed as
-     * a service that signs attestations
+     * wallet-provider entities: the path ends at the topmost certificate
+     * listed as a service that signs attestations
      * ({@link walletAttestationSignerServiceTypes}), not at one that only
-     * signs status lists.
+     * signs status lists. A listed CA ends the path even when `x5c` continues
+     * past it to a root the list does not name; certificates above it are not
+     * checked, though they still count toward the path size limits. When the
+     * built path goes past the topmost listed CA and the list also pins the
+     * signing certificate, the pin matches and not the CA, whatever the order
+     * of the list. When the path ends at a listed CA, the first of the two in
+     * the list matches.
      *
      * The chain builder takes the first certificate whose subject matches
      * the issuer and whose key verifies the signature, so the order of its
@@ -334,18 +340,26 @@ export class X509ValidationService {
             entities,
             walletAttestationSignerServiceTypes,
         );
-        const path = await this.buildAttestationPath(
+        const { path, trimmed } = await this.buildAttestationPath(
             x5c,
             preferred,
             others,
             now,
         );
-        const matched = await this.pathMatchesTrustedEntities(
-            path,
-            entities,
-            "leaf",
-            walletAttestationSignerServiceTypes,
-        );
+        // A path that went past every listed CA before it was trimmed matches
+        // a pinned signing certificate first. By list order, the CA it now
+        // ends at would match instead when the list names it before the pin.
+        const pinned = trimmed
+            ? await this.matchPinnedAttestationSigner(path[0], entities)
+            : null;
+        const matched =
+            pinned ??
+            (await this.pathMatchesTrustedEntities(
+                path,
+                entities,
+                "leaf",
+                walletAttestationSignerServiceTypes,
+            ));
         if (matched) {
             this.assertMatchedPath(path, matched.matchMode, {
                 now,
@@ -356,11 +370,37 @@ export class X509ValidationService {
     }
 
     /**
+     * Match an attestation's signing certificate against the entities that
+     * pin it, or null. Only those entities are searched, so a certificate of
+     * another entity that does not parse does not fail the match.
+     */
+    private async matchPinnedAttestationSigner(
+        leaf: x509.X509Certificate,
+        entities: TrustedEntity[],
+    ): Promise<MatchedTrustedEntity | null> {
+        if (this.isCaCert(leaf)) return null;
+        const pinning = entities.filter((entity) =>
+            walletAttestationSignerServiceTypes.some(
+                (type) => this.entitiesListing([entity], type, leaf).length > 0,
+            ),
+        );
+        return this.pathMatchesTrustedEntities(
+            [leaf],
+            pinning,
+            "leaf",
+            walletAttestationSignerServiceTypes,
+        );
+    }
+
+    /**
      * Build the certificate path of an attestation or its status list from
      * its `x5c`, with the chain builder's pool in the order that
      * {@link matchAttestationSigner} explains: the certificates the path
      * should end at (`signers`), those valid at `now` first; then the
      * presented chain; then the other listed certificates.
+     * @returns `path`, trimmed to the topmost CA in `signers` so certificates
+     * above a listed CA are not checked (they still count toward the path
+     * size limits while building), and `trimmed`, whether there were any
      * @throws CertificateChainTooLong, before parsing, if `x5c` holds more
      * certificates than `MAX_CERTIFICATE_CHAIN_LENGTH`
      * @throws CertificatePathLimitExceeded if the path is longer than
@@ -368,18 +408,24 @@ export class X509ValidationService {
      * `MAX_PATH_SIGNATURE_CHECKS` signature checks
      * @throws if no certificate path can be built
      */
-    private buildAttestationPath(
+    private async buildAttestationPath(
         x5c: X5cInput,
         signers: Array<{ certValue: string }>,
         others: Array<{ certValue: string }>,
         now: Date,
-    ): Promise<x509.X509Certificate[]> {
+    ): Promise<{
+        path: x509.X509Certificate[];
+        trimmed: boolean;
+    }> {
         const chain = this.parseX5c(x5c);
-        return new CertificatePathBuilder([
-            ...this.validFirst(this.parseTrustAnchors(signers), now),
+        const listedSigners = this.parseTrustAnchors(signers);
+        const fullPath = await new CertificatePathBuilder([
+            ...this.validFirst(listedSigners, now),
             ...chain,
             ...this.parseTrustAnchors(others),
         ]).build(chain[0]);
+        const path = this.trimPathToListedCa(fullPath, listedSigners);
+        return { path, trimmed: path.length < fullPath.length };
     }
 
     /**
@@ -576,7 +622,8 @@ export class X509ValidationService {
      * @param matched The provider the attestation matched
      * @param entities All entities of the trust store, for path building
      * @param options.now The time to check at; default: the current time
-     * @returns The path, signing certificate first, and whether it matched
+     * @returns The path, signing certificate first (ending at the topmost
+     * listed signer CA when `x5c` continues past it), and whether it matched
      * one of the provider's status list signers
      * @throws CertificateChainTooLong if `x5c` holds more certificates than
      * `MAX_CERTIFICATE_CHAIN_LENGTH`
@@ -596,7 +643,7 @@ export class X509ValidationService {
         options: { now?: Date } = {},
     ): Promise<{ path: x509.X509Certificate[]; matched: boolean }> {
         const now = options.now ?? new Date();
-        const path = await this.buildAttestationPath(
+        const { path } = await this.buildAttestationPath(
             x5c,
             this.statusListSigners(matched).map(({ certValue }) => ({
                 certValue,
