@@ -773,14 +773,24 @@ export class IssuanceOfferComponent implements OnInit {
   }
 
   isSelectedAuthorizationServerChained(): boolean {
-    const selectedAuthorizationServerId = this.configStepForm.get('authorization_server')?.value;
-    if (!selectedAuthorizationServerId) {
-      return false;
-    }
+    return this.selectedAuthorizationServer?.type === 'chained';
+  }
 
+  /**
+   * Whether the backend refuses every token of the selected server because it is external and has
+   * no session binding claim. The claim is read when the offer is redeemed, so it can still be set
+   * after the offer is made.
+   */
+  get selectedServerMissesSessionBinding(): boolean {
+    const server = this.selectedAuthorizationServer;
+    return server?.type === 'external' && !server.sessionBinding?.claim;
+  }
+
+  private get selectedAuthorizationServer(): any {
+    const id = this.configStepForm.get('authorization_server')?.value;
+    if (!id) return undefined;
     const servers = ((this.issuanceConfig as any)?.authorizationServers ?? []) as any[];
-    const selectedServer = servers.find((server) => server?.id === selectedAuthorizationServerId);
-    return selectedServer?.type === 'chained';
+    return servers.find((server) => server?.id === id);
   }
 
   getForm(id: string) {

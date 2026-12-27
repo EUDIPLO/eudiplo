@@ -846,6 +846,19 @@
   }
 }
 
+.server-warning {
+  display: block;
+
+  .help-text {
+    margin: 12px 0;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+  }
+}
+
 .help-text {
   display: flex;
   align-items: center;

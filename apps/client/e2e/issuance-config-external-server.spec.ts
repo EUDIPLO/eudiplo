@@ -80,8 +80,16 @@ test('binds a new external server and warns while it has no binding claim', asyn
 
   await claim.fill('');
   await expect(warning).toBeVisible();
+  const review = page.getByText('No session binding claim: every access token');
+  await page.getByRole('tab', { name: 'Review' }).click();
+  await expect(review).toHaveCount(1);
+  await page.getByRole('tab', { name: 'Wallet access' }).click();
   await claim.fill('offer_reference');
   await expect(warning).toBeHidden();
+  await page.getByRole('tab', { name: 'Review' }).click();
+  await expect(page.getByRole('heading', { name: 'Review issuer settings' })).toBeVisible();
+  await expect(review).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Wallet access' }).click();
 
   // The URL names the panel, so it comes last.
   await server

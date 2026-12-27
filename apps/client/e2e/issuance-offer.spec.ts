@@ -54,6 +54,8 @@ test('create authorized offer', async ({ page }) => {
   await startOffer(page, 'pid', /Authorization Code \(External AS\)/);
   await page.getByRole('combobox', { name: 'Authorization Server' }).click();
   await page.getByRole('option', { name: 'E2E external AS' }).click();
+  // It has no session binding: the page says so, and the offer can still be made.
+  await expect(page.getByText('No session binding claim')).toBeVisible();
   await page.getByRole('combobox', { name: 'Attribute Provider' }).click();
   await page.getByRole('option', { name: 'claims-provider' }).click();
   await page.getByRole('button', { name: 'Generate Offer' }).click();

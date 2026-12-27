@@ -308,7 +308,7 @@
                                 >
                               </mat-form-field>
                               <div role="status">
-                                @if (!server.get('sessionBindingClaim')?.value?.trim()) {
+                                @if (missesSessionBinding(server)) {
                                   <p class="warning-hint">
                                     <mat-icon aria-hidden="true">warning</mat-icon>
                                     Without a session binding claim, EUDIPLO refuses every access
@@ -1535,6 +1535,11 @@
                   {{ server.get('label')?.value || server.get('id')?.value }} ·
                   {{ server.get('type')?.value }} ·
                   {{ server.get('enabled')?.value === false ? 'Disabled' : 'Enabled' }}
+                  @if (missesSessionBinding(server)) {
+                    <span class="missing-session-binding"
+                      >No session binding claim: every access token of this server is refused</span
+                    >
+                  }
                 </p>
               }
               <p>{{ behaviorSummary }}</p>

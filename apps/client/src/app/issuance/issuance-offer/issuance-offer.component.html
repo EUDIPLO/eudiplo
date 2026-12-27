@@ -381,6 +381,25 @@
                   >
                   <mat-error>Select an authorization server.</mat-error>
                 </mat-form-field>
+                <output class="server-warning">
+                  @if (selectedServerMissesSessionBinding) {
+                    <span class="help-text warning">
+                      <mat-icon aria-hidden="true">warning</mat-icon>
+                      <span>
+                        No session binding claim: every access token of this server is refused, so
+                        wallets cannot redeem the offer.
+                        @if (canManageIssuance) {
+                          Set the claim in the
+                          <a routerLink="/issuance-config" target="_blank" rel="noopener"
+                            >Issuer Settings</a
+                          >.
+                        } @else {
+                          Someone with the issuance:manage role has to set the claim.
+                        }
+                      </span>
+                    </span>
+                  }
+                </output>
 
                 <!-- Attribute Provider configuration for each credential -->
                 <h3 class="webhook-section-title">

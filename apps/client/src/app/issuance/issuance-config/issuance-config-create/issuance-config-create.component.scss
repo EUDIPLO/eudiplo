@@ -168,6 +168,12 @@ input[readonly] {
 .review-summary {
   max-width: 900px;
   overflow-wrap: anywhere;
+
+  .missing-session-binding {
+    display: block;
+    color: var(--eudiplo-warning);
+    font-weight: 500;
+  }
 }
 @container (max-width: 700px) {
   .setup-guide {
