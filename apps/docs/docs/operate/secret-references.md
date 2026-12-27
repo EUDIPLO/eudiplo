@@ -453,7 +453,7 @@ A tenant can also define secrets as resources of their own:
 A reference is no secret. Responses of the webhook endpoint, attribute
 provider, issuance configuration and tenant KMS configuration API show it as
 written, and so do the audit log entries of the first three (the audit log
-records only the field names of a KMS configuration, see
+records only the field names and the servers of a KMS configuration, see
 [Audit log](logging.md#audit-log)); a literal API key stays
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A
