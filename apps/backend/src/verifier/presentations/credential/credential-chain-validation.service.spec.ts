@@ -2845,30 +2845,63 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
         return { cert, keys };
     }
 
+    /**
+     * A CA certificate with subject and key of `ca`, issued by `issuer`.
+     * Anyone can create one: it takes only the public key of `ca`.
+     */
+    async function lookalikeOf(ca: Cert, issuer: Cert): Promise<Cert> {
+        const cert = await x509.X509CertificateGenerator.create({
+            serialNumber: String(serial++).padStart(2, "0"),
+            subject: ca.cert.subject,
+            issuer: issuer.cert.subject,
+            notBefore: new Date(Date.now() - 60_000),
+            notAfter: new Date(Date.now() + 3_600_000),
+            publicKey: ca.cert.publicKey,
+            signingKey: issuer.keys.privateKey,
+            signingAlgorithm: algorithm,
+            extensions: [
+                new x509.BasicConstraintsExtension(true, undefined, true),
+                await x509.SubjectKeyIdentifierExtension.create(
+                    ca.cert.publicKey,
+                ),
+            ],
+        });
+        return { cert, keys: ca.keys };
+    }
+
     const b64 = ({ cert }: Cert) =>
         Buffer.from(cert.rawData).toString("base64");
 
     /**
-     * A service whose trust list lists `listed` and that checks the
-     * certificates of a path with `revocation`.
+     * A service whose trust list lists `listed` in one entity and that
+     * checks the certificates of a path with `revocation`.
      */
     function serviceListing(
         listed: Cert | Cert[],
+        revocation: CertificatePathRevocation,
+    ) {
+        return serviceListingEntities(
+            [[listed].flat().map((cert) => ({ cert }))],
+            revocation,
+        );
+    }
+
+    /** As {@link serviceListing}, with one entity per list of services. */
+    function serviceListingEntities(
+        entities: Array<Array<{ cert: Cert; type?: string }>>,
         revocation: CertificatePathRevocation,
     ) {
         const warn = vi.fn();
         const service = new CredentialChainValidationService(
             {
                 getTrustStore: vi.fn().mockResolvedValue({
-                    entities: [
-                        {
-                            entityId: "pid-provider",
-                            services: [listed].flat().map((cert) => ({
-                                serviceTypeIdentifier: ISSUANCE,
-                                certValue: b64(cert),
-                            })),
-                        },
-                    ],
+                    entities: entities.map((services, index) => ({
+                        entityId: `pid-provider-${index}`,
+                        services: services.map(({ cert, type = ISSUANCE }) => ({
+                            serviceTypeIdentifier: type,
+                            certValue: b64(cert),
+                        })),
+                    })),
                     discarded: [],
                 }),
             } as any,
@@ -3029,6 +3062,388 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
                             : { verified: true },
                     );
                 }
+            }
+        });
+
+        it("checks a pinned signing certificate below the listed CA also when the chain carries a look-alike of that CA", async () => {
+            const otherRoot = await rootCa("Other Root CA");
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                ca: true,
+            });
+            const direct = await issuedBy(root, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const below = await issuedBy(intermediate, "PID Signer 2", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const lookalike = await lookalikeOf(root, otherRoot);
+
+            for (const [signer, ...chain] of [
+                [direct, lookalike],
+                [direct, lookalike, otherRoot],
+                [below, intermediate, lookalike, otherRoot],
+            ]) {
+                const revocation = revocationOf([
+                    [signer, { isValid: false, revokedAt }],
+                ]);
+                const { service } = serviceListing([root, signer], revocation);
+                for (const policy of [strict, bestEffort]) {
+                    await expect(
+                        service.validateChain(
+                            [signer, ...chain].map(b64),
+                            LOTE_SOURCE,
+                            policy,
+                        ),
+                    ).resolves.toMatchObject({
+                        verified: false,
+                        error: "certificate_revoked",
+                    });
+                }
+            }
+        });
+
+        it("leaves a pinned signing certificate to the trust list when the chain does not lead to the listed CA", async () => {
+            // Nobody can tell this from a pin that has nothing to do with
+            // the listed CA: the list does not name the intermediate.
+            const otherRoot = await rootCa("Other Root CA");
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const lookalike = await lookalikeOf(intermediate, otherRoot);
+            const revoked = {
+                verified: false,
+                error: "certificate_revoked",
+            };
+            const pinned = {
+                verified: true,
+                matchedEntity: { matchMode: "leaf-pinned" },
+            };
+
+            for (const { x5c, expected, checks } of [
+                // The signing certificate and the intermediate
+                { x5c: [signer, intermediate], expected: revoked, checks: 2 },
+                { x5c: [signer], expected: pinned, checks: 0 },
+                {
+                    x5c: [signer, lookalike, otherRoot],
+                    expected: pinned,
+                    checks: 0,
+                },
+            ]) {
+                const revocation = revocationOf([
+                    [signer, { isValid: false, revokedAt }],
+                ]);
+                const { service } = serviceListing([root, signer], revocation);
+                await expect(
+                    service.validateChain(x5c.map(b64), LOTE_SOURCE, strict),
+                ).resolves.toMatchObject(expected);
+                expect(revocation.checkRevocation).toHaveBeenCalledTimes(
+                    checks,
+                );
+            }
+        });
+
+        it("keeps the pin as the match when a look-alike of the listed CA adds a CRL check that passes", async () => {
+            const otherRoot = await rootCa("Other Root CA");
+            const signer = await issuedBy(root, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const lookalike = await lookalikeOf(root, otherRoot);
+            const revocation = revocationOf([]);
+            const { service } = serviceListing([root, signer], revocation);
+
+            const result = await service.validateChain(
+                [signer, lookalike, otherRoot].map(b64),
+                LOTE_SOURCE,
+                strict,
+            );
+
+            expect(result).toMatchObject({
+                verified: true,
+                matchedEntity: { matchMode: "leaf-pinned" },
+            });
+            expect(result).not.toHaveProperty("matchedWith");
+            expect(revocation.checkRevocation).toHaveBeenCalledTimes(1);
+            const [cert, issuer] = revocation.checkRevocation.mock.calls[0];
+            expect(cert.equal(signer.cert)).toBe(true);
+            expect(issuer.equal(root.cert)).toBe(true);
+        });
+
+        it("checks a listed intermediate below a listed root also when the chain carries a look-alike of the root", async () => {
+            const otherRoot = await rootCa("Other Root CA");
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                crlUrl: CRL_URL,
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const lookalike = await lookalikeOf(root, otherRoot);
+            const { service } = serviceListing(
+                [root, intermediate],
+                revocationOf([[intermediate, { isValid: false, revokedAt }]]),
+            );
+
+            await expect(
+                service.validateChain(
+                    [signer, intermediate, lookalike, otherRoot].map(b64),
+                    LOTE_SOURCE,
+                    strict,
+                ),
+            ).resolves.toMatchObject({
+                verified: false,
+                error: "certificate_revoked",
+                errorDetails: expect.stringContaining(
+                    'subject="CN=PID Intermediate CA"',
+                ),
+            });
+        });
+
+        it("checks both the presented and the listed copy of an intermediate when the chain goes past the listed CA", async () => {
+            // With the listed CAs first, the path ends at the self-signed
+            // copy; the presented path leads through the intermediate.
+            const topRoot = await rootCa("Top Root CA");
+            const listedCa = await issuedBy(topRoot, "PID Provider CA", {
+                ca: true,
+            });
+            const intermediate = await issuedBy(
+                listedCa,
+                "PID Intermediate CA",
+                { crlUrl: CRL_URL, ca: true },
+            );
+            const copy = await lookalikeOf(intermediate, intermediate);
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const revocation = revocationOf([]);
+            const { service } = serviceListing([listedCa, copy], revocation);
+
+            await expect(
+                service.validateChain(
+                    [signer, intermediate, topRoot].map(b64),
+                    LOTE_SOURCE,
+                    strict,
+                ),
+            ).resolves.toMatchObject({ verified: true });
+            const pairs = revocation.checkRevocation.mock.calls.map(
+                ([cert, issuer]) => [cert.serialNumber, issuer.serialNumber],
+            );
+            expect(pairs).toEqual(
+                [
+                    [signer, intermediate],
+                    [intermediate, listedCa],
+                    [signer, copy],
+                ].map((pair) => pair.map(({ cert }) => cert.serialNumber)),
+            );
+        });
+
+        it("checks only the presented path when it ends at the listed CA", async () => {
+            // The list still names the revoked predecessor of the presented
+            // intermediate, with the same subject and key.
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                crlUrl: CRL_URL,
+                ca: true,
+            });
+            const predecessor = await lookalikeOf(intermediate, root);
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const revocation = revocationOf([
+                [predecessor, { isValid: false, revokedAt }],
+            ]);
+            const { service } = serviceListing([root, predecessor], revocation);
+
+            await expect(
+                service.validateChain(
+                    [signer, intermediate].map(b64),
+                    LOTE_SOURCE,
+                    strict,
+                ),
+            ).resolves.toMatchObject({ verified: true });
+            expect(revocation.checkRevocation).toHaveBeenCalledTimes(2);
+        });
+
+        it("checks a pinned signing certificate also when the chain leads past its CA to a CA listed after it", async () => {
+            // The holder of any certificate under the other CA can issue a
+            // look-alike of the unlisted root: the path builder does not
+            // require that an issuer is a CA.
+            const otherCa = await rootCa("Other Provider CA");
+            const otherSigner = await issuedBy(otherCa, "Other Signer");
+            const listedCa = await issuedBy(root, "PID Provider CA", {
+                ca: true,
+            });
+            const signer = await issuedBy(listedCa, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const lookalike = await lookalikeOf(root, otherSigner);
+            const { service } = serviceListing(
+                [listedCa, signer, otherCa],
+                revocationOf([[signer, { isValid: false, revokedAt }]]),
+            );
+
+            await expect(
+                service.validateChain(
+                    [signer, lookalike, otherSigner].map(b64),
+                    LOTE_SOURCE,
+                    strict,
+                ),
+            ).resolves.toMatchObject({
+                verified: false,
+                error: "certificate_revoked",
+            });
+        });
+
+        it("takes the order across entities to decide whether a pinned signing certificate is checked", async () => {
+            const signer = await issuedBy(root, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const lookalike = await lookalikeOf(
+                root,
+                await rootCa("Other Root CA"),
+            );
+
+            for (const { entities, verified } of [
+                { entities: [root, signer], verified: false },
+                { entities: [signer, root], verified: true },
+            ]) {
+                const revocation = revocationOf([
+                    [signer, { isValid: false, revokedAt }],
+                ]);
+                const { service } = serviceListingEntities(
+                    entities.map((cert) => [{ cert }]),
+                    revocation,
+                );
+                await expect(
+                    service.validateChain(
+                        [signer, lookalike].map(b64),
+                        LOTE_SOURCE,
+                        strict,
+                    ),
+                ).resolves.toMatchObject({ verified });
+                expect(revocation.checkRevocation).toHaveBeenCalledTimes(
+                    verified ? 0 : 1,
+                );
+            }
+        });
+
+        it("does not check a pinned signing certificate for a CA listed only with another service type", async () => {
+            const signer = await issuedBy(root, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const revocation = revocationOf([
+                [signer, { isValid: false, revokedAt }],
+            ]);
+            const { service } = serviceListingEntities(
+                [
+                    [
+                        {
+                            cert: root,
+                            type: "http://uri.etsi.org/19602/SvcType/PID/Revocation",
+                        },
+                        { cert: signer },
+                    ],
+                ],
+                revocation,
+            );
+
+            await expect(
+                service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+            ).resolves.toMatchObject({
+                verified: true,
+                matchedEntity: { matchMode: "leaf-pinned" },
+            });
+            expect(revocation.checkRevocation).not.toHaveBeenCalled();
+        });
+
+        it("checks only the signing certificate when a certificate that is no CA leads to the listed CA", async () => {
+            // The presenter holds the key of a signing certificate under the
+            // listed CA and issues a copy of the unlisted intermediate with
+            // it; the CRLs such certificates name must not be fetched.
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const otherSigner = await issuedBy(root, "Other Signer", {
+                crlUrl: CRL_URL,
+            });
+            const copy = await lookalikeOf(intermediate, otherSigner);
+            const lookalike = await lookalikeOf(
+                root,
+                await rootCa("Other Root CA"),
+            );
+            const revocation = revocationOf([]);
+            const { service } = serviceListing([root, signer], revocation);
+
+            await expect(
+                service.validateChain(
+                    [signer, copy, otherSigner, lookalike].map(b64),
+                    LOTE_SOURCE,
+                    strict,
+                ),
+            ).resolves.toMatchObject({ verified: true });
+            expect(
+                revocation.checkRevocation.mock.calls.map(
+                    ([cert]) => cert.subject,
+                ),
+            ).toEqual(["CN=PID Signer"]);
+        });
+
+        it("rejects a chain whose certificates make the path past the listed CA circular, in every mode", async () => {
+            // The list names an intermediate but not its root, so presented
+            // certificates continue the path past it: a look-alike of that
+            // root, issued by a CA of the presenter that has the
+            // intermediate's name and, with its own root, issued itself.
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const attackerRoot = await rootCa("PID Provider Root CA");
+            const attackerIntermediate = await issuedBy(
+                attackerRoot,
+                "PID Intermediate CA",
+                { ca: true },
+            );
+            const rootLookalike = await lookalikeOf(root, attackerIntermediate);
+            const attackerRootLookalike = await lookalikeOf(
+                attackerRoot,
+                attackerIntermediate,
+            );
+            const otherRoot = await rootCa("Other Root CA");
+            const lookalike = await lookalikeOf(intermediate, otherRoot);
+            const { service } = serviceListing(
+                [intermediate, signer],
+                revocationOf([[signer, { isValid: false, revokedAt }]]),
+            );
+
+            const x5c = [
+                signer,
+                lookalike,
+                otherRoot,
+                rootLookalike,
+                attackerIntermediate,
+                attackerRootLookalike,
+            ].map(b64);
+
+            // The path as built is not circular, only the second one.
+            await expect(
+                service.validateChain(x5c, LOTE_SOURCE),
+            ).resolves.toMatchObject({ verified: true });
+            for (const policy of [strict, bestEffort]) {
+                await expect(
+                    service.validateChain(x5c, LOTE_SOURCE, policy),
+                ).resolves.toMatchObject({
+                    verified: false,
+                    error: "chain_build_failed",
+                    errorDetails: expect.stringContaining(
+                        "Circular dependency",
+                    ),
+                });
             }
         });
 

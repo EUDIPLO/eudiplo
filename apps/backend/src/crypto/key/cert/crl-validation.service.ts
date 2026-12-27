@@ -222,7 +222,11 @@ export class CrlValidationService {
     /**
      * Short-lived cache for certificate validation results.
      * Prevents repeated validation of the same certificate within a request.
-     * Key is the certificate fingerprint, value is the result and timestamp.
+     * Key is a hash of the certificate and the chain it was checked with,
+     * value is the result and timestamp. The chain counts because the result
+     * depends on the issuer certificate found in it: a presented copy of it
+     * without the cRLSign key usage verifies no CRL, and that result must
+     * not stand in for a check with the CA's own certificate.
      */
     private readonly certValidationCache = new Map<
         string,
@@ -284,8 +288,9 @@ export class CrlValidationService {
             const cert = parseX509Certificate(certPem);
 
             // Check certificate validation cache first (avoids repeated validation within short window)
-            const certFingerprint = await cert.getThumbprint("SHA-256");
-            const cacheKey = Buffer.from(certFingerprint).toString("hex");
+            const cacheKey = createHash("sha256")
+                .update(JSON.stringify([certPem, ...chainPems]))
+                .digest("hex");
             const cached = this.certValidationCache.get(cacheKey);
             if (cached) {
                 if (

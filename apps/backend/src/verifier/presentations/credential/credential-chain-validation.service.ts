@@ -9,6 +9,11 @@ import {
     CertificatePathConstraintViolation,
 } from "../../../shared/utils/certificate-path-constraints.util.js";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
+import {
+    type CrlCheck,
+    crlCheckEnds,
+    crlChecksBelow,
+} from "../../../trust/domain/issuer-path-crl-checks.js";
 import { getRevocationServices } from "../../../trust/domain/status-list-signers.js";
 import {
     describeDiscardedTrustLists,
@@ -104,6 +109,22 @@ function pathConstraintViolation(
         if (error instanceof CertificatePathConstraintViolation) return error;
         throw error;
     }
+}
+
+/**
+ * The certificates of `path` to check against CRLs, up to the topmost of
+ * `ends` ({@link crlChecksBelow}). When that part breaks an RFC 5280
+ * constraint, only the signing certificate: with a signing key under a
+ * listed CA, which is no CA itself, the presenter can issue certificates
+ * that lead there, and each would make the backend fetch the CRLs it names.
+ */
+function crlChecksOfPath(
+    path: x509.X509Certificate[],
+    ends: x509.X509Certificate[],
+): CrlCheck[] {
+    const checks = crlChecksBelow(path, ends);
+    const trusted = path.slice(0, checks.length + 1);
+    return pathConstraintViolation(trusted, "ca") ? checks.slice(0, 1) : checks;
 }
 
 /**
@@ -230,20 +251,21 @@ export interface ChainValidationResult {
      */
     path?: x509.X509Certificate[];
     /**
-     * How `path` matched the first listed certificate, which decides the
-     * certificates checked against CRLs. It differs from the mode of
-     * `matchedEntity` when a pinned signing certificate matched because the
-     * path goes on past a listed CA. The presenter can append the root to
-     * the unsigned `x5chain` of an mDOC, which must not end the CRL check of
-     * a signing certificate under a CA the trust list names first.
-     */
-    crlMatchMode?: MatchedTrustedEntity["matchMode"];
-    /**
      * Whether the path matches a PID issuance service of the trust lists,
      * also when `matchedEntity` is another service the same certificate is
      * listed with. A credential under it counts as a PID.
      */
     pidIssuer?: boolean;
+}
+
+/** What a chain that matched a trusted entity was matched with. */
+interface MatchedChainInput {
+    presented: x509.X509Certificate[];
+    /** The path as built, before it was cut at the topmost listed CA */
+    builtPath: x509.X509Certificate[];
+    /** The certificates of all trust-list services, those of the requested types first */
+    anchors: x509.X509Certificate[];
+    store: BuiltTrustStore;
 }
 
 /**
@@ -276,8 +298,8 @@ export class CredentialChainValidationService {
      * qualified QEAA service of a Trusted List, never, for example, the
      * `WalletSolution/Issuance` service of the same entity.
      *
-     * With `policy.revocation` enabled, the certificates of a matched path
-     * below the listed certificate are then checked against their CRLs
+     * With `policy.revocation` enabled, the certificates below the listed
+     * certificate ({@link crlChecks}) are then checked against their CRLs
      * ({@link pathRevocationFailure}).
      *
      * @param x5c The x5c chain from the credential (base64 DER encoded)
@@ -290,38 +312,109 @@ export class CredentialChainValidationService {
         trustListSource: TrustListSource | undefined,
         policy: ChainValidationPolicy = {},
     ): Promise<ChainValidationResult> {
-        const result = await this.validateChainPreferring(
+        const { matchedWith, ...result } = await this.validateChainPreferring(
             x5c,
             trustListSource,
             policy,
             credentialIssuerServiceTypes,
             [],
         );
-        if (
-            !policy.revocation?.enabled ||
-            !result.verified ||
-            !result.path ||
-            !result.matchedEntity
-        ) {
+        if (!policy.revocation?.enabled || !matchedWith) {
             return result;
+        }
+        let checks: CrlCheck[];
+        try {
+            checks = await this.crlChecks(
+                matchedWith,
+                policy.pinnedCertMode ?? "leaf",
+            );
+        } catch (error) {
+            // The presenter can make this path fail, for example with
+            // certificates that issue each other in a circle. It must not
+            // end the CRL check, so the credential is rejected.
+            return this.chainBuildFailed(
+                matchedWith.presented,
+                matchedWith.store,
+                trustListSource,
+                error,
+            );
         }
         return (
             (await this.pathRevocationFailure(
-                result.path,
-                result.crlMatchMode ?? result.matchedEntity.matchMode,
+                checks,
                 policy.revocation.failClosed,
             )) ?? result
         );
     }
 
     /**
-     * Checks the certificates of a matched `path` below the certificate the
-     * trust list lists against the CRLs their CRL distribution points name
-     * (RFC 5280, section 6.3). The listed certificate is vouched for by the
-     * trust list, which drops it to revoke it; with `leaf-pinned` that is the
-     * signing certificate itself, and nothing is checked. A certificate
-     * without a CRL distribution point is not checked. Each CRL must be
-     * signed by the next certificate of the path, the one that issued the
+     * The certificates of a matched chain to check against CRLs, each with
+     * its issuer: those below a listed CA that ends the check
+     * ({@link crlCheckEnds}), in the path as built and, unless that one ends
+     * at such a CA, also in the path built again with the listed CAs ahead
+     * of the presented certificates.
+     *
+     * The presenter chooses the certificates of an mDOC's unsigned
+     * `x5chain`, and whoever holds a stolen signing key also those of an
+     * `x5c`. Anyone can issue a certificate with the subject and key of a
+     * listed CA; the path as built, which prefers presented certificates,
+     * then goes past that CA, and a revoked certificate below it would
+     * escape the check. The second path adds checks and never drops one,
+     * and it does not change which entity matched.
+     *
+     * A chain that leaves out an intermediate the lists do not name, or
+     * replaces it, does not lead to the listed CA in either path: a pinned
+     * signing certificate is then left to the trust list.
+     * @throws if the second path cannot be built
+     */
+    private async crlChecks(
+        { presented, builtPath, anchors, store }: MatchedChainInput,
+        pinnedCertMode: "leaf" | "pathEnd",
+    ): Promise<CrlCheck[]> {
+        const leaf = builtPath[0];
+        const ends = crlCheckEnds(
+            leaf,
+            this.x509v.listedCertificates(
+                store.entities,
+                credentialIssuerServiceTypes,
+            ),
+            pinnedCertMode,
+        );
+        if (ends.length === 0) {
+            return [];
+        }
+        const checks = crlChecksOfPath(builtPath, ends);
+        const builtEnd = builtPath.at(-1)!;
+        if (ends.some((end) => end.equal(builtEnd))) {
+            return checks;
+        }
+        const listedFirst = await this.x509v.buildPath(
+            leaf,
+            [],
+            [
+                ...anchors.filter((cert) => this.x509v.isCaCert(cert)),
+                ...presented,
+            ],
+        );
+        // A certificate both paths hold below different copies of its issuer
+        // is checked with each: a copy without the cRLSign key usage
+        // verifies no CRL.
+        const added = crlChecksOfPath(listedFirst, ends).filter(
+            ({ cert, issuer }) =>
+                !checks.some(
+                    (check) =>
+                        check.cert.equal(cert) && check.issuer.equal(issuer),
+                ),
+        );
+        return [...checks, ...added];
+    }
+
+    /**
+     * Checks certificates of the issuer's path ({@link crlChecks}) against
+     * the CRLs their CRL distribution points name (RFC 5280, section 6.3).
+     * The listed certificate is not among them: the trust list vouches for
+     * it and drops it to revoke it. A certificate without a CRL distribution
+     * point is not checked. Each CRL must be signed by the issuer of the
      * checked certificate ({@link CertificatePathRevocation}).
      *
      * A revoked certificate rejects the credential in every mode. A CRL that
@@ -332,12 +425,10 @@ export class CredentialChainValidationService {
      * @returns the failure, or `undefined` if the credential passes
      */
     private async pathRevocationFailure(
-        path: x509.X509Certificate[],
-        matchMode: MatchedTrustedEntity["matchMode"],
+        checks: CrlCheck[],
         failClosed: boolean,
     ): Promise<ChainValidationResult | undefined> {
-        const checked = matchMode === "leaf-pinned" ? [] : path.slice(0, -1);
-        if (checked.length === 0) {
+        if (checks.length === 0) {
             return undefined;
         }
         const finished: Array<CertificateRevocationStatus | undefined> = [];
@@ -345,12 +436,12 @@ export class CredentialChainValidationService {
         try {
             await Promise.race([
                 Promise.all(
-                    checked.map(async (cert, index) => {
+                    checks.map(async ({ cert, issuer }, index) => {
                         try {
                             finished[index] =
                                 await this.revocation.checkRevocation(
                                     cert,
-                                    path[index + 1],
+                                    issuer,
                                 );
                         } catch (error) {
                             finished[index] = {
@@ -370,7 +461,7 @@ export class CredentialChainValidationService {
         } finally {
             clearTimeout(deadline);
         }
-        const results = checked.map((cert, index) => ({
+        const results = checks.map(({ cert }, index) => ({
             cert,
             result: finished[index] ?? {
                 isValid: false,
@@ -479,7 +570,8 @@ export class CredentialChainValidationService {
      * {@link validateChain} against the services of `serviceTypeFilter`,
      * trying `preferredAnchors` as path anchors before all other trust-list
      * certificates. The status list check uses it with the status list
-     * signers of the entity the status list must belong to.
+     * signers of the entity the status list must belong to. A chain that
+     * matched comes with `matchedWith`, for {@link crlChecks}.
      */
     private async validateChainPreferring(
         x5c: string[],
@@ -487,7 +579,7 @@ export class CredentialChainValidationService {
         policy: ChainValidationPolicy,
         serviceTypeFilter: ServiceTypeFilter,
         preferredAnchors: Array<{ certValue: string }>,
-    ): Promise<ChainValidationResult> {
+    ): Promise<ChainValidationResult & { matchedWith?: MatchedChainInput }> {
         const { requireX5c = false, pinnedCertMode = "leaf" } = policy;
 
         // 1) Check x5c requirement
@@ -676,8 +768,8 @@ export class CredentialChainValidationService {
             verified: true,
             matchedEntity,
             path,
-            crlMatchMode: firstListed.matchMode,
             pidIssuer,
+            matchedWith: { presented, builtPath, anchors, store },
         };
     }
 
