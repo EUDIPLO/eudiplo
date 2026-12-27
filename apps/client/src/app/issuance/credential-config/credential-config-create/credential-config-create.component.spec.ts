@@ -1,3 +1,4 @@
+import { credentialSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
 import { LANGUAGE_OPTIONS } from '../../../utils/language-options';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
@@ -1479,6 +1480,26 @@ describe('CredentialConfigCreateComponent JSON View', () => {
     );
     return { component, open };
   }
+
+  it('takes a configuration file, which keeps the ID of an edited config', () => {
+    const dialogConfig = (create: boolean) => {
+      const { component, open } = editor({ id: 'pid' }, {});
+      component.create = create;
+      component.viewAsJson();
+      return (open.mock.calls[0] as unknown[])[1];
+    };
+
+    expect(dialogConfig(false)).toMatchObject({
+      data: {
+        resource: { kind: 'CredentialConfig', id: 'pid' },
+        settingsNotInForm: credentialSettingsNotInForm,
+      },
+    });
+    // A copy takes the ID of the file, as a new config does.
+    expect(dialogConfig(true)).toMatchObject({
+      data: { resource: { kind: 'CredentialConfig', id: undefined } },
+    });
+  });
 
   it('opens only with the loaded configuration and says why it waits', async () => {
     const getConfig = vi

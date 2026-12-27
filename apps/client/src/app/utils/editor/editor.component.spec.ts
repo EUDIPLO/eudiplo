@@ -116,6 +116,21 @@ describe('EditorComponent', () => {
       elsewhere.remove();
     });
 
+    it.each([
+      ['keeps the focus of a user typing in it when the value is replaced', true],
+      ['takes no focus when the value is replaced while it had none', false],
+    ])('%s', (_, focused) => {
+      component.writeValue('{}');
+      component.onEditorInit({ ...monaco(), hasTextFocus: () => focused });
+      component.writeValue('{ "id": "a1" }');
+      // The new model makes ngx-monaco-editor create Monaco again.
+      const recreated = monaco();
+
+      component.onEditorInit(recreated);
+
+      expect(recreated.focus).toHaveBeenCalledTimes(focused ? 1 : 0);
+    });
+
     it("is how a form's Save focuses the field, until the editor is destroyed", () => {
       const editor = monaco();
       component.onEditorInit(editor);

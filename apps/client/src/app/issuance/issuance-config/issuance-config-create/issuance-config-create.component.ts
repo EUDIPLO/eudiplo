@@ -67,7 +67,11 @@ import {
   type WalletAttestationStatusCheckMode,
 } from '../issuance-config.service';
 import { issuanceConfigSchema } from '../../../utils/schemas';
-import { JsonViewDialogComponent } from '../../credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
+import { issuanceSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
+import {
+  JsonViewDialogComponent,
+  type JsonViewDialogData,
+} from '../../credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSlideToggle, MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { ImageFieldComponent } from '../../../utils/image-field/image-field.component';
@@ -1889,7 +1893,9 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
         jsonData: currentConfig,
         readonly: false,
         schema: issuanceConfigSchema,
-      },
+        resource: { kind: 'IssuanceConfig' },
+        settingsNotInForm: issuanceSettingsNotInForm,
+      } satisfies JsonViewDialogData,
       disableClose: true,
       minWidth: '60vw',
       maxWidth: '95vw',
