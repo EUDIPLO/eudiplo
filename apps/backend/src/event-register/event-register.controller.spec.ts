@@ -61,3 +61,24 @@ describe("EventRegisterController export", () => {
         expect(events.exportLines).not.toHaveBeenCalled();
     });
 });
+
+describe("EventRegisterController list", () => {
+    it("filters by the stored spelling of the session ID", async () => {
+        const list = vi.fn().mockResolvedValue([]);
+        const controller = new EventRegisterController(
+            { list } as unknown as EventRegisterService,
+            {} as unknown as AuditLogService,
+        );
+
+        await controller.list(auditor, {
+            sessionId: "0F8B1C2E-5A6D-4E7F-8A9B-0C1D2E3F4A5B",
+            limit: 10,
+        });
+
+        expect(list).toHaveBeenCalledExactlyOnceWith(
+            "tenant-1",
+            { sessionId: "0f8b1c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b" },
+            10,
+        );
+    });
+});

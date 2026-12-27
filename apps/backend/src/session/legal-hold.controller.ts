@@ -17,6 +17,7 @@ import {
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
+import { canonicalUuid } from "../shared/utils/canonical-uuid.util.js";
 import { LegalHolds } from "./application/legal-holds.js";
 import type { LegalHoldData } from "./domain/legal-hold.js";
 import { CreateLegalHoldDto } from "./dto/create-legal-hold.dto.js";
@@ -68,7 +69,7 @@ export class LegalHoldController {
             target:
                 body.sessionId === undefined
                     ? { reference: body.reference! }
-                    : { sessionId: body.sessionId },
+                    : { sessionId: canonicalUuid(body.sessionId) },
             reason: body.reason,
             actor: resolveAuditActor(token),
             requestMeta,

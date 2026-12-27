@@ -36,6 +36,7 @@ import {
     StatusUpdateDto,
 } from "../issuer/status-list/dto/status-update.dto.js";
 import { StatusListService } from "../issuer/status-list/status-list.service.js";
+import { canonicalUuid } from "../shared/utils/canonical-uuid.util.js";
 import { redactSecrets } from "../shared/utils/write-only-secrets.util.js";
 import {
     CancelSession,
@@ -59,6 +60,7 @@ import { SessionStatsResponseDto } from "./dto/session-stats-response.dto.js";
 import { Session } from "./entities/session.entity.js";
 import { SessionLogStoreService } from "./logging/session-log-store.service.js";
 import { SessionConfigService } from "./session-config.service.js";
+import { auditedSessionId, SessionIdPipe } from "./session-id.pipe.js";
 import {
     credentialStatusScope,
     readOnlySessionTypes,
@@ -172,9 +174,9 @@ export class SessionController {
     @ApiResponse({ status: 200, type: Session })
     @ApiResponse({ status: 404, description: NOT_FOUND_NOTE })
     @Get(":id")
-    @Audited("session_read", { kind: "read" })
+    @Audited("session_read", { kind: "read", objectId: auditedSessionId })
     async getSession(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Token() token: TokenPayload,
     ): Promise<SessionView> {
         const tenantId = token.entity!.id;
@@ -226,9 +228,9 @@ export class SessionController {
             "The session is under legal hold, or it is an issuance record the tenant keeps; nothing was changed",
     })
     @HttpCode(204)
-    @Audited("session_deleted")
+    @Audited("session_deleted", { objectId: auditedSessionId })
     async deleteSession(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Token() user: TokenPayload,
     ): Promise<void | typeof NOT_CHANGED> {
         const tenantId = user.entity!.id;
@@ -271,7 +273,7 @@ export class SessionController {
     })
     @HttpCode(204)
     async cancel(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Body() body: CancelSessionDto,
         @Token() token: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
@@ -303,9 +305,9 @@ export class SessionController {
     @ApiResponse({ status: 200, type: [SessionLogEntryResponseDto] })
     @ApiResponse({ status: 404, description: NOT_FOUND_NOTE })
     @Get(":id/logs")
-    @Audited("session_logs_read", { kind: "read" })
+    @Audited("session_logs_read", { kind: "read", objectId: auditedSessionId })
     async getSessionLogs(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Token() token: TokenPayload,
     ): Promise<SessionLogEntryResponseDto[]> {
         await this.sessions.getForReader(
@@ -323,7 +325,10 @@ export class SessionController {
      * @param id - The session ID.
      */
     @Get(":id/credential-status")
-    @Audited("session_credential_status_read", { kind: "read" })
+    @Audited("session_credential_status_read", {
+        kind: "read",
+        objectId: auditedSessionId,
+    })
     // Credential status is issuer data, like changing it with POST /revoke.
     @Secured([Role.IssuanceOffer, Role.CredentialStatus, Role.SessionsRead])
     @ApiParam({ name: "id", description: "The session ID", type: String })
@@ -335,7 +340,7 @@ export class SessionController {
     @ApiResponse({ status: 200, type: [CredentialStatusDto] })
     @ApiResponse({ status: 404, description: NOT_FOUND_NOTE })
     async getCredentialStatus(
-        @Param("id") id: string,
+        @Param("id", SessionIdPipe) id: string,
         @Token() token: TokenPayload,
     ): Promise<CredentialStatusDto[]> {
         await this.sessions.getForReader(
@@ -399,7 +404,8 @@ export class SessionController {
     ): Promise<void> {
         const { reason, comment, ...update } = value;
         await this.statusListService.updateStatus(
-            update,
+            // Status entries outlive their session and keep its ID as text.
+            { ...update, sessionId: canonicalUuid(update.sessionId) },
             user.entity!.id,
             sessionConfigLimits(user).issuance,
             apiStatusChange(user, requestMeta, reason, comment),
