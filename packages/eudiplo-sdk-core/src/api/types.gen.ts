@@ -12256,7 +12256,7 @@ export type SessionConfigControllerResetConfigData = {
 
 export type SessionConfigControllerResetConfigErrors = {
     /**
-     * `keepIssuanceRecords` is stored and the caller lacks `tenant:admin`
+     * `keepIssuanceRecords` is stored, or a global default is shorter or deletes sessions the stored settings anonymize, and the caller lacks `tenant:admin`; nothing is changed
      */
     403: unknown;
 };
@@ -12295,7 +12295,7 @@ export type SessionConfigControllerUpdateConfigData = {
 
 export type SessionConfigControllerUpdateConfigErrors = {
     /**
-     * The request changes `keepIssuanceRecords` without `tenant:admin`
+     * The request shortens a retention period, switches `cleanupMode` to `full` or changes `keepIssuanceRecords` without `tenant:admin`; nothing is changed
      */
     403: unknown;
 };

@@ -279,8 +279,10 @@ export class KmsTenantConfigService {
     /**
      * Replace the tenant configuration from an API request. A credential sent
      * as the redaction marker keeps the stored value of the same provider, as
-     * long as the address it is sent to stays the same. A credential that
-     * names a secret is sent as written and needs neither.
+     * long as the address it is sent to stays the same and, for an OAuth
+     * client secret, the address and the scope of the token obtained with
+     * it. A credential that names a secret is sent as written and needs
+     * neither.
      *
      * @param writer what the caller's roles let it bring in
      */
