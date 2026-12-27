@@ -111,11 +111,14 @@ describe("MdocverifierService CRL of the issuer path", () => {
     }
 
     /**
-     * A verifier whose trust list lists the root CA as PID provider, with
-     * CRLs served from `crls`. A URL without a CRL fails as an unreachable
-     * host.
+     * A verifier whose trust list lists `listed`, by default the root CA, as
+     * PID provider, with CRLs served from `crls`. A URL without a CRL fails
+     * as an unreachable host.
      */
-    function verifierServing(crls: Record<string, Uint8Array>) {
+    function verifierServing(
+        crls: Record<string, Uint8Array>,
+        listed: Cert[] = [root],
+    ) {
         const getFollowingRedirects = vi.fn(async (url: string) => {
             const bytes = crls[url];
             if (!bytes) throw new Error(`getaddrinfo ENOTFOUND ${url}`);
@@ -133,13 +136,11 @@ describe("MdocverifierService CRL of the issuer path", () => {
                     entities: [
                         {
                             entityId: "pid-provider",
-                            services: [
-                                {
-                                    serviceTypeIdentifier:
-                                        ServiceTypeIdentifiers.PIDIssuance,
-                                    certValue: b64(root),
-                                },
-                            ],
+                            services: listed.map((cert) => ({
+                                serviceTypeIdentifier:
+                                    ServiceTypeIdentifiers.PIDIssuance,
+                                certValue: b64(cert),
+                            })),
                         },
                     ],
                     discarded: [],
@@ -160,12 +161,14 @@ describe("MdocverifierService CRL of the issuer path", () => {
     }
 
     /**
-     * Verifies an mDOC whose issuerAuth carries the signer's certificate
-     * and is signed with `signingKey`, under a strict status check.
+     * Verifies an mDOC whose issuerAuth carries the signer's certificate,
+     * followed by `furtherCertificates`, and is signed with `signingKey`,
+     * under a strict status check.
      */
     async function verifySignedWith(
         service: MdocverifierService,
         signingKey: CryptoKey,
+        furtherCertificates: x509.X509Certificate[] = [],
     ) {
         const issuer = new Issuer(docType, mdocContext);
         issuer.addIssuerNamespace(namespace, { given_name: "Erika" });
@@ -174,7 +177,9 @@ describe("MdocverifierService CRL of the issuer path", () => {
             signingKey: CoseKey.fromJwk(
                 (await exportJWK(signingKey)) as Record<string, unknown>,
             ),
-            certificates: [new Uint8Array(signer.cert.rawData)],
+            certificates: [signer.cert, ...furtherCertificates].map(
+                (cert) => new Uint8Array(cert.rawData),
+            ),
             algorithm: SignatureAlgorithm.ES256,
             digestAlgorithm: "SHA-256",
             deviceKeyInfo: { deviceKey: DeviceKey.fromJwk(deviceJwk) },
@@ -256,6 +261,35 @@ describe("MdocverifierService CRL of the issuer path", () => {
             CRL_URL,
             expect.anything(),
         );
+    });
+
+    it("rejects a revoked signing certificate the list pins after its CA when the x5chain carries a look-alike of that CA", async () => {
+        // Anyone can issue it: it takes only the CA's public key.
+        const otherKeys = await generateKeys();
+        const lookalike = await x509.X509CertificateGenerator.create({
+            serialNumber: "03",
+            subject: root.cert.subject,
+            issuer: "CN=Other Root CA",
+            notBefore: new Date(Date.now() - 60_000),
+            notAfter: new Date(Date.now() + 3_600_000),
+            signingAlgorithm,
+            publicKey: root.cert.publicKey,
+            signingKey: otherKeys.privateKey,
+            extensions: [
+                new x509.BasicConstraintsExtension(true, undefined, true),
+            ],
+        });
+        const { service } = verifierServing(
+            { [CRL_URL]: await crlRevoking([signer]) },
+            [root, signer],
+        );
+
+        await expect(
+            verifySignedWith(service, signer.keys.privateKey, [lookalike]),
+        ).resolves.toMatchObject({
+            verified: false,
+            failureType: "certificate_revoked",
+        });
     });
 
     describe("a copied x5chain under a signature that does not verify", () => {

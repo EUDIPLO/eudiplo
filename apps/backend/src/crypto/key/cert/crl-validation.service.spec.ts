@@ -967,6 +967,31 @@ describe("CrlValidationService", () => {
             }
         });
 
+        it("does not reuse a result for a check with another certificate of the issuer", async () => {
+            await serveCrls("copies");
+            const crlService = service(allowPrivate);
+            const leaf = await leafWithCrl(
+                `http://localhost:${port}/copies.crl`,
+            );
+            const withoutCrlSign = await caCertificate(
+                caKeys,
+                caName,
+                x509.KeyUsageFlags.keyCertSign,
+            );
+            const checkWith = (issuer: string) =>
+                crlService.checkCertificateRevocation(leaf, [issuer]);
+
+            const inconclusive = await checkWith(withoutCrlSign);
+            const revoked = await checkWith(caPem);
+            const again = await checkWith(caPem);
+
+            expect(inconclusive.isValid).toBe(false);
+            expect(inconclusive.revokedAt).toBeUndefined();
+            expect(revoked.revokedAt).toBeInstanceOf(Date);
+            expect(again).toMatchObject({ fromCache: true });
+            expect(again.revokedAt).toBeInstanceOf(Date);
+        });
+
         it("keeps at most maxResults validation results", async () => {
             await serveCrls("a");
             const crlService = service(allowPrivate, { maxResults: 2 });
