@@ -62,8 +62,10 @@ also be created from a config folder with an `info.json`
 ### Delete a tenant
 
 `DELETE /api/tenant/:id` removes the tenant with its data and files. With
-Keycloak, it first deletes the tenant's people and clients there; if that
-fails, it answers `502`, the tenant stays, and you send the request again
+Keycloak, it first deletes the tenant's clients and the people EUDIPLO created
+there, and takes the tenant from its other people; if that fails, it answers
+`502`, the tenant stays, and you send the request again, after the change in
+Keycloak that the message may ask for
 ([details](keycloak.md#5-delete-a-tenant)). Another identity provider
 (`OIDC_PROVIDER=generic`) manages people itself: remove their tenant claim
 there.
@@ -394,7 +396,9 @@ EUDIPLO, or delete the client, to end them at once. To change a
 secret without interrupting an integration, create a second client, switch the
 integration to it, then delete the first one.
 
-With Keycloak, EUDIPLO checks tokens without asking Keycloak. Deleting a client
+With Keycloak, EUDIPLO checks tokens without asking Keycloak. A person you delete
+gets no new token for the tenant, but the access token they have works until it
+expires. Deleting a client
 also deletes it in Keycloak, which then issues no new tokens to it, unless the
 client there [does not name the tenant](keycloak.md#4-give-people-access). Without
 `OIDC_AUDIENCE`, the tokens it already has get `401` at once, as EUDIPLO

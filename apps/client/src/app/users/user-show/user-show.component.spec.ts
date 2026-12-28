@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { JwtService } from '../../services/jwt.service';
 import { userRoutes } from '../users.routes';
+import { userDeleteQuestion } from '../user-delete-confirmation';
 import { UserShowComponent } from './user-show.component';
 
 describe('UserShowComponent', () => {
@@ -16,6 +17,7 @@ describe('UserShowComponent', () => {
     username: 'alice',
     email: 'alice@example.com',
     enabled: true,
+    createdByEudiplo: true,
     roles: ['issuance:offer', 'audit:read', 'issuance:offer'],
   };
   const text = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim();
@@ -123,7 +125,7 @@ describe('UserShowComponent', () => {
     harness.detectChanges();
 
     expect(deletes()).toEqual(['DELETE /api/user/u-1']);
-    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).toHaveBeenCalledExactlyOnceWith(userDeleteQuestion(user));
     expect(button(page, 'Edit').disabled).toBe(true);
     expect(off(button(page, 'Delete'))).toBe(true);
     expect(navigate).not.toHaveBeenCalled();

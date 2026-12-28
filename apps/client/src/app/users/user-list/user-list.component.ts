@@ -16,6 +16,7 @@ import { BaseAsyncListComponent } from '../../common/base-async-list.component';
 import { UnavailableCardComponent } from '../../common/unavailable-card.component';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
+import { USER_REMOVED_MESSAGE, userDeleteQuestion } from '../user-delete-confirmation';
 import { UserService } from '../user.service';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
 
@@ -105,9 +106,9 @@ export class UserListComponent extends BaseAsyncListComponent<ManagedUserDto> {
     await this.deleteItem({
       item: user,
       id,
-      question: `Delete user "${user.username}"? This cannot be undone.`,
+      question: userDeleteQuestion(user),
       request: () => this.userService.delete(id),
-      deleted: 'User deleted successfully',
+      deleted: USER_REMOVED_MESSAGE,
       failed: 'Failed to delete user',
     });
   }

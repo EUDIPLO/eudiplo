@@ -23,6 +23,7 @@ import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
+import { USER_REMOVED_MESSAGE, userDeleteQuestion } from '../user-delete-confirmation';
 import { UserService } from '../user.service';
 import { DocsLinkComponent } from '../../docs/docs-link.component';
 
@@ -111,7 +112,7 @@ export class UserShowComponent implements OnInit {
       !this.user?.id ||
       !this.canManage ||
       this.deleting ||
-      !confirm(`Delete user "${this.user.username}"? This cannot be undone.`)
+      !confirm(userDeleteQuestion(this.user))
     ) {
       return;
     }
@@ -119,7 +120,7 @@ export class UserShowComponent implements OnInit {
     this.deleting = true;
     try {
       await this.userService.delete(this.user.id);
-      this.snackBar.open('User deleted successfully', 'Close', { duration: 3000 });
+      this.snackBar.open(USER_REMOVED_MESSAGE, 'Close', { duration: 3000 });
       await this.router.navigate(['../'], { relativeTo: this.route });
     } catch (error) {
       this.deleting = false;

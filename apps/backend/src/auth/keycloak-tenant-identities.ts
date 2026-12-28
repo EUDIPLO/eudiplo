@@ -1,8 +1,19 @@
-import { BadGatewayException, type Logger } from "@nestjs/common";
+import {
+    BadGatewayException,
+    ConflictException,
+    type Logger,
+} from "@nestjs/common";
 import { ConflictError } from "../shared/domain/conflict-error.js";
 
 /** The user and client attribute, and token claim, that names the tenant. */
 export const TENANT_ATTRIBUTE = "tenant_id";
+
+/**
+ * The user attribute that marks an account EUDIPLO created, with the value
+ * `true`. Only such an account is deleted: `tenant_id` alone says that a
+ * person may use the tenant, not that nothing else uses the account.
+ */
+export const CREATED_BY_EUDIPLO_ATTRIBUTE = "eudiplo_created";
 
 const PAGE_SIZE = 100;
 const REMOVE_BATCH = 10;
@@ -58,7 +69,8 @@ export async function removeAllListed<T>(
     throw new Error("Keycloak still lists accounts of the tenant");
 }
 
-async function ignoreNotFound(request: Promise<unknown>): Promise<void> {
+/** Accepts that someone else removed the account of a request first. */
+export async function ignoreNotFound(request: Promise<unknown>): Promise<void> {
     try {
         await request;
     } catch (error) {
@@ -71,7 +83,9 @@ async function ignoreNotFound(request: Promise<unknown>): Promise<void> {
 /**
  * Runs requests to Keycloak that a change of a tenant depends on. A failure
  * is logged with its cause and answered with 502 and `message`, which must
- * say what did not happen. A conflict is not Keycloak's failure and passes.
+ * say what did not happen. A `ConflictError` is not Keycloak's failure and
+ * passes; a `ConflictException` says what someone must change in Keycloak, so
+ * its text is added to the answer.
  */
 export async function orBadGateway<T>(
     logger: Logger,
@@ -83,6 +97,10 @@ export async function orBadGateway<T>(
     } catch (error) {
         if (error instanceof ConflictError) throw error;
         logger.error(message, error instanceof Error ? error.stack : error);
-        throw new BadGatewayException(message, { cause: error });
+        const answer =
+            error instanceof ConflictException
+                ? `${message} ${error.message}`
+                : message;
+        throw new BadGatewayException(answer, { cause: error });
     }
 }

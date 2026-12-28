@@ -19,16 +19,19 @@ vi.mock("@keycloak/keycloak-admin-client", () => ({
 
 const username = { name: "username", permissions: { edit: ["admin", "user"] } };
 
+const mark = { name: "eudiplo_created", permissions: { edit: ["admin"] } };
+
 /** Starts the adapter in a realm with this declaration of `tenant_id`. */
 async function start(
     declaration: Record<string, unknown> | undefined,
     profile: Record<string, unknown> = {},
+    others: object[] = [username, mark],
 ) {
     users.getProfile.mockResolvedValue({
         groups: [{ name: "user-metadata" }],
         ...profile,
         attributes: [
-            username,
+            ...others,
             ...(declaration ? [{ name: "tenant_id", ...declaration }] : []),
         ],
     });
@@ -40,7 +43,7 @@ async function start(
 /** `tenant_id` had this edit permission, everything else stays. */
 const rewritten = (declaration: Record<string, unknown>) => ({
     groups: [{ name: "user-metadata" }],
-    attributes: [username, { name: "tenant_id", ...declaration }],
+    attributes: [username, mark, { name: "tenant_id", ...declaration }],
 });
 
 describe("KeycloakUsersProvider: the tenant_id attribute at startup", () => {
@@ -226,5 +229,70 @@ describe("KeycloakUsersProvider: the tenant_id attribute at startup", () => {
         );
 
         expect(warn).not.toHaveBeenCalled();
+    });
+});
+
+describe("KeycloakUsersProvider: the mark of its accounts at startup", () => {
+    const error = vi.spyOn(Logger.prototype, "error");
+    const warn = vi.spyOn(Logger.prototype, "warn");
+    const tenant = { permissions: { edit: ["admin"] } };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.resetAllMocks();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("declares it for admins only and keeps the rest of the profile", async () => {
+        await start(tenant, {}, [username]);
+
+        expect(users.updateProfile).toHaveBeenCalledExactlyOnceWith({
+            groups: [{ name: "user-metadata" }],
+            attributes: [
+                username,
+                { name: "tenant_id", ...tenant },
+                {
+                    name: "eudiplo_created",
+                    displayName: "Created by EUDIPLO",
+                    multivalued: false,
+                    permissions: { view: ["admin"], edit: ["admin"] },
+                },
+            ],
+        });
+    });
+
+    it("leaves a realm that declares it", async () => {
+        await start(tenant);
+
+        expect(users.updateProfile).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["admin, user", ["admin", "user"]],
+        ["nobody", []],
+    ])("warns when it may be edited by: %s", async (editors, edit) => {
+        await start(tenant, {}, [
+            username,
+            { name: "eudiplo_created", permissions: { edit } },
+        ]);
+
+        expect(users.updateProfile).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining(`may be edited by: ${editors}.`),
+        );
+    });
+
+    it("starts without it when Keycloak refuses to declare it", async () => {
+        users.updateProfile.mockRejectedValue(new Error("HTTP 403"));
+
+        await start(tenant, {}, [username]);
+
+        expect(error).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining("manage-realm"),
+            expect.anything(),
+        );
     });
 });

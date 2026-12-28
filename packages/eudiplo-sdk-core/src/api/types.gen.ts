@@ -1044,6 +1044,10 @@ export type ManagedUserDto = {
     roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'kms:manage' | 'secrets:manage'>;
     tenantId?: string;
     /**
+     * Whether EUDIPLO created the Keycloak account, from version 12.0 on. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.
+     */
+    createdByEudiplo: boolean;
+    /**
      * One-time temporary password returned only on user creation.
      */
     temporaryPassword?: string;
@@ -9696,7 +9700,7 @@ export type TenantControllerDeleteTenantErrors = {
      */
     409: unknown;
     /**
-     * Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again
+     * Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again. If the message names a user, first change in Keycloak what it says
      */
     502: unknown;
 };
@@ -10264,6 +10268,10 @@ export type UserControllerDeleteUserErrors = {
      */
     403: unknown;
     /**
+     * Keycloak did not take the tenant from the account, for example because it comes from an LDAP mapper, or a group of the account names the tenant
+     */
+    409: unknown;
+    /**
      * People are managed only with Keycloak: without `OIDC`, or with `OIDC_PROVIDER=generic`, where the identity provider manages them
      */
     501: unknown;
@@ -10271,7 +10279,7 @@ export type UserControllerDeleteUserErrors = {
 
 export type UserControllerDeleteUserResponses = {
     /**
-     * User deleted, or the tenant has no such user
+     * User deleted or removed from the tenant, or the tenant has no such user
      */
     204: void;
 };

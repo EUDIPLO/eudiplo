@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
+import type GroupRepresentation from "@keycloak/keycloak-admin-client/lib/defs/groupRepresentation.js";
 import type {
     UserProfileAttribute,
     UserProfileConfig,
@@ -20,6 +21,8 @@ import { syncEudiploRealmRoles } from "../../keycloak-realm-roles.js";
 import { ROLE_MODEL_11_MARKER } from "../../keycloak-role-model-upgrade.js";
 import {
     allKeycloakPages,
+    CREATED_BY_EUDIPLO_ATTRIBUTE,
+    ignoreNotFound,
     orBadGateway,
     removeAllListed,
     TENANT_ATTRIBUTE,
@@ -29,7 +32,37 @@ import { ManagedUserDto } from "../dto/managed-user.dto.js";
 import type { CreateUser, UpdateUser } from "../schemas/create-user.schema.js";
 import { USER_NOT_FOUND, UsersProvider } from "../user.provider.js";
 
-const LET_ADMINS_EDIT = `In Keycloak, open Realm settings > User profile > ${TENANT_ATTRIBUTE} and set "Who can edit?" to Admin only.`;
+const letAdminsEdit = (attribute: string): string =>
+    `In Keycloak, open Realm settings > User profile > ${attribute} and set "Who can edit?" to Admin only.`;
+const LET_ADMINS_EDIT = letAdminsEdit(TENANT_ATTRIBUTE);
+
+const onlyAdminsEdit = (edit: string[]): boolean =>
+    edit.length === 1 && edit[0] === "admin";
+
+/** The value of an attribute that has only one. */
+function attributeOf(
+    user: UserRepresentation,
+    name: string,
+): string | undefined {
+    const value: unknown = user.attributes?.[name];
+    const first: unknown = Array.isArray(value) ? value[0] : value;
+    return typeof first === "string" ? first : undefined;
+}
+
+/** Whether the account may be deleted, not only taken out of its tenant. */
+const isCreatedByEudiplo = (user: UserRepresentation): boolean =>
+    attributeOf(user, CREATED_BY_EUDIPLO_ATTRIBUTE) === "true";
+
+/** Declares a user attribute that only administrators may see and edit. */
+const adminOnlyAttribute = (
+    name: string,
+    displayName: string,
+): UserProfileAttribute => ({
+    name,
+    displayName,
+    multivalued: false,
+    permissions: { view: ["admin"], edit: ["admin"] },
+});
 
 @Injectable()
 export class KeycloakUsersProvider extends UsersProvider {
@@ -53,6 +86,7 @@ export class KeycloakUsersProvider extends UsersProvider {
 
         await this.kc.auth(creds);
         await this.ensureTenantOwnershipAttribute();
+        await this.ensureCreatedByEudiploAttribute();
         const accessToken = await this.kc.getAccessToken();
         const payload = decodeJwt(accessToken!);
         const refreshMs =
@@ -68,13 +102,12 @@ export class KeycloakUsersProvider extends UsersProvider {
     }
 
     async getUsers(tenantId: string): Promise<ManagedUserDto[]> {
-        const users = await this.kc.users.find({ max: 1000 });
-        const tenantUsers = users.filter(
-            (user) =>
-                !user.serviceAccountClientId &&
-                this.getTenantOwnerFromKcUser(user) === tenantId,
+        const users = await this.kcUsersOf(tenantId);
+        return Promise.all(
+            users
+                .filter((user) => !user.serviceAccountClientId)
+                .map((user) => this.mapUser(user)),
         );
-        return Promise.all(tenantUsers.map((user) => this.mapUser(user)));
     }
 
     async getUser(tenantId: string, userId: string): Promise<ManagedUserDto> {
@@ -99,10 +132,14 @@ export class KeycloakUsersProvider extends UsersProvider {
         )[0];
         if (existing?.id) {
             throw new ConflictException(
-                `User '${dto.username}' already exists`,
+                `The username '${dto.username}' is already taken in the Keycloak realm, possibly by an account outside this tenant`,
             );
         }
 
+        const attributes = {
+            [TENANT_ATTRIBUTE]: [tenantId],
+            [CREATED_BY_EUDIPLO_ATTRIBUTE]: ["true"],
+        };
         const created = await this.kc.users.create({
             username: dto.username,
             email: this.resolveUserEmail(
@@ -110,7 +147,7 @@ export class KeycloakUsersProvider extends UsersProvider {
                 tenantId,
             ),
             enabled: dto.enabled ?? true,
-            attributes: { tenant_id: [tenantId] },
+            attributes,
         });
 
         const userId =
@@ -173,12 +210,20 @@ export class KeycloakUsersProvider extends UsersProvider {
             throw new NotFoundException(USER_NOT_FOUND);
         }
 
+        // Keycloak clears the fields and attributes an update leaves out.
         await this.kc.users.update(
             { id: userId },
             {
-                email: this.resolveUserEmail(user, tenantId),
+                ...user,
+                // An account shared with other applications keeps its email.
+                email: isCreatedByEudiplo(user)
+                    ? this.resolveUserEmail(user, tenantId)
+                    : user.email,
                 enabled: dto.enabled ?? user.enabled,
-                attributes: { tenant_id: [tenantId] },
+                attributes: {
+                    ...user.attributes,
+                    [TENANT_ATTRIBUTE]: [tenantId],
+                },
             },
         );
 
@@ -201,15 +246,20 @@ export class KeycloakUsersProvider extends UsersProvider {
     }
 
     async removeUser(tenantId: string, userId: string): Promise<void> {
-        if (await this.userOfTenant(tenantId, userId)) {
-            await this.kc.users.del({ id: userId });
-        }
+        const user = await this.userOfTenant(tenantId, userId);
+        if (!user) return;
+        await ignoreNotFound(
+            this.deleteOrDetach(user, tenantId, () =>
+                this.kcClientsWithRoles(),
+            ),
+        );
     }
 
     /**
-     * Deletes the people of the tenant from Keycloak. A person with rights
-     * beyond the tenant only loses its `tenant_id`, so that no operator or
-     * user of another application is deleted with a tenant.
+     * Removes the people of the tenant from Keycloak. Only an account that
+     * EUDIPLO created and that has no rights beyond the tenant is deleted. Any
+     * other loses its `tenant_id`, so that no operator or user of another
+     * application is deleted with a tenant.
      */
     removeTenantUsers(
         tenantId: string,
@@ -222,23 +272,12 @@ export class KeycloakUsersProvider extends UsersProvider {
                 let applications: Promise<string[]> | undefined;
                 return removeAllListed(
                     () => this.kcUsersOf(tenantId),
-                    async (user) => {
-                        const id = user.id!;
-                        applications ??= this.kcClientsWithRoles();
-                        if (
-                            await this.hasRightsBeyondTenant(
-                                id,
-                                await applications,
-                            )
-                        ) {
-                            this.logger.warn(
-                                `User '${id}' keeps the Keycloak account when tenant '${tenantId}' is deleted, without ${TENANT_ATTRIBUTE}: it has ${Role.Tenants} or roles of another client`,
-                            );
-                            await this.removeTenantAttribute(user);
-                        } else {
-                            await this.kc.users.del({ id });
-                        }
-                    },
+                    (user) =>
+                        this.deleteOrDetach(
+                            user,
+                            tenantId,
+                            () => (applications ??= this.kcClientsWithRoles()),
+                        ),
                     onProgress,
                 );
             },
@@ -266,6 +305,34 @@ export class KeycloakUsersProvider extends UsersProvider {
         return users.filter(
             (user) => this.getTenantOwnerFromKcUser(user) === tenantId,
         );
+    }
+
+    /**
+     * Deletes the account if EUDIPLO created it and it has no rights beyond
+     * the tenant, and otherwise only takes the tenant from it.
+     * @param applications Internal IDs of the Keycloak clients with roles
+     */
+    private async deleteOrDetach(
+        user: UserRepresentation,
+        tenantId: string,
+        applications: () => Promise<string[]>,
+    ): Promise<void> {
+        const id = user.id!;
+        if (!isCreatedByEudiplo(user)) {
+            await this.detachFromTenant(
+                user,
+                tenantId,
+                "it is not marked as created by EUDIPLO",
+            );
+        } else if (await this.hasRightsBeyondTenant(id, await applications())) {
+            await this.detachFromTenant(
+                user,
+                tenantId,
+                `it has ${Role.Tenants} or roles of another client`,
+            );
+        } else {
+            await this.kc.users.del({ id });
+        }
     }
 
     /**
@@ -306,28 +373,74 @@ export class KeycloakUsersProvider extends UsersProvider {
         return withRoles;
     }
 
-    /** Keycloak clears the fields an update with attributes leaves out. */
-    private async removeTenantAttribute(
+    /**
+     * Takes the tenant from an account that stays in Keycloak, and the mark of
+     * EUDIPLO: whoever uses the account from now on did not get it from here.
+     */
+    private async detachFromTenant(
         user: UserRepresentation,
+        tenantId: string,
+        reason: string,
     ): Promise<void> {
-        const { [TENANT_ATTRIBUTE]: _tenant, ...attributes } =
-            user.attributes ?? {};
+        const group = await this.groupWithTenant(user.id!);
+        if (group) {
+            throw new ConflictException(
+                `User '${user.username}' cannot be taken out of tenant '${tenantId}': the Keycloak group '${group}' gives its members a ${TENANT_ATTRIBUTE}. Remove the attribute from the group, or the user from the group, first.`,
+            );
+        }
+        const {
+            [TENANT_ATTRIBUTE]: _tenant,
+            [CREATED_BY_EUDIPLO_ATTRIBUTE]: _created,
+            ...attributes
+        } = user.attributes ?? {};
+        // Keycloak clears the fields an update with attributes leaves out.
         await this.kc.users.update({ id: user.id! }, { ...user, attributes });
+        // Keycloak accepts the update but keeps a value a read-only LDAP
+        // mapper supplies; the person would keep access to the tenant.
+        const updated = await this.kc.users.findOne({ id: user.id! });
+        if (updated && this.getTenantOwnerFromKcUser(updated) === tenantId) {
+            throw new ConflictException(
+                `Keycloak did not remove ${TENANT_ATTRIBUTE} from user '${user.username}', so it still belongs to tenant '${tenantId}'. The attribute probably comes from an LDAP or identity provider mapper: remove it there first.`,
+            );
+        }
+        this.logger.warn(
+            `User '${user.id}' was removed from tenant '${tenantId}' but keeps the Keycloak account, without ${TENANT_ATTRIBUTE}: ${reason}`,
+        );
     }
 
-    private getTenantOwnerFromKcUser(user: any): string | undefined {
-        const attrs = user?.attributes;
-        const tenantAttr = attrs?.tenant_id;
-
-        if (Array.isArray(tenantAttr)) {
-            return tenantAttr[0];
+    /**
+     * The path of a group that gives the person a tenant. Without a value of
+     * their own, Keycloak puts the one of a group into the token, also of a
+     * group above it: the person would stay in the tenant, or get into another
+     * one with the roles of this one.
+     */
+    private async groupWithTenant(userId: string): Promise<string | undefined> {
+        const groups = await allKeycloakPages((query) =>
+            this.kc.users.listGroups({
+                ...query,
+                id: userId,
+                briefRepresentation: false,
+            }),
+        );
+        for (const member of groups) {
+            let group: GroupRepresentation | undefined = member;
+            while (group) {
+                const tenants: unknown = group.attributes?.[TENANT_ATTRIBUTE];
+                if (Array.isArray(tenants) && tenants.some(Boolean)) {
+                    return group.path ?? group.name;
+                }
+                group = group.parentId
+                    ? await this.kc.groups.findOne({ id: group.parentId })
+                    : undefined;
+            }
         }
-
-        if (typeof tenantAttr === "string") {
-            return tenantAttr;
-        }
-
         return undefined;
+    }
+
+    private getTenantOwnerFromKcUser(
+        user: UserRepresentation,
+    ): string | undefined {
+        return attributeOf(user, TENANT_ATTRIBUTE);
     }
 
     /**
@@ -352,12 +465,7 @@ export class KeycloakUsersProvider extends UsersProvider {
                     ...profile,
                     attributes: [
                         ...attributes,
-                        {
-                            name: TENANT_ATTRIBUTE,
-                            displayName: "Tenant ID",
-                            multivalued: false,
-                            permissions: { view: ["admin"], edit: ["admin"] },
-                        },
+                        adminOnlyAttribute(TENANT_ATTRIBUTE, "Tenant ID"),
                     ],
                 });
             } catch (error) {
@@ -375,7 +483,7 @@ export class KeycloakUsersProvider extends UsersProvider {
         }
 
         const edit = declared.permissions?.edit ?? [];
-        if (edit.length !== 1 || edit[0] !== "admin") {
+        if (!onlyAdminsEdit(edit)) {
             await this.letOnlyAdminsEdit(profile, declared, edit);
         }
 
@@ -430,6 +538,45 @@ export class KeycloakUsersProvider extends UsersProvider {
                     : ""
             }`,
         );
+    }
+
+    /**
+     * Declares the mark of the accounts EUDIPLO creates, editable only by
+     * administrators: Keycloak drops an undeclared attribute by default.
+     * Without it, accounts are only kept instead of deleted, so EUDIPLO starts.
+     */
+    private async ensureCreatedByEudiploAttribute(): Promise<void> {
+        const profile = await this.kc.users.getProfile();
+        const attributes = profile.attributes ?? [];
+        const declared = attributes.find(
+            ({ name }) => name === CREATED_BY_EUDIPLO_ATTRIBUTE,
+        );
+        if (declared) {
+            const edit = declared.permissions?.edit ?? [];
+            if (!onlyAdminsEdit(edit)) {
+                this.logger.warn(
+                    `The Keycloak user attribute '${CREATED_BY_EUDIPLO_ATTRIBUTE}' may be edited by: ${edit.join(", ") || "nobody"}. It decides whether an account is deleted with its user or tenant. ${letAdminsEdit(CREATED_BY_EUDIPLO_ATTRIBUTE)}`,
+                );
+            }
+            return;
+        }
+        try {
+            await this.kc.users.updateProfile({
+                ...profile,
+                attributes: [
+                    ...attributes,
+                    adminOnlyAttribute(
+                        CREATED_BY_EUDIPLO_ATTRIBUTE,
+                        "Created by EUDIPLO",
+                    ),
+                ],
+            });
+        } catch (error) {
+            this.logger.error(
+                `Could not declare the user attribute '${CREATED_BY_EUDIPLO_ATTRIBUTE}' in Keycloak, so new users are not marked and their accounts stay in Keycloak when they or their tenant are deleted. Give the client OIDC_CLIENT_ID the role manage-realm, or declare the attribute in the realm's user profile.`,
+                error instanceof Error ? error.stack : error,
+            );
+        }
     }
 
     /**
@@ -518,6 +665,7 @@ export class KeycloakUsersProvider extends UsersProvider {
             // Only EUDIPLO roles; Keycloak's default roles cannot be granted.
             roles: roles.map((role) => role.name).filter(isRole),
             tenantId: this.getTenantOwnerFromKcUser(user),
+            createdByEudiplo: isCreatedByEudiplo(user),
         };
     }
 

@@ -1,14 +1,28 @@
-import { NotFoundException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { KeycloakUsersProvider } from "./keycloak-users.service.js";
 
 function provider(
-    user: { id: string; username: string; attributes?: object } | undefined,
+    user:
+        | {
+              id: string;
+              username: string;
+              firstName?: string;
+              email?: string;
+              attributes?: object;
+          }
+        | undefined,
 ) {
     const kc = {
         clients: {
-            find: vi.fn().mockResolvedValue([{ id: "kc-realm-management" }]),
+            find: vi
+                .fn()
+                .mockImplementation(async (query?: { first?: number }) =>
+                    query?.first ? [] : [{ id: "kc-realm-management" }],
+                ),
+            listRoles: vi.fn().mockResolvedValue([{ name: "any" }]),
         },
+        groups: { findOne: vi.fn() },
         roles: {
             find: vi
                 .fn()
@@ -29,6 +43,7 @@ function provider(
             update: vi.fn(),
             del: vi.fn(),
             resetPassword: vi.fn(),
+            listGroups: vi.fn().mockResolvedValue([]),
             listRealmRoleMappings: vi
                 .fn()
                 .mockResolvedValue(
@@ -62,11 +77,15 @@ function provider(
             }),
         },
     };
+    // Later reads see an update, as in Keycloak.
+    kc.users.update.mockImplementation(async (_id: unknown, change: object) => {
+        kc.users.findOne.mockResolvedValue({ ...user, ...change });
+    });
     return {
         kc,
         users: Object.assign(Object.create(KeycloakUsersProvider.prototype), {
             kc,
-            logger: { error: vi.fn() },
+            logger: { error: vi.fn(), warn: vi.fn() },
         }) as KeycloakUsersProvider,
     };
 }
@@ -122,18 +141,6 @@ describe("KeycloakUsersProvider and accounts outside the tenant", () => {
         expect(kc.users.resetPassword).not.toHaveBeenCalled();
         expect(kc.users.del).not.toHaveBeenCalled();
     });
-
-    it("deletes a user of the tenant", async () => {
-        const { users, kc } = provider({
-            id: "u1",
-            username: "alice",
-            attributes: { tenant_id: ["tenant-1"] },
-        });
-
-        await users.removeUser("tenant-1", "u1");
-
-        expect(kc.users.del).toHaveBeenCalledWith({ id: "u1" });
-    });
 });
 
 describe("KeycloakUsersProvider.updateUser", () => {
@@ -142,6 +149,59 @@ describe("KeycloakUsersProvider.updateUser", () => {
         username: "alice",
         attributes: { tenant_id: ["tenant-1"] },
     };
+
+    it("keeps the other fields and attributes of the account", async () => {
+        const { users, kc } = provider({
+            ...alice,
+            firstName: "Alice",
+            attributes: {
+                tenant_id: ["tenant-1"],
+                eudiplo_created: ["true"],
+                department: ["d"],
+            },
+        });
+
+        await users.updateUser("tenant-1", "u1", { enabled: false });
+
+        expect(kc.users.update).toHaveBeenCalledWith(
+            { id: "u1" },
+            expect.objectContaining({
+                firstName: "Alice",
+                enabled: false,
+                attributes: {
+                    tenant_id: ["tenant-1"],
+                    eudiplo_created: ["true"],
+                    department: ["d"],
+                },
+            }),
+        );
+    });
+
+    it.each([undefined, "Alice@Example.com"])(
+        "leaves the email of an account that EUDIPLO did not create (%s)",
+        async (email) => {
+            const { users, kc } = provider({
+                id: "u1",
+                username: "alice",
+                ...(email && { email }),
+                attributes: { tenant_id: ["tenant-1"] },
+            });
+
+            await users.updateUser("tenant-1", "u1", { enabled: false });
+
+            expect(kc.users.update.mock.calls[0][1].email).toBe(email);
+        },
+    );
+
+    it("does not mark an account that EUDIPLO did not create", async () => {
+        const { users, kc } = provider(alice);
+
+        await users.updateUser("tenant-1", "u1", { enabled: false });
+
+        expect(kc.users.update.mock.calls[0][1].attributes).toEqual({
+            tenant_id: ["tenant-1"],
+        });
+    });
 
     it("keeps the roles in Keycloak when the update has none", async () => {
         const { users, kc } = provider(alice);
@@ -210,6 +270,142 @@ describe("KeycloakUsersProvider.updateUser", () => {
     });
 });
 
+describe("KeycloakUsersProvider.removeUser", () => {
+    it("deletes an account that EUDIPLO created", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: {
+                tenant_id: ["tenant-1"],
+                eudiplo_created: ["true"],
+            },
+        });
+
+        kc.users.listCompositeClientRoleMappings.mockResolvedValue([]);
+
+        await users.removeUser("tenant-1", "u1");
+
+        expect(kc.users.del).toHaveBeenCalledWith({ id: "u1" });
+        expect(kc.users.update).not.toHaveBeenCalled();
+    });
+
+    it("only takes the tenant from an account with a role of another client", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: {
+                tenant_id: ["tenant-1"],
+                eudiplo_created: ["true"],
+            },
+        });
+
+        await users.removeUser("tenant-1", "u1");
+
+        expect(kc.users.del).not.toHaveBeenCalled();
+        expect(kc.users.update).toHaveBeenCalledWith(
+            { id: "u1" },
+            expect.objectContaining({ attributes: {} }),
+        );
+    });
+
+    it("only takes the tenant from another account", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            firstName: "Alice",
+            attributes: { tenant_id: ["tenant-1"], department: ["d"] },
+        });
+
+        await users.removeUser("tenant-1", "u1");
+
+        expect(kc.users.del).not.toHaveBeenCalled();
+        expect(kc.users.update).toHaveBeenCalledWith(
+            { id: "u1" },
+            {
+                id: "u1",
+                username: "alice",
+                firstName: "Alice",
+                attributes: { department: ["d"] },
+            },
+        );
+    });
+
+    it("fails when Keycloak keeps the tenant, as from a read-only LDAP mapper", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: { tenant_id: ["tenant-1"] },
+        });
+        kc.users.update.mockResolvedValue(undefined);
+
+        const removal = users.removeUser("tenant-1", "u1");
+        await expect(removal).rejects.toBeInstanceOf(ConflictException);
+        await expect(removal).rejects.toThrow(
+            "LDAP or identity provider mapper",
+        );
+    });
+
+    it.each([
+        ["a group names the tenant", { id: "g1" }, "tenant-1"],
+        [
+            "a group above it names the tenant",
+            { id: "g2", parentId: "g1" },
+            "tenant-1",
+        ],
+        ["a group names another tenant", { id: "g1" }, "tenant-2"],
+    ])("changes nothing when %s", async (_name, group, tenant) => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: { tenant_id: ["tenant-1"] },
+        });
+        const parent = {
+            id: "g1",
+            path: "/a",
+            attributes: { tenant_id: [tenant] },
+        };
+        kc.users.listGroups.mockImplementation(
+            async ({ first }: { first: number }) =>
+                first ? [] : [group.id === "g1" ? parent : group],
+        );
+        kc.groups.findOne.mockResolvedValue(parent);
+
+        const removal = users.removeUser("tenant-1", "u1");
+        await expect(removal).rejects.toBeInstanceOf(ConflictException);
+        await expect(removal).rejects.toThrow("the Keycloak group '/a'");
+        expect(kc.users.update).not.toHaveBeenCalled();
+    });
+
+    it("takes the tenant when no group names one", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: { tenant_id: ["tenant-1"] },
+        });
+        kc.users.listGroups.mockImplementation(
+            async ({ first }: { first: number }) =>
+                first ? [] : [{ id: "g1", attributes: { floor: ["2"] } }],
+        );
+
+        await users.removeUser("tenant-1", "u1");
+
+        expect(kc.users.update).toHaveBeenCalledOnce();
+    });
+
+    it("accepts that the account is gone meanwhile", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: { tenant_id: ["tenant-1"] },
+        });
+        kc.users.update.mockRejectedValue({ response: { status: 404 } });
+
+        await expect(
+            users.removeUser("tenant-1", "u1"),
+        ).resolves.toBeUndefined();
+    });
+});
+
 describe("KeycloakUsersProvider.addUser", () => {
     it("deletes the account again when Keycloak does not keep its tenant", async () => {
         const { users, kc } = provider({ id: "u1", username: "alice" });
@@ -243,6 +439,30 @@ describe("KeycloakUsersProvider.addUser", () => {
             message: expect.stringMatching(/'tenant_id'.*'u1' could not be/),
         });
         expect(kc.users.resetPassword).not.toHaveBeenCalled();
+    });
+
+    it("marks the account as created by EUDIPLO", async () => {
+        const { users, kc } = provider({
+            id: "u1",
+            username: "alice",
+            attributes: { tenant_id: ["tenant-1"] },
+        });
+        const attributes = {
+            tenant_id: ["tenant-1"],
+            eudiplo_created: ["true"],
+        };
+
+        const created = await users.addUser("tenant-1", {
+            username: "alice",
+            roles: [],
+        });
+
+        expect(kc.users.create).toHaveBeenCalledWith(
+            expect.objectContaining({ attributes }),
+        );
+        // Keycloak dropped the mark here: the account is usable, but kept.
+        expect(created.createdByEudiplo).toBe(false);
+        expect(kc.users.del).not.toHaveBeenCalled();
     });
 
     it("keeps Keycloak's default roles of the new user", async () => {

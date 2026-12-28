@@ -8,6 +8,7 @@ import { describeListStates } from '../../common/base-async-list.testing';
 import { expectAvailable, expectUnavailable } from '../../common/unavailable-action.testing';
 import { JwtService } from '../../services/jwt.service';
 import { UserService } from '../user.service';
+import { userDeleteQuestion } from '../user-delete-confirmation';
 import { UserListComponent } from './user-list.component';
 
 describeListStates({
@@ -426,7 +427,7 @@ describe('UserListComponent', () => {
     fixture.detectChanges();
 
     await vi.waitFor(() => expect(requests.filter((m) => m === 'DELETE')).toHaveLength(1));
-    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).toHaveBeenCalledExactlyOnceWith(userDeleteQuestion(alice));
     const remove = page.querySelector<HTMLButtonElement>('button[aria-label="Delete User"]')!;
     // Stays focusable while it waits, so its tooltip can say why
     expect(remove.getAttribute('aria-disabled')).toBe('true');
@@ -513,7 +514,7 @@ describe('UserListComponent', () => {
     ).toEqual(['bob']);
     expect(requests).toEqual(['GET', 'DELETE']);
     expect(TestBed.inject(MatSnackBar).open).toHaveBeenCalledWith(
-      'User deleted successfully',
+      'User removed from the tenant',
       'Close',
       { duration: 3000 }
     );

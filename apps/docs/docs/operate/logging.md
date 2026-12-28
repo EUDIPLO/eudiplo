@@ -321,8 +321,10 @@ Deleting a tenant does not delete its entries. When a tenant is created later wi
 the same ID, the entries of the deleted one stay in the database (table
 `tenant_action_log`, marked with `formerTenant`), but the lists and exports of
 the new tenant leave them out. The limits below apply to them separately.
-With Keycloak, `tenant_deleted` records how many accounts went with the tenant
-(`after.removedUsers`, `after.removedClients`).
+With Keycloak, `user_deleted` is also written when the account
+[stays in Keycloak](keycloak.md#4-give-people-access) and only lost the tenant.
+`tenant_deleted` records how many accounts were deleted or lost the
+tenant (`after.removedUsers`, `after.removedClients`).
 
 The audit log is kept forever unless the operator limits it. Tenants cannot
 delete entries; a daily job at 03:00 applies these limits to every tenant:

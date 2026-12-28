@@ -46,12 +46,15 @@ function usersProvider(
         },
         users: {
             find: vi.fn(pageOf(users)),
+            findOne: vi.fn(async ({ id }: { id: string }) => users.get(id)),
             del: vi.fn(async ({ id }: { id: string }) => {
                 users.delete(id);
             }),
             update: vi.fn(async ({ id }: { id: string }, user: Account) => {
                 users.set(id, user);
             }),
+            listRealmRoleMappings: vi.fn(async () => []),
+            listGroups: vi.fn(async () => []),
             listCompositeRealmRoleMappings: vi.fn(
                 async ({ id }: { id: string }) =>
                     (roles[id]?.realm ?? []).map((name) => ({ name })),
@@ -102,11 +105,20 @@ function clientsProvider(accounts: Account[], mirrored: string[] = []) {
     return { kc, clients, provider };
 }
 
-const user = (id: string, tenant?: string): Account => ({
+/** A person an administrator added in Keycloak. */
+const foreignUser = (id: string, tenant?: string): Account => ({
     id,
     email: `${id}@example.com`,
     attributes: { department: ["d"], ...(tenant && { tenant_id: [tenant] }) },
 });
+/** A person created through EUDIPLO. */
+const user = (id: string, tenant?: string): Account => {
+    const account = foreignUser(id, tenant);
+    return {
+        ...account,
+        attributes: { ...account.attributes, eudiplo_created: ["true"] },
+    };
+};
 const client = (id: string, tenant?: string): Account => ({
     id,
     clientId: id,
@@ -167,6 +179,38 @@ describe("KeycloakUsersProvider.removeTenantUsers", () => {
         });
     });
 
+    it.each([
+        ["no mark", {}],
+        ["another value as mark", { eudiplo_created: ["false"] }],
+    ])("only takes the tenant from an account with %s", async (_name, mark) => {
+        const account = foreignUser("erik", "acme");
+        const { kc, users, provider } = usersProvider([
+            {
+                ...account,
+                attributes: { ...account.attributes, ...mark },
+            },
+            user("alice", "acme"),
+        ]);
+
+        await expect(provider.removeTenantUsers("acme")).resolves.toBe(2);
+
+        expect(kc.users.del.mock.calls).toEqual([[{ id: "alice" }]]);
+        expect([...users.values()]).toEqual([foreignUser("erik")]);
+    });
+
+    it("fails when Keycloak keeps the tenant of an account", async () => {
+        const { kc, provider } = usersProvider([foreignUser("erik", "acme")]);
+        // As with a value from a read-only LDAP mapper.
+        kc.users.update.mockResolvedValue(undefined);
+
+        const removal = provider.removeTenantUsers("acme");
+        await expect(removal).rejects.toBeInstanceOf(BadGatewayException);
+        // Repeating the delete does not help, so the answer says what does.
+        await expect(removal).rejects.toThrow(
+            /was not deleted.*LDAP or identity provider mapper/,
+        );
+    });
+
     it("deletes nobody when the roles of a person cannot be read", async () => {
         const { kc, users, provider } = usersProvider([user("a", "acme")]);
         kc.users.listCompositeClientRoleMappings.mockRejectedValue(
@@ -216,6 +260,25 @@ describe("KeycloakUsersProvider.removeTenantUsers", () => {
         });
 
         await expect(provider.removeTenantUsers("acme")).resolves.toBe(1);
+    });
+});
+
+describe("KeycloakUsersProvider.getUsers", () => {
+    it("lists the people of the tenant in a realm of any size, and who created them", async () => {
+        const { provider } = usersProvider([
+            ...Array.from({ length: 1200 }, (_, i) => foreignUser(`x${i}`)),
+            user("alice", "acme"),
+            foreignUser("erik", "acme"),
+        ]);
+
+        const listed = await provider.getUsers("acme");
+
+        expect(
+            listed.map(({ id, createdByEudiplo }) => [id, createdByEudiplo]),
+        ).toEqual([
+            ["alice", true],
+            ["erik", false],
+        ]);
     });
 });
 
