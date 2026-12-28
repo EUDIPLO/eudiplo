@@ -42,11 +42,15 @@ export abstract class ClientsProvider {
     /**
      * Roles a client of the tenant has, for the authorization check before it
      * is changed, deleted or gets a new secret.
+     * @param options.forDeletion - The client is about to be deleted: where
+     * `removeClient` would delete only EUDIPLO's record, return its roles
+     * instead of refusing the client.
      * @returns The roles, or `undefined` when the tenant has no such client
      */
     abstract getClientRoles(
         tenantId: string,
         clientId: string,
+        options?: { forDeletion?: boolean },
     ): Promise<string[] | undefined>;
 
     /**
@@ -77,6 +81,11 @@ export abstract class ClientsProvider {
         dto: CreateClient,
         options?: { newSecret?: boolean },
     ): Promise<CreatedClient>;
+
+    /**
+     * Deletes a client of the tenant. A client of the identity provider that
+     * only shares its ID with the tenant's record stays.
+     */
     abstract removeClient(tenantId: string, clientId: string): Promise<void>;
 
     /**

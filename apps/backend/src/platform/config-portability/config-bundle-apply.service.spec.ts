@@ -1051,8 +1051,40 @@ describe("assertCallerMayChangeClients", () => {
                 ["tenant:admin"],
                 "tenant-a",
                 "app",
+                { forDeletion: action === "delete" },
             );
             expect(service.clientAccess.assertMayCreate).not.toHaveBeenCalled();
+        },
+    );
+
+    // As the Keycloak adapter does for a client of another application.
+    it.each([
+        ["delete", true],
+        ["update", false],
+    ] as const)(
+        "with a Keycloak client that is not the tenant's, planning to %s it is allowed: %s",
+        async (action, allowed) => {
+            const { service, plan } = setup(action);
+            service.clientAccess = new ClientAccessService({
+                getClientRoles: vi.fn(
+                    async (
+                        _tenantId: string,
+                        _clientId: string,
+                        options?: { forDeletion?: boolean },
+                    ) => {
+                        if (options?.forDeletion) return ["clients:manage"];
+                        throw new ConflictException();
+                    },
+                ),
+            } as unknown as ClientsProvider);
+
+            const check = service.assertCallerMayChangeClients(
+                "tenant-a",
+                plan,
+                ["clients:manage"],
+            );
+            if (allowed) await expect(check).resolves.toBeUndefined();
+            else await expect(check).rejects.toBeInstanceOf(ConflictException);
         },
     );
 

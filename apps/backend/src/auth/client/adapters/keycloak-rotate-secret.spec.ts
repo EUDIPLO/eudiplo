@@ -8,7 +8,11 @@ function provider({
     kcClient,
 }: {
     mirror?: Partial<ClientEntity>;
-    kcClient?: { id: string; attributes?: Record<string, unknown> };
+    kcClient?: {
+        id: string;
+        clientId?: string;
+        attributes?: Record<string, unknown>;
+    };
 }) {
     const kc = {
         clients: {
@@ -165,5 +169,44 @@ describe("KeycloakClientsProvider and secrets of the tenant", () => {
             }),
         ).rejects.toThrow("only with the built-in authorization server");
         expect(kc.clients.find).not.toHaveBeenCalled();
+    });
+});
+
+describe("KeycloakClientsProvider and a mirrored client without a tenant in Keycloak", () => {
+    it.each<[string, (clients: KeycloakClientsProvider) => Promise<unknown>]>([
+        ["read its roles", (c) => c.getClientRoles("tenant-1", "app")],
+        ["rotate its secret", (c) => c.rotateClientSecret("tenant-1", "app")],
+        ["set its secret", (c) => c.setClientSecret("tenant-1", "app", "s")],
+        [
+            "update it",
+            (c) =>
+                c.updateClient("tenant-1", "app", {
+                    roles: ["issuance:offer" as never],
+                }),
+        ],
+    ])("does not %s", async (_action, call) => {
+        const { clients, kc } = provider({
+            mirror: { clientId: "app", tenantId: "tenant-1", roles: [] },
+            kcClient: { id: "kc-other-app", clientId: "app" },
+        });
+        const untouched = {
+            generateNewClientSecret: vi.fn(),
+            getServiceAccountUser: vi.fn(),
+            update: vi.fn(),
+            del: vi.fn(),
+        };
+        Object.assign(kc.clients, untouched);
+        vi.spyOn(clients, "getClient").mockResolvedValue({
+            clientId: "app",
+            roles: [],
+        });
+
+        const refused = expect(call(clients)).rejects;
+        await refused.toBeInstanceOf(ConflictException);
+        await refused.toThrow(
+            /^Client 'app' has no 'tenant_id' attribute in Keycloak .* set the attribute to 'tenant-1' in Keycloak; otherwise delete the client in EUDIPLO: the client in Keycloak stays\.$/,
+        );
+        for (const method of Object.values(untouched))
+            expect(method).not.toHaveBeenCalled();
     });
 });

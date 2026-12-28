@@ -31,14 +31,20 @@ export class ClientAccessService {
     /**
      * Refuses to change, delete or rotate the secret of a client of the tenant
      * that has a role the caller neither holds nor may grant.
+     * @param options.forDeletion - See `ClientsProvider.getClientRoles`
      * @returns The client's roles, or `undefined` when the tenant has no such client
      */
     async assertMayManage(
         callerRoles: readonly string[],
         tenantId: string,
         clientId: string,
+        options: { forDeletion?: boolean } = {},
     ): Promise<string[] | undefined> {
-        const roles = await this.clients.getClientRoles(tenantId, clientId);
+        const roles = await this.clients.getClientRoles(
+            tenantId,
+            clientId,
+            options,
+        );
         if (roles) {
             assertMayManageRoles(callerRoles, roles, `client ${clientId}`);
         }

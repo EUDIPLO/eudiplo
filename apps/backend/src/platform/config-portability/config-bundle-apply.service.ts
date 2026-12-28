@@ -195,6 +195,7 @@ export class ConfigBundleApplyService {
                         callerRoles,
                         tenantId,
                         item.id,
+                        { forDeletion: item.action === "delete" },
                     );
                 } else if (item.action === "create") {
                     await this.clientAccess.assertMayCreate(

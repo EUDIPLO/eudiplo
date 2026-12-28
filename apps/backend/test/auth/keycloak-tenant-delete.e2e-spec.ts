@@ -4,6 +4,7 @@ import { join } from "node:path";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import request from "supertest";
 import type { App } from "supertest/types";
 import {
@@ -11,12 +12,16 @@ import {
     type StartedTestContainer,
     Wait,
 } from "testcontainers";
+import type { Repository } from "typeorm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { AllExceptionsFilter } from "../../src/all-exceptions.filter.js";
+import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { USERS_PROVIDER } from "../../src/auth/user/user.provider.js";
+import { ConfigOwnershipService } from "../../src/platform/config-portability/config-ownership.service.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { describeWithContainers } from "../container-runtime.js";
+import { documentBundle } from "../shared/config-bundle.js";
 
 const REALM = "eudiplo";
 const PASSWORD = "correct-horse-battery";
@@ -392,5 +397,163 @@ describeWithContainers("Keycloak: deleting a tenant (e2e)", () => {
                 .status,
         ).toBe(401);
         expect((await clientLogin("zeta-admin", secret)).status).toBe(200);
+    });
+
+    test("changes, rotates and deletes a client of the tenant", async () => {
+        const tenant = await createTenant("eta", [Role.TenantAdmin]);
+        const admin = as(
+            (await clientLogin("eta-admin", tenant.body.client.clientSecret))
+                .token,
+        );
+        await http()
+            .post("/client")
+            .set(admin)
+            .send({ clientId: "eta-shop", roles: [Role.IssuanceOffer] })
+            .expect(201);
+
+        await http()
+            .patch("/client/eta-shop")
+            .set(admin)
+            .send({ description: "Shop" })
+            .expect(200);
+        expect((await kcClient("eta-shop")).description).toBe("Shop");
+        const rotated = await http()
+            .post("/client/eta-shop/rotate-secret")
+            .set(admin)
+            .expect(201);
+        expect(
+            (await clientLogin("eta-shop", rotated.body.secret)).status,
+        ).toBe(200);
+
+        // Without the attribute it still gets tokens for the tenant.
+        const shop = await kcClient("eta-shop");
+        const setTenant = (tenantId: string) =>
+            kc.clients.update(
+                { id: shop.id! },
+                { clientId: "eta-shop", attributes: { tenant_id: tenantId } },
+            );
+        await setTenant("");
+        expect((await kcClient("eta-shop")).attributes?.tenant_id).toBeFalsy();
+        await http().delete("/client/eta-shop").set(admin).expect(409);
+        expect(await kcClient("eta-shop")).toBeDefined();
+
+        await setTenant("eta");
+        await http().delete("/client/eta-shop").set(admin).expect(204);
+        expect(await kcClient("eta-shop")).toBeUndefined();
+    });
+
+    test("deletes only the record that shares its ID with a client of another application", async () => {
+        const tenant = await createTenant("theta", [Role.TenantAdmin]);
+        const admin = as(
+            (await clientLogin("theta-admin", tenant.body.client.clientSecret))
+                .token,
+        );
+        await kc.clients.create({
+            clientId: "legacy-app",
+            secret: "legacy-secret",
+            serviceAccountsEnabled: true,
+        });
+        // As the built-in server left it.
+        const records = app.get<Repository<ClientEntity>>(
+            getRepositoryToken(ClientEntity),
+        );
+        await records.save(
+            records.create({
+                clientId: "legacy-app",
+                roles: [Role.IssuanceOffer],
+                tenant: { id: "theta" },
+            }),
+        );
+
+        await http()
+            .patch("/client/legacy-app")
+            .set(admin)
+            .send({ description: "Mine" })
+            .expect(409);
+        await http()
+            .post("/client/legacy-app/rotate-secret")
+            .set(admin)
+            .expect(409);
+        await http().delete("/client/legacy-app").set(admin).expect(204);
+
+        expect(await records.countBy({ clientId: "legacy-app" })).toBe(0);
+        expect((await clientLogin("legacy-app", "legacy-secret")).status).toBe(
+            200,
+        );
+    });
+
+    test("a replace import deletes only the record of a client of another application", async () => {
+        const tenant = await createTenant("iota", [Role.TenantAdmin]);
+        const admin = as(
+            (await clientLogin("iota-admin", tenant.body.client.clientSecret))
+                .token,
+        );
+        await kc.clients.create({
+            clientId: "legacy-import",
+            secret: "legacy-secret",
+            serviceAccountsEnabled: true,
+        });
+        const records = app.get<Repository<ClientEntity>>(
+            getRepositoryToken(ClientEntity),
+        );
+        await records.save(
+            records.create({
+                clientId: "legacy-import",
+                roles: [Role.IssuanceOffer],
+                tenant: { id: "iota" },
+            }),
+        );
+        await app.get(ConfigOwnershipService).markApplied({
+            tenantId: "iota",
+            kind: "Client",
+            resourceId: "legacy-import",
+            ownership: "file-managed",
+            source: "bundle:iota",
+        });
+
+        await http()
+            .post("/config-bundles/plan?mode=upsert")
+            .set(admin)
+            .send(
+                documentBundle(
+                    "iota",
+                    "Client",
+                    "legacy-import",
+                    "clients/legacy-import.json",
+                    {
+                        clientId: "legacy-import",
+                        roles: [Role.IssuanceOffer],
+                    },
+                ),
+            )
+            .expect(409);
+
+        const without = documentBundle(
+            "iota",
+            "Tenant",
+            "tenant",
+            "tenant.json",
+            { name: "iota" },
+        );
+        const plan = await http()
+            .post("/config-bundles/plan?mode=replace")
+            .set(admin)
+            .send(without)
+            .expect(201);
+        expect(plan.body.items).toContainEqual(
+            expect.objectContaining({ id: "legacy-import", action: "delete" }),
+        );
+        await http()
+            .post(
+                `/config-bundles/import?mode=replace&confirmReplace=true&planFingerprint=${plan.body.planFingerprint}`,
+            )
+            .set(admin)
+            .send(without)
+            .expect(201);
+
+        expect(await records.countBy({ clientId: "legacy-import" })).toBe(0);
+        expect(
+            (await clientLogin("legacy-import", "legacy-secret")).status,
+        ).toBe(200);
     });
 });

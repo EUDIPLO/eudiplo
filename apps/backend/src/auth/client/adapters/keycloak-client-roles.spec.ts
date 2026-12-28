@@ -100,33 +100,49 @@ function provider({
 }
 
 describe("KeycloakClientsProvider.getClientRoles", () => {
-    it("adds the roles of the service account in Keycloak to the mirrored roles", async () => {
-        const { provider: clients, kc } = provider({
-            mirror: { clientId: "app", roles: ["clients:manage"] as never },
-            kcClient: { id: "kc-app", attributes: { tenant_id: "tenant-1" } },
-        });
+    it.each([
+        ["", {}],
+        // The Keycloak client is deleted too, so its roles count.
+        [" for a deletion", { forDeletion: true }],
+    ])(
+        "adds the roles of the service account in Keycloak to the mirrored roles%s",
+        async (_name, options) => {
+            const { provider: clients, kc } = provider({
+                mirror: { clientId: "app", roles: ["clients:manage"] as never },
+                kcClient: {
+                    id: "kc-app",
+                    attributes: { tenant_id: "tenant-1" },
+                },
+            });
 
-        await expect(
-            clients.getClientRoles("tenant-1", "app"),
-        ).resolves.toEqual([
-            "clients:manage",
-            "issuance:offer",
-            "tenant:admin",
-            "realm-management/realm-admin",
-            "realm-management/manage-users",
-        ]);
-        expect(kc.clients.getServiceAccountUser).toHaveBeenCalledWith({
-            id: "kc-app",
-        });
-        expect(kc.users.listCompositeRealmRoleMappings).toHaveBeenCalledWith({
-            id: "svc",
-        });
-        expect(kc.users.listRoleMappings).toHaveBeenCalledWith({ id: "svc" });
-        expect(kc.users.listCompositeClientRoleMappings).toHaveBeenCalledWith({
-            id: "svc",
-            clientUniqueId: "kc-realm-management",
-        });
-    });
+            await expect(
+                clients.getClientRoles("tenant-1", "app", options),
+            ).resolves.toEqual([
+                "clients:manage",
+                "issuance:offer",
+                "tenant:admin",
+                "realm-management/realm-admin",
+                "realm-management/manage-users",
+            ]);
+            expect(kc.clients.getServiceAccountUser).toHaveBeenCalledWith({
+                id: "kc-app",
+            });
+            expect(
+                kc.users.listCompositeRealmRoleMappings,
+            ).toHaveBeenCalledWith({
+                id: "svc",
+            });
+            expect(kc.users.listRoleMappings).toHaveBeenCalledWith({
+                id: "svc",
+            });
+            expect(
+                kc.users.listCompositeClientRoleMappings,
+            ).toHaveBeenCalledWith({
+                id: "svc",
+                clientUniqueId: "kc-realm-management",
+            });
+        },
+    );
 
     it("does not reach a Keycloak client outside the tenant's mirror", async () => {
         const { provider: clients, kc } = provider({
@@ -145,9 +161,13 @@ describe("KeycloakClientsProvider.getClientRoles", () => {
             kcClient: { id: "kc-app", attributes: { tenant_id: "tenant-2" } },
         });
 
-        await expect(
+        const refused = expect(
             clients.getClientRoles("tenant-1", "app"),
-        ).rejects.toBeInstanceOf(ConflictException);
+        ).rejects;
+        await refused.toBeInstanceOf(ConflictException);
+        await refused.toThrow(
+            /^Client '.*' is managed by tenant 'tenant-2' and cannot be managed by tenant 'tenant-1'\. To remove it from tenant 'tenant-1', delete the client in EUDIPLO: the client in Keycloak stays\.$/,
+        );
     });
 
     it("uses the mirrored roles when Keycloak has no such client", async () => {
