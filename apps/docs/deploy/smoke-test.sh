@@ -39,7 +39,7 @@ expect 'home page is HTML' "$html" "$status_type" "$base/"
 expect 'page is HTML' "$html" "$status_type" "$page"
 expect 'unknown page is 404' 404 '%{http_code}' "$base/does-not-exist"
 expect 'trailing slash redirects' "$page" '%{redirect_url}' "$page/"
-expect 'security.txt moved' https://eudiplo.dev/.well-known/security.txt '%{redirect_url}' "$base/security.txt"
+expect 'security.txt moved' https://eudiplo.com/.well-known/security.txt '%{redirect_url}' "$base/security.txt"
 expect 'JavaScript keeps its type' '200 application/javascript; charset=utf-8' "$status_type" \
   "$base$(curl -s "$base/" | grep -o '/assets/js/main\.[0-9a-f]*\.js' | head -1)"
 

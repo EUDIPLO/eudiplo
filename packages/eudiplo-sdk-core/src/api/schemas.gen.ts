@@ -11,7 +11,7 @@ export const ServiceInfoResponseDtoSchema = {
         documentation: {
             type: 'string',
             description: 'Documentation URL',
-            example: 'https://docs.eudiplo.dev'
+            example: 'https://docs.eudiplo.com'
         }
     },
     required: [

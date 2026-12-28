@@ -218,7 +218,7 @@ are retried up to three times in total. A stream that ends before a final
 status, for example because the access token expired, is reported to `onError`
 and not opened again: subscribe again, the first event carries the current
 status
-([limits and end of a stream](https://docs.eudiplo.dev/presentation/receive-results#server-sent-events)).
+([limits and end of a stream](https://docs.eudiplo.com/presentation/receive-results#server-sent-events)).
 
 ```typescript
 const subscription = await client.subscribeToSession(sessionId, {

@@ -2,7 +2,7 @@
 
 This directory contains Kubernetes manifests for EUDIPLO using Kustomize for flexible, composable deployments.
 
-📚 **Full documentation:** [https://docs.eudiplo.dev/operate/kubernetes/](https://docs.eudiplo.dev/operate/kubernetes/)
+📚 **Full documentation:** [https://docs.eudiplo.com/operate/kubernetes/](https://docs.eudiplo.com/operate/kubernetes/)
 
 ## Directory Structure
 
@@ -157,16 +157,16 @@ memory. Its bootstrap job creates the encryption key if none exists; when the
 Vault pod restarts, the key is gone and must be restored from a backup, never
 recreated. Use an externally managed, initialized Vault instance with a
 restricted token for production. See
-[Kubernetes](https://docs.eudiplo.dev/operate/kubernetes#encryption-key-in-the-bundled-vault-full).
+[Kubernetes](https://docs.eudiplo.com/operate/kubernetes#encryption-key-in-the-bundled-vault-full).
 
-👉 **[Read the full documentation](https://docs.eudiplo.dev/operate/kubernetes/)**
+👉 **[Read the full documentation](https://docs.eudiplo.com/operate/kubernetes/)**
 
 ## Migrating existing MinIO storage
 
 These manifests deploy RustFS 1.0.0 with a separate `rustfs-data` PVC. Existing
 MinIO data is not migrated automatically; do not mount a MinIO data directory
 into RustFS. The steps are in the
-[upgrade guide](https://docs.eudiplo.dev/upgrade/8.x-to-9.0#bundled-object-storage-minio-replaced-by-rustfs).
+[upgrade guide](https://docs.eudiplo.com/upgrade/8.x-to-9.0#bundled-object-storage-minio-replaced-by-rustfs).
 
 The bucket initialization job uses AWS CLI 2.34.0 and retains the previous
 public-download policy (`s3:GetObject`). Review that policy for private buckets.

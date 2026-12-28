@@ -76,6 +76,17 @@ describe("portable schema identity and migrations", () => {
         expect(() => normalizeDocument(input)).toThrow(),
     );
 
+    it("accepts schema URLs on eudiplo.dev only, not on the website's eudiplo.com", () => {
+        const $schema = schemaUrl("Tenant");
+        expect($schema).toMatch(/^https:\/\/eudiplo\.dev\/schemas\//);
+        expect(resolveConfigIdentity({ $schema }).kind).toBe("Tenant");
+        expect(() =>
+            resolveConfigIdentity({
+                $schema: $schema.replace("eudiplo.dev", "eudiplo.com"),
+            }),
+        ).toThrow("Unknown configuration schema");
+    });
+
     it("recognizes only schema-marked documents", () => {
         expect(isConfigDocument({ $schema: null })).toBe(true);
         expect(isConfigDocument({ apiVersion: "eudiplo.dev/tenant/v1" })).toBe(

@@ -4,7 +4,7 @@ This folder contains a complete observability setup for EUDIPLO using
 OpenTelemetry, Prometheus, Tempo, Loki, and Grafana.
 
 > **Note**: For comprehensive documentation, see the
-> [Monitoring Guide](https://docs.eudiplo.dev/operate/monitoring).
+> [Monitoring Guide](https://docs.eudiplo.com/operate/monitoring).
 
 ## Architecture
 
@@ -39,7 +39,7 @@ docker compose up -d
 All ports are published on `127.0.0.1` only and the image versions are pinned.
 `.env.example` lists the variables that change the published interfaces. To run
 the stack on a server, see
-[Run the stack on a server](https://docs.eudiplo.dev/operate/monitoring#run-the-stack-on-a-server).
+[Run the stack on a server](https://docs.eudiplo.com/operate/monitoring#run-the-stack-on-a-server).
 
 This will start:
 
@@ -55,7 +55,7 @@ in `.env`, the stack also runs
 **cAdvisor** for the memory, memory limit, CPU and restarts of every container
 on the Docker host. It reads the Docker and containerd APIs through their
 sockets, which give control of the host, so it is opt-in; see
-[Container metrics](https://docs.eudiplo.dev/operate/monitoring#container-metrics).
+[Container metrics](https://docs.eudiplo.com/operate/monitoring#container-metrics).
 
 ## Backend Configuration
 
@@ -86,7 +86,7 @@ pnpm --filter @eudiplo/backend dev
 
 When the backend runs in a container, set the OTLP endpoint to the collector's
 container name and put the backend and the collector on a shared network; the
-[Monitoring Guide](https://docs.eudiplo.dev/operate/monitoring) shows how for
+[Monitoring Guide](https://docs.eudiplo.com/operate/monitoring) shows how for
 Compose and for CLI-managed instances:
 
 ```bash
@@ -147,7 +147,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
 
 The metrics the backend exports (HTTP, sessions, process, Node.js runtime and
 host) and the alert rules in `prometheus/rules/eudiplo.yml` are listed on the
-[Monitoring](https://docs.eudiplo.dev/operate/monitoring#metrics) page of the
+[Monitoring](https://docs.eudiplo.com/operate/monitoring#metrics) page of the
 documentation.
 
 ## Configuration
@@ -165,7 +165,7 @@ Point `OTEL_COLLECTOR_EXTRA_CONFIG` in `.env` at a file of your own to:
 
 Put files with a `scrape_configs` list into a folder of your own and set
 `PROMETHEUS_SCRAPE_CONFIG_DIR` in `.env`. Both settings are described under
-[Add scrape jobs and collector pipelines](https://docs.eudiplo.dev/operate/monitoring#add-scrape-jobs-and-collector-pipelines).
+[Add scrape jobs and collector pipelines](https://docs.eudiplo.com/operate/monitoring#add-scrape-jobs-and-collector-pipelines).
 
 ### Add Custom Alerts
 
@@ -253,7 +253,7 @@ curl http://localhost:3001/api/health
 
 ## Production Considerations
 
-- Follow [Run the stack on a server](https://docs.eudiplo.dev/operate/monitoring#run-the-stack-on-a-server):
+- Follow [Run the stack on a server](https://docs.eudiplo.com/operate/monitoring#run-the-stack-on-a-server):
   Grafana behind a TLS reverse proxy, the other services on loopback
 - Add a receiver to `alertmanager/alertmanager.yml` (or `ALERTMANAGER_CONFIG`)
 - Adjust retention and memory limits in `.env` to your volume

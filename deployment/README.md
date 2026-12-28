@@ -3,7 +3,7 @@
 This directory contains deployment configurations for EUDIPLO with multiple profiles to match your infrastructure needs.
 
 **📖 For comprehensive deployment documentation, visit:**  
-**[https://docs.eudiplo.dev/operate/](https://docs.eudiplo.dev/operate/)**
+**[https://docs.eudiplo.com/operate/](https://docs.eudiplo.com/operate/)**
 
 ## Deployment Options
 
@@ -66,9 +66,9 @@ deployment/
 
 | Deployment         | Path                    | Documentation                                                                                                  | Use Case      |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------- | ------------- |
-| **Quick Start**    | `../docker-compose.yml` | [Docker Compose Guide](https://docs.eudiplo.dev/operate/docker-compose/) | Quick testing |
-| **Docker Compose** | `docker-compose/`       | [Docker Compose Guide](https://docs.eudiplo.dev/operate/docker-compose/) | Development   |
-| **Kubernetes**     | `k8s/`                  | [Kubernetes Guide](https://docs.eudiplo.dev/operate/kubernetes/)         | Production    |
+| **Quick Start**    | `../docker-compose.yml` | [Docker Compose Guide](https://docs.eudiplo.com/operate/docker-compose/) | Quick testing |
+| **Docker Compose** | `docker-compose/`       | [Docker Compose Guide](https://docs.eudiplo.com/operate/docker-compose/) | Development   |
+| **Kubernetes**     | `k8s/`                  | [Kubernetes Guide](https://docs.eudiplo.com/operate/kubernetes/)         | Production    |
 
 ## Service Access
 
@@ -84,6 +84,6 @@ After deployment, access the services at:
 
 ## Support
 
-- **Documentation:** [https://docs.eudiplo.dev/](https://docs.eudiplo.dev/)
+- **Documentation:** [https://docs.eudiplo.com/](https://docs.eudiplo.com/)
 - **Issues:** [GitHub Issues](https://github.com/EUDIPLO/eudiplo/issues)
 - **Community:** [Discord](https://discord.gg/5Q4bgBQABa)

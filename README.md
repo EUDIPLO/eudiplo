@@ -5,9 +5,9 @@
 
 [![Build Status](https://github.com/EUDIPLO/eudiplo/actions/workflows/ci-and-release.yml/badge.svg)](https://github.com/EUDIPLO/eudiplo/actions)
 ![License](https://img.shields.io/github/license/EUDIPLO/eudiplo)
-[![Website](https://img.shields.io/badge/website-eudiplo-blue)](https://eudiplo.dev)
-[![Docs](https://img.shields.io/badge/docs-eudiplo-blue)](https://docs.eudiplo.dev)
-[![Blog](https://img.shields.io/badge/blog-eudiplo-blue)](https://eudiplo.dev/blog/)
+[![Website](https://img.shields.io/badge/website-eudiplo-blue)](https://eudiplo.com)
+[![Docs](https://img.shields.io/badge/docs-eudiplo-blue)](https://docs.eudiplo.com)
+[![Blog](https://img.shields.io/badge/blog-eudiplo-blue)](https://eudiplo.com/blog/)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=EUDIPLO_eudiplo&metric=security_rating)](https://sonarcloud.io/project/overview?id=EUDIPLO_eudiplo)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=EUDIPLO_eudiplo&metric=alert_status)](https://sonarcloud.io/project/overview?id=EUDIPLO_eudiplo)
 [![Join our Discord](https://img.shields.io/discord/905194001349627914?label=Join%20our%20Discord&logo=discord&color=7289DA&labelColor=2C2F33)](https://discord.gg/5Q4bgBQABa)
@@ -90,7 +90,7 @@ Requirements:
 ### Linux and macOS: standalone CLI
 
 ```bash
-curl -fsSL https://eudiplo.dev/install.sh | bash
+curl -fsSL https://eudiplo.com/install.sh | bash
 eudiplo demo
 ```
 
@@ -137,15 +137,15 @@ eudiplo config tenant remove acme --force
 
 See the detailed guides:
 
-- [Quick Start](https://docs.eudiplo.dev/cookbooks/foundation)
-- [EUDIPLO CLI](https://docs.eudiplo.dev/operate/cli)
-- [API Reference](https://docs.eudiplo.dev/reference/api)
+- [Quick Start](https://docs.eudiplo.com/cookbooks/foundation)
+- [EUDIPLO CLI](https://docs.eudiplo.com/operate/cli)
+- [API Reference](https://docs.eudiplo.com/reference/api)
 
 ### Other deployment options
 
-- Docker Compose deployment: [Deployment Guide](https://docs.eudiplo.dev/operate/docker-compose)
-- Individual container images: [Deployment Options](https://docs.eudiplo.dev/operate)
-- Local development workflow: [Development Guide](https://docs.eudiplo.dev/contributing/development-setup)
+- Docker Compose deployment: [Deployment Guide](https://docs.eudiplo.com/operate/docker-compose)
+- Individual container images: [Deployment Options](https://docs.eudiplo.com/operate)
+- Local development workflow: [Development Guide](https://docs.eudiplo.com/contributing/development-setup)
 
 ### Get Started with the API
 
@@ -160,7 +160,7 @@ curl -X POST http://localhost:3000/api/oauth2/token \
   }'
 ```
 
-For production authentication setup, see [Authentication](https://docs.eudiplo.dev/operate/tenants-and-access).
+For production authentication setup, see [Authentication](https://docs.eudiplo.com/operate/tenants-and-access).
 
 ---
 
@@ -168,20 +168,20 @@ For production authentication setup, see [Authentication](https://docs.eudiplo.d
 
 Use the current documentation:
 
-- 🚀 **Documentation**: [https://docs.eudiplo.dev/](https://docs.eudiplo.dev/)
+- 🚀 **Documentation**: [https://docs.eudiplo.com/](https://docs.eudiplo.com/)
 - **Legacy documentation**: [https://eudiplo.github.io/eudiplo/docs/latest/](https://eudiplo.github.io/eudiplo/docs/latest/)
 
 The current documentation reflects the active release. For older releases,
 use the [legacy documentation archive](https://eudiplo.github.io/eudiplo/docs/latest/).
 
 Release notes, technical deep dives and stories from teams using EUDIPLO appear on the
-[blog](https://eudiplo.dev/blog/) ([RSS feed](https://eudiplo.dev/blog/rss.xml)).
+[blog](https://eudiplo.com/blog/) ([RSS feed](https://eudiplo.com/blog/rss.xml)).
 
 **Key sections:**
 
-- [Architecture](https://docs.eudiplo.dev/concepts/)
-- [Supported Protocols](https://docs.eudiplo.dev/reference/protocols)
-- [API Reference](https://docs.eudiplo.dev/reference/api)
+- [Architecture](https://docs.eudiplo.com/concepts/)
+- [Supported Protocols](https://docs.eudiplo.com/reference/protocols)
+- [API Reference](https://docs.eudiplo.com/reference/api)
 
 ---
 

@@ -257,7 +257,7 @@ describe("eudiplo upgrade", () => {
         );
 
         expect(output.stdout).toContain(
-            "https://docs.eudiplo.dev/upgrade/8.x-to-9.0",
+            "https://docs.eudiplo.com/upgrade/8.x-to-9.0",
         );
     });
 

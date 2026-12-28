@@ -13,7 +13,7 @@ log() {
     echo "eudiplo-entrypoint: $*" >&2
 }
 
-docs="https://docs.eudiplo.dev/operate/docker-compose#non-root-user"
+docs="https://docs.eudiplo.com/operate/docker-compose#non-root-user"
 
 # As the entrypoint of the node base image: a first argument that is a flag or
 # no command runs with node, so `docker run <image> --version` keeps working.

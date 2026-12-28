@@ -88,6 +88,12 @@ describe('singleDocumentBundle', () => {
     await expect(
       singleDocumentBundle({ $schema: 'https://example.com/x.json', spec: {} }, 'acme')
     ).rejects.toThrow('Unknown configuration schema');
+    // The website moved to eudiplo.com, the schema URLs did not.
+    const moved = schema('CredentialConfigFile', 2).replace('eudiplo.dev', 'eudiplo.com');
+    expect(moved).toContain('eudiplo.com');
+    await expect(
+      singleDocumentBundle({ $schema: moved, spec: { id: 'pid' } }, 'acme')
+    ).rejects.toThrow('Unknown configuration schema');
     await expect(
       singleDocumentBundle({ $schema: schema('CredentialConfigFile', 2), spec: {} }, 'acme')
     ).rejects.toThrow('names no id');

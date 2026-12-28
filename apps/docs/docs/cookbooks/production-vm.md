@@ -30,7 +30,7 @@ flowchart LR
 ## Step 1: Install the CLI
 
 ```bash
-curl -fsSL https://eudiplo.dev/install.sh | bash
+curl -fsSL https://eudiplo.com/install.sh | bash
 eudiplo --version
 ```
 

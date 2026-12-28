@@ -54,7 +54,7 @@ test('Allow overasking warns on the form and is shown on the saved config', asyn
   await expect(warning).toContainText('no registration certificate yet');
   await expect(warning.getByRole('link', { name: /Overasking check/ })).toHaveAttribute(
     'href',
-    'https://docs.eudiplo.dev/trust/registration-certificates#overasking-check'
+    'https://docs.eudiplo.com/trust/registration-certificates#overasking-check'
   );
 
   await page.getByRole('button', { name: 'Create Verification Config' }).click();

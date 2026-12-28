@@ -12,7 +12,7 @@ This package is the npm distribution of the **EUDIPLO CLI** and requires
 Node.js 22.12+.
 
 For users who do not want a local Node.js dependency, use the standalone CLI
-installer instead: `curl -fsSL https://eudiplo.dev/install.sh | bash`
+installer instead: `curl -fsSL https://eudiplo.com/install.sh | bash`
 
 ```bash
 npx @eudiplo/cli demo ./eudiplo-demo

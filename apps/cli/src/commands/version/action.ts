@@ -53,7 +53,7 @@ const updateSources: Record<
     },
     standalone: {
         fetchLatest: fetchLatestVersionForStandalone,
-        updateHint: "curl -fsSL https://eudiplo.dev/install.sh | bash",
+        updateHint: "curl -fsSL https://eudiplo.com/install.sh | bash",
     },
     "windows-archive": {
         fetchLatest: fetchLatestVersionForStandalone,

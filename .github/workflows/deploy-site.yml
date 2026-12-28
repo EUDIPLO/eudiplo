@@ -6,7 +6,7 @@ name: Deploy Website & Documentation
 # `latest`, or `preview`) and `<environment>-<run id>`. The server runs the
 # `production` image and picks up new ones with podman auto-update
 # (apps/docs/deploy/docs.container). Then asks EUDIPLO/website to deploy
-# eudiplo.dev to the same environment with the schemas and CLI installer of the
+# eudiplo.com to the same environment with the schemas and CLI installer of the
 # calling commit.
 # CI / Docker calls it with `preview` for every push to main, Versioned Release
 # with `production`.
@@ -109,7 +109,7 @@ jobs:
           printf '### Documentation image\n\n' >> "$GITHUB_STEP_SUMMARY"
           for tag in "${tags[@]}"; do echo "- \`$IMAGE:$tag\`" >> "$GITHUB_STEP_SUMMARY"; done
 
-  # eudiplo.dev is built in EUDIPLO/website, which checks out this commit for
+  # eudiplo.com is built in EUDIPLO/website, which checks out this commit for
   # the schemas. A job of its own: the dispatch token never shares a runner
   # with pnpm install or the documentation build.
   deploy-website:

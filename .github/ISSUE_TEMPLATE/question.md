@@ -47,7 +47,7 @@ Please complete the following information:
 Have you checked the following resources?
 
 - [ ] README.md
-- [ ] Documentation at https://docs.eudiplo.dev
+- [ ] Documentation at https://docs.eudiplo.com
 - [ ] API documentation
 - [ ] Existing issues/discussions
 

@@ -10,7 +10,7 @@ import {
 import { shellQuote } from "./shell-quote.js";
 
 const name = "config folder owner";
-const docs = "https://docs.eudiplo.dev/operate/docker-compose#non-root-user";
+const docs = "https://docs.eudiplo.com/operate/docker-compose#non-root-user";
 // Enough for a project folder; a larger tree is reported as not fully checked.
 const maxEntries = 20_000;
 const listed = 3;

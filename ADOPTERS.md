@@ -3,7 +3,7 @@
 This page lists organizations that use EUDIPLO to issue or verify credentials
 for EUDI Wallets. Each entry was added or confirmed by the organization, so
 every entry is a public statement by that organization. The
-[Who uses EUDIPLO](https://docs.eudiplo.dev/showcase) page of the
+[Who uses EUDIPLO](https://docs.eudiplo.com/showcase) page of the
 documentation is generated from this list when the documentation is
 published.
 

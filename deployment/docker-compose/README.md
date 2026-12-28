@@ -135,17 +135,17 @@ memory and loses the encryption key on every restart. Use it for evaluation
 only. `.env.full.example` sets `ENCRYPTION_KEY_SOURCE=vault`, and nothing
 creates the key; the backend does not start until it exists. Creating the key
 and the restart behavior are described in
-[Compose without the CLI](https://docs.eudiplo.dev/operate/docker-compose#create-the-encryption-key-for-full).
+[Compose without the CLI](https://docs.eudiplo.com/operate/docker-compose#create-the-encryption-key-for-full).
 
 Data that the standard profile encrypted with the key derived from
 `MASTER_SECRET` stays readable only if Vault holds that same key; a new random
 key makes it unreadable. See
-[Switch to an external key source](https://docs.eudiplo.dev/operate/encryption-keys#switch-to-an-external-key-source).
+[Switch to an external key source](https://docs.eudiplo.com/operate/encryption-keys#switch-to-an-external-key-source).
 
 To keep signing keys in Vault as well, add a `kms.json` with a provider of type
 `vault` (`"vaultUrl": "${VAULT_ADDR}"`, `"vaultToken": "${VAULT_TOKEN}"`) to
 `CONFIG_FOLDER`. The KMS provider is not selected via environment variables;
-see the [KMS documentation](https://docs.eudiplo.dev/operate/kms).
+see the [KMS documentation](https://docs.eudiplo.com/operate/kms).
 
 ## Production Considerations
 
@@ -158,14 +158,14 @@ see the [KMS documentation](https://docs.eudiplo.dev/operate/kms).
 4. **Set up TLS/HTTPS** via reverse proxy
 5. **Configure backup strategies** for PostgreSQL and RustFS
 
-For more details, see the [full documentation](https://docs.eudiplo.dev/operate/docker-compose/).
+For more details, see the [full documentation](https://docs.eudiplo.com/operate/docker-compose/).
 
 ## Migrating existing MinIO storage
 
 This Compose file deploys RustFS 1.0.0 with a separate `rustfs-data` volume.
 Existing MinIO data is not migrated automatically; do not mount a MinIO data
 directory into RustFS. The steps are in the
-[upgrade guide](https://docs.eudiplo.dev/upgrade/8.x-to-9.0#bundled-object-storage-minio-replaced-by-rustfs).
+[upgrade guide](https://docs.eudiplo.com/upgrade/8.x-to-9.0#bundled-object-storage-minio-replaced-by-rustfs).
 Existing CLI projects keep their Compose file and env file; updating the CLI
 does not rewrite them.
 

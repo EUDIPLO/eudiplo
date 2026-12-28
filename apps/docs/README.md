@@ -1,6 +1,6 @@
 # EUDIPLO documentation
 
-Docusaurus site published at [docs.eudiplo.dev](https://docs.eudiplo.dev). Pages live in `docs/`, the sidebar in `sidebars.ts`.
+Docusaurus site published at [docs.eudiplo.com](https://docs.eudiplo.com). Pages live in `docs/`, the sidebar in `sidebars.ts`.
 
 How to write and structure pages, the generated references and the deployment are described in [Contributing: Documentation](docs/contributing/documentation.md).
 

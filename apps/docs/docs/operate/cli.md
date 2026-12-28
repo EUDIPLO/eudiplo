@@ -16,7 +16,7 @@ walks through day-to-day work on a running instance.
 **Linux (x64, arm64) and macOS (Apple silicon):**
 
 ```bash
-curl -fsSL https://eudiplo.dev/install.sh | bash
+curl -fsSL https://eudiplo.com/install.sh | bash
 eudiplo --version
 ```
 
@@ -60,7 +60,7 @@ and still exits successfully.
 | -------------------------------- | ------------------- | -------------------------------------------------------------------------------------- |
 | npm (`npm install -g`)           | npm registry        | `npm install -g @eudiplo/cli@latest`                                                   |
 | `npx @eudiplo/cli`               | npm registry        | `npx @eudiplo/cli@latest`                                                              |
-| Standalone binary (`install.sh`) | GitHub releases     | `curl -fsSL https://eudiplo.dev/install.sh \| bash`                                    |
+| Standalone binary (`install.sh`) | GitHub releases     | `curl -fsSL https://eudiplo.com/install.sh \| bash`                                    |
 | Windows x64 archive              | GitHub releases     | download the Windows archive from `https://github.com/EUDIPLO/eudiplo/releases/latest` |
 
 To uninstall, delete the

@@ -44,7 +44,7 @@ export class AppController {
     main(): ServiceInfoResponseDto {
         return {
             service: "EUDIPLO",
-            documentation: "https://docs.eudiplo.dev",
+            documentation: "https://docs.eudiplo.com",
         };
     }
 

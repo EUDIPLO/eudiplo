@@ -182,7 +182,7 @@ describe('LoginComponent with a kept session', () => {
     render();
 
     const help = [...page().querySelectorAll('a')].find((a) => a.textContent?.includes('Help'));
-    expect(help?.getAttribute('href')).toBe('https://docs.eudiplo.dev/');
+    expect(help?.getAttribute('href')).toBe('https://docs.eudiplo.com/');
   });
 
   it('returns to the page the user came from once the session renews', () => {
