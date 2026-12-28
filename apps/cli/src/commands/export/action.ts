@@ -11,6 +11,7 @@ import {
     verifyTenantExportFile,
 } from "@eudiplo/config-format/tenant-export.js";
 import { readStringFlag } from "../../options.js";
+import { requestInstance } from "../../services/instance-request.js";
 import { resolveInstance } from "../../services/instance-selection.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../types.js";
 import { printable } from "../shared.js";
@@ -46,7 +47,7 @@ export async function runExportAll(
     const url = new URL("api/export", `${instance.url.replace(/\/$/, "")}/`);
     if (variant)
         url.searchParams.set("variant", variant as TenantExportVariant);
-    const response = await context.fetch(url, {
+    const response = await requestInstance(context, url, {
         headers: { authorization: `Bearer ${token}` },
     });
     if (!response.ok || !response.body)

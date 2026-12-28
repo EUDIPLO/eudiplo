@@ -216,7 +216,7 @@ describe("config plan / import outcomes", () => {
         expect(output.stderr).toContain(
             "Client/legacy: Replace mode deletes this resource",
         );
-        expect(vi.mocked(context.fetch).mock.calls[0][0]).toBe(
+        expect(String(vi.mocked(context.fetch).mock.calls[0][0])).toBe(
             "https://example.test/api/config-bundles/plan?mode=replace",
         );
 
@@ -228,7 +228,7 @@ describe("config plan / import outcomes", () => {
                 "plan-fingerprint": fingerprint,
             }),
         ).toBe(0);
-        expect(vi.mocked(context.fetch).mock.calls[1][0]).toBe(
+        expect(String(vi.mocked(context.fetch).mock.calls[1][0])).toBe(
             `https://example.test/api/config-bundles/import?mode=replace&planFingerprint=${fingerprint}&confirmReplace=true`,
         );
     });

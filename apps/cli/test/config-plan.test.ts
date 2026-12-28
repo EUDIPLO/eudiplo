@@ -59,7 +59,7 @@ describe("reviewed CLI import plans", () => {
             { positionals: ["bundle.json"], flags: { plan: "plan.json" } },
             context,
         );
-        expect(vi.mocked(context.fetch).mock.calls[1][0]).toContain(
+        expect(String(vi.mocked(context.fetch).mock.calls[1][0])).toContain(
             `planFingerprint=${fingerprint}`,
         );
     });
@@ -78,7 +78,7 @@ describe("reviewed CLI import plans", () => {
         // about the escaped form, which concerns what the CLI fills in.
         expect(context.fetch).toHaveBeenCalledOnce();
         const [url, init] = vi.mocked(context.fetch).mock.calls[0];
-        expect(url).toBe(
+        expect(String(url)).toBe(
             "https://example.test/api/config-bundles/plan/archive?mode=upsert",
         );
         const file = (init?.body as FormData).get("bundle") as File;
@@ -115,7 +115,7 @@ describe("reviewed CLI import plans", () => {
             },
             context,
         );
-        expect(vi.mocked(context.fetch).mock.calls[0][0]).toContain(
+        expect(String(vi.mocked(context.fetch).mock.calls[0][0])).toContain(
             "/operations/run-id/acknowledge-interruption?confirmWorkerStopped=true",
         );
     });

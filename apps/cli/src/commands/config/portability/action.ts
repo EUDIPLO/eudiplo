@@ -7,7 +7,9 @@ import {
     escapedFormWarning,
     readBackendVersion,
 } from "../../../services/backend-checks.js";
+import { requestInstance } from "../../../services/instance-request.js";
 import { resolveInstance } from "../../../services/instance-selection.js";
+import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
 import { buildJsonReport, formatTextReport } from "../validate/report.js";
 import { loadTenantConfigSchemas } from "../validate/schemas.js";
@@ -57,8 +59,11 @@ export async function runPortabilityCommand(
                 "Recovery requires an operation ID and --confirm-worker-stopped after stopping the original worker",
             );
         const path = id ? `/${encodeURIComponent(id)}` : "";
-        const response = await context.fetch(
-            `${baseUrl}/api/config-bundles/operations${path}${action === "recover" ? "/acknowledge-interruption?confirmWorkerStopped=true" : ""}`,
+        const response = await requestInstance(
+            context,
+            new URL(
+                `${baseUrl}/api/config-bundles/operations${path}${action === "recover" ? "/acknowledge-interruption?confirmWorkerStopped=true" : ""}`,
+            ),
             {
                 method: action === "recover" ? "POST" : "GET",
                 headers: authHeaders,
@@ -80,8 +85,9 @@ export async function runPortabilityCommand(
             return exportFolder(baseUrl, authHeaders, resolve(output), context);
         const format =
             extname(output).toLowerCase() === ".json" ? "json" : "zip";
-        const response = await context.fetch(
-            `${baseUrl}/api/config-bundles/export?format=${format}`,
+        const response = await requestInstance(
+            context,
+            new URL(`${baseUrl}/api/config-bundles/export?format=${format}`),
             { headers: authHeaders },
         );
         await assertOk(response);
@@ -141,7 +147,7 @@ export async function runPortabilityCommand(
                     formatTextReport("tenant", bundlePath, [validation]),
                 );
             context.stderr.write(
-                `Not sent to ${baseUrl}: fix the configuration folder first.\n`,
+                `Not sent to ${redactUrl(baseUrl)}: fix the configuration folder first.\n`,
             );
             return 1;
         }
@@ -196,8 +202,9 @@ export async function runPortabilityCommand(
         );
         if (warning) context.stderr.write(`${warning}\n`);
     }
-    const response = await context.fetch(
-        `${baseUrl}/api/config-bundles/${endpoint}?${query}`,
+    const response = await requestInstance(
+        context,
+        new URL(`${baseUrl}/api/config-bundles/${endpoint}?${query}`),
         { method: "POST", headers, body },
     );
     if (action === "import" && !response.ok) {
@@ -280,8 +287,9 @@ async function exportFolder(
     output: string,
     context: CommandContext,
 ): Promise<number> {
-    const response = await context.fetch(
-        `${baseUrl}/api/config-bundles/export?format=zip`,
+    const response = await requestInstance(
+        context,
+        new URL(`${baseUrl}/api/config-bundles/export?format=zip`),
         { headers },
     );
     await assertOk(response);

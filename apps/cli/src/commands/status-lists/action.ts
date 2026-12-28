@@ -5,6 +5,7 @@ import {
     verifyEventExport,
 } from "@eudiplo/config-format/event-register.js";
 import { readStringFlag } from "../../options.js";
+import { requestInstance } from "../../services/instance-request.js";
 import { resolveInstance } from "../../services/instance-selection.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../types.js";
 
@@ -140,7 +141,7 @@ async function postReconcile(
     body: Record<string, unknown>,
     context: CommandContext,
 ): Promise<ReconcileResponse> {
-    const response = await context.fetch(url, {
+    const response = await requestInstance(context, url, {
         method: "POST",
         headers: {
             authorization: `Bearer ${token}`,
