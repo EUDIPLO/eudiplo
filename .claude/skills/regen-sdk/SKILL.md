@@ -5,7 +5,7 @@ description: Regenerate packages/eudiplo-sdk-core (and the generated JSON schema
 
 # Regenerating the SDK
 
-`pnpm gen:sdk` runs `openapi-ts` in `packages/eudiplo-sdk-core`, which reads OpenAPI from a running backend at `http://localhost:3000/api/docs-json` (`openapi-ts.config.ts`). The generated files are `src/api/*.gen.ts` (mainly `types.gen.ts` and `schemas.gen.ts`). CI does not check SDK freshness, so a stale SDK goes unnoticed; feature PRs that change the API update it.
+`pnpm gen:sdk` runs `openapi-ts` in `packages/eudiplo-sdk-core`, which reads OpenAPI from a running backend at `http://localhost:3000/api/docs-json` (`openapi-ts.config.ts`). The generated files are `src/api/*.gen.ts` (mainly `types.gen.ts` and `schemas.gen.ts`). The **Build Backend** CI job fails when they do not match the backend, so a PR that changes the API must update them. `pnpm sdk:check` runs the same check locally on a free port and changes no tracked files, but it rebuilds `apps/backend/dist`, which a `pnpm dev:backend` in the same worktree also uses.
 
 Run `pnpm gen:api` first when DTOs or config schemas changed: it builds `@eudiplo/config-format` and regenerates `schemas/*.schema.json` and the client's `src/app/utils/schemas.json`. Config format version bumps have their own skill, `config-format-bump`.
 
@@ -35,7 +35,7 @@ Never generate against a backend you did not start: another session's backend se
 
 ## Keeping the diff focused
 
-If the regeneration shows changes unrelated to your work, the committed SDK has drifted from main. Either regenerate from main in a separate `chore` PR first, or keep only your change:
+If the regeneration shows changes unrelated to your work, the committed SDK has drifted from main, which CI should prevent. First check that your branch is up to date and that you generated from its own build. Either regenerate from main in a separate `chore` PR first, or keep only your change:
 
 1. Save the spec: `curl -s http://localhost:<port>/api/docs-json > <scratchpad>/mine.json`.
 2. Make `<scratchpad>/base.json` by removing your new paths and fields from a copy with a small script.
@@ -44,6 +44,7 @@ If the regeneration shows changes unrelated to your work, the committed SDK has 
 
 ## Afterwards
 
+- `pnpm sdk:check` must pass.
 - Build and type-check the consumers: `pnpm --filter @eudiplo/client build` (or `pnpm exec tsc -p tsconfig.app.json --noEmit` in `apps/client`) and `pnpm --filter @eudiplo/cli build`.
 - The SDK is published with the main project version. A removed or renamed endpoint or field is breaking and follows the backend's breaking-change notes (`!`, `BREAKING CHANGE:` footer, upgrade guide section).
 - A change to `packages/eudiplo-sdk-core` triggers `compat-reviewer` and `docs-alignment-reviewer` (root `CLAUDE.md`).

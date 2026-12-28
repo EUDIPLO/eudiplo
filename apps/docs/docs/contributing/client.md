@@ -47,7 +47,7 @@ When you add or change a backend endpoint, regenerate the SDK with the backend r
 pnpm gen:sdk   # reads http://localhost:3000/api/docs-json and builds the SDK
 ```
 
-Commit the regenerated `packages/eudiplo-sdk-core/src/api` together with the backend change.
+Commit the regenerated `packages/eudiplo-sdk-core/src/api` together with the backend change. CI fails when it is stale; check it locally with `pnpm sdk:check`.
 
 ## Folder map
 

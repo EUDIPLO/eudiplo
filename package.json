@@ -18,6 +18,7 @@
     "gen:api": "pnpm --filter @eudiplo/config-format build && pnpm exec tsx scripts/generate-schemas.ts",
     "gen:sdk": "pnpm --filter @eudiplo/sdk-core generate",
     "gen:all": "pnpm run gen:api && pnpm run gen:sdk",
+    "sdk:check": "pnpm --filter @eudiplo/backend build:deps && pnpm --filter @eudiplo/backend build && node scripts/check-sdk.mjs",
     "check:env-example": "pnpm --filter @eudiplo/backend build:deps && pnpm exec tsx scripts/check-env-example.ts",
     "prepare": "husky",
     "knip": "knip",

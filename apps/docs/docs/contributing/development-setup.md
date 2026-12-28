@@ -78,7 +78,7 @@ To run the published images instead of your source, use the root `docker-compose
 | `pnpm gen:sdk` | `packages/eudiplo-sdk-core/src/api` from `http://localhost:3000/api/docs-json`, then builds the SDK | After changing a management endpoint or DTO. **Needs a running backend.** |
 | `pnpm gen:all` | Both, in that order | |
 
-Commit the regenerated files with the change that caused them. Format snapshots under `schemas/v*/` are not regenerated; see [Configuration schemas](./configuration-schemas.md).
+Commit the regenerated files with the change that caused them. CI fails when the SDK does not match the backend's OpenAPI document. `pnpm sdk:check` runs the same check locally: it builds the backend, starts it on a free port with a temporary data folder and compares the result with `packages/eudiplo-sdk-core/src/api` without changing tracked files. It rebuilds `apps/backend/dist`, so stop a `pnpm dev:backend` of the same checkout first. Format snapshots under `schemas/v*/` are not regenerated; see [Configuration schemas](./configuration-schemas.md).
 
 ## Database migrations
 
@@ -152,5 +152,6 @@ Add a dependency to the package that uses it (`pnpm --filter @eudiplo/backend ad
 | Backend exits with a configuration validation error | A required variable is missing in `apps/backend/.env`; the message names it. |
 | `Cannot find module '@eudiplo/config-format'` or `@eudiplo/sdk-core` | Build the shared packages ([step 2](#2-build-the-shared-packages)). |
 | Webhook or attribute provider on `localhost` is rejected | Set both `OUTBOUND_URL_ALLOW_*` flags. |
+| The **Build Backend** job or `pnpm sdk:check` reports a stale SDK | Start the backend of your branch, run `pnpm gen:sdk` and commit `packages/eudiplo-sdk-core/src/api`. |
 | `pnpm gen:sdk` fails to fetch the spec | Start the backend first; the generator reads `http://localhost:3000/api/docs-json`. |
 | Port 3000 is busy | Stop the other backend or Compose stack; E2E tests also need the port. |

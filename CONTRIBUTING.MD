@@ -52,7 +52,7 @@ No local Node.js? Use the dev container (`.devcontainer/`, see [.devcontainer/RE
 Generated code:
 
 - `pnpm gen:api` regenerates the JSON schemas from the backend schemas. It runs automatically before the client's `dev`, `build` and `test`, and needs no running backend.
-- `pnpm gen:sdk` regenerates `@eudiplo/sdk-core` from the OpenAPI spec of a **running** backend (`http://localhost:3000/api/docs-json`). Run it after changing a management endpoint or DTO.
+- `pnpm gen:sdk` regenerates `@eudiplo/sdk-core` from the OpenAPI spec of a **running** backend (`http://localhost:3000/api/docs-json`). Run it after changing a management endpoint or DTO. CI fails when the committed SDK is stale; `pnpm sdk:check` runs the same check and needs no running backend.
 - `pnpm gen:all` runs both.
 
 Where to read next:
