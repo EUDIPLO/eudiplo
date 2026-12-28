@@ -134,6 +134,7 @@ describe("eudiplo instance lifecycle", () => {
                 });
                 await runCli(["doctor"], context);
                 await runCli(["status"], context);
+                await runCli(["status", "--format", "json"], context);
                 const printed = output.stdout + output.stderr;
 
                 expect(printed).not.toContain("admin");
@@ -739,6 +740,148 @@ describe("eudiplo instance lifecycle", () => {
             ),
         ).toBe(0);
         expect(output.stdout).toContain("staging\n");
+    });
+});
+
+describe("eudiplo status", () => {
+    const invalidConfig: CliConfig = {
+        instances: { broken: { ...production, url: "not-a-url" } },
+    };
+    const config: CliConfig = {
+        defaultInstance: "production",
+        instances: {
+            production,
+            local: {
+                target: "compose",
+                url: "https://local.example.com/demo",
+                clientUrl: "https://client.example.com",
+            },
+        },
+    };
+    const healthy: typeof fetch = async () =>
+        new Response("unused body", { status: 200 });
+
+    it("shows the format choices and default without loading the config", async () => {
+        const { context, output } = await createContext(invalidConfig);
+
+        expect(await runCli(["status", "--help"], context)).toBe(0);
+        expect(output.stdout).toContain("--format <text|json>");
+        expect(output.stdout).toContain('default: "text"');
+        expect(output.stderr).toBe("");
+    });
+
+    it.each([
+        { mode: "default", args: [] },
+        { mode: "explicit", args: ["--format", "text"] },
+    ])("preserves $mode text output", async ({ args }) => {
+        const { context, output } = await createContext(config, {
+            fetch: healthy,
+        });
+
+        expect(await runCli(["status", ...args], context)).toBe(0);
+        expect(output.stdout).toBe(
+            "production (external) https://eudiplo.example.com\n" +
+                "PASS https://eudiplo.example.com/health returned HTTP 200\n",
+        );
+        expect(output.stderr).toBe("");
+    });
+
+    it("prints only the default instance and its health as JSON", async () => {
+        const { context, output } = await createContext(config, {
+            fetch: healthy,
+        });
+
+        expect(await runCli(["status", "--format", "json"], context)).toBe(0);
+        expect(output.stderr).toBe("");
+        expect(JSON.parse(output.stdout)).toEqual({
+            name: "production",
+            target: "external",
+            url: production.url,
+            health: {
+                status: "pass",
+                message: "https://eudiplo.example.com/health returned HTTP 200",
+            },
+        });
+    });
+
+    it("requests only the health endpoint", async () => {
+        const requests: string[] = [];
+        const { context } = await createContext(config, {
+            fetch: async (input) => {
+                requests.push(String(input));
+                return new Response(null, { status: 200 });
+            },
+        });
+
+        expect(await runCli(["status"], context)).toBe(0);
+        expect(requests).toEqual(["https://eudiplo.example.com/health"]);
+    });
+
+    const healthUrl = "https://local.example.com/demo/health";
+    const offline: typeof fetch = async () => {
+        throw new TypeError("offline");
+    };
+
+    it.each([
+        {
+            failure: "HTTP 503",
+            fetch: async () => new Response("unused body", { status: 503 }),
+            message: `${healthUrl} returned HTTP 503`,
+        },
+        {
+            failure: "a connection error",
+            fetch: offline,
+            message: `${healthUrl} could not be reached: offline`,
+        },
+    ])(
+        "reports the selected instance and failed health check on $failure",
+        async ({ fetch, message }) => {
+            const { context, output } = await createContext(config, { fetch });
+            const args = ["status", "--instance", "local", "--format", "json"];
+
+            expect(await runCli(args, context)).toBe(1);
+            expect(output.stderr).toBe("");
+            expect(JSON.parse(output.stdout)).toEqual({
+                name: "local",
+                target: "compose",
+                url: "https://local.example.com/demo",
+                health: { status: "fail", message },
+            });
+
+            output.stdout = "";
+            expect(await runCli(args.slice(0, 3), context)).toBe(1);
+            expect(output.stderr).toBe("");
+            expect(output.stdout).toBe(
+                `local (compose) https://local.example.com/demo\nFAIL ${message}\n`,
+            );
+        },
+    );
+
+    it("rejects unknown formats through Commander", async () => {
+        const { context, output } = await createContext();
+
+        expect(await runCli(["status", "--format", "yaml"], context)).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toContain("Allowed choices are text, json.");
+    });
+
+    it("keeps an unknown instance error on stderr", async () => {
+        const { context, output } = await createContext(config);
+        const args = ["status", "--instance", "missing", "--format", "json"];
+
+        expect(await runCli(args, context)).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toBe("Unknown instance: missing\n");
+    });
+
+    it("keeps invalid configuration errors on stderr", async () => {
+        const { context, output } = await createContext(invalidConfig);
+
+        expect(await runCli(["status", "--format", "json"], context)).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toBe(
+            "Instance broken url must be an absolute HTTP(S) URL.\n",
+        );
     });
 });
 

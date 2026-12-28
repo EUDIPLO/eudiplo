@@ -75,6 +75,24 @@ pnpm remove @eudiplo/cli
 The CLI stores instance metadata in `~/.eudiplo/config.json` by default. Remove
 `~/.eudiplo` only if you also want to delete local CLI instance registrations.
 
+## Instance Status
+
+`eudiplo status` checks the default instance. Use `--instance` to select
+another instance. Text is the default output format.
+
+```bash
+eudiplo status --format text
+eudiplo status --instance production --format json
+```
+
+With `--format json`, stdout contains one object with `name`, `target`, `url`
+and `health`. The `health` object contains `status` (`pass` or `fail`) and the
+same `message` as the text output. Both formats mask URL user info.
+
+A failed health check still prints the report and exits with code 1. If
+the CLI cannot load the configuration or select an instance, it writes the
+error to stderr, leaves stdout empty and exits with code 1.
+
 ## Compose Driver Commands
 
 Compose driver commands require a `compose` instance:

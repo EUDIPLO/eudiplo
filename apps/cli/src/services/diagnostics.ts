@@ -89,11 +89,18 @@ const apiReachabilityCheck: DoctorCheckDefinition = {
 
 const healthEndpointCheck: DoctorCheckDefinition = {
     id: "health-endpoint",
-    run: ({ baseUrl, context }) =>
-        requireBaseUrl("health endpoint", baseUrl, (url) =>
-            checkEndpoint("health endpoint", url, "health", context),
-        ),
+    run: ({ instance, context }) => checkHealthEndpoint(instance, context),
 };
+
+/** The health check on its own, for `eudiplo status`. */
+export function checkHealthEndpoint(
+    instance: InstanceConfig,
+    context: CommandContext,
+): Promise<DoctorCheck> {
+    return requireBaseUrl("health endpoint", parseUrl(instance.url), (url) =>
+        checkEndpoint("health endpoint", url, "health", context),
+    );
+}
 
 const tlsCertificateCheck: DoctorCheckDefinition = {
     id: "tls-certificate",

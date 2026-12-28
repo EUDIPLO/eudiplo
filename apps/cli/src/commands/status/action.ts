@@ -1,4 +1,5 @@
-import { runDoctor } from "../../services/diagnostics.js";
+import { readStringFlag } from "../../options.js";
+import { checkHealthEndpoint } from "../../services/diagnostics.js";
 import { resolveInstance } from "../../services/instance-selection.js";
 import { redactUrl } from "../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../types.js";
@@ -8,16 +9,21 @@ export async function runStatusCommand(
     parsed: ParsedArgs,
     context: CommandContext,
 ): Promise<number> {
-    const [instanceName, instance] = resolveInstance(config, parsed);
-    const checks = await runDoctor(instance, context, []);
-    const health = checks.find((check) => check.name === "health endpoint");
-    context.stdout.write(
-        `${instanceName} (${instance.target}) ${redactUrl(instance.url)}\n`,
-    );
-    if (health) {
+    const [name, instance] = resolveInstance(config, parsed);
+    const { status, message } = await checkHealthEndpoint(instance, context);
+    // name, target and url as in the `config validate --format json` report.
+    const report = {
+        name,
+        target: instance.target,
+        url: redactUrl(instance.url),
+        health: { status, message },
+    };
+    if (readStringFlag(parsed.flags, "format") === "json") {
+        context.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    } else {
         context.stdout.write(
-            `${health.status.toUpperCase()} ${health.message}\n`,
+            `${name} (${report.target}) ${report.url}\n${status.toUpperCase()} ${message}\n`,
         );
     }
-    return health?.status === "fail" ? 1 : 0;
+    return status === "fail" ? 1 : 0;
 }
