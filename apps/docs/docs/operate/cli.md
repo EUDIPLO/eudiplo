@@ -86,6 +86,11 @@ target and its public API URL. Instances are stored in `~/.eudiplo/config.json`
 
 `doctor`, `status`, `open` and the `config` commands work for every target.
 
+For commands selecting a single instance, omit `--instance` to use the default
+or pass a non-empty name. An explicitly empty value is an error, not a request
+to use the default. The same applies when naming an instance with `init` or
+selecting one for local tenant configuration.
+
 ```bash
 eudiplo instance ls                  # list, the default is marked
 eudiplo instance show staging        # details; the default without a name
