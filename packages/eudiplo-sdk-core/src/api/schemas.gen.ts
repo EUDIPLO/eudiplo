@@ -837,8 +837,8 @@ export const SecretRefDtoSchema = {
     required: [
         'secretRef'
     ],
-    description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.',
-    additionalProperties: false
+    additionalProperties: false,
+    description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
 } as const;
 
 export const ClientEntitySchema = {
@@ -2100,9 +2100,9 @@ export const CreateSecretDtoSchema = {
             description: 'What the secret is for.'
         },
         uses: {
-            type: 'array',
             minItems: 1,
             maxItems: 12,
+            type: 'array',
             items: {
                 type: 'string',
                 enum: [
@@ -2141,8 +2141,8 @@ export const CreateSecretDtoSchema = {
             description: 'Origins (scheme, host and port, such as `https://crm.example`) the value may be sent to, at most 20. Required unless `allowAnyDestination` is `true`.'
         },
         allowAnyDestination: {
-            type: 'boolean',
-            description: 'Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.'
+            description: 'Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.',
+            type: 'boolean'
         },
         source: {
             oneOf: [
@@ -2237,8 +2237,8 @@ export const CreateSecretDtoSchema = {
         'uses',
         'source'
     ],
-    description: 'Payload for creating a secret.',
-    additionalProperties: false
+    additionalProperties: false,
+    description: 'Payload for creating a secret.'
 } as const;
 
 export const UpdateSecretDtoSchema = {
@@ -2258,9 +2258,9 @@ export const UpdateSecretDtoSchema = {
             description: 'What the secret is for.'
         },
         uses: {
-            type: 'array',
             minItems: 1,
             maxItems: 12,
+            type: 'array',
             items: {
                 type: 'string',
                 enum: [
@@ -2299,8 +2299,8 @@ export const UpdateSecretDtoSchema = {
             description: 'Origins (scheme, host and port, such as `https://crm.example`) the value may be sent to, at most 20. Required unless `allowAnyDestination` is `true`.'
         },
         allowAnyDestination: {
-            type: 'boolean',
-            description: 'Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.'
+            description: 'Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.',
+            type: 'boolean'
         },
         source: {
             oneOf: [
@@ -2393,8 +2393,8 @@ export const UpdateSecretDtoSchema = {
         'uses',
         'source'
     ],
-    description: 'Payload for replacing a secret. Fields that are left out are removed.',
-    additionalProperties: false
+    additionalProperties: false,
+    description: 'Payload for replacing a secret. Fields that are left out are removed.'
 } as const;
 
 export const ManagedUserDtoSchema = {
@@ -5090,17 +5090,17 @@ export const KeyChainInUseDtoSchema = {
             example: '/api/key-chain/pid-signing'
         },
         errorCode: {
+            type: 'string',
             enum: [
                 'KEY_CHAIN_IN_USE'
             ],
-            type: 'string',
             description: 'Configurations still name the key chain.'
         },
         code: {
+            type: 'string',
             enum: [
                 'KEY_CHAIN_IN_USE'
             ],
-            type: 'string',
             deprecated: true,
             description: 'Same as `errorCode`; sent until 12.0.'
         },
@@ -5568,17 +5568,17 @@ export const AttributeProviderInUseDtoSchema = {
             example: '/api/issuer/attribute-providers/crm'
         },
         errorCode: {
+            type: 'string',
             enum: [
                 'ATTRIBUTE_PROVIDER_IN_USE'
             ],
-            type: 'string',
             description: 'Credential configs still name the attribute provider.'
         },
         code: {
+            type: 'string',
             enum: [
                 'ATTRIBUTE_PROVIDER_IN_USE'
             ],
-            type: 'string',
             deprecated: true,
             description: 'Same as `errorCode`; sent until 12.0.'
         },
@@ -6622,8 +6622,8 @@ export const IssuerMetadataCredentialConfigSchema = {
         format: {
             type: 'string',
             enum: [
-                'mso_mdoc',
-                'dc+sd-jwt'
+                'dc+sd-jwt',
+                'mso_mdoc'
             ]
         },
         scope: {
@@ -7552,21 +7552,24 @@ export const KeyChainEntitySchema = {
             description: 'External key identifier for cloud KMS providers for the root CA key.\nUsed when rotating internal-chain key chains backed by external KMS.'
         },
         rootJwk: {
-            type: 'object'
+            type: 'object',
+            description: 'Root CA key material (JWK).\nEncrypted at rest using AES-256-GCM.\nNull for standalone keys that use self-signed or externally issued certificates.'
         },
         rootCertificate: {
             type: 'string',
             description: 'Root CA certificate in PEM format.\nSelf-signed certificate for the root CA key.'
         },
         activeJwk: {
-            type: 'object'
+            type: 'object',
+            description: 'Active signing key material (JWK).\nEncrypted at rest using AES-256-GCM.\nThis is the key used for signing operations.'
         },
         activeCertificate: {
             type: 'string',
             description: 'Certificate for the active signing key in PEM format.\nEither CA-signed (if rootKey exists) or self-signed.'
         },
         rotationEnabled: {
-            type: 'boolean'
+            type: 'boolean',
+            description: 'Whether automatic key rotation is enabled.'
         },
         rotationIntervalDays: {
             type: 'number',
@@ -7582,7 +7585,8 @@ export const KeyChainEntitySchema = {
             description: 'Timestamp of when the key was last rotated.'
         },
         previousJwk: {
-            type: 'object'
+            type: 'object',
+            description: 'Previous signing key material (JWK).\nEncrypted at rest using AES-256-GCM.\nKept after rotation; its public part stays published with the\nretired keys until its certificate chain expires.'
         },
         previousCertificate: {
             type: 'string',
@@ -7594,6 +7598,7 @@ export const KeyChainEntitySchema = {
             description: 'End of the previous key\'s certificate chain: until then the key\nstays published.'
         },
         retiredKeys: {
+            description: 'Signing keys replaced by rotation, oldest first: public key and\ncertificate chain, kept until the chain expires so that what they\nsigned still verifies. Never private material. A previous key of the\nsingle slot above is folded in by {@link retiredKeysOf}.',
             type: [
                 'array',
                 'null'
@@ -7606,11 +7611,13 @@ export const KeyChainEntitySchema = {
             type: [
                 'object',
                 'null'
-            ]
+            ],
+            description: 'Headers that credentials signed with this attestation key chain carry\nbesides the certificate chain: `x5u` and the certificate thumbprint,\nand where an mDOC carries `x5chain`.\nNull when none is set.'
         },
         createdAt: {
             format: 'date-time',
-            type: 'string'
+            type: 'string',
+            description: 'The timestamp when the key chain was created.'
         },
         updatedAt: {
             format: 'date-time',
@@ -11638,17 +11645,17 @@ export const TrustListInUseDtoSchema = {
             example: '/api/trust-list/pid-issuers'
         },
         errorCode: {
+            type: 'string',
             enum: [
                 'TRUST_LIST_IN_USE'
             ],
-            type: 'string',
             description: 'Configurations still reference the trust list.'
         },
         code: {
+            type: 'string',
             enum: [
                 'TRUST_LIST_IN_USE'
             ],
-            type: 'string',
             deprecated: true,
             description: 'Same as `errorCode`; sent until 12.0.'
         },
@@ -11673,6 +11680,288 @@ export const TrustListInUseDtoSchema = {
         'message',
         'references'
     ]
+} as const;
+
+export const CreateWebhookEndpointDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            minLength: 1,
+            description: 'Unique webhook endpoint identifier.'
+        },
+        name: {
+            type: 'string',
+            minLength: 1,
+            description: 'Display name of the webhook endpoint.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Optional webhook endpoint description.'
+        },
+        url: {
+            type: 'string',
+            format: 'uri',
+            description: 'Destination URL for webhook delivery.'
+        },
+        auth: {
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'none',
+                            description: 'Disable webhook authentication.'
+                        }
+                    },
+                    required: [
+                        'type'
+                    ],
+                    description: 'No webhook authentication variant.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'apiKey',
+                            description: 'Use API key authentication for webhook requests.'
+                        },
+                        config: {
+                            type: 'object',
+                            properties: {
+                                headerName: {
+                                    type: 'string',
+                                    minLength: 1,
+                                    description: 'HTTP header name for the API key.'
+                                },
+                                value: {
+                                    anyOf: [
+                                        {
+                                            type: 'string',
+                                            minLength: 1
+                                        },
+                                        {
+                                            type: 'object',
+                                            properties: {
+                                                secretRef: {
+                                                    type: 'string',
+                                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
+                                                    description: 'ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.'
+                                                }
+                                            },
+                                            required: [
+                                                'secretRef'
+                                            ],
+                                            additionalProperties: false,
+                                            description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
+                                        }
+                                    ],
+                                    description: 'API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.'
+                                }
+                            },
+                            required: [
+                                'headerName',
+                                'value'
+                            ],
+                            description: 'API key webhook authentication settings.'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'config'
+                    ],
+                    description: 'API key webhook authentication variant.'
+                }
+            ],
+            description: 'Authentication configuration applied to outgoing webhook requests.'
+        },
+        events: {
+            anyOf: [
+                {
+                    minItems: 1,
+                    maxItems: 13,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        enum: [
+                            'presentation.result',
+                            'credential.notification',
+                            'session.cancelled',
+                            'credentials.revoked',
+                            'session.fetched',
+                            'session.expired',
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
+                        ]
+                    },
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        }
+    },
+    required: [
+        'id',
+        'name',
+        'url',
+        'auth'
+    ],
+    additionalProperties: false
+} as const;
+
+export const UpdateWebhookEndpointDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            minLength: 1,
+            description: 'Unique webhook endpoint identifier.'
+        },
+        name: {
+            type: 'string',
+            minLength: 1,
+            description: 'Display name of the webhook endpoint.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Optional webhook endpoint description.'
+        },
+        url: {
+            type: 'string',
+            format: 'uri',
+            description: 'Destination URL for webhook delivery.'
+        },
+        auth: {
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'none',
+                            description: 'Disable webhook authentication.'
+                        }
+                    },
+                    required: [
+                        'type'
+                    ],
+                    description: 'No webhook authentication variant.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'apiKey',
+                            description: 'Use API key authentication for webhook requests.'
+                        },
+                        config: {
+                            type: 'object',
+                            properties: {
+                                headerName: {
+                                    type: 'string',
+                                    minLength: 1,
+                                    description: 'HTTP header name for the API key.'
+                                },
+                                value: {
+                                    anyOf: [
+                                        {
+                                            type: 'string',
+                                            minLength: 1
+                                        },
+                                        {
+                                            type: 'object',
+                                            properties: {
+                                                secretRef: {
+                                                    type: 'string',
+                                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
+                                                    description: 'ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.'
+                                                }
+                                            },
+                                            required: [
+                                                'secretRef'
+                                            ],
+                                            additionalProperties: false,
+                                            description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
+                                        }
+                                    ],
+                                    description: 'API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.'
+                                }
+                            },
+                            required: [
+                                'headerName',
+                                'value'
+                            ],
+                            description: 'API key webhook authentication settings.'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'config'
+                    ],
+                    description: 'API key webhook authentication variant.'
+                }
+            ],
+            description: 'Authentication configuration applied to outgoing webhook requests.'
+        },
+        events: {
+            anyOf: [
+                {
+                    minItems: 1,
+                    maxItems: 13,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        enum: [
+                            'presentation.result',
+                            'credential.notification',
+                            'session.cancelled',
+                            'credentials.revoked',
+                            'session.fetched',
+                            'session.expired',
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
+                        ]
+                    },
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        }
+    },
+    additionalProperties: false
 } as const;
 
 export const TrustListCacheStatsDtoSchema = {
@@ -11959,17 +12248,17 @@ export const FederationTrustAnchorInUseDtoSchema = {
             example: '/api/federation-trust-anchor/eu-federation'
         },
         errorCode: {
+            type: 'string',
             enum: [
                 'FEDERATION_TRUST_ANCHOR_IN_USE'
             ],
-            type: 'string',
             description: 'Configurations still name the trust anchor\'s entity ID.'
         },
         code: {
+            type: 'string',
             enum: [
                 'FEDERATION_TRUST_ANCHOR_IN_USE'
             ],
-            type: 'string',
             deprecated: true,
             description: 'Same as `errorCode`; sent until 12.0.'
         },
@@ -12595,8 +12884,8 @@ export const AuthorizeQueriesSchema = {
             maxLength: 2048
         },
         request: {
-            type: 'string',
-            description: 'Request object (RFC 9126 Section 3); refused at PAR.'
+            description: 'Request object (RFC 9126 Section 3); refused at PAR.',
+            type: 'string'
         },
         request_uri: {
             type: 'string'
@@ -13176,7 +13465,8 @@ export const SessionSchema = {
             description: 'The sealed refresh grant (`refreshTokenClaims: "token"`) this issuance\nsession belongs to: the session of the first batch and every session a\nrefresh created. A `refresh_grant` ID for the built-in authorization\nserver, the authorization session ID for the chained and OID4VP ones.\nHolds no personal data.'
         },
         authorization_code: {
-            type: 'string'
+            type: 'string',
+            description: 'SHA-256 hash of the authorization or pre-authorized code of the\nsession, see `hashAuthorizationCode`. The code itself is not stored.'
         },
         authorization_code_expires_at: {
             format: 'date-time',
@@ -13258,7 +13548,8 @@ export const SessionSchema = {
             }
         },
         requestId: {
-            type: 'string'
+            type: 'string',
+            description: 'The ID of the presentation configuration associated with the session.'
         },
         requestUrl: {
             type: 'string',
@@ -13333,7 +13624,8 @@ export const SessionSchema = {
             description: 'Per-session clock skew tolerance for presentation credential JWT time validation.'
         },
         externalIssuer: {
-            type: 'string'
+            type: 'string',
+            description: 'The issuer (iss) of the external authorization server token.\nSet when a wallet presents a token from an external AS.'
         },
         authorizationServerId: {
             type: 'string',
@@ -15123,288 +15415,6 @@ export const BulkRevocationDtoSchema = {
         'createdAt',
         'updatedAt'
     ]
-} as const;
-
-export const CreateWebhookEndpointDtoSchema = {
-    type: 'object',
-    properties: {
-        id: {
-            type: 'string',
-            minLength: 1,
-            description: 'Unique webhook endpoint identifier.'
-        },
-        name: {
-            type: 'string',
-            minLength: 1,
-            description: 'Display name of the webhook endpoint.'
-        },
-        description: {
-            anyOf: [
-                {
-                    type: 'string',
-                    minLength: 1
-                },
-                {
-                    type: 'null'
-                }
-            ],
-            description: 'Optional webhook endpoint description.'
-        },
-        url: {
-            type: 'string',
-            format: 'uri',
-            description: 'Destination URL for webhook delivery.'
-        },
-        auth: {
-            oneOf: [
-                {
-                    type: 'object',
-                    properties: {
-                        type: {
-                            type: 'string',
-                            const: 'none',
-                            description: 'Disable webhook authentication.'
-                        }
-                    },
-                    required: [
-                        'type'
-                    ],
-                    description: 'No webhook authentication variant.'
-                },
-                {
-                    type: 'object',
-                    properties: {
-                        type: {
-                            type: 'string',
-                            const: 'apiKey',
-                            description: 'Use API key authentication for webhook requests.'
-                        },
-                        config: {
-                            type: 'object',
-                            properties: {
-                                headerName: {
-                                    type: 'string',
-                                    minLength: 1,
-                                    description: 'HTTP header name for the API key.'
-                                },
-                                value: {
-                                    anyOf: [
-                                        {
-                                            type: 'string',
-                                            minLength: 1
-                                        },
-                                        {
-                                            type: 'object',
-                                            properties: {
-                                                secretRef: {
-                                                    type: 'string',
-                                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
-                                                    description: 'ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.'
-                                                }
-                                            },
-                                            required: [
-                                                'secretRef'
-                                            ],
-                                            additionalProperties: false,
-                                            description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
-                                        }
-                                    ],
-                                    description: 'API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.'
-                                }
-                            },
-                            required: [
-                                'headerName',
-                                'value'
-                            ],
-                            description: 'API key webhook authentication settings.'
-                        }
-                    },
-                    required: [
-                        'type',
-                        'config'
-                    ],
-                    description: 'API key webhook authentication variant.'
-                }
-            ],
-            description: 'Authentication configuration applied to outgoing webhook requests.'
-        },
-        events: {
-            anyOf: [
-                {
-                    minItems: 1,
-                    maxItems: 13,
-                    type: 'array',
-                    items: {
-                        type: 'string',
-                        enum: [
-                            'presentation.result',
-                            'credential.notification',
-                            'session.cancelled',
-                            'credentials.revoked',
-                            'session.fetched',
-                            'session.expired',
-                            'credentials.status_changed',
-                            'deferred.pending',
-                            'deferred.completed',
-                            'deferred.failed',
-                            'deferred.approved',
-                            'deferred.rejected',
-                            'deferred.delivered'
-                        ]
-                    },
-                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
-                },
-                {
-                    type: 'null'
-                }
-            ]
-        }
-    },
-    required: [
-        'id',
-        'name',
-        'url',
-        'auth'
-    ],
-    additionalProperties: false
-} as const;
-
-export const UpdateWebhookEndpointDtoSchema = {
-    type: 'object',
-    properties: {
-        id: {
-            type: 'string',
-            minLength: 1,
-            description: 'Unique webhook endpoint identifier.'
-        },
-        name: {
-            type: 'string',
-            minLength: 1,
-            description: 'Display name of the webhook endpoint.'
-        },
-        description: {
-            anyOf: [
-                {
-                    type: 'string',
-                    minLength: 1
-                },
-                {
-                    type: 'null'
-                }
-            ],
-            description: 'Optional webhook endpoint description.'
-        },
-        url: {
-            type: 'string',
-            format: 'uri',
-            description: 'Destination URL for webhook delivery.'
-        },
-        auth: {
-            oneOf: [
-                {
-                    type: 'object',
-                    properties: {
-                        type: {
-                            type: 'string',
-                            const: 'none',
-                            description: 'Disable webhook authentication.'
-                        }
-                    },
-                    required: [
-                        'type'
-                    ],
-                    description: 'No webhook authentication variant.'
-                },
-                {
-                    type: 'object',
-                    properties: {
-                        type: {
-                            type: 'string',
-                            const: 'apiKey',
-                            description: 'Use API key authentication for webhook requests.'
-                        },
-                        config: {
-                            type: 'object',
-                            properties: {
-                                headerName: {
-                                    type: 'string',
-                                    minLength: 1,
-                                    description: 'HTTP header name for the API key.'
-                                },
-                                value: {
-                                    anyOf: [
-                                        {
-                                            type: 'string',
-                                            minLength: 1
-                                        },
-                                        {
-                                            type: 'object',
-                                            properties: {
-                                                secretRef: {
-                                                    type: 'string',
-                                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
-                                                    description: 'ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.'
-                                                }
-                                            },
-                                            required: [
-                                                'secretRef'
-                                            ],
-                                            additionalProperties: false,
-                                            description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
-                                        }
-                                    ],
-                                    description: 'API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.'
-                                }
-                            },
-                            required: [
-                                'headerName',
-                                'value'
-                            ],
-                            description: 'API key webhook authentication settings.'
-                        }
-                    },
-                    required: [
-                        'type',
-                        'config'
-                    ],
-                    description: 'API key webhook authentication variant.'
-                }
-            ],
-            description: 'Authentication configuration applied to outgoing webhook requests.'
-        },
-        events: {
-            anyOf: [
-                {
-                    minItems: 1,
-                    maxItems: 13,
-                    type: 'array',
-                    items: {
-                        type: 'string',
-                        enum: [
-                            'presentation.result',
-                            'credential.notification',
-                            'session.cancelled',
-                            'credentials.revoked',
-                            'session.fetched',
-                            'session.expired',
-                            'credentials.status_changed',
-                            'deferred.pending',
-                            'deferred.completed',
-                            'deferred.failed',
-                            'deferred.approved',
-                            'deferred.rejected',
-                            'deferred.delivered'
-                        ]
-                    },
-                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
-                },
-                {
-                    type: 'null'
-                }
-            ]
-        }
-    },
-    additionalProperties: false
 } as const;
 
 export const AuthenticationMethodNoneSchema = {
@@ -17777,7 +17787,8 @@ export const AuthorizationResponseSchema = {
             description: 'When set to true, the authorization response will be sent to the client.'
         },
         error: {
-            type: 'string'
+            type: 'string',
+            description: 'Error code indicating why the wallet could not fulfill the request.\nCommon values: invalid_request, unauthorized_client, access_denied,\nunsupported_response_type, invalid_scope, server_error, temporarily_unavailable.'
         },
         error_description: {
             type: 'string',
@@ -17866,7 +17877,7 @@ export const InteractiveAuthorizationRequestDtoSchema = {
                         required: [
                             'type'
                         ],
-                        additionalProperties: false
+                        additionalProperties: {}
                     }
                 },
                 {
@@ -17949,6 +17960,70 @@ export const InteractiveAuthorizationErrorResponseDtoSchema = {
     ]
 } as const;
 
+export const ChainedAsParRequestDtoSchema = {
+    type: 'object',
+    properties: {
+        response_type: {
+            type: 'string',
+            description: 'OAuth response type (must be \'code\')',
+            example: 'code'
+        },
+        client_id: {
+            type: 'string',
+            description: 'Client identifier (wallet identifier)',
+            example: 'https://wallet.example.com'
+        },
+        redirect_uri: {
+            type: 'string',
+            description: 'URI to redirect the wallet after authorization',
+            example: 'https://wallet.example.com/callback'
+        },
+        code_challenge: {
+            type: 'string',
+            description: 'PKCE code challenge'
+        },
+        code_challenge_method: {
+            type: 'string',
+            description: 'PKCE code challenge method (e.g., S256)',
+            example: 'S256'
+        },
+        state: {
+            type: 'string',
+            description: 'State parameter (returned in redirect)'
+        },
+        scope: {
+            type: 'string',
+            description: 'Scope requested',
+            example: 'openid credential'
+        },
+        issuer_state: {
+            type: 'string',
+            description: 'Issuer state from credential offer'
+        },
+        authorization_details: {
+            oneOf: [
+                {
+                    type: 'string',
+                    description: 'JSON-encoded authorization details array'
+                },
+                {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        additionalProperties: true
+                    }
+                }
+            ],
+            description: 'Authorization details'
+        }
+    },
+    required: [
+        'response_type',
+        'client_id',
+        'redirect_uri'
+    ]
+} as const;
+
 export const ChainedAsParResponseDtoSchema = {
     type: 'object',
     properties: {
@@ -18018,8 +18093,7 @@ export const ChainedAsTokenRequestDtoSchema = {
     },
     required: [
         'grant_type'
-    ],
-    additionalProperties: false
+    ]
 } as const;
 
 export const ChainedAsTokenResponseDtoSchema = {
@@ -18067,70 +18141,6 @@ export const ChainedAsTokenResponseDtoSchema = {
         'access_token',
         'token_type',
         'expires_in'
-    ]
-} as const;
-
-export const ChainedAsParRequestDtoSchema = {
-    type: 'object',
-    properties: {
-        response_type: {
-            type: 'string',
-            description: 'OAuth response type (must be \'code\')',
-            example: 'code'
-        },
-        client_id: {
-            type: 'string',
-            description: 'Client identifier (wallet identifier)',
-            example: 'https://wallet.example.com'
-        },
-        redirect_uri: {
-            type: 'string',
-            description: 'URI to redirect the wallet after authorization',
-            example: 'https://wallet.example.com/callback'
-        },
-        code_challenge: {
-            type: 'string',
-            description: 'PKCE code challenge'
-        },
-        code_challenge_method: {
-            type: 'string',
-            description: 'PKCE code challenge method (e.g., S256)',
-            example: 'S256'
-        },
-        state: {
-            type: 'string',
-            description: 'State parameter (returned in redirect)'
-        },
-        scope: {
-            type: 'string',
-            description: 'Scope requested',
-            example: 'openid credential'
-        },
-        issuer_state: {
-            type: 'string',
-            description: 'Issuer state from credential offer'
-        },
-        authorization_details: {
-            oneOf: [
-                {
-                    type: 'string',
-                    description: 'JSON-encoded authorization details array'
-                },
-                {
-                    type: 'array',
-                    items: {
-                        type: 'object',
-                        additionalProperties: true
-                    }
-                }
-            ],
-            description: 'Authorization details'
-        }
-    },
-    required: [
-        'response_type',
-        'client_id',
-        'redirect_uri'
     ]
 } as const;
 
@@ -18438,6 +18448,17 @@ export const PresentationRequestSchema = {
         'requestId'
     ],
     additionalProperties: false
+} as const;
+
+export const Iso18013ResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        data: {
+            description: 'The wallet\'s EncryptedResponse (ISO 18013-7 Annex C) as the Digital Credentials API returned it: base64url-encoded CBOR, at most 1,048,576 characters. Required: a body without it is refused with 400.',
+            type: 'string',
+            maxLength: 1048576
+        }
+    }
 } as const;
 
 export const OidcClientScopeDtoSchema = {

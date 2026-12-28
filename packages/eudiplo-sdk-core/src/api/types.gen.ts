@@ -2848,7 +2848,7 @@ export type IssuerMetadataCredentialConfig = {
      */
     proofTypesSupported?: Array<'jwt' | 'attestation'>;
     credentialReusePolicy?: CredentialReusePolicy;
-    format: 'mso_mdoc' | 'dc+sd-jwt';
+    format: 'dc+sd-jwt' | 'mso_mdoc';
     scope?: string;
     /**
      * Document type for mDOC credentials (e.g., "org.iso.18013.5.1.mDL").
@@ -3239,6 +3239,11 @@ export type KeyChainEntity = {
      * Used when rotating internal-chain key chains backed by external KMS.
      */
     rootExternalKeyId?: string;
+    /**
+     * Root CA key material (JWK).
+     * Encrypted at rest using AES-256-GCM.
+     * Null for standalone keys that use self-signed or externally issued certificates.
+     */
     rootJwk?: {
         [key: string]: unknown;
     };
@@ -3247,6 +3252,11 @@ export type KeyChainEntity = {
      * Self-signed certificate for the root CA key.
      */
     rootCertificate?: string;
+    /**
+     * Active signing key material (JWK).
+     * Encrypted at rest using AES-256-GCM.
+     * This is the key used for signing operations.
+     */
     activeJwk: {
         [key: string]: unknown;
     };
@@ -3255,6 +3265,9 @@ export type KeyChainEntity = {
      * Either CA-signed (if rootKey exists) or self-signed.
      */
     activeCertificate: string;
+    /**
+     * Whether automatic key rotation is enabled.
+     */
     rotationEnabled: boolean;
     /**
      * Rotation interval in days. Key material will be rotated after this many days.
@@ -3268,6 +3281,12 @@ export type KeyChainEntity = {
      * Timestamp of when the key was last rotated.
      */
     lastRotatedAt?: string;
+    /**
+     * Previous signing key material (JWK).
+     * Encrypted at rest using AES-256-GCM.
+     * Kept after rotation; its public part stays published with the
+     * retired keys until its certificate chain expires.
+     */
     previousJwk?: {
         [key: string]: unknown;
     };
@@ -3280,12 +3299,27 @@ export type KeyChainEntity = {
      * stays published.
      */
     previousKeyExpiry?: string;
+    /**
+     * Signing keys replaced by rotation, oldest first: public key and
+     * certificate chain, kept until the chain expires so that what they
+     * signed still verifies. Never private material. A previous key of the
+     * single slot above is folded in by {@link retiredKeysOf}.
+     */
     retiredKeys?: Array<{
         [key: string]: unknown;
     }> | null;
+    /**
+     * Headers that credentials signed with this attestation key chain carry
+     * besides the certificate chain: `x5u` and the certificate thumbprint,
+     * and where an mDOC carries `x5chain`.
+     * Null when none is set.
+     */
     credentialHeaders?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * The timestamp when the key chain was created.
+     */
     createdAt: string;
     /**
      * The timestamp when the key chain was last updated.
@@ -5355,6 +5389,110 @@ export type TrustListInUseDto = {
     references: Array<TrustListReferenceDto>;
 };
 
+export type CreateWebhookEndpointDto = {
+    /**
+     * Unique webhook endpoint identifier.
+     */
+    id: string;
+    /**
+     * Display name of the webhook endpoint.
+     */
+    name: string;
+    /**
+     * Optional webhook endpoint description.
+     */
+    description?: string | null;
+    /**
+     * Destination URL for webhook delivery.
+     */
+    url: string;
+    /**
+     * Authentication configuration applied to outgoing webhook requests.
+     */
+    auth: {
+        /**
+         * Disable webhook authentication.
+         */
+        type: 'none';
+    } | {
+        /**
+         * Use API key authentication for webhook requests.
+         */
+        type: 'apiKey';
+        /**
+         * API key webhook authentication settings.
+         */
+        config: {
+            /**
+             * HTTP header name for the API key.
+             */
+            headerName: string;
+            /**
+             * API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
+             */
+            value: string | {
+                /**
+                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+                 */
+                secretRef: string;
+            };
+        };
+    };
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
+};
+
+export type UpdateWebhookEndpointDto = {
+    /**
+     * Unique webhook endpoint identifier.
+     */
+    id?: string;
+    /**
+     * Display name of the webhook endpoint.
+     */
+    name?: string;
+    /**
+     * Optional webhook endpoint description.
+     */
+    description?: string | null;
+    /**
+     * Destination URL for webhook delivery.
+     */
+    url?: string;
+    /**
+     * Authentication configuration applied to outgoing webhook requests.
+     */
+    auth?: {
+        /**
+         * Disable webhook authentication.
+         */
+        type: 'none';
+    } | {
+        /**
+         * Use API key authentication for webhook requests.
+         */
+        type: 'apiKey';
+        /**
+         * API key webhook authentication settings.
+         */
+        config: {
+            /**
+             * HTTP header name for the API key.
+             */
+            headerName: string;
+            /**
+             * API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
+             */
+            value: string | {
+                /**
+                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+                 */
+                secretRef: string;
+            };
+        };
+    };
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
+};
+
 export type TrustListCacheStatsDto = {
     /**
      * Whether the trust list cache is populated
@@ -6102,6 +6240,10 @@ export type Session = {
      * Holds no personal data.
      */
     refreshGrantId?: string | null;
+    /**
+     * SHA-256 hash of the authorization or pre-authorized code of the
+     * session, see `hashAuthorizationCode`. The code itself is not stored.
+     */
     authorization_code?: string;
     /**
      * Expiration timestamp of the authorization code issued by the authorization endpoint.
@@ -6173,6 +6315,9 @@ export type Session = {
     notifications: Array<{
         [key: string]: unknown;
     }>;
+    /**
+     * The ID of the presentation configuration associated with the session.
+     */
     requestId?: string;
     /**
      * The URL of the presentation auth request.
@@ -6249,6 +6394,10 @@ export type Session = {
      * Per-session clock skew tolerance for presentation credential JWT time validation.
      */
     skewSeconds?: number;
+    /**
+     * The issuer (iss) of the external authorization server token.
+     * Set when a wallet presents a token from an external AS.
+     */
     externalIssuer?: string;
     /**
      * Identifier of the authorization server selected when this issuance session
@@ -7126,110 +7275,6 @@ export type BulkRevocationDto = {
     createdAt: string;
     updatedAt: string;
     completedAt?: string;
-};
-
-export type CreateWebhookEndpointDto = {
-    /**
-     * Unique webhook endpoint identifier.
-     */
-    id: string;
-    /**
-     * Display name of the webhook endpoint.
-     */
-    name: string;
-    /**
-     * Optional webhook endpoint description.
-     */
-    description?: string | null;
-    /**
-     * Destination URL for webhook delivery.
-     */
-    url: string;
-    /**
-     * Authentication configuration applied to outgoing webhook requests.
-     */
-    auth: {
-        /**
-         * Disable webhook authentication.
-         */
-        type: 'none';
-    } | {
-        /**
-         * Use API key authentication for webhook requests.
-         */
-        type: 'apiKey';
-        /**
-         * API key webhook authentication settings.
-         */
-        config: {
-            /**
-             * HTTP header name for the API key.
-             */
-            headerName: string;
-            /**
-             * API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
-             */
-            value: string | {
-                /**
-                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
-                 */
-                secretRef: string;
-            };
-        };
-    };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
-};
-
-export type UpdateWebhookEndpointDto = {
-    /**
-     * Unique webhook endpoint identifier.
-     */
-    id?: string;
-    /**
-     * Display name of the webhook endpoint.
-     */
-    name?: string;
-    /**
-     * Optional webhook endpoint description.
-     */
-    description?: string | null;
-    /**
-     * Destination URL for webhook delivery.
-     */
-    url?: string;
-    /**
-     * Authentication configuration applied to outgoing webhook requests.
-     */
-    auth?: {
-        /**
-         * Disable webhook authentication.
-         */
-        type: 'none';
-    } | {
-        /**
-         * Use API key authentication for webhook requests.
-         */
-        type: 'apiKey';
-        /**
-         * API key webhook authentication settings.
-         */
-        config: {
-            /**
-             * HTTP header name for the API key.
-             */
-            headerName: string;
-            /**
-             * API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
-             */
-            value: string | {
-                /**
-                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
-                 */
-                secretRef: string;
-            };
-        };
-    };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
 };
 
 export type AuthenticationMethodNone = {
@@ -8303,6 +8348,11 @@ export type AuthorizationResponse = {
      * When set to true, the authorization response will be sent to the client.
      */
     sendResponse?: boolean;
+    /**
+     * Error code indicating why the wallet could not fulfill the request.
+     * Common values: invalid_request, unauthorized_client, access_denied,
+     * unsupported_response_type, invalid_scope, server_error, temporarily_unavailable.
+     */
     error?: string;
     /**
      * Human-readable description of the error.
@@ -8366,6 +8416,7 @@ export type InteractiveAuthorizationRequestDto = {
         format?: string;
         vct?: string;
         credential_configuration_id?: string;
+        [key: string]: unknown;
     }> | string;
     /**
      * State parameter
@@ -8417,6 +8468,47 @@ export type InteractiveAuthorizationErrorResponseDto = {
      * Human-readable error description
      */
     error_description?: string;
+};
+
+export type ChainedAsParRequestDto = {
+    /**
+     * OAuth response type (must be 'code')
+     */
+    response_type: string;
+    /**
+     * Client identifier (wallet identifier)
+     */
+    client_id: string;
+    /**
+     * URI to redirect the wallet after authorization
+     */
+    redirect_uri: string;
+    /**
+     * PKCE code challenge
+     */
+    code_challenge?: string;
+    /**
+     * PKCE code challenge method (e.g., S256)
+     */
+    code_challenge_method?: string;
+    /**
+     * State parameter (returned in redirect)
+     */
+    state?: string;
+    /**
+     * Scope requested
+     */
+    scope?: string;
+    /**
+     * Issuer state from credential offer
+     */
+    issuer_state?: string;
+    /**
+     * Authorization details
+     */
+    authorization_details?: string | Array<{
+        [key: string]: unknown;
+    }>;
 };
 
 export type ChainedAsParResponseDto = {
@@ -8503,47 +8595,6 @@ export type ChainedAsTokenResponseDto = {
      * Refresh token (issued when refresh tokens are enabled)
      */
     refresh_token?: string;
-};
-
-export type ChainedAsParRequestDto = {
-    /**
-     * OAuth response type (must be 'code')
-     */
-    response_type: string;
-    /**
-     * Client identifier (wallet identifier)
-     */
-    client_id: string;
-    /**
-     * URI to redirect the wallet after authorization
-     */
-    redirect_uri: string;
-    /**
-     * PKCE code challenge
-     */
-    code_challenge?: string;
-    /**
-     * PKCE code challenge method (e.g., S256)
-     */
-    code_challenge_method?: string;
-    /**
-     * State parameter (returned in redirect)
-     */
-    state?: string;
-    /**
-     * Scope requested
-     */
-    scope?: string;
-    /**
-     * Issuer state from credential offer
-     */
-    issuer_state?: string;
-    /**
-     * Authorization details
-     */
-    authorization_details?: string | Array<{
-        [key: string]: unknown;
-    }>;
 };
 
 export type OrgIsoMdocRequest = {
@@ -8699,6 +8750,13 @@ export type PresentationRequest = {
      * Stored in plaintext and kept on anonymization: never put personal data here.
      */
     reference?: string;
+};
+
+export type Iso18013ResponseDto = {
+    /**
+     * The wallet's EncryptedResponse (ISO 18013-7 Annex C) as the Digital Credentials API returned it: base64url-encoded CBOR, at most 1,048,576 characters. Required: a body without it is refused with 400.
+     */
+    data?: string;
 };
 
 export type OidcClientScopeDto = {
@@ -11603,6 +11661,140 @@ export type TrustListControllerGetTrustListVersionResponses = {
 
 export type TrustListControllerGetTrustListVersionResponse = TrustListControllerGetTrustListVersionResponses[keyof TrustListControllerGetTrustListVersionResponses];
 
+export type WebhookEndpointControllerGetAllData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/issuer/webhook-endpoints';
+};
+
+export type WebhookEndpointControllerGetAllResponses = {
+    /**
+     * List of webhook endpoints
+     */
+    200: Array<WebhookEndpointEntity>;
+};
+
+export type WebhookEndpointControllerGetAllResponse = WebhookEndpointControllerGetAllResponses[keyof WebhookEndpointControllerGetAllResponses];
+
+export type WebhookEndpointControllerCreateData = {
+    body: CreateWebhookEndpointDto;
+    path?: never;
+    query?: never;
+    url: '/api/issuer/webhook-endpoints';
+};
+
+export type WebhookEndpointControllerCreateErrors = {
+    /**
+     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
+     */
+    400: unknown;
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
+     * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
+     */
+    409: unknown;
+};
+
+export type WebhookEndpointControllerCreateResponses = {
+    /**
+     * Webhook endpoint created
+     */
+    201: WebhookEndpointEntity;
+};
+
+export type WebhookEndpointControllerCreateResponse = WebhookEndpointControllerCreateResponses[keyof WebhookEndpointControllerCreateResponses];
+
+export type WebhookEndpointControllerDeleteData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/webhook-endpoints/{id}';
+};
+
+export type WebhookEndpointControllerDeleteErrors = {
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
+     * Webhook endpoint not found
+     */
+    404: unknown;
+};
+
+export type WebhookEndpointControllerDeleteResponses = {
+    /**
+     * Webhook endpoint deleted
+     */
+    204: void;
+};
+
+export type WebhookEndpointControllerDeleteResponse = WebhookEndpointControllerDeleteResponses[keyof WebhookEndpointControllerDeleteResponses];
+
+export type WebhookEndpointControllerGetByIdData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/webhook-endpoints/{id}';
+};
+
+export type WebhookEndpointControllerGetByIdErrors = {
+    /**
+     * Webhook endpoint not found
+     */
+    404: unknown;
+};
+
+export type WebhookEndpointControllerGetByIdResponses = {
+    /**
+     * The webhook endpoint
+     */
+    200: WebhookEndpointEntity;
+};
+
+export type WebhookEndpointControllerGetByIdResponse = WebhookEndpointControllerGetByIdResponses[keyof WebhookEndpointControllerGetByIdResponses];
+
+export type WebhookEndpointControllerUpdateData = {
+    body: UpdateWebhookEndpointDto;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/webhook-endpoints/{id}';
+};
+
+export type WebhookEndpointControllerUpdateErrors = {
+    /**
+     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
+     */
+    400: unknown;
+    /**
+     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
+     */
+    403: unknown;
+    /**
+     * Webhook endpoint not found
+     */
+    404: unknown;
+};
+
+export type WebhookEndpointControllerUpdateResponses = {
+    /**
+     * Webhook endpoint updated
+     */
+    200: WebhookEndpointEntity;
+};
+
+export type WebhookEndpointControllerUpdateResponse = WebhookEndpointControllerUpdateResponses[keyof WebhookEndpointControllerUpdateResponses];
+
 export type CacheControllerGetStatsData = {
     body?: never;
     path?: never;
@@ -12765,140 +12957,6 @@ export type StatusChangeReasonsControllerListResponses = {
 };
 
 export type StatusChangeReasonsControllerListResponse = StatusChangeReasonsControllerListResponses[keyof StatusChangeReasonsControllerListResponses];
-
-export type WebhookEndpointControllerGetAllData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/issuer/webhook-endpoints';
-};
-
-export type WebhookEndpointControllerGetAllResponses = {
-    /**
-     * List of webhook endpoints
-     */
-    200: Array<WebhookEndpointEntity>;
-};
-
-export type WebhookEndpointControllerGetAllResponse = WebhookEndpointControllerGetAllResponses[keyof WebhookEndpointControllerGetAllResponses];
-
-export type WebhookEndpointControllerCreateData = {
-    body: CreateWebhookEndpointDto;
-    path?: never;
-    query?: never;
-    url: '/api/issuer/webhook-endpoints';
-};
-
-export type WebhookEndpointControllerCreateErrors = {
-    /**
-     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
-     */
-    400: unknown;
-    /**
-     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
-     */
-    403: unknown;
-    /**
-     * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
-     */
-    409: unknown;
-};
-
-export type WebhookEndpointControllerCreateResponses = {
-    /**
-     * Webhook endpoint created
-     */
-    201: WebhookEndpointEntity;
-};
-
-export type WebhookEndpointControllerCreateResponse = WebhookEndpointControllerCreateResponses[keyof WebhookEndpointControllerCreateResponses];
-
-export type WebhookEndpointControllerDeleteData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/issuer/webhook-endpoints/{id}';
-};
-
-export type WebhookEndpointControllerDeleteErrors = {
-    /**
-     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
-     */
-    403: unknown;
-    /**
-     * Webhook endpoint not found
-     */
-    404: unknown;
-};
-
-export type WebhookEndpointControllerDeleteResponses = {
-    /**
-     * Webhook endpoint deleted
-     */
-    204: void;
-};
-
-export type WebhookEndpointControllerDeleteResponse = WebhookEndpointControllerDeleteResponses[keyof WebhookEndpointControllerDeleteResponses];
-
-export type WebhookEndpointControllerGetByIdData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/issuer/webhook-endpoints/{id}';
-};
-
-export type WebhookEndpointControllerGetByIdErrors = {
-    /**
-     * Webhook endpoint not found
-     */
-    404: unknown;
-};
-
-export type WebhookEndpointControllerGetByIdResponses = {
-    /**
-     * The webhook endpoint
-     */
-    200: WebhookEndpointEntity;
-};
-
-export type WebhookEndpointControllerGetByIdResponse = WebhookEndpointControllerGetByIdResponses[keyof WebhookEndpointControllerGetByIdResponses];
-
-export type WebhookEndpointControllerUpdateData = {
-    body: UpdateWebhookEndpointDto;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/issuer/webhook-endpoints/{id}';
-};
-
-export type WebhookEndpointControllerUpdateErrors = {
-    /**
-     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
-     */
-    400: unknown;
-    /**
-     * The caller has no role that manages this resource, or (errorCode REFERENCED_BY_OTHER_SIDE) issuance uses it and the caller lacks issuance:manage, or presentations use it and the caller lacks presentation:manage; the message names the missing role
-     */
-    403: unknown;
-    /**
-     * Webhook endpoint not found
-     */
-    404: unknown;
-};
-
-export type WebhookEndpointControllerUpdateResponses = {
-    /**
-     * Webhook endpoint updated
-     */
-    200: WebhookEndpointEntity;
-};
-
-export type WebhookEndpointControllerUpdateResponse = WebhookEndpointControllerUpdateResponses[keyof WebhookEndpointControllerUpdateResponses];
 
 export type IssuanceConfigControllerGetIssuanceConfigurationsData = {
     body?: never;
