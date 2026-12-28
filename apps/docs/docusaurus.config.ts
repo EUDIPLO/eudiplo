@@ -28,6 +28,15 @@ const config: Config = {
   organizationName: 'EUDIPLO',
   projectName: 'eudiplo',
 
+  headTags: [
+    {
+      // Proves to Algolia that this domain is ours, for the crawler behind the
+      // docs search. Public by design; keep it, Algolia may check it again.
+      tagName: 'meta',
+      attributes: {name: 'algolia-site-verification', content: 'C542D6821159BF56'},
+    },
+  ],
+
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
 
