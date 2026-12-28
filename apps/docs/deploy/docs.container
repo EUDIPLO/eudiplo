@@ -27,9 +27,10 @@ Label=traefik.enable=true
 Label="traefik.http.routers.docs.rule=Host(`docs.eudiplo.dev`)"
 Label=traefik.http.routers.docs.entrypoints=websecure
 Label=traefik.http.routers.docs.tls.certresolver=myresolver
-# docs.eudiplo.com has its own router and so its own certificate: a problem with
-# one domain does not affect the other. Browsers force HTTPS on every .dev
-# domain, but not on .com, hence the HSTS header here.
+# docs.eudiplo.com has its own router and so its own certificate: a certificate
+# problem on .dev does not affect it. docs.eudiplo.dev redirects here (nginx.conf).
+# Browsers force HTTPS on every .dev domain, but not on .com, hence the HSTS
+# header here.
 Label="traefik.http.routers.docs-com.rule=Host(`docs.eudiplo.com`)"
 Label=traefik.http.routers.docs-com.entrypoints=websecure
 Label=traefik.http.routers.docs-com.tls.certresolver=myresolver

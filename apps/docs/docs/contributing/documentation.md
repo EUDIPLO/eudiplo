@@ -103,6 +103,8 @@ So docs.eudiplo.com describes the latest release, and the preview image describe
 
 The website publishes [eudiplo.com/.well-known/security.txt](https://eudiplo.com/.well-known/security.txt) (RFC 9116) from `security.txt` in EUDIPLO/website. Its build adds the `Expires` field, 360 days after the build date, and fails when a `Contact` value is missing from `SECURITY.md` in this repository. Production checks against `SECURITY.md` of the latest release, so a new contact can go into `security.txt` only once a release has shipped it. The website repository redeploys production once a month, so `Expires` does not lapse. `docs.eudiplo.com/.well-known/security.txt` redirects to that file (`apps/docs/nginx.conf`).
 
+The former address, docs.eudiplo.dev, redirects to the same path on docs.eudiplo.com (`apps/docs/nginx.conf`). Released backends, CLIs and Web Clients link to it, so it has to keep working.
+
 The site has no per-version copies (`versioned_docs/` does not exist). Documentation of an older release is the `apps/docs/docs` folder at its git tag, which is how the [upgrade overview](../upgrade/index.md) links to old upgrade guides.
 
 Document the behavior of `main`. A change that breaks existing setups also needs an entry in the upgrade guide of the next major (see [Releases](./releases.md#commit-messages)).
