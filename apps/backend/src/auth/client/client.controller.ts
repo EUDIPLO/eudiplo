@@ -119,7 +119,7 @@ export class ClientController {
     @ApiResponse({
         status: 409,
         description:
-            "The client's secret names a secret of the tenant: replace the value of that secret instead",
+            "The client's secret names a secret of the tenant: replace the value of that secret instead. Or, with Keycloak, the `tenant_id` attribute of the client there does not name the tenant",
     })
     @Post(":id/rotate-secret")
     async rotateClientSecret(
@@ -167,6 +167,11 @@ export class ClientController {
         description: `${GRANT_DENIED_DESCRIPTION}. ${MANAGE_DENIED}`,
     })
     @ApiResponse({ status: 404, description: "Client not found" })
+    @ApiResponse({
+        status: 409,
+        description:
+            "With Keycloak, the `tenant_id` attribute of the client there does not name the tenant",
+    })
     @Patch(":id")
     @Audited("client_updated", { bodyFields: true })
     async updateClient(
@@ -233,7 +238,7 @@ export class ClientController {
     }
 
     /**
-     * Get a client by its id
+     * Delete a client by its id
      * @param id
      * @param user
      * @returns
@@ -242,9 +247,15 @@ export class ClientController {
     @ApiOperation({ summary: "Delete a client" })
     @ApiResponse({
         status: 204,
-        description: "Client deleted, or the tenant has no such client",
+        description:
+            "Client deleted, or the tenant has no such client. With Keycloak, a client there that only shares the ID and does not name the tenant stays",
     })
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
+    @ApiResponse({
+        status: 409,
+        description:
+            "With Keycloak, the `tenant_id` attribute of the client there does not name the tenant, but one of its mappers does",
+    })
     @Delete(":id")
     @Audited("client_deleted")
     @HttpCode(204)
@@ -254,6 +265,7 @@ export class ClientController {
             user.roles,
             tenantId,
             id,
+            { forDeletion: true },
         );
         // Deleting an unknown client stays a no-op; it must not reach a
         // Keycloak client outside the tenant's mirror.

@@ -376,7 +376,8 @@ secret without interrupting an integration, create a second client, switch the
 integration to it, then delete the first one.
 
 With Keycloak, EUDIPLO checks tokens without asking Keycloak. Deleting a client
-also deletes it in Keycloak, which then issues no new tokens to it. Without
+also deletes it in Keycloak, which then issues no new tokens to it, unless the
+client there [does not name the tenant](keycloak.md#4-give-people-access). Without
 `OIDC_AUDIENCE`, the tokens it already has get `401` at once, as EUDIPLO
 accepts only tokens of the clients it manages
 ([details](keycloak.md#2-configure-eudiplo)); creating a client with the same

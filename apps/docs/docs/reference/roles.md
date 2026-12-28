@@ -139,7 +139,9 @@ with care when you
 ### With Keycloak
 
 - The roles assigned in Keycloak count as well, including those from groups
-  and composite roles.
+  and composite roles. When deleting a client removes
+  [only EUDIPLO's record](../operate/keycloak.md#4-give-people-access), only the
+  roles in that record count.
 - Roles of the `realm-management` client, also from groups and composite
   roles, and any other client role mapped directly to the account, count as
   roles the caller does not hold. Such accounts are managed in Keycloak only.
@@ -149,7 +151,9 @@ with care when you
   ([Keycloak SSO](../operate/keycloak.md#4-give-people-access)).
 - Only clients EUDIPLO manages for a tenant have their secret rotated: other
   clients of the realm, including EUDIPLO's own `OIDC_CLIENT_ID` and
-  `AUTH_CLIENT_ID` clients, answer `404`.
+  `AUTH_CLIENT_ID` clients, answer `404`. A client EUDIPLO lists, but whose
+  Keycloak client [does not name the tenant](../operate/keycloak.md#4-give-people-access),
+  answers `409`.
 
 ## All roles
 

@@ -9939,6 +9939,10 @@ export type ClientControllerDeleteClientErrors = {
      */
     403: unknown;
     /**
+     * With Keycloak, the `tenant_id` attribute of the client there does not name the tenant, but one of its mappers does
+     */
+    409: unknown;
+    /**
      * With `OIDC_PROVIDER=generic`, the identity provider manages the clients
      */
     501: unknown;
@@ -9946,7 +9950,7 @@ export type ClientControllerDeleteClientErrors = {
 
 export type ClientControllerDeleteClientResponses = {
     /**
-     * Client deleted, or the tenant has no such client
+     * Client deleted, or the tenant has no such client. With Keycloak, a client there that only shares the ID and does not name the tenant stays
      */
     204: void;
 };
@@ -9998,6 +10002,10 @@ export type ClientControllerUpdateClientErrors = {
      */
     404: unknown;
     /**
+     * With Keycloak, the `tenant_id` attribute of the client there does not name the tenant
+     */
+    409: unknown;
+    /**
      * With `OIDC_PROVIDER=generic`, the identity provider manages the clients
      */
     501: unknown;
@@ -10028,7 +10036,7 @@ export type ClientControllerRotateClientSecretErrors = {
      */
     404: unknown;
     /**
-     * The client's secret names a secret of the tenant: replace the value of that secret instead
+     * The client's secret names a secret of the tenant: replace the value of that secret instead. Or, with Keycloak, the `tenant_id` attribute of the client there does not name the tenant
      */
     409: unknown;
     /**

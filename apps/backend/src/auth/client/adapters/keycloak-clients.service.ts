@@ -84,7 +84,8 @@ export class KeycloakClientsProvider
     /**
      * Refuses a Keycloak client that does not name the tenant, also when the
      * mirror lists it: the record can be left from the built-in server and
-     * share its ID with a client of another application in the realm.
+     * share its ID with a client of another application in the realm. Such a
+     * record can still be deleted (`removeClient`).
      */
     private ensureTenantOwnership(
         tenantId: string,
@@ -97,10 +98,31 @@ export class KeycloakClientsProvider
             return;
         }
 
+        const otherwise =
+            hardcodedTenantClaim(kcClient) === tenantId
+                ? "remove its mapper that puts the tenant into its tokens"
+                : "it is a client of another application: delete only EUDIPLO's record of it";
         throw new ConflictException(
             ownerTenantId
                 ? `Client '${kcClient.clientId}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'.`
-                : `Client '${kcClient.clientId}' has no '${TENANT_ATTRIBUTE}' attribute in Keycloak and cannot be ${action} by tenant '${tenantId}'.`,
+                : `Client '${kcClient.clientId}' has no '${TENANT_ATTRIBUTE}' attribute in Keycloak and cannot be ${action} by tenant '${tenantId}'. If it belongs to the tenant, set the attribute to '${tenantId}' in Keycloak; otherwise ${otherwise}.`,
+        );
+    }
+
+    /**
+     * Whether a Keycloak client that shares its ID with a record of the tenant
+     * is not the tenant's: neither its attribute names the tenant nor does a
+     * mapper put the tenant into its tokens. A client with only the mapper
+     * still gets tokens for the tenant, so it is not treated as foreign.
+     * Mappers of client scopes or of other types are not considered.
+     */
+    private isForeignClient(
+        tenantId: string,
+        kcClient: ClientRepresentation,
+    ): boolean {
+        return (
+            this.getTenantOwnerFromKcClient(kcClient) !== tenantId &&
+            hardcodedTenantClaim(kcClient) !== tenantId
         );
     }
 
@@ -381,6 +403,7 @@ export class KeycloakClientsProvider
     async getClientRoles(
         tenantId: string,
         clientId: string,
+        options: { forDeletion?: boolean } = {},
     ): Promise<string[] | undefined> {
         const client = await this.clientRepo.findOneBy({
             clientId,
@@ -391,6 +414,10 @@ export class KeycloakClientsProvider
         }
         const kcClient = (await this.kc.clients.find({ clientId }))[0];
         if (!kcClient?.id) {
+            return client.roles;
+        }
+        // `removeClient` deletes only the record, so only its roles count.
+        if (options.forDeletion && this.isForeignClient(tenantId, kcClient)) {
             return client.roles;
         }
         this.ensureTenantOwnership(tenantId, kcClient, "managed");
@@ -735,13 +762,24 @@ export class KeycloakClientsProvider
         return this.getClient(tenantId, clientId);
     }
 
+    /**
+     * Deletes the client in Keycloak and its record. When the Keycloak client
+     * with this ID is not the tenant's, only the record is deleted.
+     */
     async removeClient(tenantId: string, clientId: string) {
         const kcClient = (await this.kc.clients.find({ clientId }))[0];
-        if (kcClient?.id) {
+        const foreign =
+            !!kcClient?.id && this.isForeignClient(tenantId, kcClient);
+        if (kcClient?.id && !foreign) {
             this.ensureTenantOwnership(tenantId, kcClient, "deleted");
             await this.kc.clients.del({ id: kcClient.id });
         }
         await this.clientRepo.delete({ clientId, tenant: { id: tenantId } });
+        if (foreign) {
+            this.logger.warn(
+                `Deleted only the record of client '${clientId}' of tenant '${tenantId}': the Keycloak client with this ID does not name the tenant and stays. If it gets the tenant ID in another way, such as from a client scope, disable it in Keycloak.`,
+            );
+        }
     }
 
     /**

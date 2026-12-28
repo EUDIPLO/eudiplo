@@ -8,7 +8,11 @@ function provider({
     kcClient,
 }: {
     mirror?: Partial<ClientEntity>;
-    kcClient?: { id: string; attributes?: Record<string, unknown> };
+    kcClient?: {
+        id: string;
+        clientId?: string;
+        attributes?: Record<string, unknown>;
+    };
 }) {
     const kc = {
         clients: {
@@ -180,11 +184,10 @@ describe("KeycloakClientsProvider and a mirrored client without a tenant in Keyc
                     roles: ["issuance:offer" as never],
                 }),
         ],
-        ["delete it", (c) => c.removeClient("tenant-1", "app")],
     ])("does not %s", async (_action, call) => {
         const { clients, kc } = provider({
             mirror: { clientId: "app", tenantId: "tenant-1", roles: [] },
-            kcClient: { id: "kc-other-app" },
+            kcClient: { id: "kc-other-app", clientId: "app" },
         });
         const untouched = {
             generateNewClientSecret: vi.fn(),
@@ -198,7 +201,11 @@ describe("KeycloakClientsProvider and a mirrored client without a tenant in Keyc
             roles: [],
         });
 
-        await expect(call(clients)).rejects.toBeInstanceOf(ConflictException);
+        const refused = expect(call(clients)).rejects;
+        await refused.toBeInstanceOf(ConflictException);
+        await refused.toThrow(
+            /^Client 'app' has no 'tenant_id' attribute in Keycloak .* set the attribute to 'tenant-1' .* delete only EUDIPLO's record/,
+        );
         for (const method of Object.values(untouched))
             expect(method).not.toHaveBeenCalled();
     });
