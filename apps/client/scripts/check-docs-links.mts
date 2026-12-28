@@ -22,10 +22,7 @@ const links = new Map<string, string[]>();
 const addLink = (link: string, from: string) => links.set(link, [...(links.get(link) ?? []), from]);
 
 for (const [name, page] of Object.entries(DOCS_PAGES)) addLink(page, `DOCS_PAGES.${name}`);
-const addressPattern = new RegExp(
-  DOCS_BASE_URL.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '([^"\'`\\s)<>]*)',
-  'g'
-);
+const addressPattern = /https:\/\/[^"'`\s)<>]+/g;
 const formerAddress = 'docs.eudiplo.dev';
 const problems: string[] = [];
 for (const entry of readdirSync(sourceRoot, { recursive: true, withFileTypes: true })) {
@@ -38,7 +35,8 @@ for (const entry of readdirSync(sourceRoot, { recursive: true, withFileTypes: tr
     problems.push(`${relative(clientRoot, file)}: links to ${formerAddress}, use ${DOCS_BASE_URL}`);
   }
   for (const match of source.matchAll(addressPattern)) {
-    addLink(match[1], relative(clientRoot, file));
+    if (!match[0].startsWith(DOCS_BASE_URL)) continue;
+    addLink(match[0].slice(DOCS_BASE_URL.length), relative(clientRoot, file));
   }
 }
 
