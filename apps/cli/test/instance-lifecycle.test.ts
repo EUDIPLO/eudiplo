@@ -213,7 +213,9 @@ describe("eudiplo instance lifecycle", () => {
             expect(await runCli(["instance", "list"], context)).toBe(1);
             const error = output.stderr;
             expect(output.stdout).toBe("");
-            expect(error).not.toBe("");
+            expect(error).toContain(
+                "Instance broken url must be an absolute HTTP(S) URL.",
+            );
             output.stderr = "";
             expect(
                 await runCli(["instance", "list", "--format", "json"], context),

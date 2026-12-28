@@ -1,7 +1,7 @@
 import { readStringFlag } from "../../options.js";
 import { checkHealthEndpoint } from "../../services/diagnostics.js";
 import { resolveInstance } from "../../services/instance-selection.js";
-import { redactUrl } from "../../services/url.js";
+import { instanceSummary } from "../../services/instance-summary.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../types.js";
 
 export async function runStatusCommand(
@@ -11,11 +11,8 @@ export async function runStatusCommand(
 ): Promise<number> {
     const [name, instance] = resolveInstance(config, parsed);
     const { status, message } = await checkHealthEndpoint(instance, context);
-    // name, target and url as in the `config validate --format json` report.
     const report = {
-        name,
-        target: instance.target,
-        url: redactUrl(instance.url),
+        ...instanceSummary(name, instance),
         health: { status, message },
     };
     if (readStringFlag(parsed.flags, "format") === "json") {

@@ -9,6 +9,7 @@ import {
     upsertInstance,
 } from "../../services/cli-config.js";
 import { parseTarget } from "../../services/deployment-target.js";
+import { instanceSummary } from "../../services/instance-summary.js";
 import {
     assertContextName,
     assertNamespace,
@@ -69,11 +70,9 @@ export function runInstanceList(
     if (readStringFlag(parsed.flags, "format") === "json") {
         const report = {
             defaultInstance: config.defaultInstance ?? null,
-            instances: instances.map(([name, instance]) => ({
-                name,
-                target: instance.target,
-                url: redactUrl(instance.url),
-            })),
+            instances: instances.map(([name, instance]) =>
+                instanceSummary(name, instance),
+            ),
         };
         context.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
         return 0;
