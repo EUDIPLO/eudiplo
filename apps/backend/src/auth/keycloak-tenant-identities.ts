@@ -10,8 +10,9 @@ export const TENANT_ATTRIBUTE = "tenant_id";
 
 /**
  * The user attribute that marks an account EUDIPLO created, with the value
- * `true`. Only such an account is deleted: `tenant_id` alone says that a
- * person may use the tenant, not that nothing else uses the account.
+ * `true`. Only such an account is deleted, or gets a new password: `tenant_id`
+ * alone says that a person may use the tenant, not that nothing else uses the
+ * account.
  */
 export const CREATED_BY_EUDIPLO_ATTRIBUTE = "eudiplo_created";
 

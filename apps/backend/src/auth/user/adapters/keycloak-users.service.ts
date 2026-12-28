@@ -49,7 +49,10 @@ function attributeOf(
     return typeof first === "string" ? first : undefined;
 }
 
-/** Whether the account may be deleted, not only taken out of its tenant. */
+/**
+ * Whether EUDIPLO may delete the account, set its password and enable or
+ * disable it, not only change its roles and take it out of its tenant.
+ */
 const isCreatedByEudiplo = (user: UserRepresentation): boolean =>
     attributeOf(user, CREATED_BY_EUDIPLO_ATTRIBUTE) === "true";
 
@@ -210,15 +213,33 @@ export class KeycloakUsersProvider extends UsersProvider {
             throw new NotFoundException(USER_NOT_FOUND);
         }
 
+        if (isCreatedByEudiplo(user)) {
+            await this.updateAccount(user, tenantId, dto);
+        } else {
+            // Before the roles change, so that a refused request changes nothing.
+            this.ensureAccountUnchanged(user, dto);
+        }
+
+        if (dto.roles) {
+            await this.syncRoles(userId, dto.roles);
+        }
+
+        return this.getUser(tenantId, userId);
+    }
+
+    /** Changes the account itself; only for one that EUDIPLO created. */
+    private async updateAccount(
+        user: UserRepresentation,
+        tenantId: string,
+        dto: UpdateUser,
+    ): Promise<void> {
+        const id = user.id!;
         // Keycloak clears the fields and attributes an update leaves out.
         await this.kc.users.update(
-            { id: userId },
+            { id },
             {
                 ...user,
-                // An account shared with other applications keeps its email.
-                email: isCreatedByEudiplo(user)
-                    ? this.resolveUserEmail(user, tenantId)
-                    : user.email,
+                email: this.resolveUserEmail(user, tenantId),
                 enabled: dto.enabled ?? user.enabled,
                 attributes: {
                     ...user.attributes,
@@ -229,7 +250,7 @@ export class KeycloakUsersProvider extends UsersProvider {
 
         if (dto.password) {
             await this.kc.users.resetPassword({
-                id: userId,
+                id,
                 credential: {
                     temporary: false,
                     type: "password",
@@ -237,12 +258,24 @@ export class KeycloakUsersProvider extends UsersProvider {
                 },
             });
         }
+    }
 
-        if (dto.roles) {
-            await this.syncRoles(userId, dto.roles);
-        }
-
-        return this.getUser(tenantId, userId);
+    /**
+     * Refuses to set the password of an account that EUDIPLO did not create,
+     * or to enable or disable it: both count for every application of the
+     * realm, and with a new password the caller could sign in there as that
+     * person.
+     */
+    private ensureAccountUnchanged(
+        user: UserRepresentation,
+        dto: UpdateUser,
+    ): void {
+        const changesEnabled =
+            dto.enabled !== undefined && dto.enabled !== (user.enabled ?? true);
+        if (dto.password === undefined && !changesEnabled) return;
+        throw new ConflictException(
+            `The Keycloak account of user '${user.username}' is not marked as created by EUDIPLO, so other applications may use it. Set its password, or enable or disable it, in Keycloak. Nothing was changed.`,
+        );
     }
 
     async removeUser(tenantId: string, userId: string): Promise<void> {
@@ -543,7 +576,7 @@ export class KeycloakUsersProvider extends UsersProvider {
     /**
      * Declares the mark of the accounts EUDIPLO creates, editable only by
      * administrators: Keycloak drops an undeclared attribute by default.
-     * Without it, accounts are only kept instead of deleted, so EUDIPLO starts.
+     * Without it, accounts are only kept and not changed, so EUDIPLO starts.
      */
     private async ensureCreatedByEudiploAttribute(): Promise<void> {
         const profile = await this.kc.users.getProfile();
@@ -555,7 +588,7 @@ export class KeycloakUsersProvider extends UsersProvider {
             const edit = declared.permissions?.edit ?? [];
             if (!onlyAdminsEdit(edit)) {
                 this.logger.warn(
-                    `The Keycloak user attribute '${CREATED_BY_EUDIPLO_ATTRIBUTE}' may be edited by: ${edit.join(", ") || "nobody"}. It decides whether an account is deleted with its user or tenant. ${letAdminsEdit(CREATED_BY_EUDIPLO_ATTRIBUTE)}`,
+                    `The Keycloak user attribute '${CREATED_BY_EUDIPLO_ATTRIBUTE}' may be edited by: ${edit.join(", ") || "nobody"}. It decides whether EUDIPLO may set the password of an account, enable or disable it, and delete it with its user or tenant. ${letAdminsEdit(CREATED_BY_EUDIPLO_ATTRIBUTE)}`,
                 );
             }
             return;
@@ -573,7 +606,7 @@ export class KeycloakUsersProvider extends UsersProvider {
             });
         } catch (error) {
             this.logger.error(
-                `Could not declare the user attribute '${CREATED_BY_EUDIPLO_ATTRIBUTE}' in Keycloak, so new users are not marked and their accounts stay in Keycloak when they or their tenant are deleted. Give the client OIDC_CLIENT_ID the role manage-realm, or declare the attribute in the realm's user profile.`,
+                `Could not declare the user attribute '${CREATED_BY_EUDIPLO_ATTRIBUTE}' in Keycloak, so new users are not marked: EUDIPLO cannot set their password or enable or disable them, and their accounts stay in Keycloak when they or their tenant are deleted. Give the client OIDC_CLIENT_ID the role manage-realm, or declare the attribute in the realm's user profile.`,
                 error instanceof Error ? error.stack : error,
             );
         }
