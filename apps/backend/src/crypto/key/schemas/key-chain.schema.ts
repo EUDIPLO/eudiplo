@@ -1,3 +1,4 @@
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { z } from "zod";
 import { KEY_CHAIN_TYPES } from "../domain/key-chain-import-type.js";
 import { KMS_SIGNING_ALGS } from "../domain/signing-algs.js";
@@ -277,9 +278,7 @@ const ConfigDocumentMetadataSchema = z
 
 export const KeyChainConfigFileSchema = z.union([
     z.strictObject({
-        $schema: z.literal(
-            "https://eudiplo.dev/schemas/v3/KeyChainConfigFile.schema.json",
-        ),
+        $schema: z.literal(schemaUrl("KeyChain")),
         metadata: ConfigDocumentMetadataSchema,
         spec: PortableKeyChainSpecSchema,
     }),

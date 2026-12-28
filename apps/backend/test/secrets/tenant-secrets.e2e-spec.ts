@@ -713,7 +713,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                 entry.$schema.includes("/AttributeProvider") &&
                 entry.spec.id === "exported",
         );
-        expect(document.$schema).toContain("/v2/");
+        expect(document.$schema).toContain("/v3/");
         expect(document.spec.auth.config.value).toEqual({
             secretRef: "export-key",
         });
@@ -730,14 +730,14 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                 entry.$schema.includes("/WebhookEndpoint") &&
                 entry.spec.id === "exported-hook",
         );
-        expect(hook.$schema).toContain("/v3/");
+        expect(hook.$schema).toContain("/v4/");
         expect(hook.spec.auth.config.value).toEqual({
             secretRef: "export-key",
         });
         const issuance = bundle.documents.find((entry: { $schema: string }) =>
             entry.$schema.includes("/IssuanceConfig"),
         );
-        expect(issuance.$schema).toContain("/v11/");
+        expect(issuance.$schema).toContain("/v12/");
         expect(
             issuance.spec.authorizationServers[0].upstream.clientSecret,
         ).toEqual({ secretRef: "export-key" });
@@ -1134,7 +1134,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
 
         test("exports a stored secret without the value, as a variable to set", () => {
             const secret = of("Secret", "bundle-key");
-            expect(secret.$schema).toContain("/v1/");
+            expect(secret.$schema).toContain("/v2/");
             expect(secret.spec).toEqual({
                 id: "bundle-key",
                 description: null,

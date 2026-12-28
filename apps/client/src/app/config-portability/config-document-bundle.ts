@@ -57,7 +57,7 @@ export async function singleDocumentBundle(
   document: ConfigDocumentFile,
   tenant: string
 ): Promise<ConfigBundle> {
-  const file = /^https:\/\/eudiplo\.dev\/schemas\/v[1-9]\d*\/([A-Za-z]+)\.schema\.json$/.exec(
+  const file = /^https:\/\/eudiplo\.(?:com|dev)\/schemas\/v[1-9]\d*\/([A-Za-z]+)\.schema\.json$/.exec(
     document.$schema
   )?.[1];
   if (file === 'RegistrarConfigFile') {

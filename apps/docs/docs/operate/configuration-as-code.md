@@ -280,8 +280,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx @eudiplo/cli@11 config validate tenants ./config --secret-policy ./secret-policy.json
-      - run: npx @eudiplo/cli@11 config upgrade ./config --check
+      - run: npx @eudiplo/cli@12 config validate tenants ./config --secret-policy ./secret-policy.json
+      - run: npx @eudiplo/cli@12 config upgrade ./config --check
 ```
 
 `--secret-policy` takes a copy of the instance's secret policy file

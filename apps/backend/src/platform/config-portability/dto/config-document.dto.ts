@@ -20,7 +20,7 @@ export class ConfigDocumentDto {
         description:
             "Canonical schema URL; names the kind and the format version",
         example:
-            "https://eudiplo.dev/schemas/v4/CredentialConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json",
     })
     $schema!: string;
 

@@ -42,67 +42,87 @@ import {
 } from "./client-roles.js";
 
 export const CONFIG_FORMATS = {
-    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 6 },
-    Client: { slug: "client", file: "ClientConfigFile", version: 5 },
-    KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 3 },
-    KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
+    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 7 },
+    Client: { slug: "client", file: "ClientConfigFile", version: 6 },
+    KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 4 },
+    KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 6 },
     KeyChainDefaults: {
         slug: "key-chain-defaults",
         file: "KeyChainDefaultsConfigFile",
-        version: 2,
+        version: 3,
     },
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 11,
+        version: 12,
     },
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 13,
+        version: 14,
     },
     PresentationConfig: {
         slug: "presentation-config",
         file: "PresentationConfigFile",
-        version: 6,
+        version: 7,
     },
     AttributeProvider: {
         slug: "attribute-provider",
         file: "AttributeProviderConfigFile",
-        version: 2,
+        version: 3,
     },
     WebhookEndpoint: {
         slug: "webhook-endpoint",
         file: "WebhookEndpointConfigFile",
-        version: 3,
+        version: 4,
     },
-    TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 3 },
+    TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 4 },
     FederationTrustAnchor: {
         slug: "federation-trust-anchor",
         file: "FederationTrustAnchorConfigFile",
-        version: 1,
+        version: 2,
     },
     IssuancePolicy: {
         slug: "issuance-policy",
         file: "IssuancePolicyConfigFile",
-        version: 2,
+        version: 3,
     },
     StatusList: {
         slug: "status-list",
         file: "StatusListConfigFile",
-        version: 1,
+        version: 2,
     },
-    Secret: { slug: "secret", file: "SecretConfigFile", version: 1 },
+    Secret: { slug: "secret", file: "SecretConfigFile", version: 2 },
 } as const;
 export type ConfigResourceKind = keyof typeof CONFIG_FORMATS;
 export const CONFIG_RESOURCE_KINDS = Object.keys(
     CONFIG_FORMATS,
 ) as ConfigResourceKind[];
 /**
- * An identifier in every configuration file and released snapshot, so it stays
- * on eudiplo.dev although the website moved to eudiplo.com.
+ * The last format version of each kind whose schema URL is on eudiplo.dev, the
+ * project's former domain. The URL is an identifier in configuration files and
+ * in released snapshots, so these versions keep it; every later version, and
+ * every kind that is not listed, is on eudiplo.com. Never change an entry.
  */
-export const SCHEMA_BASE = "https://eudiplo.dev/schemas/";
+const LAST_VERSION_ON_FORMER_DOMAIN: Partial<
+    Record<ConfigResourceKind, number>
+> = {
+    Tenant: 6,
+    Client: 5,
+    KmsConfig: 3,
+    KeyChain: 5,
+    KeyChainDefaults: 2,
+    IssuanceConfig: 11,
+    CredentialConfig: 13,
+    PresentationConfig: 6,
+    AttributeProvider: 2,
+    WebhookEndpoint: 3,
+    TrustList: 3,
+    FederationTrustAnchor: 1,
+    IssuancePolicy: 2,
+    StatusList: 1,
+    Secret: 1,
+};
 interface ConfigMetadata {
     generation?: number;
     ownership?: "unmanaged" | "file-managed";
@@ -1212,6 +1232,24 @@ function hasText(value: unknown): value is string {
     return typeof value === "string" && value.trim() !== "";
 }
 
+/**
+ * The first version of each kind on eudiplo.com. Only the schema URL changes:
+ * every spec of the version before is valid and stays as it is.
+ */
+const schemaDomainSteps: readonly ConfigMigration[] = CONFIG_RESOURCE_KINDS.flatMap(
+    (kind) => {
+        const from = LAST_VERSION_ON_FORMER_DOMAIN[kind];
+        if (from === undefined) return [];
+        return {
+            id: `${CONFIG_FORMATS[kind].slug}-v${from + 1}-schema-domain`,
+            kind,
+            from,
+            to: from + 1,
+            migrate: (spec: Record<string, unknown>) => ({ spec }),
+        };
+    },
+);
+
 // The first published format is v1. Register one step per later version.
 const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     {
@@ -1652,6 +1690,7 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     presentationConfigV5ToV6,
     trustListV1ToV2,
     trustListV2ToV3,
+    ...schemaDomainSteps,
 ];
 export function schemaUrl(
     kind: ConfigResourceKind,
@@ -1659,7 +1698,11 @@ export function schemaUrl(
 ): string {
     if (!Number.isSafeInteger(version) || version < 1)
         throw new Error("Invalid config version");
-    return `${SCHEMA_BASE}v${version}/${CONFIG_FORMATS[kind].file}.schema.json`;
+    const site =
+        version <= (LAST_VERSION_ON_FORMER_DOMAIN[kind] ?? 0)
+            ? "https://eudiplo.dev"
+            : "https://eudiplo.com";
+    return `${site}/schemas/v${version}/${CONFIG_FORMATS[kind].file}.schema.json`;
 }
 function object(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === "object" && !Array.isArray(value);
@@ -1770,7 +1813,7 @@ export function isRetiredConfigIssue(issue: ConfigMigrationIssue): boolean {
 }
 
 const SCHEMA_URL_PATTERN =
-    /^https:\/\/eudiplo\.dev\/schemas\/v([1-9][0-9]*)\/([A-Za-z]+)\.schema\.json$/;
+    /^https:\/\/eudiplo\.(?:com|dev)\/schemas\/v([1-9][0-9]*)\/([A-Za-z]+)\.schema\.json$/;
 
 export function isConfigDocument(value: unknown): value is ConfigFile {
     return object(value) && "$schema" in value;
@@ -1791,6 +1834,11 @@ export function resolveConfigIdentity(input: { $schema?: unknown }): {
     if (identity.version > CONFIG_FORMATS[identity.kind].version)
         throw new Error(
             `${identity.kind} version ${identity.version} is newer than supported version ${CONFIG_FORMATS[identity.kind].version}`,
+        );
+    const canonical = schemaUrl(identity.kind, identity.version);
+    if (input.$schema !== canonical)
+        throw new Error(
+            `Unknown configuration schema: ${input.$schema}. ${identity.kind} version ${identity.version} is ${canonical}`,
         );
     return identity;
 }

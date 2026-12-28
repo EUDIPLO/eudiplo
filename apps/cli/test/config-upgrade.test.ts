@@ -281,7 +281,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v5/ClientConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v6/ClientConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });
@@ -343,7 +343,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${file}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("Client", 5));
+        expect(result.$schema).toBe(schemaUrl("Client"));
         expect(result.spec).toEqual({
             clientId: "shop",
             roles: ["issuance:offer"],
@@ -405,7 +405,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v6/PresentationConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v7/PresentationConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });
@@ -434,11 +434,11 @@ describe("config upgrade", () => {
         );
         await expect(access(`${source}.upgraded.json`)).rejects.toThrow();
 
-        // The decision: a v6 file that opts in is current.
+        // The decision: a file that opts in is current.
         await writeFile(
             source,
             JSON.stringify({
-                $schema: schemaUrl("PresentationConfig", 6),
+                $schema: schemaUrl("PresentationConfig"),
                 spec: {
                     id: "age",
                     allowUntrustedIssuers: true,
@@ -474,9 +474,12 @@ describe("config upgrade", () => {
                 },
             }),
         );
-        expect(
-            await runCli(["config", "upgrade", current, "--check"], context),
-        ).toBe(0);
+        expect(await runCli(["config", "upgrade", current], context)).toBe(0);
+        const upgraded = JSON.parse(
+            await readFile(`${current}.upgraded.json`, "utf8"),
+        );
+        expect(upgraded.$schema).toBe(schemaUrl("PresentationConfig"));
+        expect(upgraded.spec.allowOverasking).toBe(true);
 
         const source = join(cwd, "age.json");
         const spec = {
@@ -495,7 +498,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("PresentationConfig", 6));
+        expect(result.$schema).toBe(schemaUrl("PresentationConfig"));
         expect(result.spec).toEqual(spec);
         expect(result.spec).not.toHaveProperty("allowOverasking");
     });
@@ -542,7 +545,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 11));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig"));
         expect(result.spec).toEqual(valid);
     });
 
@@ -669,7 +672,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,7 +709,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
     });
 
@@ -736,7 +739,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(result.spec).toEqual(spec({ type: "string", format: "byte" }));
         expect(
             await runCli(["config", "upgrade", upgraded, "--check"], context),
@@ -855,12 +858,12 @@ describe("config upgrade", () => {
                 await readFile(join(`${source}.upgraded`, "kms.json"), "utf8"),
             );
             expect(result.$schema).toBe(
-                "https://eudiplo.dev/schemas/v3/KmsConfigFile.schema.json",
+                "https://eudiplo.com/schemas/v4/KmsConfigFile.schema.json",
             );
             expect(result.spec).toEqual(spec);
         },
     );
-    it("upgrades a v1 webhook endpoint file to v3 and wraps a bare one with events as v2, then v3", async () => {
+    it("upgrades a v1 webhook endpoint file and a bare one with events to the current version", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "webhook-folder");
         await mkdir(join(source, "webhook-endpoints"), { recursive: true });
@@ -906,16 +909,16 @@ describe("config upgrade", () => {
                     "utf8",
                 ),
             );
-        const v3Url =
-            "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json";
+        const currentUrl =
+            "https://eudiplo.com/schemas/v4/WebhookEndpointConfigFile.schema.json";
         const orders = await read("orders.json");
-        expect(orders.$schema).toBe(v3Url);
+        expect(orders.$schema).toBe(currentUrl);
         expect(orders.spec).toEqual(v1);
         const sessions = await read("sessions.json");
-        expect(sessions.$schema).toBe(v3Url);
+        expect(sessions.$schema).toBe(currentUrl);
         expect(sessions.spec).toEqual(bare);
     });
-    it("upgrades a v1 attribute provider file to v2 and wraps bare files that name a secret as the first version that allows it", async () => {
+    it("upgrades a v1 attribute provider file and wraps bare files that name a secret as the first version that allows it", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "secret-ref-folder");
         await mkdir(join(source, "attribute-providers"), { recursive: true });
@@ -987,20 +990,20 @@ describe("config upgrade", () => {
             );
         const issuance = await read("issuance", "issuance.json");
         expect(issuance.$schema).toBe(
-            "https://eudiplo.dev/schemas/v11/IssuanceConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v12/IssuanceConfigFile.schema.json",
         );
         expect(issuance.spec).toEqual(bareIssuance);
-        const providerV2 =
-            "https://eudiplo.dev/schemas/v2/AttributeProviderConfigFile.schema.json";
+        const providerUrl =
+            "https://eudiplo.com/schemas/v3/AttributeProviderConfigFile.schema.json";
         const crm = await read("attribute-providers", "crm.json");
-        expect(crm.$schema).toBe(providerV2);
+        expect(crm.$schema).toBe(providerUrl);
         expect(crm.spec).toEqual(v1);
         const members = await read("attribute-providers", "members.json");
-        expect(members.$schema).toBe(providerV2);
+        expect(members.$schema).toBe(providerUrl);
         expect(members.spec).toEqual(bareProvider);
         const orders = await read("webhook-endpoints", "orders.json");
         expect(orders.$schema).toBe(
-            "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v4/WebhookEndpointConfigFile.schema.json",
         );
         expect(orders.spec).toEqual(bareEndpoint);
     });
@@ -1043,7 +1046,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(upgraded.spec).toEqual(bare);
     });
     it("wraps a bare credential configuration that revokes with the wallet attestation alone as v13", async () => {
@@ -1084,7 +1087,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(upgraded.spec).toEqual(bare);
     });
     it("wraps a bare credential configuration with disabled as v10", async () => {
@@ -1124,7 +1127,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {
@@ -1241,7 +1244,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result).toEqual({
-            $schema: schemaUrl("TrustList", 3),
+            $schema: schemaUrl("TrustList"),
             metadata: { generation: 1 },
             spec,
         });
@@ -1457,7 +1460,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(join(cwd, "age.json.upgraded.json"), "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("PresentationConfig", 6));
+        expect(result.$schema).toBe(schemaUrl("PresentationConfig"));
         expect(result.spec.registration_cert).toEqual({
             purpose,
             privacy_policy: "https://verifier.example/privacy",
@@ -1494,7 +1497,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(join(cwd, "issuance.json.upgraded.json"), "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 11));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig"));
         expect(result.spec.registrationCertificate).toEqual({ enabled: true });
         expect(output.stderr).toContain(
             "warning ISSUER_REGISTRATION_CERTIFICATE_NOT_GENERATED",
@@ -1519,7 +1522,7 @@ describe("config upgrade", () => {
             await readFile(join(`${source}.upgraded`, "info.json"), "utf8"),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v7/TenantConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });
@@ -1553,7 +1556,7 @@ describe("config upgrade", () => {
                 await readFile(join(`${source}.upgraded`, "info.json"), "utf8"),
             );
             expect(result.$schema).toBe(
-                "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json",
+                "https://eudiplo.com/schemas/v7/TenantConfigFile.schema.json",
             );
             expect(result.spec).toEqual({ name: "Example" });
             expect(output.stderr).toContain(
@@ -1579,7 +1582,7 @@ describe("config upgrade", () => {
         );
         expect(result).toEqual({
             $schema:
-                "https://eudiplo.dev/schemas/v2/KeyChainDefaultsConfigFile.schema.json",
+                "https://eudiplo.com/schemas/v3/KeyChainDefaultsConfigFile.schema.json",
             metadata: { generation: 1 },
             spec: { access: "access" },
         });
@@ -1800,7 +1803,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 11));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig"));
         expect(result.spec).toEqual({ authorizationServers });
     });
     it("reads a bare authorization server key chain export as KeyChain v4", async () => {
@@ -1829,7 +1832,7 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 5),
+            $schema: schemaUrl("KeyChain"),
             spec: { usageType: "authorizationServer", type: "standalone" },
         });
     });
@@ -1861,7 +1864,7 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 5),
+            $schema: schemaUrl("KeyChain"),
             spec: {
                 usageType: "attestation",
                 credentialHeaders: { x5u: true, thumbprint: true },
@@ -1891,7 +1894,7 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 5),
+            $schema: schemaUrl("KeyChain"),
             spec: { usageType: "federation", type: "standalone" },
         });
     });

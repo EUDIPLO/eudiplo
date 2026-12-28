@@ -53,7 +53,7 @@ Create these four files in `config/membership-files/`.
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v3/ClientConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v6/ClientConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "clientId": "membership-files-admin",
@@ -70,7 +70,7 @@ Create these four files in `config/membership-files/`.
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v4/KeyChainConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v6/KeyChainConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "id": "membership-signing",
@@ -87,7 +87,7 @@ Create these four files in `config/membership-files/`.
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v7/IssuanceConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v12/IssuanceConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "authorizationServers": [{ "id": "issuer-built-in", "type": "built-in" }],
@@ -101,7 +101,7 @@ Create these four files in `config/membership-files/`.
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v4/CredentialConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "id": "membership",
@@ -207,11 +207,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx @eudiplo/cli@11 config validate tenants ./config
-      - run: npx @eudiplo/cli@11 config upgrade ./config --check
+      - run: npx @eudiplo/cli@12 config validate tenants ./config
+      - run: npx @eudiplo/cli@12 config upgrade ./config --check
 ```
 
-Use the CLI major version that matches your backend: 10.x and 11.0 read `$${` in `config plan` and `config import` differently ([Escaped placeholder text](../upgrade/10.x-to-11.0.md#operators-and-integrators-exports-write-placeholder-text-in-an-escaped-form)). The job needs no secret: the validator does not read secret references, and the real secret stays on the instance ([Validate in CI](../operate/configuration-as-code.md#validate-in-ci)). The backend runs a few checks that the schemas cannot express, so an import can still fail on a folder that passed (see [Troubleshooting](#troubleshooting)). The upgrade check also fails when a newer 11.x CLI raises a format version; upgrade the files only once the instance runs that release too ([Upgrade old files](../operate/configuration-as-code.md#upgrade-old-files)).
+Use the CLI major version that matches your backend: 10.x and 11.0 read `$${` in `config plan` and `config import` differently ([Escaped placeholder text](../upgrade/10.x-to-11.0.md#operators-and-integrators-exports-write-placeholder-text-in-an-escaped-form)). The job needs no secret: the validator does not read secret references, and the real secret stays on the instance ([Validate in CI](../operate/configuration-as-code.md#validate-in-ci)). The backend runs a few checks that the schemas cannot express, so an import can still fail on a folder that passed (see [Troubleshooting](#troubleshooting)). The upgrade check also fails when a newer 12.x CLI raises a format version; upgrade the files only once the instance runs that release too ([Upgrade old files](../operate/configuration-as-code.md#upgrade-old-files)).
 
 **Checkpoint:** the job's commands pass locally without the real secret, and on GitHub the workflow passes:
 

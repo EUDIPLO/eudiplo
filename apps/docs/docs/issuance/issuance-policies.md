@@ -119,7 +119,7 @@ Policies are part of the configuration format as the kind `IssuancePolicy` (fold
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v2/IssuancePolicyConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v3/IssuancePolicyConfigFile.schema.json",
   "spec": {
     "id": "qeaa",
     "oid": "1.3.6.1.4.1.99999.1.1",

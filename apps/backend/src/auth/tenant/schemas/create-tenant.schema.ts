@@ -1,4 +1,4 @@
-import { TENANT_ID_PATTERN } from "@eudiplo/config-format/config-format.js";
+import { schemaUrl, TENANT_ID_PATTERN } from "@eudiplo/config-format/config-format.js";
 import { z } from "zod";
 import { allRoles } from "../../roles/role.enum.js";
 import { SessionStorageConfigSchema } from "./session-storage-config.schema.js";
@@ -67,9 +67,7 @@ const TenantConfigMetadataSchema = z
 
 export const TenantConfigFileSchema = z.union([
     z.strictObject({
-        $schema: z.literal(
-            "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json",
-        ),
+        $schema: z.literal(schemaUrl("Tenant")),
         metadata: TenantConfigMetadataSchema,
         spec: ImportTenantSchema,
     }),

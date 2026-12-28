@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   CONFIG_FORMATS,
-  SCHEMA_BASE,
+  schemaUrl,
 } from "../packages/eudiplo-config-format/src/config-format.js";
 
 // Explicit, additive publication step. Existing snapshots are never overwritten.
@@ -16,24 +16,25 @@ const requestedKind = process.argv
 if (requestedKind && !Object.hasOwn(CONFIG_FORMATS, requestedKind))
   throw new Error(`Unknown resource kind: ${requestedKind}`);
 const pending = new Map<string, string>();
-async function collect(name: string, version: number, envelope = false) {
+async function collect(name: string, version: number, id?: string) {
   const path = `v${version}/${name}.schema.json`;
   if (pending.has(path)) return;
   const schema = JSON.parse(
     await readFile(resolve(root, "schemas", `${name}.schema.json`), "utf8"),
   );
-  const output = envelope
+  // Only a resource envelope is published; its dependencies are bundled below.
+  const output = id
     ? {
         $schema: schema.$schema,
-        $id: `${SCHEMA_BASE}${path}`,
+        $id: id,
         title: name,
         ...schema.oneOf.find(
           (entry: any) =>
             entry.properties?.$schema && !entry.properties?.apiVersion,
         ),
       }
-    : { ...schema, $id: `${SCHEMA_BASE}${path}` };
-  if (envelope && !output.properties)
+    : schema;
+  if (id && !output.properties)
     throw new Error(`No canonical envelope in ${name}`);
   pending.set(path, `${JSON.stringify(output, null, 2)}\n`);
   const refs = new Set<string>();
@@ -53,7 +54,7 @@ async function collect(name: string, version: number, envelope = false) {
 }
 for (const [kind, format] of Object.entries(CONFIG_FORMATS)) {
   if (requestedKind && kind !== requestedKind) continue;
-  await collect(format.file, format.version, true);
+  await collect(format.file, format.version, schemaUrl(kind as keyof typeof CONFIG_FORMATS));
 }
 // Bundle dependencies per resource. Shared DTO filenames must not couple the
 // independent version histories of two different configuration resource types.

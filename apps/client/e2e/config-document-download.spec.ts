@@ -102,7 +102,7 @@ test('downloads a webhook endpoint as a document that imports unchanged', async 
   expect(download.suggestedFilename()).toBe('notification.json');
   const document = JSON.parse(await readFile(await download.path(), 'utf8')) as ConfigDocument;
   expect(document.$schema).toMatch(
-    /^https:\/\/eudiplo\.dev\/schemas\/v\d+\/WebhookEndpointConfigFile\.schema\.json$/
+    /^https:\/\/eudiplo\.com\/schemas\/v\d+\/WebhookEndpointConfigFile\.schema\.json$/
   );
   expect(document.spec).toMatchObject({
     id: 'notification',

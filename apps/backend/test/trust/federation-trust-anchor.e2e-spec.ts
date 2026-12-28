@@ -84,7 +84,7 @@ describe("Federation trust anchors", () => {
             .expect((res) =>
                 expect(res.body).toMatchObject({
                     $schema:
-                        "https://eudiplo.dev/schemas/v1/FederationTrustAnchorConfigFile.schema.json",
+                        "https://eudiplo.com/schemas/v2/FederationTrustAnchorConfigFile.schema.json",
                     spec: {
                         id: "crud-ta",
                         entityId: anchor.entityId,

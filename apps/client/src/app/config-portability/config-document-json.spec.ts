@@ -51,6 +51,16 @@ describe('readConfigDocument', () => {
     expect(reading?.problem).toContain('Settings > Config Portability');
   });
 
+  it('names the right schema URL when only the domain was replaced', () => {
+    const former = schemaUrl(kind, 6);
+    const reading = readConfigDocument(
+      document({ id: 'pid' }, former.replace('eudiplo.dev', 'eudiplo.com')),
+      { kind }
+    );
+
+    expect(reading?.problem).toContain(`version 6 is ${former}`);
+  });
+
   it('sends a caller who may not import files to a tenant administrator', () => {
     const older = document({ id: 'pid' }, schemaUrl(kind, CONFIG_FORMATS[kind].version - 1));
 

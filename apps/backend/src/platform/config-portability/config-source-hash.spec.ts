@@ -65,6 +65,22 @@ describe("documents applied as they are", () => {
             ).toBe(true);
     });
 
+    it("recognizes documents that 11.x applied under their eudiplo.dev schema URL", () => {
+        for (const [document, $schema] of [
+            [keyChain, "https://eudiplo.dev/schemas/v5/KeyChainConfigFile.schema.json"],
+            [client("!generate"), "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json"],
+        ] as const) {
+            expect(document.$schema).toMatch(/^https:\/\/eudiplo\.com\//);
+            expect(
+                documentAppliedAsIs(
+                    document,
+                    applied({ ...document, $schema }),
+                    "folder:/config/demo",
+                ),
+            ).toBe(true);
+        }
+    });
+
     it("compares other documents, ownership and sources", () => {
         const withSecret = client("app-secret");
         expect(

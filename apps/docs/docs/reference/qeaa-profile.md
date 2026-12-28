@@ -70,7 +70,7 @@ A policy and two credential configurations for one QEAA type, in the [configurat
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v2/IssuancePolicyConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v3/IssuancePolicyConfigFile.schema.json",
   "spec": {
     "id": "qeaa",
     "oid": "1.3.6.1.4.1.99999.1.1",
@@ -88,7 +88,7 @@ A policy and two credential configurations for one QEAA type, in the [configurat
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v10/CredentialConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json",
   "spec": {
     "id": "membership-qeaa",
     "description": "Membership as a qualified attestation (SD-JWT VC)",
@@ -139,7 +139,7 @@ A policy and two credential configurations for one QEAA type, in the [configurat
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v10/CredentialConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json",
   "spec": {
     "id": "membership-qeaa-mdoc",
     "description": "Membership as a qualified attestation (mdoc)",

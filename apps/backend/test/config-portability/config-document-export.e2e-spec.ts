@@ -342,7 +342,7 @@ describe("single-resource configuration documents", () => {
             "WebhookEndpoint",
             "notification",
         ).expect(200);
-        expect(exported.body.$schema).toBe(schemaUrl("WebhookEndpoint", 3));
+        expect(exported.body.$schema).toBe(schemaUrl("WebhookEndpoint"));
         expect(exported.body.spec.events).toEqual([
             "presentation.result",
             "session.fetched",

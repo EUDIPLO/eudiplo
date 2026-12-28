@@ -20062,7 +20062,7 @@ export const ConfigDocumentDtoSchema = {
         $schema: {
             type: 'string',
             description: 'Canonical schema URL; names the kind and the format version',
-            example: 'https://eudiplo.dev/schemas/v4/CredentialConfigFile.schema.json'
+            example: 'https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json'
         },
         metadata: {
             $ref: '#/components/schemas/ConfigDocumentMetadataDto'

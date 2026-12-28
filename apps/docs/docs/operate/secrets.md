@@ -224,7 +224,7 @@ and at the first push; a secret the tenant already has is checked at once.
 
 ```json
 {
-    "$schema": "https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json",
+    "$schema": "https://eudiplo.com/schemas/v2/SecretConfigFile.schema.json",
     "spec": {
         "id": "crm-token",
         "uses": ["AttributeProvider:auth.config.value"],

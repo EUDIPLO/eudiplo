@@ -158,7 +158,7 @@ echo "EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY=$WEBHOOK_KEY" >> .eudiplo.env
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v2/SecretConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "id": "membership-webhook-key",
@@ -174,7 +174,7 @@ echo "EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY=$WEBHOOK_KEY" >> .eudiplo.env
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v4/WebhookEndpointConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "id": "membership-secret",

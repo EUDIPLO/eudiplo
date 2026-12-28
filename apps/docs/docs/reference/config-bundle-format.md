@@ -14,7 +14,7 @@ Every portable resource is one JSON document:
 
 ```json
 {
-    "$schema": "https://eudiplo.dev/schemas/v4/PresentationConfigFile.schema.json",
+    "$schema": "https://eudiplo.com/schemas/v7/PresentationConfigFile.schema.json",
     "metadata": { "generation": 3, "ownership": "file-managed" },
     "spec": { "id": "age-check" }
 }
@@ -62,30 +62,35 @@ Bundles and single documents sent to the API always need the envelope.
 
 ## Resource types and versions
 
-The URL is `https://eudiplo.dev/schemas/v<version>/<File>.schema.json`. It is an
-identifier and stays on eudiplo.dev, although the website and this documentation
-moved to eudiplo.com; the same path on eudiplo.com is rejected.
+The URL is `https://eudiplo.com/schemas/v<version>/<File>.schema.json`. It is an
+identifier: every version has exactly one URL, and the same path on another host
+is rejected.
+
+EUDIPLO 12.0 moved the URLs from eudiplo.dev, the project's former domain, to
+eudiplo.com. Each kind got a new version for this, the current one below, whose
+content is the same as that of the version before. All earlier versions keep
+`https://eudiplo.dev/schemas/…` and are still read.
 
 Older versions are migrated on import and by `eudiplo config upgrade`; a backend
 rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 6               | yes       |
-| `Client`             | `ClientConfigFile`            | 5               |           |
-| `KmsConfig`          | `KmsConfigFile`               | 3               | yes       |
-| `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
-| `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
-| `IssuanceConfig`     | `IssuanceConfigFile`          | 11              | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 13              |           |
-| `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
-| `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
-| `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 3               |           |
-| `TrustList`          | `TrustListConfigFile`         | 3               |           |
-| `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
-| `IssuancePolicy`     | `IssuancePolicyConfigFile`    | 2               |           |
-| `StatusList`         | `StatusListConfigFile`        | 1               |           |
-| `Secret`             | `SecretConfigFile`            | 1               |           |
+| `Tenant`             | `TenantConfigFile`            | 7               | yes       |
+| `Client`             | `ClientConfigFile`            | 6               |           |
+| `KmsConfig`          | `KmsConfigFile`               | 4               | yes       |
+| `KeyChain`           | `KeyChainConfigFile`          | 6               |           |
+| `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 3               | yes       |
+| `IssuanceConfig`     | `IssuanceConfigFile`          | 12              | yes       |
+| `CredentialConfig`   | `CredentialConfigFile`        | 14              |           |
+| `PresentationConfig` | `PresentationConfigFile`      | 7               |           |
+| `AttributeProvider`  | `AttributeProviderConfigFile` | 3               |           |
+| `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 4               |           |
+| `TrustList`          | `TrustListConfigFile`         | 4               |           |
+| `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 2         |           |
+| `IssuancePolicy`     | `IssuancePolicyConfigFile`    | 3               |           |
+| `StatusList`         | `StatusListConfigFile`        | 2               |           |
+| `Secret`             | `SecretConfigFile`            | 2               |           |
 
 IssuanceConfig v2 and PresentationConfig v2 and v3 were introduced with EUDIPLO
 9.0; 8.x cannot read them:
