@@ -60,11 +60,25 @@ export async function runInstanceAdd(
 
 export function runInstanceList(
     config: CliConfig,
+    parsed: ParsedArgs,
     context: CommandContext,
 ): number {
     const instances = Object.entries(config.instances).sort(([left], [right]) =>
         left.localeCompare(right),
     );
+    if (readStringFlag(parsed.flags, "format") === "json") {
+        const report = {
+            defaultInstance: config.defaultInstance ?? null,
+            instances: instances.map(([name, instance]) => ({
+                name,
+                target: instance.target,
+                url: redactUrl(instance.url),
+            })),
+        };
+        context.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return 0;
+    }
+
     if (instances.length === 0) {
         context.stdout.write("No configured instances.\n");
         return 0;

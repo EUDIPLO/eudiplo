@@ -58,6 +58,195 @@ describe("eudiplo instance lifecycle", () => {
             );
         });
 
+        it("prints the sorted registry as JSON without additional config fields", async () => {
+            const { context, output, configPath } = await createContext({
+                defaultInstance: "staging",
+                instances: {
+                    production,
+                    staging,
+                    cred: {
+                        target: "external",
+                        url: "https://admin:s3cret@cred.example.com",
+                        clientUrl: "https://token@client.example.com",
+                    },
+                    local: { target: "compose", url: "http://localhost:3000" },
+                },
+            });
+            const before = await readFile(configPath, "utf8");
+            expect(
+                await runCli(["instance", "list", "--format", "json"], context),
+            ).toBe(0);
+            expect(output.stderr).toBe("");
+            expect(JSON.parse(output.stdout)).toEqual({
+                defaultInstance: "staging",
+                instances: [
+                    {
+                        name: "cred",
+                        target: "external",
+                        url: "https://***@cred.example.com/",
+                    },
+                    {
+                        name: "local",
+                        target: "compose",
+                        url: "http://localhost:3000",
+                    },
+                    {
+                        name: "production",
+                        target: "external",
+                        url: production.url,
+                    },
+                    { name: "staging", target: "external", url: staging.url },
+                ],
+            });
+            expect(output.stdout).not.toContain("admin");
+            expect(output.stdout).not.toContain("s3cret");
+            expect(output.stdout).not.toContain("client.example.com");
+            expect(await readFile(configPath, "utf8")).toBe(before);
+        });
+
+        it("gives the ls alias identical JSON", async () => {
+            const { context, output } = await createContext({
+                defaultInstance: "staging",
+                instances: { staging },
+            });
+            expect(
+                await runCli(["instance", "list", "--format", "json"], context),
+            ).toBe(0);
+            const list = output.stdout;
+            output.stdout = "";
+            expect(
+                await runCli(["instance", "ls", "--format", "json"], context),
+            ).toBe(0);
+            expect(output.stdout).toBe(list);
+            expect(output.stderr).toBe("");
+        });
+
+        it.each([undefined, { instances: {} }])(
+            "prints an empty JSON registry and preserves text",
+            async (config) => {
+                const { context, output, configPath } =
+                    await createContext(config);
+                expect(
+                    await runCli(
+                        ["instance", "list", "--format", "json"],
+                        context,
+                    ),
+                ).toBe(0);
+                expect(JSON.parse(output.stdout)).toEqual({
+                    defaultInstance: null,
+                    instances: [],
+                });
+                expect(output.stderr).toBe("");
+                output.stdout = "";
+                expect(await runCli(["instance", "ls"], context)).toBe(0);
+                expect(output.stdout).toBe("No configured instances.\n");
+                if (config === undefined)
+                    await expect(stat(configPath)).rejects.toMatchObject({
+                        code: "ENOENT",
+                    });
+            },
+        );
+
+        it("reports an unset default as null even when instances exist", async () => {
+            const { context, output } = await createContext({
+                instances: { production },
+            });
+            expect(
+                await runCli(["instance", "list", "--format", "json"], context),
+            ).toBe(0);
+            expect(JSON.parse(output.stdout)).toEqual({
+                defaultInstance: null,
+                instances: [
+                    {
+                        name: "production",
+                        target: "external",
+                        url: production.url,
+                    },
+                ],
+            });
+            expect(output.stderr).toBe("");
+        });
+
+        it("preserves explicit text output byte for byte", async () => {
+            const { context, output } = await createContext({
+                defaultInstance: "staging",
+                instances: { staging, production },
+            });
+            expect(await runCli(["instance", "list"], context)).toBe(0);
+            const text = output.stdout;
+            output.stdout = "";
+            expect(
+                await runCli(["instance", "ls", "--format", "text"], context),
+            ).toBe(0);
+            expect(output.stdout).toBe(text);
+            expect(output.stderr).toBe("");
+        });
+
+        it("rejects unknown formats without loading an invalid config", async () => {
+            const { context, output } = await createContext({
+                instances: { broken: { target: "external", url: "not-a-url" } },
+            });
+            expect(
+                await runCli(["instance", "ls", "--format", "yaml"], context),
+            ).toBe(1);
+            expect(output.stdout).toBe("");
+            expect(output.stderr).toContain("Allowed choices are text, json.");
+            expect(output.stderr).not.toContain("absolute HTTP");
+        });
+
+        it("shows format choices and default without loading the config", async () => {
+            const { context, output } = await createContext({
+                instances: { broken: { target: "external", url: "not-a-url" } },
+            });
+            expect(await runCli(["instance", "list", "--help"], context)).toBe(
+                0,
+            );
+            expect(output.stdout).toContain("--format <text|json>");
+            expect(output.stdout).toContain('default: "text"');
+            expect(output.stderr).toBe("");
+        });
+
+        it("keeps configuration errors and exit codes unchanged for JSON", async () => {
+            const { context, output } = await createContext({
+                instances: { broken: { target: "external", url: "not-a-url" } },
+            });
+            expect(await runCli(["instance", "list"], context)).toBe(1);
+            const error = output.stderr;
+            expect(output.stdout).toBe("");
+            expect(error).not.toBe("");
+            output.stderr = "";
+            expect(
+                await runCli(["instance", "list", "--format", "json"], context),
+            ).toBe(1);
+            expect(output.stdout).toBe("");
+            expect(output.stderr).toBe(error);
+        });
+
+        it("keeps an instance named __proto__ in JSON", async () => {
+            const { context, output } = await createContext();
+            expect(
+                await runCli(
+                    ["instance", "add", "__proto__", "--url", production.url],
+                    context,
+                ),
+            ).toBe(0);
+            output.stdout = "";
+            expect(
+                await runCli(["instance", "ls", "--format", "json"], context),
+            ).toBe(0);
+            expect(JSON.parse(output.stdout)).toEqual({
+                defaultInstance: "__proto__",
+                instances: [
+                    {
+                        name: "__proto__",
+                        target: "external",
+                        url: production.url,
+                    },
+                ],
+            });
+            expect(output.stderr).toBe("");
+        });
+
         it("never prints credentials embedded in URLs", async () => {
             const { context, output } = await createContext({
                 defaultInstance: "production",
