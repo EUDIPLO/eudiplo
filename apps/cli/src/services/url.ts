@@ -57,5 +57,6 @@ export function stripUserInfo(url: URL): URL {
  */
 export function describeRequestError(error: unknown, url: URL): string {
     const message = error instanceof Error ? error.message : String(error);
-    return message.replaceAll(url.href, redactUrl(url.href));
+    // A function, so that `$&` in the URL is not read as a replacement pattern.
+    return message.replaceAll(url.href, () => redactUrl(url.href));
 }

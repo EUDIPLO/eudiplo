@@ -85,7 +85,7 @@ describe("config export --output <dir>/", () => {
     it("writes the tenant folder layout, named by resource ID", async () => {
         expect(await exportTo("acme/")).toBe(0);
 
-        expect(vi.mocked(context.fetch).mock.calls[0][0]).toBe(
+        expect(String(vi.mocked(context.fetch).mock.calls[0][0])).toBe(
             "https://example.test/api/config-bundles/export?format=zip",
         );
         expect(await tree(join(cwd, "acme"))).toEqual([
@@ -240,7 +240,7 @@ describe("config export --output <dir>/", () => {
         );
 
         await exportTo("acme.json");
-        expect(vi.mocked(context.fetch).mock.calls[1][0]).toBe(
+        expect(String(vi.mocked(context.fetch).mock.calls[1][0])).toBe(
             "https://example.test/api/config-bundles/export?format=json",
         );
         expect(

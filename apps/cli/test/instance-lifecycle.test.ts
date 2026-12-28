@@ -969,6 +969,11 @@ describe("CLI config writes", () => {
             "Request cannot be constructed from a URL that includes credentials: https://***@api.example.com/api/health",
         );
         expect(describeRequestError("offline", url)).toBe("offline");
+        // `$&` in the path is text, not a pattern for the matched URL.
+        const special = new URL("https://user:secret@api.example.com/$&/x");
+        expect(describeRequestError(special.href, special)).toBe(
+            "https://***@api.example.com/$&/x",
+        );
     });
 });
 

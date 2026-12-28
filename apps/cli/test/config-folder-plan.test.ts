@@ -139,7 +139,7 @@ describe("config plan / import with a tenant folder", () => {
 
         expect(code).toBe(0);
         const [url, init] = bundleCalls(context)[0];
-        expect(url).toBe(
+        expect(String(url)).toBe(
             "https://example.test/api/config-bundles/plan/archive?mode=upsert",
         );
         const bundle = await sentBundle(init);
@@ -196,7 +196,7 @@ describe("config plan / import with a tenant folder", () => {
         }
 
         const calls = bundleCalls(context);
-        expect(calls[1][0]).toBe(
+        expect(String(calls[1][0])).toBe(
             `https://example.test/api/config-bundles/import/archive?mode=upsert&planFingerprint=${fingerprint}`,
         );
         // Equal bytes, not only equal content: the codec pins the ZIP time.

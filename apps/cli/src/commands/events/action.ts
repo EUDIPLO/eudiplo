@@ -13,6 +13,7 @@ import {
 } from "@eudiplo/config-format/event-checkpoint.js";
 import { verifyEventExport } from "@eudiplo/config-format/event-register.js";
 import { readStringFlag } from "../../options.js";
+import { requestInstance } from "../../services/instance-request.js";
 import { resolveInstance } from "../../services/instance-selection.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../types.js";
 import { printable } from "../shared.js";
@@ -44,7 +45,7 @@ export async function runEventsExport(
         const value = readStringFlag(parsed.flags, name);
         if (value) url.searchParams.set(name, value);
     }
-    const response = await context.fetch(url, {
+    const response = await requestInstance(context, url, {
         headers: { authorization: `Bearer ${token}` },
     });
     if (!response.ok)
