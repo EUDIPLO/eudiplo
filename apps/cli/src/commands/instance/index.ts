@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import type { CommandContext } from "../../types.js";
 import { loadCliState, parsedArgs, type SetExitCode } from "../shared.js";
 import {
@@ -22,9 +22,20 @@ export function createInstanceCommand(
         .command("list")
         .alias("ls")
         .description("List configured EUDIPLO instances")
-        .action(async () => {
+        .addOption(
+            new Option("--format <text|json>", "output format")
+                .choices(["text", "json"])
+                .default("text"),
+        )
+        .action(async (options) => {
             const { config } = await loadCliState(context);
-            setExitCode(runInstanceList(config, context));
+            setExitCode(
+                runInstanceList(
+                    config,
+                    parsedArgs("instance", "list", [], options),
+                    context,
+                ),
+            );
         });
     instance
         .command("show [name]")

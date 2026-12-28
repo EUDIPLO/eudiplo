@@ -1,4 +1,4 @@
-import { redactUrl } from "../../../services/url.js";
+import { instanceSummary } from "../../../services/instance-summary.js";
 import type { CliConfig } from "../../../types.js";
 import type { TenantValidationResult, ValidationIssue } from "./types.js";
 
@@ -21,11 +21,9 @@ export function buildCliConfigJsonReport(
         valid: true,
         configPath,
         defaultInstance: config.defaultInstance ?? null,
-        instances: Object.entries(config.instances).map(([name, instance]) => ({
-            name,
-            target: instance.target,
-            url: redactUrl(instance.url),
-        })),
+        instances: Object.entries(config.instances).map(([name, instance]) =>
+            instanceSummary(name, instance),
+        ),
     };
 }
 

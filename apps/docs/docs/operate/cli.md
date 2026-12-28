@@ -107,6 +107,13 @@ its output masks them as `https://***@host/` (`open` leaves them out of the
 browser launch; `open --print`, and `open` outside a terminal, print the URL
 as configured).
 
+`eudiplo instance list` (alias `ls`) uses text by default. With
+`--format json`, stdout contains `defaultInstance` (`null` if unset) and
+`instances`, an array containing `name`, `target` and masked `url` for each
+instance, sorted by name as in the text output. An empty registry returns an
+empty array and exit code 0. If the configuration cannot be loaded, the reason
+goes to stderr, stdout stays empty and the exit code is 1.
+
 `eudiplo config validate` checks the instance file. For scripts, add
 `--format json`: it prints `valid`, `configPath`, `defaultInstance` (`null` if
 unset) and `instances` with the `name`, `target` and masked `url` of each. An

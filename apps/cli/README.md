@@ -75,6 +75,21 @@ pnpm remove @eudiplo/cli
 The CLI stores instance metadata in `~/.eudiplo/config.json` by default. Remove
 `~/.eudiplo` only if you also want to delete local CLI instance registrations.
 
+## List Instances
+
+`eudiplo instance list` (alias `ls`) lists configured instances in name order.
+Text is the default output format. For scripts, use:
+
+```bash
+eudiplo instance list --format json
+```
+
+JSON stdout contains `defaultInstance` (`null` if unset) and `instances`, an
+array of objects with `name`, `target` and `url` in the same order as the text
+output. Both formats mask URL user info. An empty registry returns an empty
+array and exit code 0; a configuration-load error goes to stderr with exit
+code 1 and no JSON report.
+
 ## Instance Status
 
 `eudiplo status` checks the default instance. Use `--instance` to select
