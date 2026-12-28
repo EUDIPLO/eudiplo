@@ -294,6 +294,10 @@ jobs:
       - name: Build backend
         run: pnpm --filter @eudiplo/backend build
 
+      # Uses the build above; `pnpm sdk:check` does both locally.
+      - name: Check the SDK matches the OpenAPI document
+        run: node scripts/check-sdk.mjs
+
   build-client:
     name: Build Client
     if: github.event_name != 'push'
