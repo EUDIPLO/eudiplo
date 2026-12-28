@@ -124,7 +124,7 @@ EUDIPLO uses the upstream sign-in only if all of this holds (OpenID Connect Core
 
 - `issuer` in the discovery document and `iss` in the ID token are identical to `upstream.issuer`, a trailing slash included. The provider must therefore serve the document under the issuer it names: for Microsoft Entra ID, use the issuer of one directory, `https://login.microsoftonline.com/<directory ID>/v2.0`, not `common` or `organizations`.
 - The token response has an ID token, so `scopes` must include `openid`.
-- The ID token is signed with a key at the document's `jwks_uri`, using an RSA, ECDSA or EdDSA algorithm (`RS*`, `PS*`, `ES*`, `EdDSA`). `none` and algorithms keyed with the client secret, such as `HS256`, are not accepted, nor are encrypted ID tokens.
+- The ID token is signed with a key at the document's `jwks_uri`, using an RSA, ECDSA or EdDSA algorithm (`RS*`, `PS*`, `ES*`, `EdDSA`). `none` and algorithms keyed with the client secret, such as `HS256`, are not accepted, nor are encrypted ID tokens. If several of the published keys fit the algorithm, the ID token must name the `kid` of one of them.
 - `aud` contains `upstream.clientId`, and `azp`, if present, equals it. An ID token with several audiences needs `azp`.
 - `exp` has not passed, with the clock tolerance `CRYPTO_TOLERANCE`; `iat` and `sub` are present.
 - `nonce` is the one EUDIPLO sent for this sign-in.
