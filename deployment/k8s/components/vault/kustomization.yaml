@@ -5,7 +5,7 @@ kind: Component
 # Adds a Vault in development mode that holds the encryption key. It keeps all
 # data in memory: when the vault pod restarts, the key is gone and must be
 # restored from a backup. For evaluation only; use a persistent Vault in
-# production. See https://docs.eudiplo.dev/operate/kubernetes
+# production. See https://docs.eudiplo.com/operate/kubernetes
 
 resources:
   - vault-deployment.yaml

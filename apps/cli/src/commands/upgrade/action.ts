@@ -77,7 +77,7 @@ export async function runUpgradeCommand(
     const envContent = userSetup?.envContent ?? plan.content;
     if (userSetup?.rootOwned) {
         context.stderr.write(
-            `./${configDirectoryName} in ${projectDirectory} belongs to root, so the backend of ${tag}, which does not run as root, cannot write it. Give it to your user first, then run this upgrade again: sudo chown -R "$(id -u):$(id -g)" ${shellQuote(join(projectDirectory, configDirectoryName))} (https://docs.eudiplo.dev/operate/docker-compose#non-root-user). Nothing was changed.\n`,
+            `./${configDirectoryName} in ${projectDirectory} belongs to root, so the backend of ${tag}, which does not run as root, cannot write it. Give it to your user first, then run this upgrade again: sudo chown -R "$(id -u):$(id -g)" ${shellQuote(join(projectDirectory, configDirectoryName))} (https://docs.eudiplo.com/operate/docker-compose#non-root-user). Nothing was changed.\n`,
         );
         return 1;
     }

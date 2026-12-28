@@ -57,7 +57,7 @@ describe('PresentationShowComponent issuer trust', () => {
     const warning = element.querySelector('.untrusted-warning');
     expect(warning?.textContent).toContain("The issuer's authority is not validated.");
     expect(warning?.querySelector('a')?.getAttribute('href')).toBe(
-      'https://docs.eudiplo.dev/cookbooks/trusted-issuers'
+      'https://docs.eudiplo.com/cookbooks/trusted-issuers'
     );
     expect(element.textContent).toContain('Accepted from any issuer (issuer not validated)');
   });
@@ -137,7 +137,7 @@ describe('PresentationShowComponent issuer trust', () => {
     );
     expect(warning?.textContent).toContain('The registration certificate is attached');
     expect(warning?.querySelector('a')?.getAttribute('href')).toBe(
-      'https://docs.eudiplo.dev/trust/registration-certificates#overasking-check'
+      'https://docs.eudiplo.com/trust/registration-certificates#overasking-check'
     );
     expect(element.textContent).toContain('On: overasking is not prevented');
   });

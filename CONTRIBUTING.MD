@@ -1,6 +1,6 @@
 # Contributing to EUDIPLO
 
-Thanks for your interest in contributing to **EUDIPLO**! This file describes the process: issues, pull requests and commit rules. The technical guides (setup, architecture, tests, documentation, releases) are in the [Contributing section of the documentation](https://docs.eudiplo.dev/contributing) (`apps/docs/docs/contributing/`).
+Thanks for your interest in contributing to **EUDIPLO**! This file describes the process: issues, pull requests and commit rules. The technical guides (setup, architecture, tests, documentation, releases) are in the [Contributing section of the documentation](https://docs.eudiplo.com/contributing) (`apps/docs/docs/contributing/`).
 
 ---
 

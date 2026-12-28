@@ -70,7 +70,7 @@ test("help menu opens the instance's API reference", async ({ page }) => {
 });
 
 test('a page links to its documentation from the header and the help menu', async ({ page }) => {
-  const docs = 'https://docs.eudiplo.dev/issuance/issuance-policies';
+  const docs = 'https://docs.eudiplo.com/issuance/issuance-policies';
   await page.goto('/issuance-policies');
   await expect(page.getByRole('heading', { name: 'Issuance Policies' })).toBeVisible();
 
@@ -91,5 +91,5 @@ test('a detail page links to the documentation of its section', async ({ page })
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(
     page.locator('.hero-actions').getByRole('link', { name: 'Documentation (opens in a new tab)' })
-  ).toHaveAttribute('href', 'https://docs.eudiplo.dev/issuance/credential-configuration');
+  ).toHaveAttribute('href', 'https://docs.eudiplo.com/issuance/credential-configuration');
 });

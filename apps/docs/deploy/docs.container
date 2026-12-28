@@ -5,7 +5,7 @@
 # the restart wait for the health check, so a container that does not get
 # healthy is rolled back to the previous image.
 [Unit]
-Description=docs.eudiplo.dev documentation
+Description=docs.eudiplo.com documentation
 
 [Container]
 ContainerName=docs

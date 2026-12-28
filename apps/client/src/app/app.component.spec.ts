@@ -409,7 +409,7 @@ describe('AppComponent help menu', () => {
   it('opens the documentation of the open page first', () => {
     expect(helpLinks('https://eudiplo.example', 'issuance/issuance-policies')[0]).toEqual({
       text: 'Help for this page (opens in a new tab)',
-      href: 'https://docs.eudiplo.dev/issuance/issuance-policies',
+      href: 'https://docs.eudiplo.com/issuance/issuance-policies',
     });
   });
 

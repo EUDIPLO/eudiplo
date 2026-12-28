@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://docs.eudiplo.dev/sitemap.xml
+Sitemap: https://docs.eudiplo.com/sitemap.xml

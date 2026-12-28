@@ -9,7 +9,7 @@ export class ServiceInfoResponseDto {
 
     @ApiProperty({
         description: "Documentation URL",
-        example: "https://docs.eudiplo.dev",
+        example: "https://docs.eudiplo.com",
     })
     documentation!: string;
 }

@@ -7,7 +7,7 @@
 #   docker compose --profile postgres --profile s3 up  # Custom components
 #
 # For more information, see the documentation:
-# https://docs.eudiplo.dev/operate/docker-compose/
+# https://docs.eudiplo.com/operate/docker-compose/
 
 services:
   # =============================================================================
@@ -19,7 +19,7 @@ services:
     restart: always
     # The user the backend runs as. eudiplo init and eudiplo upgrade set
     # EUDIPLO_USER to the owner of ./config, so the backend can write it.
-    # https://docs.eudiplo.dev/operate/docker-compose#non-root-user
+    # https://docs.eudiplo.com/operate/docker-compose#non-root-user
     user: '${EUDIPLO_USER:-1000:1000}'
     security_opt:
       - no-new-privileges:true
@@ -179,7 +179,7 @@ services:
   # Development mode: Vault keeps all data in memory, so the encryption key and
   # any signing keys in it are lost when the container restarts. Nothing creates
   # the encryption key, see
-  # https://docs.eudiplo.dev/operate/docker-compose#create-the-encryption-key-for-full
+  # https://docs.eudiplo.com/operate/docker-compose#create-the-encryption-key-for-full
   vault:
     image: hashicorp/vault:latest
     restart: always

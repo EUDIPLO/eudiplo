@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks that every published schema snapshot (schemas/v*/) has its canonical
 // eudiplo.dev $id and that every cross-schema $ref points at a published
-// snapshot. eudiplo.dev serves these files from EUDIPLO/website, whose
+// snapshot. The website (EUDIPLO/website) serves these files at those ids; its
 // scripts/build.mjs repeats these checks; change both together.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";

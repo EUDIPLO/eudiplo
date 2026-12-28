@@ -805,7 +805,7 @@ describe('Verification config editor', () => {
     const warning = element.querySelector('#untrusted-issuers-hint.untrusted-warning');
     expect(warning?.textContent).toContain("The issuer's authority is not validated.");
     expect(warning?.querySelector('a')?.getAttribute('href')).toBe(
-      'https://docs.eudiplo.dev/cookbooks/trusted-issuers'
+      'https://docs.eudiplo.com/cookbooks/trusted-issuers'
     );
     expect(component.querySummary[0].trust).toBe('No issuer trust: any issuer is accepted');
     component.createOrUpdatePresentation();
@@ -846,7 +846,7 @@ describe('Verification config editor', () => {
     // Without a JWT the setting has no effect yet
     expect(warning()?.textContent).toContain('no registration certificate yet');
     expect(warning()?.querySelector('a')?.getAttribute('href')).toBe(
-      'https://docs.eudiplo.dev/trust/registration-certificates#overasking-check'
+      'https://docs.eudiplo.com/trust/registration-certificates#overasking-check'
     );
 
     component.form.patchValue({ registrationCertJwt: 'e30.e30.' });

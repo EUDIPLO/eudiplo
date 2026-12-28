@@ -381,7 +381,7 @@ describe("EUDIPLO CLI", () => {
         ]);
         expect(output.stdout).toContain("latest 99.0.0");
         expect(output.stdout).toContain(
-            "update available: curl -fsSL https://eudiplo.dev/install.sh | bash",
+            "update available: curl -fsSL https://eudiplo.com/install.sh | bash",
         );
         expect(output.stdout).not.toContain("npm install -g");
     });

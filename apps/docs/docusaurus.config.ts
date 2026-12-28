@@ -18,7 +18,7 @@ const config: Config = {
     faster: true,
   },
 
-  url: 'https://docs.eudiplo.dev',
+  url: 'https://docs.eudiplo.com',
   baseUrl: '/',
   // Emit `page.html` instead of `page/index.html`: nginx (apps/docs/nginx.conf)
   // serves `/page` from `page.html` directly, while `page/index.html` would
@@ -265,7 +265,7 @@ const config: Config = {
         alt: 'EUDIPLO Logo',
         // The badge brings its own background, so one file serves both themes.
         src: 'img/brand/diplo.svg',
-        href: 'https://eudiplo.dev',
+        href: 'https://eudiplo.com',
         target: '_self',
       },
       items: [
@@ -276,7 +276,7 @@ const config: Config = {
           label: 'Docs',
         },
         {
-          href: 'https://eudiplo.dev/blog/',
+          href: 'https://eudiplo.com/blog/',
           label: 'Blog',
           position: 'left',
           target: '_self',
@@ -329,11 +329,11 @@ const config: Config = {
           items: [
             {
               label: 'Blog',
-              href: 'https://eudiplo.dev/blog/',
+              href: 'https://eudiplo.com/blog/',
             },
             {
               label: 'Blog feed (RSS)',
-              href: 'https://eudiplo.dev/blog/rss.xml',
+              href: 'https://eudiplo.com/blog/rss.xml',
             },
             {
               label: 'GitHub',

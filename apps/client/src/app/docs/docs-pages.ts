@@ -4,7 +4,7 @@
  * inherit it and may name another. scripts/check-docs-links.mts checks that every path and anchor
  * exists in apps/docs, so keep this file free of imports: the check loads it with plain Node.
  */
-export const DOCS_BASE_URL = 'https://docs.eudiplo.dev/';
+export const DOCS_BASE_URL = 'https://docs.eudiplo.com/';
 
 export const DOCS_PAGES = {
   overview: 'concepts',

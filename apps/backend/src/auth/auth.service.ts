@@ -157,7 +157,7 @@ export class AuthService {
             id_token_signing_alg_values_supported: ["ES256"],
             scopes_supported: ["openid"],
             claims_supported: ["iss", "sub", "aud", "exp", "iat"],
-            service_documentation: "https://docs.eudiplo.dev/",
+            service_documentation: "https://docs.eudiplo.com/",
         };
     }
 

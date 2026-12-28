@@ -98,6 +98,10 @@ export type ConfigResourceKind = keyof typeof CONFIG_FORMATS;
 export const CONFIG_RESOURCE_KINDS = Object.keys(
     CONFIG_FORMATS,
 ) as ConfigResourceKind[];
+/**
+ * An identifier in every configuration file and released snapshot, so it stays
+ * on eudiplo.dev although the website moved to eudiplo.com.
+ */
 export const SCHEMA_BASE = "https://eudiplo.dev/schemas/";
 interface ConfigMetadata {
     generation?: number;

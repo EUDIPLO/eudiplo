@@ -62,8 +62,11 @@ Bundles and single documents sent to the API always need the envelope.
 
 ## Resource types and versions
 
-The URL is `https://eudiplo.dev/schemas/v<version>/<File>.schema.json`. Older
-versions are migrated on import and by `eudiplo config upgrade`; a backend
+The URL is `https://eudiplo.dev/schemas/v<version>/<File>.schema.json`. It is an
+identifier and stays on eudiplo.dev, although the website and this documentation
+moved to eudiplo.com; the same path on eudiplo.com is rejected.
+
+Older versions are migrated on import and by `eudiplo config upgrade`; a backend
 rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |

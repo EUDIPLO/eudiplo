@@ -61,7 +61,7 @@ export function createProgram(
         .helpCommand(true)
         .addHelpText(
             "afterAll",
-            "\nFor more information, see https://docs.eudiplo.dev/cookbooks/foundation",
+            "\nFor more information, see https://docs.eudiplo.com/cookbooks/foundation",
         );
 
     program.addCommand(createDemoCommand(context, setExitCode));

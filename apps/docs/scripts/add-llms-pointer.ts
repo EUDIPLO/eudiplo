@@ -11,7 +11,7 @@ import { addLlmsPointer } from "./llms-pointer/pointer.js";
  */
 
 // The site's `url` in docusaurus.config.ts.
-const llmsTxtUrl = "https://docs.eudiplo.dev/llms.txt";
+const llmsTxtUrl = "https://docs.eudiplo.com/llms.txt";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const buildDir = resolve(scriptDir, "../build");

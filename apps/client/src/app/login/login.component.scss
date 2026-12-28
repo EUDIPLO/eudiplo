@@ -5,7 +5,7 @@
 
 $brand-blue: map.get(theme-colors.$primary-palette, 40);
 $brand-indigo: #1b2160;
-$brand-navy: #070f24; // eudiplo.dev background
+$brand-navy: #070f24; // eudiplo.com background
 
 // Material 3 sign-in page: one outlined card on the brand backdrop, with Diplo, the heading and
 // the form centred in it. Colours come from the theme (--mat-sys-*) and the status colours in
@@ -35,7 +35,7 @@ $brand-navy: #070f24; // eudiplo.dev background
   padding: 32px 16px;
   background:
     radial-gradient(circle at top, color-mix(in srgb, white 18%, transparent), transparent 32%),
-    // Brand blue to the eudiplo.dev navy, the same in both themes
+    // Brand blue to the eudiplo.com navy, the same in both themes
     linear-gradient(145deg, $brand-blue 0%, $brand-indigo 50%, $brand-navy 100%);
 }
 

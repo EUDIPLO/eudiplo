@@ -129,7 +129,7 @@ The repository ships a VS Code dev container (`.devcontainer/`) with Node.js, pn
 ├── apps/
 │   ├── backend/        # @eudiplo/backend: NestJS API and protocol implementation
 │   ├── client/         # @eudiplo/client: Angular web client
-│   ├── cli/            # @eudiplo/cli: the eudiplo command-line tool and its installer (eudiplo.dev/install.sh)
+│   ├── cli/            # @eudiplo/cli: the eudiplo command-line tool and its installer (eudiplo.com/install.sh)
 │   └── docs/           # @eudiplo/docs: this documentation site (Docusaurus)
 ├── packages/
 │   ├── eudiplo-config-format/  # @eudiplo/config-format: config envelope, format versions, migrations
@@ -141,7 +141,7 @@ The repository ships a VS Code dev container (`.devcontainer/`) with Node.js, pn
 └── scripts/            # schema generation, release and CI helpers
 ```
 
-The landing page at eudiplo.dev lives in its own repository, [EUDIPLO/website](https://github.com/EUDIPLO/website). It publishes `schemas/v*/` and `apps/cli/install.sh` from this repository, and holds the blog: posts are Markdown files in `src/content/blog/`, as its README describes under "Write a blog post".
+The landing page at eudiplo.com lives in its own repository, [EUDIPLO/website](https://github.com/EUDIPLO/website). It publishes `schemas/v*/` and `apps/cli/install.sh` from this repository, and holds the blog: posts are Markdown files in `src/content/blog/`, as its README describes under "Write a blog post".
 
 Add a dependency to the package that uses it (`pnpm --filter @eudiplo/backend add <name>`). The root `package.json` only holds tooling shared by several packages.
 
