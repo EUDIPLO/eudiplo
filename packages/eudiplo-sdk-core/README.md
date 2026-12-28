@@ -241,8 +241,12 @@ subscription.close();
 Wait for session completion using SSE instead of polling. Returns a Promise
 that resolves when the session completes and rejects when it fails, expires or
 is cancelled, or when the stream cannot be opened or ends before a final
-status, for example because the access token expired. In that last case the error
-says `ended before a final status` and the session may still be open.
+status, for example because the access token expired. In the last two cases the
+error says `ended before a final status` and the session may still be open. If a
+connection attempt failed, the reason of the last failure follows, for example
+`ended before a final status: SSE failed: 404 Not Found` when the session does
+not exist or your client has no access to it. A failed token request rejects with
+its own error.
 
 ```typescript
 try {

@@ -93,11 +93,11 @@ export class UpstreamOidcConfig extends createZodDto(UpstreamOidcConfigSchema) {
 
     /**
      * The scopes to request from the upstream provider.
-     * @default ["openid", "profile"]
+     * @default ["openid"]
      */
     @ApiPropertyOptional({
         description: "Scopes to request from the upstream provider",
-        default: ["openid", "profile"],
+        default: ["openid"],
     })
     scopes?: string[];
 }

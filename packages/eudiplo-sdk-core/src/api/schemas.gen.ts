@@ -15982,8 +15982,7 @@ export const UpstreamOidcConfigSchema = {
             },
             description: 'Scopes to request from the upstream provider',
             default: [
-                'openid',
-                'profile'
+                'openid'
             ],
             type: 'array'
         }
