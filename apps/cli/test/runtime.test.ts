@@ -2086,6 +2086,67 @@ describe("EUDIPLO CLI", () => {
             },
         });
     });
+
+    it("masks credentials in instance URLs in both config show formats", async () => {
+        const { context, output, configPath } = await createContext();
+        const stored = JSON.stringify({
+            defaultInstance: "production",
+            instances: {
+                production: {
+                    target: "compose",
+                    url: "https://api-user:api-secret@eudiplo.example.com/base",
+                    clientUrl:
+                        "https://web-user:web-secret@client.example.com/app",
+                    projectDirectory: "/srv/eudiplo",
+                    composeFiles: ["compose.yml", "compose.tls.yml"],
+                },
+                staging: {
+                    target: "external",
+                    url: "https://staging.example.com",
+                },
+            },
+        });
+        await writeFile(configPath, stored, "utf8");
+
+        expect(await runCli(["config", "show"], context)).toBe(0);
+        expect(output.stdout).toBe(
+            [
+                `Config: ${configPath}`,
+                "Default instance: production",
+                "Instances:",
+                "- production (default)",
+                "  target: compose",
+                "  url: https://***@eudiplo.example.com/base",
+                "  clientUrl: https://***@client.example.com/app",
+                "  composeFiles: compose.yml, compose.tls.yml",
+                "  projectDirectory: /srv/eudiplo",
+                "- staging",
+                "  target: external",
+                "  url: https://staging.example.com",
+                "",
+            ].join("\n"),
+        );
+
+        output.stdout = "";
+        expect(await runCli(["config", "show", "--json"], context)).toBe(0);
+        expect(JSON.parse(output.stdout)).toEqual({
+            defaultInstance: "production",
+            instances: {
+                production: {
+                    target: "compose",
+                    url: "https://***@eudiplo.example.com/base",
+                    clientUrl: "https://***@client.example.com/app",
+                    projectDirectory: "/srv/eudiplo",
+                    composeFiles: ["compose.yml", "compose.tls.yml"],
+                },
+                staging: {
+                    target: "external",
+                    url: "https://staging.example.com",
+                },
+            },
+        });
+        expect(await readFile(configPath, "utf8")).toBe(stored);
+    });
 });
 
 async function createContext(
