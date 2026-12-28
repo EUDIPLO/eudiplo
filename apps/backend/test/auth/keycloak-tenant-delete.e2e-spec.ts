@@ -94,7 +94,10 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
             .delete(`/tenant/${id}`)
             .set(await root());
 
-    /** A person as an administrator adds one in Keycloak. */
+    /**
+     * A person as an administrator adds one in Keycloak, or with
+     * `eudiplo_created` as EUDIPLO does.
+     */
     async function addPerson(
         username: string,
         attributes: Record<string, string[]>,
@@ -277,7 +280,11 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
         const created = await createTenant("acme", [Role.TenantAdmin]);
         expect(created.status).toBe(201);
         const oldSecret = created.body.client.clientSecret as string;
-        await addPerson("alice", { tenant_id: ["acme"] }, [Role.TenantAdmin]);
+        await addPerson(
+            "alice",
+            { tenant_id: ["acme"], eudiplo_created: ["true"] },
+            [Role.TenantAdmin],
+        );
         const alice = await personLogin("alice");
         const machine = await clientLogin("acme-admin", oldSecret);
         await http().get("/client").set(as(alice.token)).expect(200);
@@ -322,9 +329,15 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
     test("leaves people and clients of other tenants and applications", async () => {
         await createTenant("beta", [Role.TenantAdmin]);
         await createTenant("beta2", [Role.TenantAdmin]);
-        await addPerson("bob", { tenant_id: ["beta2"] });
+        await addPerson("bob", {
+            tenant_id: ["beta2"],
+            eudiplo_created: ["true"],
+        });
         // Keycloak's attribute search ignores case.
-        await addPerson("carol", { tenant_id: ["BETA"] });
+        await addPerson("carol", {
+            tenant_id: ["BETA"],
+            eudiplo_created: ["true"],
+        });
         await addPerson("dave", {});
         await kc.clients.create({ clientId: "other-app" });
 
@@ -332,6 +345,8 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
 
         for (const username of ["bob", "carol", "dave"])
             expect(await person(username)).toBeDefined();
+        expect((await person("bob")).attributes?.tenant_id).toEqual(["beta2"]);
+        expect((await person("carol")).attributes?.tenant_id).toEqual(["BETA"]);
         for (const clientId of ["beta2-admin", "other-app", "eudiplo-ui"])
             expect(await kcClient(clientId)).toBeDefined();
         expect(await kcClient("beta-admin")).toBeUndefined();
@@ -339,9 +354,17 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
 
     test("only takes the tenant from a person with rights beyond it", async () => {
         await createTenant("gamma");
-        await addPerson("olga", { tenant_id: ["gamma"] }, [Role.Tenants]);
+        await addPerson(
+            "olga",
+            { tenant_id: ["gamma"], eudiplo_created: ["true"] },
+            [Role.Tenants],
+        );
         // Gets the role of another application from a group.
-        await addPerson("kim", { tenant_id: ["gamma"] }, []);
+        await addPerson(
+            "kim",
+            { tenant_id: ["gamma"], eudiplo_created: ["true"] },
+            [],
+        );
         const shop = await kc.clients.create({ clientId: "group-shop" });
         await kc.clients.createRole({ id: shop.id, name: "buyer" });
         const buyer = await kc.clients.findRole({
@@ -369,10 +392,151 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
         await http().get("/tenant").set(as(token)).expect(200);
     });
 
+    test("deletes only the accounts EUDIPLO created, with the tenant and alone", async () => {
+        const created = await createTenant("tau", [Role.TenantAdmin]);
+        const machine = as(
+            (await clientLogin("tau-admin", created.body.client.clientSecret))
+                .token,
+        );
+        const addThroughApi = async (username: string) =>
+            (
+                await http()
+                    .post("/user")
+                    .set(machine)
+                    .send({ username, roles: [Role.IssuanceOffer] })
+                    .expect(201)
+            ).body.id as string;
+        const own = await addThroughApi("ines");
+        await addThroughApi("judy");
+        const staff = { tenant_id: ["tau"] };
+        const lena = await addPerson("lena", staff, [Role.IssuanceOffer]);
+        await addPerson("mona", staff, [Role.IssuanceOffer]);
+
+        // An update keeps the mark and what else the account has.
+        for (const id of [own, lena])
+            await http()
+                .patch(`/user/${id}`)
+                .set(machine)
+                .send({ enabled: true, roles: [Role.IssuanceOffer] })
+                .expect(200);
+        expect((await person("ines")).attributes?.eudiplo_created).toEqual([
+            "true",
+        ]);
+        expect(await person("lena")).toMatchObject({
+            firstName: "lena",
+            lastName: "Test",
+            email: "lena@example.com",
+        });
+        expect((await person("lena")).attributes).not.toHaveProperty(
+            "eudiplo_created",
+        );
+
+        const before = await http().get("/user").set(machine).expect(200);
+        expect(
+            Object.fromEntries(
+                before.body.map(
+                    (entry: {
+                        username: string;
+                        createdByEudiplo: boolean;
+                    }) => [entry.username, entry.createdByEudiplo],
+                ),
+            ),
+        ).toEqual({ ines: true, judy: true, lena: false, mona: false });
+
+        // A role of another application, assigned directly, keeps EUDIPLO out.
+        const desk = await kc.clients.create({ clientId: "desk" });
+        await kc.clients.createRole({ id: desk.id, name: "agent" });
+        const agent = await kc.clients.findRole({
+            id: desk.id,
+            roleName: "agent",
+        });
+        const role = {
+            id: lena,
+            clientUniqueId: desk.id,
+            roles: [{ id: agent!.id!, name: "agent" }],
+        };
+        await kc.users.addClientRoleMappings(role);
+        await http().delete(`/user/${lena}`).set(machine).expect(403);
+        expect((await person("lena")).attributes?.tenant_id).toEqual(["tau"]);
+        await kc.users.delClientRoleMappings(role);
+
+        for (const id of [own, lena])
+            await http().delete(`/user/${id}`).set(machine).expect(204);
+        expect(await person("ines")).toBeUndefined();
+        const listed = await http().get("/user").set(machine).expect(200);
+        expect(
+            listed.body.map((entry: { username: string }) => entry.username),
+        ).toEqual(expect.not.arrayContaining(["lena"]));
+
+        expect((await deleteTenant("tau")).status).toBe(204);
+        expect(await person("judy")).toBeUndefined();
+        for (const username of ["lena", "mona"]) {
+            const kept = await person(username);
+            expect(kept).toMatchObject({
+                firstName: username,
+                email: `${username}@example.com`,
+            });
+            expect(kept.attributes?.tenant_id).toBeUndefined();
+        }
+
+        // Still signs in elsewhere, but not to a new tenant with the ID.
+        expect((await createTenant("tau")).status).toBe(201);
+        const { status, token } = await personLogin("mona");
+        expect(status).toBe(200);
+        const claims = JSON.parse(
+            Buffer.from(token.split(".")[1], "base64url").toString(),
+        );
+        expect(claims).not.toHaveProperty("tenant_id");
+    });
+
+    test("keeps the tenant of a person whose Keycloak group also names it", async () => {
+        const created = await createTenant("chi", [Role.TenantAdmin]);
+        const machine = as(
+            (await clientLogin("chi-admin", created.body.client.clientSecret))
+                .token,
+        );
+        const tenant = { tenant_id: ["chi"] };
+        const staff = await kc.groups.create({
+            name: "staff",
+            attributes: tenant,
+        });
+        const desk = await kc.groups.createChildGroup(
+            { id: staff.id },
+            { name: "night-desk" },
+        );
+        const id = await addPerson("paula", tenant, [Role.TenantAdmin]);
+        await kc.users.addToGroup({ id, groupId: desk.id });
+        const access = async () =>
+            (
+                await http()
+                    .get("/client")
+                    .set(as((await personLogin("paula")).token))
+            ).status;
+
+        const refused = await http().delete(`/user/${id}`).set(machine);
+        expect(refused.status).toBe(409);
+        expect(refused.body.message).toContain("'/staff'");
+        expect((await person("paula")).attributes?.tenant_id).toEqual(["chi"]);
+        const failed = await deleteTenant("chi");
+        expect(failed.status).toBe(502);
+        expect(failed.body.message).toContain("'/staff'");
+
+        await kc.users.delFromGroup({ id, groupId: desk.id });
+        expect(await access()).toBe(200);
+        expect((await deleteTenant("chi")).status).toBe(204);
+        expect(await access()).toBe(403);
+    });
+
     test("keeps the tenant when Keycloak fails halfway, and the delete can be repeated", async () => {
         await createTenant("delta", [Role.TenantAdmin]);
-        await addPerson("erin", { tenant_id: ["delta"] });
-        await addPerson("frank", { tenant_id: ["delta"] });
+        await addPerson("erin", {
+            tenant_id: ["delta"],
+            eudiplo_created: ["true"],
+        });
+        await addPerson("frank", {
+            tenant_id: ["delta"],
+            eudiplo_created: ["true"],
+        });
         const { kc: adapter } = app.get(USERS_PROVIDER) as unknown as {
             kc: KeycloakAdminClient;
         };
@@ -423,7 +587,10 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
 
     test("refuses a tenant ID that still has people in Keycloak until they are removed", async () => {
         // As a delete by an earlier version left them.
-        await addPerson("grace", { tenant_id: ["epsilon"] });
+        await addPerson("grace", {
+            tenant_id: ["epsilon"],
+            eudiplo_created: ["true"],
+        });
 
         const refused = await createTenant("epsilon", [Role.TenantAdmin]);
         expect(refused.status).toBe(409);
@@ -672,12 +839,13 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
             await kc.users.updateProfile(profile);
         });
 
-        test("declares tenant_id for admins only when the realm does not", async () => {
+        test("declares its attributes for admins only when the realm does not", async () => {
+            const own = ["tenant_id", "eudiplo_created"];
             await kc.users.updateProfile({
                 ...profile,
                 unmanagedAttributePolicy: "ENABLED" as never,
                 attributes: profile.attributes!.filter(
-                    ({ name }) => name !== "tenant_id",
+                    ({ name }) => !own.includes(name!),
                 ),
             });
             // Why EUDIPLO warns: the value stays when the attribute is declared.
@@ -686,13 +854,13 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
 
             await app.get(USERS_PROVIDER).onModuleInit();
 
-            expect(
-                (await kc.users.getProfile()).attributes?.find(
-                    ({ name }) => name === "tenant_id",
-                ),
-            ).toMatchObject({
-                permissions: { view: ["admin"], edit: ["admin"] },
-            });
+            const { attributes } = await kc.users.getProfile();
+            for (const name of own)
+                expect(
+                    attributes?.find((attribute) => attribute.name === name),
+                ).toMatchObject({
+                    permissions: { view: ["admin"], edit: ["admin"] },
+                });
             expect((await person("peggy")).attributes?.tenant_id).toEqual([
                 "pi",
             ]);

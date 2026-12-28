@@ -22,8 +22,9 @@ authorization server) is a different setup, configured per tenant in the
 - EUDIPLO and the web client deployed at their final HTTPS URLs
 - A realm for EUDIPLO, for example `eudiplo`. Do not share it between EUDIPLO
   instances: a tenant ID means the same tenant for all of them, and
-  [deleting a tenant](#5-delete-a-tenant) deletes its people and clients in the
-  realm
+  [deleting a tenant](#5-delete-a-tenant) deletes its clients and the people
+  EUDIPLO created in the realm. The realm can hold people who also use other
+  applications: accounts that EUDIPLO did not create stay
 
 EUDIPLO uses two Keycloak clients:
 
@@ -40,7 +41,8 @@ EUDIPLO uses two Keycloak clients:
    **Standard flow** and **Direct access grants**.
 3. Under **Service account roles**, assign the `realm-management` role
    `realm-admin`. EUDIPLO creates realm roles and manages users, clients, client
-   secrets and service-account role mappings, changes the realm's user profile
+   secrets and service-account role mappings, declares two attributes in the
+   realm's user profile and corrects who may edit one of them
    ([step 3](#3-put-the-tenant-into-user-tokens)), and on the first start of 11.0
    reads the users and their role mappings to
    [upgrade them](../upgrade/10.x-to-11.0.md#operators-role-model). To use a
@@ -136,7 +138,10 @@ On every start, EUDIPLO:
   `AUTH_CLIENT_ID`, delete the earlier client in Keycloak: it keeps its secret
   and `tenants:manage`,
 - declares the user attribute `tenant_id` with edit permission for admins only,
-  or changes the permission to that ([step 3](#3-put-the-tenant-into-user-tokens)).
+  or changes the permission to that ([step 3](#3-put-the-tenant-into-user-tokens)),
+- declares the user attribute `eudiplo_created`, which marks the accounts it
+  creates, with edit permission for admins only
+  ([step 4](#4-give-people-access)).
 
 `eudiplo-ui` is a public client: whoever receives one of its authorization codes
 can exchange it for the signed-in person's tokens. Keycloak must therefore send
@@ -219,11 +224,43 @@ warning on that start, but keeps the values users have.
   unknown one: `404` "User not found", and `204` for `DELETE`. Usernames are
   unique in the realm: one that a user of another tenant or application has
   answers `409`, so a caller with `users:manage` can find out that a username is
-  taken. That is a limit of one realm for all tenants. `PATCH /api/user/{id}`
+  taken. That is a limit of one realm for all tenants. EUDIPLO also marks the
+  accounts it creates with the attribute `eudiplo_created` = `true`, which it
+  declares in the realm's user profile at startup, editable only by
+  administrators. If you declare it yourself, set **Who can edit?** to **Admin**
+  only: EUDIPLO logs a warning about another permission but does not change it.
+  `DELETE /api/user/{id}` deletes only an account with this mark, and keeps it if it also has `tenants:manage` or, through a group, a role
+  of another Keycloak client. Users in `GET /api/user` show the mark as
+  `createdByEudiplo`. `PATCH /api/user/{id}`
   with `password` (at least 8 characters) sets a permanent password for the
   user, which Keycloak does not ask them to change. It needs `users:manage` and a caller who may
   change that user
   ([changing, deleting and taking over](../reference/roles.md#changing-deleting-and-taking-over)).
+- **People who already have an account in the realm:** set the attribute
+  `tenant_id` of the account to the tenant ID and assign the realm roles in
+  Keycloak. They then appear among the tenant's users. Deleting such a user in
+  EUDIPLO removes `tenant_id` and keeps the account and its roles. It answers
+  `409` when the person would still have a tenant: because a Keycloak group of the
+  person, or a group above it, has a `tenant_id`, or because an LDAP mapper
+  supplies the attribute. A group with another tenant counts too: the person
+  would get into that tenant with the roles they have. Remove it there first. An identity provider
+  mapper can set it again at the next sign-in, so remove that mapper too.
+  Set `tenant_id` on the account, not only on a group: EUDIPLO does not list
+  people who have it only from a group, and cannot remove them.
+
+  :::warning
+  Whoever may manage the tenant's users can set the password of such an account
+  and disable it, for the whole realm. They could then sign in to other
+  applications as that person. Give `users:manage` and `tenant:admin` in such a
+  tenant only to people you trust with that.
+  :::
+
+- **People with roles of other Keycloak clients:** someone with a directly
+  assigned role of another client, or with a `realm-management` role, also from a
+  group, can be changed and removed only in Keycloak, whoever created the
+  account: EUDIPLO answers `403`. It does so too for a person with
+  `tenants:manage` when the caller lacks that role
+  ([with Keycloak](../reference/roles.md#with-keycloak)).
 - **Applications:** create service clients in the web client or with
   `POST /api/client`. EUDIPLO creates them in Keycloak with mappers for
   `tenant_id` and `roles`; they get tokens from Keycloak's token endpoint with
@@ -292,22 +329,27 @@ and shows only that tenant's data.
 ## 5. Delete a tenant
 
 `DELETE /api/tenant/{id}`, or deleting the tenant in the web client, also
-removes the tenant's accounts from the realm, before the tenant itself:
+removes the tenant's clients and people in the realm, before the tenant itself.
+It deletes only people whom EUDIPLO created:
 
 | In Keycloak | What happens |
 | --- | --- |
 | Clients whose `tenant_id` attribute is the tenant ID, and clients EUDIPLO lists for the tenant that lack the attribute but put the ID into their tokens | Deleted |
-| Users whose `tenant_id` attribute is the tenant ID | Deleted |
-| Such a user who has `tenants:manage` or a role of another Keycloak client, such as `realm-management` or another application, also from a group or composite role | Keeps the account and roles and loses only `tenant_id` |
+| Users whose `tenant_id` attribute is the tenant ID and whose `eudiplo_created` attribute is `true` | Deleted |
+| Users with that `tenant_id` but without the mark: added in Keycloak or created by EUDIPLO 11.x or older | Keep the account and roles and lose only `tenant_id` |
+| A user EUDIPLO created who has `tenants:manage` or a role of another Keycloak client, such as `realm-management` or another application, also from a group or composite role | Keeps the account and roles and loses only `tenant_id` and `eudiplo_created` |
 | Everything else, `eudiplo-ui`, `eudiplo-admin` and the `AUTH_CLIENT_ID` client included | Not touched |
 
-EUDIPLO cannot see that a person uses another application of the realm when
-that application needs no client role. Before you delete the tenant, remove the
-`tenant_id` attribute of people whose account must stay.
+EUDIPLO cannot see that a person it created uses another application of the
+realm when that application needs no client role. To keep such an account,
+remove its `eudiplo_created` attribute in Keycloak before you delete the tenant.
+To have an account without the mark deleted, for example one created by EUDIPLO
+11.x, set the attribute to `true` first, or delete the account in Keycloak.
 
 If Keycloak fails on the way, the request answers `502` and the tenant stays,
 but some of its people and clients may already be gone. Send the request again
-until it answers `204`.
+until it answers `204`. If the message names a user, first change in Keycloak
+what it says: until then, the request keeps failing.
 
 `POST /api/tenant` answers `409` while Keycloak still has users or clients for
 the ID, such as those of a tenant that an earlier version of EUDIPLO deleted:
@@ -325,7 +367,8 @@ until EUDIPLO [takes it over](#4-give-people-access).
 
 EUDIPLO finds people by the attribute of their own account. If `tenant_id` comes
 from a group, an LDAP mapper or an identity provider mapper, remove it there
-before you delete the tenant.
+before you delete the tenant. While an account that stays in Keycloak would keep
+a tenant from a group or an LDAP mapper, the request answers `502`.
 
 ## Troubleshooting
 
@@ -345,7 +388,9 @@ before you delete the tenant.
 | `POST /api/user` returns 502 "The user was not created: Keycloak did not keep its attribute 'tenant_id' …" | Nobody may edit the attribute in the realm's user profile, and Keycloak refused EUDIPLO's change at startup | Set **Who can edit?** to **Admin** only ([Who may edit `tenant_id`](#who-may-edit-tenant_id)) |
 | `POST /api/user` returns 502 "The user was not created completely: …" | As above, and Keycloak also failed to delete the new account, which has no tenant | Delete the account named in the message in Keycloak, then fix the edit permission as above |
 | Startup fails with "EUDIPLO could not declare the Keycloak user attribute 'tenant_id' …" | Keycloak refused the change of the user profile | Give the `OIDC_CLIENT_ID` client the role `realm-admin` ([step 1](#1-create-the-admin-client)), or declare the attribute yourself ([step 3](#3-put-the-tenant-into-user-tokens)) |
-| `DELETE /api/tenant/{id}` returns 502 "Keycloak did not remove every …" | Keycloak failed on the way; the log has the cause | Send the request again until it answers `204` |
+| `DELETE /api/tenant/{id}` returns 502 "Keycloak did not remove every …" | Keycloak failed on the way; the log has the cause | Send the request again until it answers `204`. If the message names a user, first remove the `tenant_id` where it says |
+| `DELETE /api/user/{id}` returns 409 "User … cannot be taken out of tenant …" or "Keycloak did not remove tenant_id …" | A Keycloak group or an LDAP mapper gives the person the tenant | Remove the attribute there, or the person from the group, and delete the user again ([step 4](#4-give-people-access)) |
+| The log shows "Could not declare the user attribute 'eudiplo_created' in Keycloak …" | Keycloak refused the change of the user profile, so new users are not marked and their accounts stay when they are deleted | Give the `OIDC_CLIENT_ID` client the role `realm-admin` ([step 1](#1-create-the-admin-client)) and restart the backend |
 | `409` "Client … has no 'tenant_id' attribute in Keycloak …" or "Client … is managed by another tenant …" | EUDIPLO lists the client for the tenant, but the Keycloak client with this ID does not name the tenant | Set the attribute if the client is the tenant's; otherwise remove the client from the tenant's configuration files, then delete it in EUDIPLO, which keeps the one in Keycloak. If deleting answers this too, remove the client's `tenant_id` mapper first ([step 4](#4-give-people-access)) |
 | `403` on an endpoint                                 | Missing realm role                                          | Assign the role listed for the endpoint in the [roles reference](../reference/roles.md#endpoints) |
 | `403` "Cannot grant …" or "Cannot manage …"          | The roles involved go beyond the caller's own               | Assign the realm role to the caller in Keycloak ([granting roles](../reference/roles.md#granting-roles)). A target with a `realm-management` role or another client role can only be managed in Keycloak |

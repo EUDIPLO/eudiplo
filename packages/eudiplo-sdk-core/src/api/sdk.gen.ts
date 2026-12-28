@@ -119,7 +119,7 @@ export const tenantControllerInitTenant = <ThrowOnError extends boolean = true>(
 /**
  * Delete a tenant by ID
  *
- * Deletes the tenant with its data and, with Keycloak, its users and clients there. A user with `tenants:manage` or roles of another Keycloak client only loses the tenant. For an ID without a tenant, it removes the users and clients Keycloak still has for it.
+ * Deletes the tenant with its data and, with Keycloak, its users and clients there. A user EUDIPLO did not create, or one with `tenants:manage` or roles of another Keycloak client, keeps the account and only loses the tenant. For an ID without a tenant, it removes the users and clients Keycloak still has for it.
  */
 export const tenantControllerDeleteTenant = <ThrowOnError extends boolean = true>(options: Options<TenantControllerDeleteTenantData, ThrowOnError>): RequestResult<TenantControllerDeleteTenantResponses, TenantControllerDeleteTenantErrors, ThrowOnError> => (options.client ?? client).delete<TenantControllerDeleteTenantResponses, TenantControllerDeleteTenantErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -369,6 +369,8 @@ export const userControllerCreateUser = <ThrowOnError extends boolean = true>(op
 
 /**
  * Delete a managed user
+ *
+ * Deletes the Keycloak account if EUDIPLO created it (`createdByEudiplo`) and it has no roles beyond the tenant. Any other account stays in Keycloak and only loses the tenant.
  */
 export const userControllerDeleteUser = <ThrowOnError extends boolean = true>(options: Options<UserControllerDeleteUserData, ThrowOnError>): RequestResult<UserControllerDeleteUserResponses, UserControllerDeleteUserErrors, ThrowOnError> => (options.client ?? client).delete<UserControllerDeleteUserResponses, UserControllerDeleteUserErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

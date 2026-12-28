@@ -13,6 +13,7 @@ import { createTenant } from './support/tenants';
 interface ManagedUser {
   id: string;
   username: string;
+  createdByEudiplo?: boolean;
   email?: string;
   enabled: boolean;
   roles: string[];
@@ -97,11 +98,18 @@ test.beforeEach(async ({ page }) => {
     {
       id: 'user-1',
       username: 'alice',
+      createdByEudiplo: false,
       email: 'alice@example.com',
       enabled: true,
       roles: ['issuance:offer'],
     },
-    { id: 'user-2', username: 'bob', enabled: false, roles: ['presentation:request'] },
+    {
+      id: 'user-2',
+      username: 'bob',
+      enabled: false,
+      createdByEudiplo: true,
+      roles: ['presentation:request'],
+    },
     // The signed-in client can neither hold nor grant tenant:admin.
     { id: 'user-3', username: 'carol', enabled: true, roles: ['tenant:admin'] },
   ]);
@@ -205,11 +213,12 @@ test('opens a user and deletes it from its page', async ({ page }) => {
   );
   page.once('dialog', (dialog) => {
     expect(dialog.message()).toContain('"alice"');
+    expect(dialog.message()).toContain('stays in Keycloak');
     void dialog.accept();
   });
   await remove.click();
   await deleted;
-  await expect(page.getByText('User deleted successfully')).toBeVisible();
+  await expect(page.getByText('User removed from the tenant')).toBeVisible();
   await expect(page).toHaveURL(/\/users$/);
   await expect(page.getByRole('table').getByRole('link')).toHaveText(['bob', 'carol']);
 });
@@ -221,6 +230,7 @@ test('deletes a user from its row and keeps the table while it runs', async ({ p
     page.getByRole('row').filter({ has: page.getByRole('link', { name, exact: true }) });
   page.once('dialog', (dialog) => {
     expect(dialog.message()).toContain('"bob"');
+    expect(dialog.message()).toContain('deleted in Keycloak');
     void dialog.accept();
   });
   await row('bob').getByRole('button', { name: 'Delete User', exact: true }).click();
@@ -233,7 +243,7 @@ test('deletes a user from its row and keeps the table while it runs', async ({ p
   await expect(other).toHaveAccessibleDescription('Wait until the other delete has finished');
 
   release();
-  await expect(page.getByText('User deleted successfully')).toBeVisible();
+  await expect(page.getByText('User removed from the tenant')).toBeVisible();
   await expect(page.getByRole('table').getByRole('link')).toHaveText(['alice', 'carol']);
   // The focused Delete left with its row: focus moves to the row now in its place.
   await expect(page.getByRole('link', { name: 'carol', exact: true })).toBeFocused();

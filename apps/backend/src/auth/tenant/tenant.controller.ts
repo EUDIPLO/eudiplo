@@ -121,7 +121,7 @@ export class TenantController {
     @ApiOperation({
         summary: "Delete a tenant by ID",
         description:
-            "Deletes the tenant with its data and, with Keycloak, its users and clients there. A user with `tenants:manage` or roles of another Keycloak client only loses the tenant. For an ID without a tenant, it removes the users and clients Keycloak still has for it.",
+            "Deletes the tenant with its data and, with Keycloak, its users and clients there. A user EUDIPLO did not create, or one with `tenants:manage` or roles of another Keycloak client, keeps the account and only loses the tenant. For an ID without a tenant, it removes the users and clients Keycloak still has for it.",
     })
     @ApiResponse({ status: 204, description: "Tenant deleted" })
     @ApiResponse({
@@ -132,7 +132,7 @@ export class TenantController {
     @ApiResponse({
         status: 502,
         description:
-            "Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again",
+            "Keycloak did not remove every user and client of the tenant. The tenant was not deleted, but some of its users and clients may be gone; send the request again. If the message names a user, first change in Keycloak what it says",
     })
     @Delete(":id")
     @HttpCode(204)

@@ -126,12 +126,22 @@ export class UserController {
         return this.users.updateUser(tenantId, id, updateUserDto);
     }
 
-    @ApiOperation({ summary: "Delete a managed user" })
+    @ApiOperation({
+        summary: "Delete a managed user",
+        description:
+            "Deletes the Keycloak account if EUDIPLO created it (`createdByEudiplo`) and it has no roles beyond the tenant. Any other account stays in Keycloak and only loses the tenant.",
+    })
     @ApiResponse({
         status: 204,
-        description: "User deleted, or the tenant has no such user",
+        description:
+            "User deleted or removed from the tenant, or the tenant has no such user",
     })
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
+    @ApiResponse({
+        status: 409,
+        description:
+            "Keycloak did not take the tenant from the account, for example because it comes from an LDAP mapper, or a group of the account names the tenant",
+    })
     @Secured([Role.Users])
     @Delete(":id")
     @Audited("user_deleted")

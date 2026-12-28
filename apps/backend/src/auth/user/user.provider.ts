@@ -54,12 +54,19 @@ export abstract class UsersProvider {
         dto: UpdateUser,
     ): Promise<ManagedUserDto>;
 
+    /**
+     * Deletes the account if EUDIPLO created it and it has no rights beyond
+     * the tenant; any other account stays at the identity provider and only
+     * loses the tenant.
+     */
     abstract removeUser(tenantId: string, userId: string): Promise<void>;
 
     /**
-     * Deletes the accounts of a tenant that the identity provider holds and
-     * that would outlive the tenant's rows, so that a tenant created later
-     * with the same ID does not admit them. Can be repeated after a failure.
+     * Removes the accounts that the identity provider holds from a tenant, as
+     * they would outlive the tenant's rows, so that a tenant created later
+     * with the same ID does not admit them. Deletes only those EUDIPLO
+     * created that have no rights beyond the tenant. Can be repeated after a
+     * failure.
      * @param onProgress Called while accounts are removed; stops the removal
      * by throwing a `ConflictError`, which is passed on
      * @returns How many accounts were removed; 0 where the database holds all

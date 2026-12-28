@@ -13,7 +13,7 @@ export interface TenantToDelete {
 const IDENTITY_PROVIDER_NOTE: Record<AuthMode, string> = {
   builtin: '',
   keycloak:
-    'The accounts of its users and API clients are deleted in Keycloak, also for other applications there; users who have roles in those applications or manage tenants keep their account.',
+    'Its API clients and the user accounts EUDIPLO created, from version 12.0 on, are deleted in Keycloak. Other users, and those who have roles in other applications there or manage tenants, keep their account and only lose this tenant.',
   generic:
     'Its users and API clients keep their accounts and tenant claim at your identity provider: remove the claim there.',
 };
@@ -28,7 +28,7 @@ export function tenantDeleteQuestion(tenant: TenantToDelete, authMode: AuthMode 
     tenant.name && tenant.name !== tenant.id ? `"${tenant.name}" (${tenant.id})` : `"${tenant.id}"`;
   const identities =
     authMode === null
-      ? 'With Keycloak, the accounts of its users and API clients are deleted there too.'
+      ? 'With Keycloak, its API clients and the user accounts EUDIPLO created, from version 12.0 on, are deleted there too. Other users, and those who have roles in other applications there or manage tenants, keep their account and only lose this tenant.'
       : IDENTITY_PROVIDER_NOTE[authMode];
   const clients = authMode === 'generic' ? '' : ' API clients,';
   return [
