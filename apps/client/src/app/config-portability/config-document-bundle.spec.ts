@@ -84,15 +84,20 @@ describe('singleDocumentBundle', () => {
     );
   });
 
+  it('reads documents of format versions on eudiplo.com', async () => {
+    const $schema = 'https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json';
+    const bundle = await singleDocumentBundle({ $schema, spec: { id: 'pid' } }, 'acme');
+    expect(bundle.manifest.resources).toMatchObject([{ kind: 'CredentialConfig', id: 'pid' }]);
+  });
+
   it('refuses an unknown schema and a document without ID', async () => {
     await expect(
       singleDocumentBundle({ $schema: 'https://example.com/x.json', spec: {} }, 'acme')
     ).rejects.toThrow('Unknown configuration schema');
-    // The website moved to eudiplo.com, the schema URLs did not.
-    const moved = schema('CredentialConfigFile', 2).replace('eudiplo.dev', 'eudiplo.com');
-    expect(moved).toContain('eudiplo.com');
+    const foreign = schema('CredentialConfigFile', 2).replace('eudiplo.dev', 'eudiplo-dev.com');
+    expect(foreign).toContain('eudiplo-dev.com');
     await expect(
-      singleDocumentBundle({ $schema: moved, spec: { id: 'pid' } }, 'acme')
+      singleDocumentBundle({ $schema: foreign, spec: { id: 'pid' } }, 'acme')
     ).rejects.toThrow('Unknown configuration schema');
     await expect(
       singleDocumentBundle({ $schema: schema('CredentialConfigFile', 2), spec: {} }, 'acme')

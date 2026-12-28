@@ -1,3 +1,4 @@
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { z } from "zod";
 
 const NonBlankStringSchema = z.string().trim().min(1);
@@ -29,9 +30,7 @@ const KeyChainDefaultsConfigMetadataSchema = z
 
 export const KeyChainDefaultsConfigFileSchema = z.union([
     z.strictObject({
-        $schema: z.literal(
-            "https://eudiplo.dev/schemas/v1/KeyChainDefaultsConfigFile.schema.json",
-        ),
+        $schema: z.literal(schemaUrl("KeyChainDefaults")),
         metadata: KeyChainDefaultsConfigMetadataSchema,
         spec: DefaultKeyChainsSchema,
     }),

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks that every published schema snapshot (schemas/v*/) has its canonical
-// eudiplo.dev $id and that every cross-schema $ref points at a published
+// $id and that every cross-schema $ref points at a published
 // snapshot. The website (EUDIPLO/website) serves these files at those ids; its
 // scripts/build.mjs repeats these checks; change both together.
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,7 +17,13 @@ for (const version of readdirSync(resolve(root, "schemas"))
     const schema = JSON.parse(
       readFileSync(resolve(root, "schemas", path), "utf8"),
     );
-    if (schema.$id !== `https://eudiplo.dev/schemas/${path}`)
+    // Which versions are on eudiplo.dev, the former domain, is checked by the
+    // tests of packages/eudiplo-config-format.
+    if (
+      !["https://eudiplo.com", "https://eudiplo.dev"].some(
+        (site) => schema.$id === `${site}/schemas/${path}`,
+      )
+    )
       throw new Error(`Noncanonical schema $id: ${path}`);
     schemas.set(schema.$id, schema);
   }

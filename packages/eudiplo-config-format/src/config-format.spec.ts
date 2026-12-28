@@ -19,6 +19,7 @@ import {
     schemaUrl,
     serializeDocument,
 } from "./config-format.js";
+import { CONFIG_SCHEMAS } from "./config-schemas.generated.js";
 import { validateConfigDocument } from "./config-validator.js";
 import { DISPLAY_COLOR_MESSAGE } from "./display-entries.js";
 
@@ -67,7 +68,7 @@ describe("portable schema identity and migrations", () => {
         },
         { ...file, $schema: `${schemaUrl("Tenant")}?version=1` },
         { ...file, $schema: schemaUrl("Tenant", 99) },
-        { ...file, $schema: schemaUrl("Tenant", 7) },
+        { ...file, $schema: schemaUrl("Tenant", CONFIG_FORMATS.Tenant.version + 1) },
         { ...file, metadata: { generation: 0 } },
         { ...file, metadata: { id: "tenant" } },
         { ...file, spec: [] },
@@ -76,15 +77,90 @@ describe("portable schema identity and migrations", () => {
         expect(() => normalizeDocument(input)).toThrow(),
     );
 
-    it("accepts schema URLs on eudiplo.dev only, not on the website's eudiplo.com", () => {
-        const $schema = schemaUrl("Tenant");
-        expect($schema).toMatch(/^https:\/\/eudiplo\.dev\/schemas\//);
-        expect(resolveConfigIdentity({ $schema }).kind).toBe("Tenant");
+    it("keeps the schema URLs of released versions on eudiplo.dev and has later ones on eudiplo.com", () => {
+        const former: Record<string, number> = {
+            Tenant: 6,
+            Client: 5,
+            KmsConfig: 3,
+            KeyChain: 5,
+            KeyChainDefaults: 2,
+            IssuanceConfig: 11,
+            CredentialConfig: 13,
+            PresentationConfig: 6,
+            AttributeProvider: 2,
+            WebhookEndpoint: 3,
+            TrustList: 3,
+            FederationTrustAnchor: 1,
+            IssuancePolicy: 2,
+            StatusList: 1,
+            Secret: 1,
+        };
+        for (const kind of CONFIG_RESOURCE_KINDS) {
+            for (let version = 1; version <= CONFIG_FORMATS[kind].version; version++) {
+                const site =
+                    version <= (former[kind] ?? 0)
+                        ? "https://eudiplo.dev"
+                        : "https://eudiplo.com";
+                const $schema = `${site}/schemas/v${version}/${CONFIG_FORMATS[kind].file}.schema.json`;
+                expect(schemaUrl(kind, version)).toBe($schema);
+                expect(resolveConfigIdentity({ $schema })).toEqual({ kind, version });
+            }
+        }
+    });
+
+    it.each([
+        ["https://eudiplo.com", 6, "https://eudiplo.dev"],
+        ["https://eudiplo.dev", 7, "https://eudiplo.com"],
+    ])("refuses a schema URL on %s for Tenant v%i and names the right one", (site, version, right) => {
+        const path = `/schemas/v${version}/TenantConfigFile.schema.json`;
         expect(() =>
-            resolveConfigIdentity({
-                $schema: $schema.replace("eudiplo.dev", "eudiplo.com"),
-            }),
-        ).toThrow("Unknown configuration schema");
+            resolveConfigIdentity({ $schema: `${site}${path}` }),
+        ).toThrow(`Tenant version ${version} is ${right}${path}`);
+    });
+
+    it("gives every bundled snapshot the schema URL of its version as $id", () => {
+        for (const kind of CONFIG_RESOURCE_KINDS)
+            for (let version = 1; version <= CONFIG_FORMATS[kind].version; version++) {
+                const url = schemaUrl(kind, version);
+                expect(CONFIG_SCHEMAS.find(({ $id }) => $id === url), url).toMatchObject({
+                    $id: url,
+                    properties: { $schema: { const: url } },
+                });
+            }
+    });
+
+    it("accepts the same content in the first version on eudiplo.com as in the last on eudiplo.dev", () => {
+        const content = (url: string) => {
+            const { $id, ...schema } = structuredClone(
+                CONFIG_SCHEMAS.find((candidate) => candidate.$id === url)!,
+            );
+            delete schema.properties.$schema.const;
+            return schema;
+        };
+        for (const kind of CONFIG_RESOURCE_KINDS)
+            for (let version = 2; version <= CONFIG_FORMATS[kind].version; version++) {
+                const [before, after] = [schemaUrl(kind, version - 1), schemaUrl(kind, version)];
+                if (new URL(before).host !== new URL(after).host)
+                    expect(content(after), kind).toEqual(content(before));
+            }
+    });
+
+    it("changes only the schema URL when a file moves to eudiplo.com", () => {
+        for (const kind of ["KeyChain", "Client", "StatusList", "Secret"] as const) {
+            const { version } = CONFIG_FORMATS[kind];
+            const document = {
+                $schema: schemaUrl(kind, version - 1),
+                metadata: { generation: 2, ownership: "file-managed" as const },
+                spec: { id: "example", clientId: "example", other: { kept: true } },
+            };
+            const result = migrateDocument(document, () => []);
+            expect(result).toMatchObject({
+                document: { ...document, $schema: schemaUrl(kind) },
+                migrations: [`${CONFIG_FORMATS[kind].slug}-v${version}-schema-domain`],
+                issues: [],
+            });
+            expect(result.document.spec).toEqual(document.spec);
+        }
     });
 
     it("recognizes only schema-marked documents", () => {
@@ -137,8 +213,9 @@ describe("portable schema identity and migrations", () => {
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
             "issuance-config-v11-wallet-initiated",
+            "issuance-config-v12-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 11));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig"));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -216,8 +293,9 @@ describe("portable schema identity and migrations", () => {
             "key-chain-v3-federation-usage",
             "key-chain-v4-authorization-server-usage",
             "key-chain-v5-credential-headers",
+            "key-chain-v6-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("KeyChain", 5));
+        expect(result.document.$schema).toBe(schemaUrl("KeyChain"));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         expect(
@@ -625,8 +703,9 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v11-claim-sources",
             "credential-config-v12-type-metadata",
             "credential-config-v13-wallet-attestation-revocation",
+            "credential-config-v14-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 13));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -661,6 +740,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.issues).toEqual([
                 expect.objectContaining({
@@ -679,7 +759,7 @@ describe("portable schema identity and migrations", () => {
             expect(fields[1]).toMatchObject({ format: "byte" });
             expect(fields[2]).toMatchObject({ format: "byte" });
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             // The input is not changed, and the result needs no upgrade.
             expect(v8.spec.fields[1]).not.toHaveProperty("format");
@@ -762,9 +842,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec).toEqual(v9.spec);
             expect(
@@ -863,10 +944,11 @@ describe("portable schema identity and migrations", () => {
             const result = migrateDocument(v10, validateConfigDocument);
             expect(result.migrations).toEqual([
                 "issuance-config-v11-wallet-initiated",
+                "issuance-config-v12-schema-domain",
             ]);
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("IssuanceConfig", 11),
+                schemaUrl("IssuanceConfig"),
             );
             expect(result.document.spec).toEqual(v10.spec);
             expect(result.document.metadata).toEqual(v10.metadata);
@@ -926,10 +1008,11 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "issuance-config-v10-refresh-token-claims",
                 "issuance-config-v11-wallet-initiated",
+                "issuance-config-v12-schema-domain",
             ]);
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("IssuanceConfig", 11),
+                schemaUrl("IssuanceConfig"),
             );
             expect(result.document.spec).toEqual(v9.spec);
             expect(result.document.metadata).toEqual(v9.metadata);
@@ -1015,9 +1098,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec).toEqual(v10.spec);
             expect(
@@ -1102,9 +1186,10 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec).toEqual(v11.spec);
             expect(
@@ -1167,9 +1252,10 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.issues).toEqual([]);
             expect(result.migrations).toEqual([
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec).toEqual(v12.spec);
             expect(
@@ -1232,6 +1318,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.spec).toEqual(v5.spec);
             expect(
@@ -1276,8 +1363,8 @@ describe("CredentialConfig v11 claim sources", () => {
         };
         const result = migrateDocument(v1, validateConfigDocument);
         expect(result.issues).toEqual([]);
-        expect(result.migrations).toEqual(["issuance-policy-v2-approval-mode"]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuancePolicy", 2));
+        expect(result.migrations).toEqual(["issuance-policy-v2-approval-mode", "issuance-policy-v3-schema-domain"]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuancePolicy"));
         expect(result.document.spec).toEqual(v1.spec);
     });
 
@@ -1362,9 +1449,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -1533,9 +1621,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -1622,9 +1711,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec).toEqual(v6.spec);
             expect(
@@ -1680,6 +1770,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v11-claim-sources",
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
+                "credential-config-v14-schema-domain",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1701,7 +1792,7 @@ describe("CredentialConfig v11 claim sources", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1753,7 +1844,7 @@ describe("CredentialConfig v11 claim sources", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 13),
+                schemaUrl("CredentialConfig"),
             );
         });
 
@@ -1871,8 +1962,9 @@ describe("CredentialConfig v11 claim sources", () => {
             "client-v3-role-model",
             "client-v4-issuance-approve",
             "client-v5-kms-manage",
+            "client-v6-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Client", 5));
+        expect(result.document.$schema).toBe(schemaUrl("Client"));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 3 });
         expect(
@@ -1896,6 +1988,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "client-v3-role-model",
                 "client-v4-issuance-approve",
                 "client-v5-kms-manage",
+                "client-v6-schema-domain",
             ]);
             expect(result.document.spec.roles).toEqual([
                 "clients:manage",
@@ -1930,10 +2023,11 @@ describe("CredentialConfig v11 claim sources", () => {
         });
 
         it("names the v2 specs it turns into a v3 spec", () => {
-            const [v5, v4, v3, v2Step] = earlierSpecs("Client", {
+            const [v6, v5, v4, v3, v2Step] = earlierSpecs("Client", {
                 clientId: "admin",
                 roles: ["clients:manage", "presentation:manage", "audit:read", "keys:manage"],
             });
+            expect(v6.version).toBe(6);
             expect(v5.version).toBe(5);
             expect(v4.version).toBe(4);
             expect(v3.version).toBe(3);
@@ -1974,6 +2068,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "client-v3-role-model",
                 "client-v4-issuance-approve",
                 "client-v5-kms-manage",
+                "client-v6-schema-domain",
             ]);
             expect(result.document.spec).toEqual({
                 clientId: "shop",
@@ -2042,6 +2137,7 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.migrations).toEqual([
                 "client-v4-issuance-approve",
                 "client-v5-kms-manage",
+                "client-v6-schema-domain",
             ]);
             expect(result.document.spec.allowedIssuanceConfigs).toEqual([]);
         });
@@ -2063,7 +2159,9 @@ describe("CredentialConfig v11 claim sources", () => {
                     v2,
                     validateConfigDocument,
                 );
-                const [, , , v2Step] = earlierSpecs("Client", document.spec);
+                const v2Step = earlierSpecs("Client", document.spec).find(
+                    ({ version }) => version === 2,
+                )!;
                 expect(v2Step.specs.map((spec) => JSON.stringify(spec))).toContain(
                     JSON.stringify(v2.spec),
                 );
@@ -2082,8 +2180,9 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(result.migrations).toEqual([
             "kms-config-v2-algorithms",
             "kms-config-v3-tenants",
+            "kms-config-v4-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("KmsConfig", 3));
+        expect(result.document.$schema).toBe(schemaUrl("KmsConfig"));
         expect(result.document.spec).toEqual(v1.spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -2110,8 +2209,8 @@ describe("CredentialConfig v11 claim sources", () => {
         };
         const result = migrateDocument(v2, validateConfigDocument);
         expect(result.issues).toEqual([]);
-        expect(result.migrations).toEqual(["kms-config-v3-tenants"]);
-        expect(result.document.$schema).toBe(schemaUrl("KmsConfig", 3));
+        expect(result.migrations).toEqual(["kms-config-v3-tenants", "kms-config-v4-schema-domain"]);
+        expect(result.document.$schema).toBe(schemaUrl("KmsConfig"));
         expect(result.document.spec).toEqual(v2.spec);
         expect(result.document.metadata).toEqual(v2.metadata);
         expect(
@@ -2133,8 +2232,9 @@ describe("CredentialConfig v11 claim sources", () => {
             "tenant-v4-key-chain-defaults",
             "tenant-v5-retention",
             "tenant-v6-status-list-publication",
+            "tenant-v7-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Tenant", 6));
+        expect(result.document.$schema).toBe(schemaUrl("Tenant"));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 4 });
         expect(
@@ -2156,8 +2256,9 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(result.migrations).toEqual([
             "tenant-v5-retention",
             "tenant-v6-status-list-publication",
+            "tenant-v7-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Tenant", 6));
+        expect(result.document.$schema).toBe(schemaUrl("Tenant"));
         expect(result.document.spec).toEqual(v4.spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -2187,6 +2288,7 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(result.issues).toEqual([]);
         expect(result.migrations).toEqual([
             "tenant-v6-status-list-publication",
+            "tenant-v7-schema-domain",
         ]);
         expect(result.document.spec).toEqual(v5.spec);
         expect(
@@ -2249,7 +2351,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 },
                 validateConfigDocument,
             );
-            expect(result.document.$schema).toBe(schemaUrl("Tenant", 6));
+            expect(result.document.$schema).toBe(schemaUrl("Tenant"));
             expect(result.document.spec).toEqual({ name: "Demo Tenant" });
             expect(result.document.metadata).toEqual({ generation: 2 });
             expect(result.issues).toEqual([
@@ -2345,13 +2447,13 @@ describe("CredentialConfig v11 claim sources", () => {
             },
             validateConfigDocument,
         );
-        expect(result.migrations).toEqual(["key-chain-defaults-v2-authorization-server"]);
+        expect(result.migrations).toEqual(["key-chain-defaults-v2-authorization-server", "key-chain-defaults-v3-schema-domain"]);
         expect(result.document.spec).toEqual({ access: "registrar" });
     });
 
     it.each([
-        ["WebhookEndpoint", 3, ["webhook-endpoint-v2-events", "webhook-endpoint-v3-deferred-events"]],
-        ["AttributeProvider", 2, ["attribute-provider-v2-secret-ref"]],
+        ["WebhookEndpoint", 3, ["webhook-endpoint-v2-events", "webhook-endpoint-v3-deferred-events", "webhook-endpoint-v4-schema-domain"]],
+        ["AttributeProvider", 2, ["attribute-provider-v2-secret-ref", "attribute-provider-v3-schema-domain"]],
     ] as const)("accepts an API key that names a secret only from %s v%i on", (kind, first, steps) => {
         const key = (value: unknown) => ({
             id: "crm",
@@ -2382,7 +2484,7 @@ describe("CredentialConfig v11 claim sources", () => {
         };
         const result = migrateDocument(v1, validateConfigDocument);
         expect(result.migrations).toEqual(steps);
-        expect(result.document.$schema).toBe(schemaUrl(kind, first));
+        expect(result.document.$schema).toBe(schemaUrl(kind));
         expect(result.document.spec).toEqual(key("literal"));
         expect(result.issues).toEqual([]);
         const again = migrateDocument(result.document, validateConfigDocument);
@@ -2428,8 +2530,9 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
-            "issuance-config-v11-wallet-initiated",]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 11));
+            "issuance-config-v11-wallet-initiated",
+            "issuance-config-v12-schema-domain"]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig"));
         expect(result.document.spec).toEqual(spec("literal"));
         expect(result.issues).toEqual([]);
         const again = migrateDocument(result.document, validateConfigDocument);
@@ -2469,8 +2572,9 @@ describe("CredentialConfig v11 claim sources", () => {
         expect(result.migrations).toEqual([
             "webhook-endpoint-v2-events",
             "webhook-endpoint-v3-deferred-events",
+            "webhook-endpoint-v4-schema-domain",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint", 3));
+        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint"));
         expect(result.document.spec).toEqual(withoutEvents);
         expect(result.issues).toEqual([]);
         const again = migrateDocument(result.document, validateConfigDocument);
@@ -2508,8 +2612,8 @@ describe("CredentialConfig v11 claim sources", () => {
 
         const v2 = { ...spec, events: ["presentation.result"] };
         const result = migrateDocument(document(2, v2), validateConfigDocument);
-        expect(result.migrations).toEqual(["webhook-endpoint-v3-deferred-events"]);
-        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint", 3));
+        expect(result.migrations).toEqual(["webhook-endpoint-v3-deferred-events", "webhook-endpoint-v4-schema-domain"]);
+        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint"));
         expect(result.document.spec).toEqual(v2);
         expect(result.issues).toEqual([]);
         expect(migrateDocument(result.document, validateConfigDocument).migrations).toEqual([]);
@@ -2748,6 +2852,7 @@ describe("IssuanceConfig v4 to v5", () => {
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
             "issuance-config-v11-wallet-initiated",
+            "issuance-config-v12-schema-domain",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v4(entityId).spec);
@@ -2799,6 +2904,7 @@ describe("IssuanceConfig v5 to v6", () => {
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
             "issuance-config-v11-wallet-initiated",
+            "issuance-config-v12-schema-domain",
         ]);
         expect(result.issues).toEqual([
             expect.objectContaining({
@@ -2807,7 +2913,7 @@ describe("IssuanceConfig v5 to v6", () => {
                 path: "/spec/signingKeyId",
             }),
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 11));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig"));
         expect(result.document.spec).toEqual(v5().spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -2887,6 +2993,7 @@ describe("PresentationConfig v1 to v2", () => {
             "presentation-config-v4-allowed-origins",
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
+            "presentation-config-v7-schema-domain",
         ]);
         expect(result.document.spec.registration_cert).toEqual({
             privacy_policy: privacy.privacy_policy,
@@ -2995,9 +3102,10 @@ describe("PresentationConfig v2 to v3", () => {
             "presentation-config-v4-allowed-origins",
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
+            "presentation-config-v7-schema-domain",
         ]);
         expect(result.document.$schema).toBe(
-            schemaUrl("PresentationConfig", 6),
+            schemaUrl("PresentationConfig"),
         );
         expect(result.document.spec).toEqual(v2.spec);
         expect(
@@ -3066,9 +3174,10 @@ describe("PresentationConfig v3 to v4", () => {
             "presentation-config-v4-allowed-origins",
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
+            "presentation-config-v7-schema-domain",
         ]);
         expect(result.document.$schema).toBe(
-            schemaUrl("PresentationConfig", 6),
+            schemaUrl("PresentationConfig"),
         );
         expect(result.document.spec).toEqual(spec);
         expect(
@@ -3517,7 +3626,8 @@ describe("TrustList v2 to v3", () => {
 
         expect(validateConfigDocument(v3)).toEqual([]);
         expect(migrateDocument(v3, validateConfigDocument)).toMatchObject({
-            migrations: [],
+            document: { spec: v3.spec },
+            migrations: ["trust-list-v4-schema-domain"],
             issues: [],
         });
     });
@@ -3590,6 +3700,7 @@ describe("IssuanceConfig v6 to v7", () => {
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
             "issuance-config-v11-wallet-initiated",
+            "issuance-config-v12-schema-domain",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registrationCertificate).toEqual({
@@ -3734,7 +3845,8 @@ describe("IssuanceConfig v7 to v8", () => {
         expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata",
             "issuance-config-v9-authentic-sources",
             "issuance-config-v10-refresh-token-claims",
-            "issuance-config-v11-wallet-initiated",]);
+            "issuance-config-v11-wallet-initiated",
+            "issuance-config-v12-schema-domain"]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v7.spec);
         expect(result.document.metadata).toEqual(v7.metadata);
@@ -3780,6 +3892,7 @@ describe("PresentationConfig v4 to v5", () => {
         expect(result.migrations).toEqual([
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
+            "presentation-config-v7-schema-domain",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registration_cert).toEqual({
@@ -4000,6 +4113,7 @@ describe("PresentationConfig v5 to v6", () => {
 
         expect(result.migrations).toEqual([
             "presentation-config-v6-allow-untrusted-issuers",
+            "presentation-config-v7-schema-domain",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.$schema).toBe(schemaUrl("PresentationConfig"));

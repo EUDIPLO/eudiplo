@@ -59,7 +59,7 @@ rejected. A `db` provider takes no `tenants`, and the default provider
 Both files are either the bare content below, which unlike other files of a
 configuration folder is still accepted because 10.x wrote the tenant's file in
 that form, or a `KmsConfig` document with
-`$schema` (`https://eudiplo.dev/schemas/v3/KmsConfigFile.schema.json`, older
+`$schema` (`https://eudiplo.com/schemas/v4/KmsConfigFile.schema.json`, older
 versions are migrated) and the content in `spec`; see
 [Document envelope](config-bundle-format.md#document-envelope). A document of
 another kind is rejected.

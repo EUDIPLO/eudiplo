@@ -103,8 +103,8 @@ test('JSON View refuses a file of another kind and keeps the ID of the edited co
   await page.goto('/presentation-config/source/edit');
   await page.getByRole('button', { name: 'JSON View' }).click();
 
-  const otherKind = $schema.replace('PresentationConfigFile', 'WebhookEndpointConfigFile');
-  await paste(page, { $schema: otherKind.replace(/\/v\d+\//, '/v1/'), spec });
+  const otherKind = 'https://eudiplo.dev/schemas/v1/WebhookEndpointConfigFile.schema.json';
+  await paste(page, { $schema: otherKind, spec });
   const dialog = page.getByRole('dialog');
   // Only the reason, without errors of the schema about the document around the settings.
   await expect(dialog.locator('mat-error')).toHaveText([

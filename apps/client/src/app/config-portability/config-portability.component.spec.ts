@@ -279,24 +279,24 @@ describe('ConfigPortabilityComponent import plan', () => {
   });
 
   it('shows the schema version of each item and the version a migration leads to', async () => {
-    const schema = (version: string) =>
-      `https://eudiplo.dev/schemas/${version}/IssuanceConfigFile.schema.json`;
+    const former = 'https://eudiplo.dev/schemas/v11/IssuanceConfigFile.schema.json';
+    const current = 'https://eudiplo.com/schemas/v12/IssuanceConfigFile.schema.json';
     const element = await planImport(
       planWith(
-        { ...issuanceUpdate([]), sourceVersion: schema('v6'), targetVersion: schema('v7') },
+        { ...issuanceUpdate([]), sourceVersion: former, targetVersion: current },
         {
           ...issuanceUpdate([]),
           id: 'other',
-          sourceVersion: schema('v7'),
-          targetVersion: schema('v7'),
+          sourceVersion: current,
+          targetVersion: current,
         }
       )
     );
 
     const versions = [...element.querySelectorAll('td.mat-column-version > span')];
-    expect(versions.map((version) => version.textContent?.trim())).toEqual(['v6 → v7', 'v7']);
+    expect(versions.map((version) => version.textContent?.trim())).toEqual(['v11 → v12', 'v12']);
     // The full schema URLs stay available on hover
-    expect(versions[0].getAttribute('title')).toBe(`${schema('v6')} → ${schema('v7')}`);
+    expect(versions[0].getAttribute('title')).toBe(`${former} → ${current}`);
   });
 
   it('shows a version that is not a schema URL as it is', async () => {

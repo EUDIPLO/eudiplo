@@ -1,5 +1,5 @@
 {
-  "$schema": "https://eudiplo.dev/schemas/v3/TrustListConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v4/TrustListConfigFile.schema.json",
   "metadata": {
     "generation": 1
   },
