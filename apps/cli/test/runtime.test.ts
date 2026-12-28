@@ -158,6 +158,7 @@ describe("EUDIPLO CLI", () => {
         expect(output.stdout).toContain(
             'scope                   "tenant" for one tenant folder or "tenants"',
         );
+        expect(output.stdout).toContain("validation report format");
         expect(output.stdout).toContain("--secret-policy <file>");
         expect(output.stdout).toContain("--no-secret-policy");
         expect(output.stdout).toContain(
@@ -2018,6 +2019,91 @@ describe("EUDIPLO CLI", () => {
         expect(output.stdout).toContain("Instances: 1");
         expect(output.stdout).toContain(
             "- production: external https://eudiplo.example.com",
+        );
+    });
+
+    it("prints only the local config validation JSON with redacted URLs", async () => {
+        const { context, output, configPath } = await createContext();
+        await writeFile(
+            configPath,
+            JSON.stringify({
+                defaultInstance: "production",
+                instances: {
+                    production: {
+                        target: "external",
+                        url: "https://demo-user:demo-password@example.com:8443/api",
+                        clientUrl: "https://client.example.com",
+                    },
+                    local: {
+                        target: "compose",
+                        url: "http://localhost:3000",
+                    },
+                },
+            }),
+        );
+
+        expect(
+            await runCli(["config", "validate", "--format", "json"], context),
+        ).toBe(0);
+        expect(JSON.parse(output.stdout)).toEqual({
+            configPath,
+            defaultInstance: "production",
+            instances: [
+                {
+                    name: "production",
+                    target: "external",
+                    url: "https://***@example.com:8443/api",
+                },
+                {
+                    name: "local",
+                    target: "compose",
+                    url: "http://localhost:3000",
+                },
+            ],
+        });
+        expect(output.stdout).not.toContain("demo-user");
+        expect(output.stdout).not.toContain("demo-password");
+        expect(output.stderr).toBe("");
+
+        output.stdout = "";
+        expect(
+            await runCli(["config", "validate", "--format", "text"], context),
+        ).toBe(0);
+        const text = output.stdout;
+        expect(text).toBe(
+            `Config is valid: ${configPath}\nInstances: 2\nDefault instance: production\n- production: external https://***@example.com:8443/api\n- local: compose http://localhost:3000\n`,
+        );
+        output.stdout = "";
+        expect(await runCli(["config", "validate"], context)).toBe(0);
+        expect(output.stdout).toBe(text);
+        expect(output.stderr).toBe("");
+    });
+
+    it("reports an empty local config as JSON without a default instance", async () => {
+        const { context, output, configPath } = await createContext();
+        expect(
+            await runCli(["config", "validate", "--format", "json"], context),
+        ).toBe(0);
+        expect(JSON.parse(output.stdout)).toEqual({
+            configPath,
+            defaultInstance: null,
+            instances: [],
+        });
+        expect(output.stderr).toBe("");
+    });
+
+    it("keeps local config load failures on stderr with exit code 1", async () => {
+        const { context, output, configPath } = await createContext();
+        await writeFile(
+            configPath,
+            JSON.stringify({ instances: { broken: {} } }),
+        );
+        expect(
+            await runCli(["config", "validate", "--format", "json"], context),
+        ).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toContain(
+            "Instance broken has unsupported target",
         );
     });
 

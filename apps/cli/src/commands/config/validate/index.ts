@@ -19,7 +19,7 @@ export function createValidateCommand(
         )
         .argument("[path]", "the folder to validate (required with a scope)")
         .addOption(
-            new Option("--format <text|json>", "tenant report format")
+            new Option("--format <text|json>", "validation report format")
                 .choices(["text", "json"])
                 .default("text"),
         )

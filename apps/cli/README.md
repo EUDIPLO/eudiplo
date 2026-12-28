@@ -160,6 +160,12 @@ EUDIPLO_CLI_HOME=/tmp/eudiplo-cli eudiplo config validate
 EUDIPLO_CLI_CONFIG=/tmp/eudiplo-cli/config.json eudiplo config validate
 ```
 
+For scripts, use `eudiplo config validate --format json`. This writes a single
+JSON document to stdout with `configPath`, `defaultInstance` (or `null` if
+unset), and an `instances` array of names, targets, and URLs. URL user info
+is redacted as in the default text output. Invalid CLI configuration still
+reports an error on stderr and exits with code 1.
+
 Print the resolved file path or inspect the validated configuration with:
 
 ```bash

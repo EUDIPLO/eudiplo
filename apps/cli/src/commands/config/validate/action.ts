@@ -28,6 +28,22 @@ export async function runValidate(
         throw new Error("Usage: eudiplo config validate");
     }
 
+    if (readStringFlag(parsed.flags, "format") === "json") {
+        const report = {
+            configPath,
+            defaultInstance: config.defaultInstance ?? null,
+            instances: Object.entries(config.instances).map(
+                ([name, instance]) => ({
+                    name,
+                    target: instance.target,
+                    url: redactUrl(instance.url),
+                }),
+            ),
+        };
+        context.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return 0;
+    }
+
     const instanceNames = Object.keys(config.instances);
     context.stdout.write(`Config is valid: ${configPath}\n`);
     context.stdout.write(`Instances: ${instanceNames.length}\n`);
