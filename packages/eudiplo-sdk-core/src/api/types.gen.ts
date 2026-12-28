@@ -1044,7 +1044,7 @@ export type ManagedUserDto = {
     roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'kms:manage' | 'secrets:manage'>;
     tenantId?: string;
     /**
-     * Whether EUDIPLO created the Keycloak account, from version 12.0 on. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.
+     * Whether EUDIPLO created the Keycloak account, from version 12.0 on. Only then can `password` and `enabled` be changed here. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.
      */
     createdByEudiplo: boolean;
     /**
@@ -1066,7 +1066,7 @@ export type UpdateUserDto = {
     roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'kms:manage' | 'secrets:manage'>;
     enabled?: boolean;
     /**
-     * New permanent password for the user, at least 8 characters. Only with Keycloak.
+     * New permanent password for the user, at least 8 characters. Only with Keycloak, and only for an account that EUDIPLO created.
      */
     password?: string;
 };
@@ -10330,6 +10330,10 @@ export type UserControllerUpdateUserErrors = {
      * The tenant has no such user
      */
     404: unknown;
+    /**
+     * The request sets `password` or changes `enabled`, but the account is not marked as created by EUDIPLO (`createdByEudiplo` is `false`); nothing was changed
+     */
+    409: unknown;
     /**
      * People are managed only with Keycloak: without `OIDC`, or with `OIDC_PROVIDER=generic`, where the identity provider manages them
      */

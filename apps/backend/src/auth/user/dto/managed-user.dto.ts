@@ -23,7 +23,7 @@ export class ManagedUserDto {
     @ApiProperty({
         example: true,
         description:
-            "Whether EUDIPLO created the Keycloak account, from version 12.0 on. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.",
+            "Whether EUDIPLO created the Keycloak account, from version 12.0 on. Only then can `password` and `enabled` be changed here. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.",
     })
     createdByEudiplo!: boolean;
 

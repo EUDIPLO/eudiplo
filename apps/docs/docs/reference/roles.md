@@ -145,6 +145,10 @@ with care when you
 - Roles of the `realm-management` client, also from groups and composite
   roles, and any other client role mapped directly to the account, count as
   roles the caller does not hold. Such accounts are managed in Keycloak only.
+- Being allowed to change a person is not enough to set their password or to
+  enable or disable them: that also needs an account that
+  [EUDIPLO created](../operate/keycloak.md#4-give-people-access), whoever the
+  caller is. For any other account the request answers `409`.
 - Creating a client that takes over an existing Keycloak client of the tenant
   needs both: the caller must be able to manage that client, and grant each
   requested role, since none counts as one the client already has

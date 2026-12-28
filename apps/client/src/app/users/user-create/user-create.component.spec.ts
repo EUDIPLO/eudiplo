@@ -15,6 +15,8 @@ describe('UserCreateComponent Save', () => {
   let snackBar: { open: ReturnType<typeof vi.fn> };
   /** Requests other than GET, which change something. */
   let changes: string[];
+  /** Body of the last such request. */
+  let sentBody: unknown;
   /** Set to keep changing requests unanswered, as while a save runs. */
   let changesPending: boolean;
   /** How often the stored record fails to load before it loads. */
@@ -23,6 +25,8 @@ describe('UserCreateComponent Save', () => {
   let finishLoad: (() => void) | undefined;
   /** Set to keep the load of the stored record unanswered until `finishLoad`. */
   let loadPending: boolean;
+  /** Whether EUDIPLO created the Keycloak account of the stored record. */
+  let createdByEudiplo: boolean;
 
   beforeEach(async () => {
     snackBar = { open: vi.fn() };
@@ -31,12 +35,15 @@ describe('UserCreateComponent Save', () => {
     loadFailures = Infinity;
     loadPending = false;
     finishLoad = undefined;
+    createdByEudiplo = true;
+    sentBody = undefined;
     client.setConfig({
       fetch: vi.fn<typeof fetch>(async (input) => {
         const request = input as Request;
         const path = new URL(request.url).pathname;
         if (request.method !== 'GET') {
           changes.push(`${request.method} ${path}`);
+          sentBody = await request.clone().json();
           if (changesPending) return new Promise<Response>(() => undefined);
         }
         if (path === '/api/user/stored') {
@@ -47,6 +54,7 @@ describe('UserCreateComponent Save', () => {
                 username: 'stored',
                 enabled: true,
                 roles: ['issuance:offer'],
+                createdByEudiplo,
               }),
               {
                 status: 200,
@@ -204,6 +212,49 @@ describe('UserCreateComponent Save', () => {
     expect(changes).toHaveLength(1);
   });
 
+  it('locks and explains "User enabled" for an account EUDIPLO did not create, and still saves roles', async () => {
+    loadFailures = 0;
+    createdByEudiplo = false;
+    const { harness, page, save } = await render('/users/stored');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.querySelector('form')).not.toBeNull();
+    });
+    const enabled = page.querySelector<HTMLInputElement>('mat-checkbox input')!;
+    // Focusable, so that keyboard and screen reader users reach the reason.
+    expect(enabled.disabled).toBe(false);
+    expect(enabled.getAttribute('aria-disabled')).toBe('true');
+    const reason = page.querySelector(`#${enabled.getAttribute('aria-describedby')}`);
+    expect(reason?.textContent).toContain('not marked as created by EUDIPLO');
+    expect(reason?.parentElement?.textContent).toMatch(/in Keycloak\. Learn how/);
+    enabled.click();
+    harness.detectChanges();
+    expect(enabled.checked).toBe(true);
+
+    harness.routeDebugElement!.componentInstance.userForm.patchValue({ roles: ['audit:read'] });
+    save('Update User').click();
+
+    await vi.waitFor(() => expect(changes).toEqual(['PATCH /api/user/stored']));
+    expect(sentBody).toEqual({ username: 'stored', roles: ['audit:read'] });
+  });
+
+  it('lets "User enabled" change for an account EUDIPLO created', async () => {
+    loadFailures = 0;
+    const { harness, page, save } = await render('/users/stored');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.querySelector('form')).not.toBeNull();
+    });
+    expect(page.querySelector('#user-account-lock')).toBeNull();
+    const enabled = page.querySelector<HTMLInputElement>('mat-checkbox input')!;
+    expect(enabled.getAttribute('aria-describedby')).toBeFalsy();
+
+    enabled.click();
+    save('Update User').click();
+
+    await vi.waitFor(() => expect(sentBody).toMatchObject({ enabled: false }));
+  });
+
   it('says why a user that failed to load cannot be edited, instead of an empty form', async () => {
     const { harness, page } = await render('/users/broken');
     await vi.waitFor(() => {
@@ -355,7 +406,13 @@ describe('UserCreateComponent change state', () => {
       fetch: vi.fn<typeof fetch>(
         async () =>
           new Response(
-            JSON.stringify({ id: 'u-1', username: 'alice', enabled: true, roles: ['audit:read'] }),
+            JSON.stringify({
+              id: 'u-1',
+              username: 'alice',
+              enabled: true,
+              roles: ['audit:read'],
+              createdByEudiplo: true,
+            }),
             { status: 200, headers: { 'Content-Type': 'application/json' } }
           )
       ),

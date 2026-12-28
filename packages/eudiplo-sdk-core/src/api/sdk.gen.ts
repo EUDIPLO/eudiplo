@@ -389,6 +389,8 @@ export const userControllerGetUser = <ThrowOnError extends boolean = true>(optio
 
 /**
  * Update a managed user
+ *
+ * Changes the `roles` of any user of the tenant. `password` and a new value of `enabled` are accepted only for an account that EUDIPLO created (`createdByEudiplo`), as they count for every application of the Keycloak realm.
  */
 export const userControllerUpdateUser = <ThrowOnError extends boolean = true>(options: Options<UserControllerUpdateUserData, ThrowOnError>): RequestResult<UserControllerUpdateUserResponses, UserControllerUpdateUserErrors, ThrowOnError> => (options.client ?? client).patch<UserControllerUpdateUserResponses, UserControllerUpdateUserErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

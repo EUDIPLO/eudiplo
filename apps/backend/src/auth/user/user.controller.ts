@@ -99,7 +99,11 @@ export class UserController {
         return this.users.addUser(tenantId, createUserDto);
     }
 
-    @ApiOperation({ summary: "Update a managed user" })
+    @ApiOperation({
+        summary: "Update a managed user",
+        description:
+            "Changes the `roles` of any user of the tenant. `password` and a new value of `enabled` are accepted only for an account that EUDIPLO created (`createdByEudiplo`), as they count for every application of the Keycloak realm.",
+    })
     @ApiBody({ type: UpdateUserDto })
     @ApiResponse({ status: 200, type: ManagedUserDto })
     @ApiResponse({
@@ -107,6 +111,11 @@ export class UserController {
         description: `${GRANT_DENIED_DESCRIPTION}. ${MANAGE_DENIED}`,
     })
     @ApiResponse({ status: 404, description: NO_SUCH_USER })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The request sets `password` or changes `enabled`, but the account is not marked as created by EUDIPLO (`createdByEudiplo` is `false`); nothing was changed",
+    })
     @Secured([Role.Users])
     @Patch(":id")
     @Audited("user_updated", { bodyFields: true })

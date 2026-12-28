@@ -48,6 +48,11 @@ export abstract class UsersProvider {
         dto: CreateUser,
     ): Promise<ManagedUserDto>;
 
+    /**
+     * Changes a user of the tenant. For an account that EUDIPLO did not
+     * create, only the roles can change: a request that sets the password or
+     * enables or disables it is refused before anything changes.
+     */
     abstract updateUser(
         tenantId: string,
         userId: string,

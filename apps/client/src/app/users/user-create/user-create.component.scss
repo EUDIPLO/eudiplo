@@ -16,4 +16,11 @@ app-role-lock-notice {
   display: contents;
 }
 
+// Why "User enabled" is locked
+.account-lock {
+  margin: 0;
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
+}
+
 @include role-picker.options;

@@ -13,7 +13,7 @@ import { createTenant } from './support/tenants';
 interface ManagedUser {
   id: string;
   username: string;
-  createdByEudiplo?: boolean;
+  createdByEudiplo: boolean;
   email?: string;
   enabled: boolean;
   roles: string[];
@@ -54,8 +54,8 @@ async function mockUserManagement(page: Page, users: ManagedUser[]): Promise<voi
         case 'GET all':
           return route.fulfill({ json: users });
         case 'POST all': {
-          const body = request.postDataJSON() as Omit<ManagedUser, 'id'>;
-          const created = { ...body, id: `user-${users.length + 1}` };
+          const body = request.postDataJSON() as Omit<ManagedUser, 'id' | 'createdByEudiplo'>;
+          const created = { ...body, createdByEudiplo: true, id: `user-${users.length + 1}` };
           users.push(created);
           return route.fulfill({
             status: 201,
@@ -111,7 +111,13 @@ test.beforeEach(async ({ page }) => {
       roles: ['presentation:request'],
     },
     // The signed-in client can neither hold nor grant tenant:admin.
-    { id: 'user-3', username: 'carol', enabled: true, roles: ['tenant:admin'] },
+    {
+      id: 'user-3',
+      username: 'carol',
+      createdByEudiplo: true,
+      enabled: true,
+      roles: ['tenant:admin'],
+    },
   ]);
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
 });
@@ -248,6 +254,26 @@ test('deletes a user from its row and keeps the table while it runs', async ({ p
   // The focused Delete left with its row: focus moves to the row now in its place.
   await expect(page.getByRole('link', { name: 'carol', exact: true })).toBeFocused();
   await expect(other).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('changes only the roles of a user whose account EUDIPLO did not create', async ({ page }) => {
+  await page.goto('/users/user-1/edit');
+  const enabled = page.getByRole('checkbox', { name: 'User enabled' });
+  await expect(enabled).toBeChecked();
+  await expect(enabled).toHaveAttribute('aria-disabled', 'true');
+  await expect(enabled).toHaveAccessibleDescription(/in Keycloak/);
+
+  await page.getByRole('combobox', { name: 'Roles' }).click();
+  await page.getByRole('option', { name: 'presentation:request' }).click();
+  await page.keyboard.press('Escape');
+  const updated = page.waitForRequest(
+    (request) => request.method() === 'PATCH' && request.url().endsWith('/api/user/user-1')
+  );
+  await page.getByRole('button', { name: 'Update User' }).click();
+  const body = (await updated).postDataJSON();
+  expect(body).not.toHaveProperty('enabled');
+  expect(body.roles).toEqual(expect.arrayContaining(['issuance:offer', 'presentation:request']));
+  await expect(page.getByText('User updated successfully')).toBeVisible();
 });
 
 test('edits a user and returns to its page', async ({ page }) => {
