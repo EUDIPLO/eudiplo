@@ -5,7 +5,11 @@ import { TenantVariableNamespaceRegistry } from "@eudiplo/config-format/tenant-p
 import { readStringFlag } from "../../../options.js";
 import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
-import { buildJsonReport, formatTextReport } from "./report.js";
+import {
+    buildCliConfigJsonReport,
+    buildJsonReport,
+    formatTextReport,
+} from "./report.js";
 import { loadTenantConfigSchemas } from "./schemas.js";
 import { type CliSecretPolicy, readSecretPolicy } from "./secret-policy.js";
 import {
@@ -26,6 +30,12 @@ export async function runValidate(
     }
     if (tenantTarget) {
         throw new Error("Usage: eudiplo config validate");
+    }
+
+    if (readStringFlag(parsed.flags, "format") === "json") {
+        const report = buildCliConfigJsonReport(configPath, config);
+        context.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return 0;
     }
 
     const instanceNames = Object.keys(config.instances);

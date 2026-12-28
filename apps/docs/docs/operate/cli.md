@@ -107,6 +107,12 @@ its output masks them as `https://***@host/` (`open` leaves them out of the
 browser launch; `open --print`, and `open` outside a terminal, print the URL
 as configured).
 
+`eudiplo config validate` checks the instance file. For scripts, add
+`--format json`: it prints `valid`, `configPath`, `defaultInstance` (`null` if
+unset) and `instances` with the `name`, `target` and masked `url` of each. An
+invalid file prints no report: the reason goes to stderr and the exit code is 1.
+A missing file counts as valid, with no instances.
+
 Commands that call the management API read credentials from the environment,
 never from the instance file (see [Environment variables](#environment-variables)).
 

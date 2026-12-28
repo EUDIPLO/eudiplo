@@ -1,3 +1,5 @@
+import { redactUrl } from "../../../services/url.js";
+import type { CliConfig } from "../../../types.js";
 import type { TenantValidationResult, ValidationIssue } from "./types.js";
 
 const issueJson = (result: TenantValidationResult) =>
@@ -6,6 +8,26 @@ const issueJson = (result: TenantValidationResult) =>
         path: error.path,
         message: error.message,
     }));
+
+/**
+ * The report on the CLI's own config file. `valid` is always true, as in the
+ * tenant report of a valid folder: an invalid file fails while it is loaded.
+ */
+export function buildCliConfigJsonReport(
+    configPath: string,
+    config: CliConfig,
+) {
+    return {
+        valid: true,
+        configPath,
+        defaultInstance: config.defaultInstance ?? null,
+        instances: Object.entries(config.instances).map(([name, instance]) => ({
+            name,
+            target: instance.target,
+            url: redactUrl(instance.url),
+        })),
+    };
+}
 
 export function buildJsonReport(all: TenantValidationResult[]) {
     const results = all.filter((result) => !result.instance);
