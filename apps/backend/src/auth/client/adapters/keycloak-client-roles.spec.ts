@@ -166,7 +166,7 @@ describe("KeycloakClientsProvider.getClientRoles", () => {
         ).rejects;
         await refused.toBeInstanceOf(ConflictException);
         await refused.toThrow(
-            /^Client '.*' is managed by tenant 'tenant-2' and cannot be managed by tenant 'tenant-1'\. To remove it from tenant 'tenant-1', delete the client in EUDIPLO: the client in Keycloak stays\.$/,
+            /^Client '.*' is managed by another tenant and cannot be managed by tenant 'tenant-1'\. To remove it from tenant 'tenant-1', delete the client in EUDIPLO: the client in Keycloak stays\.$/,
         );
     });
 

@@ -2,11 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
+import { Logger, type OnApplicationBootstrap } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { getRepositoryToken } from "@nestjs/typeorm";
+import * as bcrypt from "bcrypt";
 import request from "supertest";
 import type { Repository } from "typeorm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
     CLIENTS_PROVIDER,
     type ClientsProvider,
@@ -414,6 +416,53 @@ describe("Client token revocation (e2e)", () => {
         expect((await issuanceOffer(newToken, ["pid-no-key"])).status).toBe(
             201,
         );
+    });
+
+    test("a root client from an earlier AUTH_CLIENT_ID is named at startup and ends with a rotation", async () => {
+        const id = "former-root";
+        const secret = "former-root-secret";
+        await ctx.app
+            .get<Repository<ClientEntity>>(getRepositoryToken(ClientEntity))
+            .save({
+                clientId: id,
+                secret: await bcrypt.hash(secret, 4),
+                roles: [Role.Tenants],
+            });
+        const warn = vi.spyOn(Logger.prototype, "warn");
+        try {
+            await ctx.app
+                .get<OnApplicationBootstrap>(CLIENTS_PROVIDER)
+                .onApplicationBootstrap();
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining(`secret: '${id}'.`),
+            );
+            const oldToken = await accessToken(id, secret);
+            const tenants = (token: string) =>
+                request(ctx.app.getHttpServer())
+                    .get("/tenant")
+                    .set("Authorization", `Bearer ${token}`);
+            await tenants(oldToken).expect(200);
+
+            await request(ctx.app.getHttpServer())
+                .post(`/client/${id}/rotate-secret`)
+                .set("Authorization", `Bearer ${await rootToken()}`)
+                .expect(201);
+
+            expect(warn).toHaveBeenCalledWith(
+                `The secret of client '${id}', which has no tenant, was rotated by client '${ctx.clientId}'`,
+            );
+            await tenants(oldToken).expect(401);
+            await request(ctx.app.getHttpServer())
+                .post("/api/oauth2/token")
+                .send({
+                    grant_type: "client_credentials",
+                    client_id: id,
+                    client_secret: secret,
+                })
+                .expect(401);
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     describe("configuration bundle", () => {

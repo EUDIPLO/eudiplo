@@ -5,6 +5,7 @@ import {
     Get,
     HttpCode,
     Inject,
+    Logger,
     NotFoundException,
     Optional,
     Param,
@@ -57,6 +58,8 @@ const MANAGE_DENIED = manageDeniedDescription("client");
 })
 @Controller("client")
 export class ClientController {
+    private readonly logger = new Logger(ClientController.name);
+
     constructor(
         @Inject(CLIENTS_PROVIDER) private readonly clients: ClientsProvider,
         private readonly access: ClientAccessService,
@@ -139,11 +142,18 @@ export class ClientController {
         // The operator has no tenant: the entry goes to the client's.
         const clientTenant =
             tenantId ?? (await this.clients.getClientById(id))?.tenantId;
-        if (clientTenant && this.auditLog) {
+        const actor = resolveAuditActor(user);
+        if (!clientTenant) {
+            // Every audit log entry belongs to a tenant and a root client has
+            // none, so its rotation goes to the application log.
+            this.logger.warn(
+                `The secret of client '${id}', which has no tenant, was rotated by ${actor.type} '${actor.id}'`,
+            );
+        } else if (this.auditLog) {
             await this.auditLog.recordSafely({
                 tenantId: clientTenant,
                 actionType: "client_secret_rotated",
-                actor: resolveAuditActor(user),
+                actor,
                 after: { id },
                 requestMeta,
             });
