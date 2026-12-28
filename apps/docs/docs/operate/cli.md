@@ -88,8 +88,8 @@ target and its public API URL. Instances are stored in `~/.eudiplo/config.json`
 
 For commands selecting a single instance, omit `--instance` to use the default
 or pass a non-empty name. An explicitly empty value is an error, not a request
-to use the default. The same applies when naming an instance with `init` or
-selecting one for local tenant configuration.
+to use the default. `init` and the `config tenant` commands reject an empty
+value too. Without `--instance`, `init` uses the name `local`.
 
 ```bash
 eudiplo instance ls                  # list, the default is marked
