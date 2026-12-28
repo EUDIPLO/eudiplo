@@ -1,8 +1,13 @@
 import { randomBytes } from "node:crypto";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
+import type {
+    UserProfileAttribute,
+    UserProfileConfig,
+} from "@keycloak/keycloak-admin-client/lib/defs/userProfileMetadata.js";
 import type UserRepresentation from "@keycloak/keycloak-admin-client/lib/defs/userRepresentation.js";
 import { Credentials } from "@keycloak/keycloak-admin-client/lib/utils/auth.js";
 import {
+    BadGatewayException,
     ConflictException,
     Injectable,
     Logger,
@@ -22,7 +27,9 @@ import {
 import { allRoles, isRole, Role } from "../../roles/role.enum.js";
 import { ManagedUserDto } from "../dto/managed-user.dto.js";
 import type { CreateUser, UpdateUser } from "../schemas/create-user.schema.js";
-import { UsersProvider } from "../user.provider.js";
+import { USER_NOT_FOUND, UsersProvider } from "../user.provider.js";
+
+const LET_ADMINS_EDIT = `In Keycloak, open Realm settings > User profile > ${TENANT_ATTRIBUTE} and set "Who can edit?" to Admin only.`;
 
 @Injectable()
 export class KeycloakUsersProvider extends UsersProvider {
@@ -71,12 +78,10 @@ export class KeycloakUsersProvider extends UsersProvider {
     }
 
     async getUser(tenantId: string, userId: string): Promise<ManagedUserDto> {
-        const user = await this.kc.users.findOne({ id: userId });
-        if (!user?.id) {
-            throw new NotFoundException(`User '${userId}' not found`);
+        const user = await this.userOfTenant(tenantId, userId);
+        if (!user) {
+            throw new NotFoundException(USER_NOT_FOUND);
         }
-
-        this.ensureTenantOwnership(tenantId, user, "viewed");
         return this.mapUser(user);
     }
 
@@ -84,13 +89,8 @@ export class KeycloakUsersProvider extends UsersProvider {
         tenantId: string,
         userId: string,
     ): Promise<string[] | undefined> {
-        const user = await this.kc.users.findOne({ id: userId });
-        if (!user?.id) {
-            return undefined;
-        }
-
-        this.ensureTenantOwnership(tenantId, user, "managed");
-        return keycloakAuthorizationRoles(this.kc, user.id);
+        const user = await this.userOfTenant(tenantId, userId);
+        return user && keycloakAuthorizationRoles(this.kc, user.id);
     }
 
     async addUser(tenantId: string, dto: CreateUser): Promise<ManagedUserDto> {
@@ -127,10 +127,21 @@ export class KeycloakUsersProvider extends UsersProvider {
             );
         }
 
-        await this.kc.users.update(
-            { id: userId },
-            { attributes: { tenant_id: [tenantId] } },
-        );
+        if (!(await this.userOfTenant(tenantId, userId))) {
+            // Keycloak drops an attribute nobody may edit without an error, and
+            // no tenant could see or delete an account without its tenant.
+            this.logger.error(
+                `Keycloak did not keep the attribute '${TENANT_ATTRIBUTE}' of the new user '${userId}', so the account is deleted again. ${LET_ADMINS_EDIT}`,
+            );
+            await orBadGateway(
+                this.logger,
+                `The user was not created completely: Keycloak did not keep its attribute '${TENANT_ATTRIBUTE}', and its account '${userId}' could not be deleted again. The operator must delete the account and let admins edit that attribute in Keycloak.`,
+                () => this.kc.users.del({ id: userId }),
+            );
+            throw new BadGatewayException(
+                `The user was not created: Keycloak did not keep its attribute '${TENANT_ATTRIBUTE}'. The operator must let admins edit that attribute in Keycloak.`,
+            );
+        }
 
         const temporaryPassword = this.generateTemporaryPassword();
 
@@ -157,12 +168,10 @@ export class KeycloakUsersProvider extends UsersProvider {
         userId: string,
         dto: UpdateUser,
     ): Promise<ManagedUserDto> {
-        const user = await this.kc.users.findOne({ id: userId });
-        if (!user?.id) {
-            throw new NotFoundException(`User '${userId}' not found`);
+        const user = await this.userOfTenant(tenantId, userId);
+        if (!user) {
+            throw new NotFoundException(USER_NOT_FOUND);
         }
-
-        this.ensureTenantOwnership(tenantId, user, "updated");
 
         await this.kc.users.update(
             { id: userId },
@@ -192,13 +201,9 @@ export class KeycloakUsersProvider extends UsersProvider {
     }
 
     async removeUser(tenantId: string, userId: string): Promise<void> {
-        const user = await this.kc.users.findOne({ id: userId });
-        if (!user?.id) {
-            return;
+        if (await this.userOfTenant(tenantId, userId)) {
+            await this.kc.users.del({ id: userId });
         }
-
-        this.ensureTenantOwnership(tenantId, user, "deleted");
-        await this.kc.users.del({ id: userId });
     }
 
     /**
@@ -325,49 +330,123 @@ export class KeycloakUsersProvider extends UsersProvider {
         return undefined;
     }
 
+    /**
+     * Declares `tenant_id` in the realm's user profile so that only admins
+     * may edit it: the attribute alone decides the tenant of a person.
+     *
+     * The view permission does not matter: it lets people read their own
+     * tenant, and Keycloak lets whoever may edit an attribute read it. The
+     * policy for unmanaged attributes covers only undeclared ones, except
+     * where the declaration is limited to client scopes. EUDIPLO does not start
+     * while users can edit the attribute.
+     */
     private async ensureTenantOwnershipAttribute(): Promise<void> {
         const profile = await this.kc.users.getProfile();
-        if (
-            profile.attributes?.some(
-                (attribute) => attribute.name === "tenant_id",
-            )
-        ) {
+        const attributes = profile.attributes ?? [];
+        const declared = attributes.find(
+            (attribute) => attribute.name === TENANT_ATTRIBUTE,
+        );
+        if (!declared) {
+            try {
+                await this.kc.users.updateProfile({
+                    ...profile,
+                    attributes: [
+                        ...attributes,
+                        {
+                            name: TENANT_ATTRIBUTE,
+                            displayName: "Tenant ID",
+                            multivalued: false,
+                            permissions: { view: ["admin"], edit: ["admin"] },
+                        },
+                    ],
+                });
+            } catch (error) {
+                throw new Error(
+                    `EUDIPLO could not declare the Keycloak user attribute '${TENANT_ATTRIBUTE}', which decides the tenant of a user. In Keycloak, give the OIDC_CLIENT_ID client the role realm-admin, or create the attribute under Realm settings > User profile and set "Who can edit?" to Admin only. Then start EUDIPLO again.`,
+                    { cause: error },
+                );
+            }
+            if (String(profile.unmanagedAttributePolicy) === "ENABLED") {
+                this.logger.warn(
+                    `Declared the Keycloak user attribute '${TENANT_ATTRIBUTE}' so that only admins may edit it. The realm lets users edit undeclared attributes, so they could set their own tenant before: check in Keycloak that each user has the right tenant.`,
+                );
+            }
             return;
         }
 
-        await this.kc.users.updateProfile({
-            ...profile,
-            attributes: [
-                ...(profile.attributes ?? []),
-                {
-                    name: "tenant_id",
-                    displayName: "Tenant ID",
-                    multivalued: false,
-                    permissions: { view: ["admin"], edit: ["admin"] },
-                },
-            ],
-        });
-    }
+        const edit = declared.permissions?.edit ?? [];
+        if (edit.length !== 1 || edit[0] !== "admin") {
+            await this.letOnlyAdminsEdit(profile, declared, edit);
+        }
 
-    private ensureTenantOwnership(
-        tenantId: string,
-        user: any,
-        action: string,
-    ): void {
-        const ownerTenantId = this.getTenantOwnerFromKcUser(user);
-        if (!ownerTenantId) {
-            throw new ConflictException(
-                `User '${user.username}' has no tenant ownership metadata and cannot be ${action} by tenant '${tenantId}'.`,
+        if (
+            declared.selector?.scopes?.length &&
+            String(profile.unmanagedAttributePolicy) === "ENABLED"
+        ) {
+            throw new Error(
+                `Users can change their own tenant: the Keycloak user attribute '${TENANT_ATTRIBUTE}' is enabled only for some client scopes, and without them Keycloak treats it as an unmanaged attribute, which this realm lets users edit. In Keycloak, open Realm settings > User profile > ${TENANT_ATTRIBUTE} and set "Enabled when" to Always, or set Realm settings > General > Unmanaged Attributes to another policy than Enabled. Then start EUDIPLO again.`,
             );
         }
+    }
 
-        if (ownerTenantId === tenantId) {
-            return;
+    private async letOnlyAdminsEdit(
+        profile: UserProfileConfig,
+        declared: UserProfileAttribute,
+        edit: string[],
+    ): Promise<void> {
+        const updated: UserProfileConfig = {
+            ...profile,
+            attributes: profile.attributes?.map((attribute) =>
+                attribute === declared
+                    ? {
+                          ...attribute,
+                          permissions: {
+                              ...attribute.permissions,
+                              edit: ["admin"],
+                          },
+                      }
+                    : attribute,
+            ),
+        };
+        try {
+            await this.kc.users.updateProfile(updated);
+        } catch (error) {
+            if (edit.length === 0) {
+                // Nobody can change their tenant, so EUDIPLO starts.
+                this.logger.warn(
+                    `Nobody may edit the Keycloak user attribute '${TENANT_ATTRIBUTE}', so Keycloak does not keep the tenant EUDIPLO sets on a user, and EUDIPLO could not change that: ${error}. ${LET_ADMINS_EDIT}`,
+                );
+                return;
+            }
+            throw new Error(
+                `The Keycloak user attribute '${TENANT_ATTRIBUTE}' may be edited by: ${edit.join(", ")}. It decides the tenant of a user, so only admins may edit it, and EUDIPLO could not change that. ${LET_ADMINS_EDIT} Then start EUDIPLO again.`,
+                { cause: error },
+            );
         }
-
-        throw new ConflictException(
-            `User '${user.username}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'.`,
+        this.logger.warn(
+            `Changed the edit permission of the Keycloak user attribute '${TENANT_ATTRIBUTE}' from '${edit.join(", ") || "nobody"}' to 'admin'. The attribute decides the tenant of a user.${
+                edit.includes("user")
+                    ? " Users could change their own: check in Keycloak that each user has the right tenant."
+                    : ""
+            }`,
         );
+    }
+
+    /**
+     * The user when its `tenant_id` names the tenant. An unknown user and one
+     * of another or no tenant are answered alike, so that a user ID reveals
+     * nothing about another tenant. The service accounts of EUDIPLO's clients
+     * have no tenant: it is on the client.
+     */
+    private async userOfTenant(
+        tenantId: string,
+        userId: string,
+    ): Promise<(UserRepresentation & { id: string }) | undefined> {
+        const user = await this.kc.users.findOne({ id: userId });
+        if (!user?.id || this.getTenantOwnerFromKcUser(user) !== tenantId) {
+            return undefined;
+        }
+        return { ...user, id: user.id };
     }
 
     private resolveUserEmail(

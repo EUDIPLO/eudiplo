@@ -117,9 +117,28 @@ and rotate client secrets (except those of
 [file-managed](configuration-as-code.md#configuration-model) clients), but cannot call tenant-scoped endpoints such as
 clients, issuance or presentation configs. It can also see the cached status lists
 and clear the trust list, federation and status list caches of all tenants
-([roles](../reference/roles.md)). Changing the two variables later does not
+([roles](../reference/roles.md)). Changing `AUTH_CLIENT_SECRET` later does not
 change the stored client; rotate its secret with
 `POST /api/client/<client-id>/rotate-secret` instead.
+
+Changing `AUTH_CLIENT_ID` later adds a second root client with the new ID and
+the current `AUTH_CLIENT_SECRET`. The earlier one keeps its secret and
+`tenants:manage`, and the API cannot delete it. On every start, EUDIPLO logs a
+warning that names each client without a tenant that has `tenants:manage`, other
+than `AUTH_CLIENT_ID`. To disable one you do not need, get a token with the new
+root client, rotate the secret of the old one and discard the answer:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  https://eudiplo.example.com/api/client/<old-client-id>/rotate-secret \
+  -H "Authorization: Bearer $ROOT_TOKEN"
+```
+
+After `201`, nobody knows its secret, and tokens it already has are refused. Do
+this right after the change: until then, the old client can rotate the secret of
+the new one too. The warning stays, as the client is still stored. The audit log
+belongs to tenants, so the rotation of a root client is written to the
+[application log](logging.md#audit-log) instead.
 
 ### API clients with least privilege
 
