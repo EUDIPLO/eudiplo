@@ -85,10 +85,9 @@ eudiplo status --format text
 eudiplo status --instance production --format json
 ```
 
-With `--format json`, stdout contains one object with `instance` (the name),
-`target`, `url` and `health`. The `health` object contains a lowercase `status`
-and the same `message` as the text output. If the check is absent, `health`
-is `null`. Both formats mask URL user info.
+With `--format json`, stdout contains one object with `name`, `target`, `url`
+and `health`. The `health` object contains `status` (`pass` or `fail`) and the
+same `message` as the text output. Both formats mask URL user info.
 
 A failed health check still prints the report and exits with code 1. If
 the CLI cannot load the configuration or select an instance, it writes the

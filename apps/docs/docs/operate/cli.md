@@ -123,7 +123,7 @@ eudiplo status --instance staging --format json
 
 ```json
 {
-  "instance": "staging",
+  "name": "staging",
   "target": "external",
   "url": "https://staging.example.com",
   "health": {
@@ -133,10 +133,10 @@ eudiplo status --instance staging --format json
 }
 ```
 
-If the health endpoint returns an error or cannot be reached, `health.status`
-is `"fail"` and the command exits with code 1. If the check is absent, `health`
-is `null`. An invalid configuration or unknown instance produces no report.
-The error goes to stderr and the exit code is 1.
+`health.status` is `"pass"` or `"fail"`. It is `"fail"`, and the command exits
+with code 1, if the health endpoint returns an error or cannot be reached. An
+invalid configuration or unknown instance produces no report. The error goes to
+stderr and the exit code is 1.
 
 Commands that call the management API read credentials from the environment,
 never from the instance file (see [Environment variables](#environment-variables)).

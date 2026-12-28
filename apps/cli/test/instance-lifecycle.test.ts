@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { runCli } from "../src/runtime.js";
 import {
     loadConfig,
@@ -21,7 +21,6 @@ import {
     saveConfig,
     updateInstance,
 } from "../src/services/cli-config.js";
-import * as diagnostics from "../src/services/diagnostics.js";
 import { describeRequestError, redactUrl } from "../src/services/url.js";
 import type { CliConfig, CommandContext } from "../src/types.js";
 
@@ -759,11 +758,8 @@ describe("eudiplo status", () => {
             },
         },
     };
-    // A failed API reachability check must not affect status.
-    const healthy: typeof fetch = async (input) =>
-        new Response("unused body", {
-            status: String(input).endsWith("/health") ? 200 : 503,
-        });
+    const healthy: typeof fetch = async () =>
+        new Response("unused body", { status: 200 });
 
     it("shows the format choices and default without loading the config", async () => {
         const { context, output } = await createContext(invalidConfig);
@@ -798,7 +794,7 @@ describe("eudiplo status", () => {
         expect(await runCli(["status", "--format", "json"], context)).toBe(0);
         expect(output.stderr).toBe("");
         expect(JSON.parse(output.stdout)).toEqual({
-            instance: "production",
+            name: "production",
             target: "external",
             url: production.url,
             health: {
@@ -808,19 +804,17 @@ describe("eudiplo status", () => {
         });
     });
 
-    it("reports an absent health check as null", async ({ onTestFinished }) => {
-        const { context, output } = await createContext(config);
-        const doctor = vi.spyOn(diagnostics, "runDoctor").mockResolvedValue([]);
-        onTestFinished(() => doctor.mockRestore());
+    it("requests only the health endpoint", async () => {
+        const requests: string[] = [];
+        const { context } = await createContext(config, {
+            fetch: async (input) => {
+                requests.push(String(input));
+                return new Response(null, { status: 200 });
+            },
+        });
 
         expect(await runCli(["status"], context)).toBe(0);
-        expect(output.stdout).toBe(
-            "production (external) https://eudiplo.example.com\n",
-        );
-        output.stdout = "";
-        expect(await runCli(["status", "--format", "json"], context)).toBe(0);
-        expect(JSON.parse(output.stdout).health).toBeNull();
-        expect(output.stderr).toBe("");
+        expect(requests).toEqual(["https://eudiplo.example.com/health"]);
     });
 
     const healthUrl = "https://local.example.com/demo/health";
@@ -848,11 +842,18 @@ describe("eudiplo status", () => {
             expect(await runCli(args, context)).toBe(1);
             expect(output.stderr).toBe("");
             expect(JSON.parse(output.stdout)).toEqual({
-                instance: "local",
+                name: "local",
                 target: "compose",
                 url: "https://local.example.com/demo",
                 health: { status: "fail", message },
             });
+
+            output.stdout = "";
+            expect(await runCli(args.slice(0, 3), context)).toBe(1);
+            expect(output.stderr).toBe("");
+            expect(output.stdout).toBe(
+                `local (compose) https://local.example.com/demo\nFAIL ${message}\n`,
+            );
         },
     );
 
