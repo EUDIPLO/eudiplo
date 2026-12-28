@@ -11,7 +11,7 @@ If a conformant wallet does not work with EUDIPLO, [open an issue](https://githu
 
 ## Wallet QA results
 
-[Wallet QA](https://github.com/EUDIPLO/wallet-qa) runs a wallet through a catalog of issuance, presentation and rejection tests against EUDIPLO and decides each verdict from EUDIPLO's session evidence. Its published results are on the [Wallet QA results page](https://conformance.eudiplo.dev/results), with a JSON feed at [`/v1/published`](https://conformance.eudiplo.dev/v1/published).
+[Wallet QA](https://github.com/EUDIPLO/wallet-qa) runs a wallet through a catalog of issuance, presentation and rejection tests against EUDIPLO and decides each verdict from EUDIPLO's session evidence. Its published results are on the [Wallet QA results page](https://conformance.eudiplo.com/results), with a JSON feed at [`/v1/published`](https://conformance.eudiplo.com/v1/published).
 
 The results are not a certification. Each entry shows one wallet build with the date of each test, and you can repeat a test with the same build. An entry is either recorded by the Wallet QA instance itself or self-reported from another instance, and a pass that rests on the tester's answers instead of protocol evidence is marked as tester-attested.
 
@@ -92,15 +92,15 @@ Protocol conformance is tested automatically; wallet-specific behavior still nee
 | ------------ | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | For          | Wallet developers with a build they can configure                        | Anyone, including store builds of a wallet                                              |
 | Wallet build | Must trust the Wallet QA test root                                       | Must accept your EUDIPLO's certificates ([requirements](../trust/wallet-registrars.md)) |
-| Setup        | None: open [conformance.eudiplo.dev](https://conformance.eudiplo.dev)    | EUDIPLO on a public HTTPS URL                                                           |
+| Setup        | None: open [conformance.eudiplo.com](https://conformance.eudiplo.com)    | EUDIPLO on a public HTTPS URL                                                           |
 | Verdict      | Decided from EUDIPLO's session evidence and your checklist answers       | You judge each step yourself                                                            |
-| Result       | Published on the [results page](https://conformance.eudiplo.dev/results) | Added by hand to [manually tested wallets](#manually-tested-wallets)                     |
+| Result       | Published on the [results page](https://conformance.eudiplo.com/results) | Added by hand to [manually tested wallets](#manually-tested-wallets)                     |
 
 ### With Wallet QA
 
-The hosted instance at [conformance.eudiplo.dev](https://conformance.eudiplo.dev) runs EUDIPLO as issuer and verifier and needs nothing installed besides the wallet.
+The hosted instance at [conformance.eudiplo.com](https://conformance.eudiplo.com) runs EUDIPLO as issuer and verifier and needs nothing installed besides the wallet.
 
-1. **Trust the test root in your wallet build.** The instance signs credentials and presentation requests with certificates from the Wallet QA test root. Download it from [`/trust/wallet-qa-test-root.der`](https://conformance.eudiplo.dev/trust/wallet-qa-test-root.der) and check its SHA-256 fingerprint against [`/trust/trust.json`](https://conformance.eudiplo.dev/trust/trust.json). A wallet installed from an app store does not trust this root, so it rejects the instance's presentation requests and may refuse its credentials; test a store build against your own EUDIPLO, with certificates the wallet already accepts (see [Wallet and registrar requirements](../trust/wallet-registrars.md)). The start page shows under **This instance** what the wallet has to trust.
+1. **Trust the test root in your wallet build.** The instance signs credentials and presentation requests with certificates from the Wallet QA test root. Download it from [`/trust/wallet-qa-test-root.der`](https://conformance.eudiplo.com/trust/wallet-qa-test-root.der) and check its SHA-256 fingerprint against [`/trust/trust.json`](https://conformance.eudiplo.com/trust/trust.json). A wallet installed from an app store does not trust this root, so it rejects the instance's presentation requests and may refuse its credentials; test a store build against your own EUDIPLO, with certificates the wallet already accepts (see [Wallet and registrar requirements](../trust/wallet-registrars.md)). The start page shows under **This instance** what the wallet has to trust.
 2. **Run the tests and publish.** Open the instance, create a workspace for your wallet build, run the tests from the catalog and press **Publish results**. The [tester guide](https://github.com/EUDIPLO/wallet-qa/blob/main/docs/tester-guide.md) walks through each step, the verdicts and troubleshooting, and explains how to run Wallet QA locally.
 
 ### Against your own EUDIPLO
@@ -123,7 +123,7 @@ The hosted instance at [conformance.eudiplo.dev](https://conformance.eudiplo.dev
 
 ## Report results
 
-- **Tested with Wallet QA:** publish the results from your workspace (**Publish results**), or upload the workspace JSON report on a hosted instance. They appear on the [results page](https://conformance.eudiplo.dev/results).
+- **Tested with Wallet QA:** publish the results from your workspace (**Publish results**), or upload the workspace JSON report on a hosted instance. They appear on the [results page](https://conformance.eudiplo.com/results).
 - **Store build works against your own EUDIPLO:** suggest an update to the [manually tested wallets](#manually-tested-wallets) with the results you recorded in [Against your own EUDIPLO](#against-your-own-eudiplo), as a pull request to this page or in the [Discord community](https://discord.gg/5Q4bgBQABa).
 - **Wallet fails:** check the notes above, then open an [issue](https://github.com/EUDIPLO/eudiplo/issues/new) with reproduction steps, EUDIPLO and wallet versions, and the [session logs](../operate/logging.md).
 - **Questions:** ask in the [Discord community](https://discord.gg/5Q4bgBQABa).

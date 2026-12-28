@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { type CellState, cellState, type Feed, formatDate, lastTested, latestPerWallet, parseFeed } from "./model";
 
 /** Public Wallet QA instance whose published results this page shows. */
-const INSTANCE = "https://conformance.eudiplo.dev";
+const INSTANCE = "https://conformance.eudiplo.com";
 const FEED_URL = `${INSTANCE}/v1/published`;
 const RESULTS_URL = `${INSTANCE}/results`;
 

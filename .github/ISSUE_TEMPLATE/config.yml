@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/EUDIPLO/eudiplo/security/policy
     about: Please report security vulnerabilities via our security policy instead of creating a public issue
   - name: 📱 Wallet compatibility results
-    url: https://conformance.eudiplo.dev/results
+    url: https://conformance.eudiplo.com/results
     about: Test a wallet with Wallet QA and publish the results there. If a wallet fails with EUDIPLO, open a bug report instead.

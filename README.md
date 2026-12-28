@@ -41,9 +41,9 @@ compatible with multiple
 
 Wallet developers can test their wallet against EUDIPLO on the hosted
 [Wallet QA](https://github.com/EUDIPLO/wallet-qa) instance at
-[conformance.eudiplo.dev](https://conformance.eudiplo.dev), with nothing to
+[conformance.eudiplo.com](https://conformance.eudiplo.com), with nothing to
 install besides the wallet. Published results are on the
-[results page](https://conformance.eudiplo.dev/results).
+[results page](https://conformance.eudiplo.com/results).
 
 EUDIPLO is built for production: secure key management, scalable database
 support, and clean API boundaries.
