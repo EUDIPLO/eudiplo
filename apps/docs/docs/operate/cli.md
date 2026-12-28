@@ -113,6 +113,31 @@ unset) and `instances` with the `name`, `target` and masked `url` of each. An
 invalid file prints no report: the reason goes to stderr and the exit code is 1.
 A missing file counts as valid, with no instances.
 
+`eudiplo status` prints the default instance and its health check as text.
+Use `--instance` to select another instance. For scripts, `--format json`
+writes one object to stdout.
+
+```bash
+eudiplo status --instance staging --format json
+```
+
+```json
+{
+  "instance": "staging",
+  "target": "external",
+  "url": "https://staging.example.com",
+  "health": {
+    "status": "pass",
+    "message": "https://staging.example.com/health returned HTTP 200"
+  }
+}
+```
+
+If the health endpoint returns an error or cannot be reached, `health.status`
+is `"fail"` and the command exits with code 1. If the check is absent, `health`
+is `null`. An invalid configuration or unknown instance produces no report.
+The error goes to stderr and the exit code is 1.
+
 Commands that call the management API read credentials from the environment,
 never from the instance file (see [Environment variables](#environment-variables)).
 
