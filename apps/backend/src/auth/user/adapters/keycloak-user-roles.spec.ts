@@ -9,6 +9,7 @@ function provider(
               username: string;
               firstName?: string;
               email?: string;
+              enabled?: boolean;
               attributes?: object;
           }
         | undefined,
@@ -149,6 +150,10 @@ describe("KeycloakUsersProvider.updateUser", () => {
         username: "alice",
         attributes: { tenant_id: ["tenant-1"] },
     };
+    const own = {
+        ...alice,
+        attributes: { tenant_id: ["tenant-1"], eudiplo_created: ["true"] },
+    };
 
     it("keeps the other fields and attributes of the account", async () => {
         const { users, kc } = provider({
@@ -177,34 +182,87 @@ describe("KeycloakUsersProvider.updateUser", () => {
         );
     });
 
-    it.each([undefined, "Alice@Example.com"])(
-        "leaves the email of an account that EUDIPLO did not create (%s)",
-        async (email) => {
-            const { users, kc } = provider({
-                id: "u1",
-                username: "alice",
-                ...(email && { email }),
-                attributes: { tenant_id: ["tenant-1"] },
-            });
+    it.each([
+        ["keeps the email", "alice@example.com", "alice@example.com"],
+        ["derives a missing email", undefined, "alice+tenant-1@eudiplo.local"],
+    ])(
+        "%s of an account that EUDIPLO created",
+        async (_name, email, expected) => {
+            const { users, kc } = provider({ ...own, email });
 
             await users.updateUser("tenant-1", "u1", { enabled: false });
 
-            expect(kc.users.update.mock.calls[0][1].email).toBe(email);
+            expect(kc.users.update.mock.calls[0][1].email).toBe(expected);
         },
     );
 
-    it("does not mark an account that EUDIPLO did not create", async () => {
-        const { users, kc } = provider(alice);
+    it("sets the password of an account that EUDIPLO created", async () => {
+        const { users, kc } = provider(own);
 
-        await users.updateUser("tenant-1", "u1", { enabled: false });
+        await users.updateUser("tenant-1", "u1", { password: "new-password" });
 
-        expect(kc.users.update.mock.calls[0][1].attributes).toEqual({
-            tenant_id: ["tenant-1"],
+        expect(kc.users.resetPassword).toHaveBeenCalledWith({
+            id: "u1",
+            credential: {
+                temporary: false,
+                type: "password",
+                value: "new-password",
+            },
         });
     });
 
+    it.each([
+        ["a password", alice, { password: "new-password" }],
+        ["disabling", alice, { enabled: false }],
+        ["enabling", { ...alice, enabled: false }, { enabled: true }],
+        [
+            "a password with a mark other than true",
+            {
+                ...alice,
+                attributes: {
+                    tenant_id: ["tenant-1"],
+                    eudiplo_created: ["false"],
+                },
+            },
+            { password: "new-password" },
+        ],
+    ])(
+        "refuses %s for an account that EUDIPLO did not create and changes nothing",
+        async (_name, account, change) => {
+            const { users, kc } = provider(account);
+
+            const error = await users
+                .updateUser("tenant-1", "u1", { ...change, roles: [] })
+                .catch((reason: unknown) => reason);
+
+            expect(error).toBeInstanceOf(ConflictException);
+            expect((error as Error).message).toContain(
+                "user 'alice' is not marked as created by EUDIPLO",
+            );
+            expect(kc.users.update).not.toHaveBeenCalled();
+            expect(kc.users.resetPassword).not.toHaveBeenCalled();
+            expect(kc.users.delRealmRoleMappings).not.toHaveBeenCalled();
+            expect(kc.users.addRealmRoleMappings).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        ["enabled", alice, true],
+        ["disabled", { ...alice, enabled: false }, false],
+    ])(
+        "changes only the roles of an account that EUDIPLO did not create and that stays %s",
+        async (_name, account, enabled) => {
+            const { users, kc } = provider(account);
+
+            await users.updateUser("tenant-1", "u1", { enabled, roles: [] });
+
+            expect(kc.users.delRealmRoleMappings).toHaveBeenCalled();
+            expect(kc.users.update).not.toHaveBeenCalled();
+        },
+    );
+
     it("keeps the roles in Keycloak when the update has none", async () => {
-        const { users, kc } = provider(alice);
+        const { users, kc } = provider(own);
 
         await users.updateUser("tenant-1", "u1", { enabled: false });
 

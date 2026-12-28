@@ -14,7 +14,7 @@ import {
     TENANT_ID_PATTERN,
 } from "@eudiplo/config-format/config-format.js";
 import { TENANT_FOLDER_IMAGES } from "@eudiplo/config-format/tenant-folder.js";
-import { readStringFlag } from "../../../options.js";
+import { readInstanceFlag, readStringFlag } from "../../../options.js";
 import {
     configDirectoryName,
     copyBundledDemoConfig,
@@ -106,7 +106,7 @@ function resolveConfigRoot(
     context: CommandContext,
 ): string {
     const explicitDirectory = readStringFlag(parsed.flags, "config-directory");
-    const instanceName = readStringFlag(parsed.flags, "instance");
+    const instanceName = readInstanceFlag(parsed.flags);
     if (explicitDirectory && instanceName) {
         throw new Error(
             "Use either --instance or --config-directory, not both.",

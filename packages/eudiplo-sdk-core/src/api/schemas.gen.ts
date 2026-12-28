@@ -2450,7 +2450,7 @@ export const ManagedUserDtoSchema = {
         createdByEudiplo: {
             type: 'boolean',
             example: true,
-            description: 'Whether EUDIPLO created the Keycloak account, from version 12.0 on. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.'
+            description: 'Whether EUDIPLO created the Keycloak account, from version 12.0 on. Only then can `password` and `enabled` be changed here. Deleting the user deletes only such an account, unless it also has `tenants:manage` or roles of another Keycloak client; any other account stays and loses the tenant.'
         },
         temporaryPassword: {
             type: 'string',
@@ -2561,7 +2561,7 @@ export const UpdateUserDtoSchema = {
         },
         password: {
             type: 'string',
-            description: 'New permanent password for the user, at least 8 characters. Only with Keycloak.',
+            description: 'New permanent password for the user, at least 8 characters. Only with Keycloak, and only for an account that EUDIPLO created.',
             minLength: 8
         }
     },

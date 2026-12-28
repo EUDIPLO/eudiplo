@@ -93,7 +93,8 @@ code 1 and no JSON report.
 ## Instance Status
 
 `eudiplo status` checks the default instance. Use `--instance` to select
-another instance. Text is the default output format.
+another instance. An explicitly empty `--instance` value is rejected rather
+than selecting the default. Text is the default output format.
 
 ```bash
 eudiplo status --format text

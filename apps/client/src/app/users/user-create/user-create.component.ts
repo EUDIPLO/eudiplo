@@ -78,6 +78,11 @@ export class UserCreateComponent implements OnInit, PageWithUnsavedChanges {
   /** Set when the user to edit could not be loaded; the form stays hidden. */
   loadError = '';
   id?: string | null;
+  /**
+   * Whether other applications may use the Keycloak account: it is not marked
+   * as created by EUDIPLO, and the backend refuses to enable or disable it.
+   */
+  accountLocked = false;
   /** Username of the edited user, which the back link names. */
   username = '';
 
@@ -134,6 +139,10 @@ export class UserCreateComponent implements OnInit, PageWithUnsavedChanges {
       this.userForm.patchValue(user);
       this.username = user.username;
       this.userForm.get('username')?.disable();
+      this.accountLocked = !user.createdByEudiplo;
+      if (this.accountLocked) {
+        this.userForm.get('enabled')?.disable();
+      }
       const choices = roleChoices(this.jwtService.getRoles(), user.roles ?? []);
       this.roleOptions = choices.options;
       this.unmanageableRoles = choices.unmanageable;
@@ -176,6 +185,8 @@ export class UserCreateComponent implements OnInit, PageWithUnsavedChanges {
       const payload = this.userForm.getRawValue();
 
       if (this.loaded) {
+        // Left out, as the value may have changed in Keycloak since it was loaded.
+        if (this.accountLocked) delete payload.enabled;
         await this.userService.update(this.id!, payload);
         this.userForm.markAsPristine();
         this.snackBar.open('User updated successfully', 'Close', { duration: 3000 });

@@ -19,7 +19,11 @@
         <h1 #pageHeading tabindex="-1">{{ loaded ? 'Edit user' : 'Create user' }}</h1>
         <p>
           @if (loaded) {
-            Change whether the user may sign in and what the user may do.
+            @if (accountLocked) {
+              Change what the user may do.
+            } @else {
+              Change whether the user may sign in and what the user may do.
+            }
           } @else {
             A user signs in to the Web Client. A temporary password is shown once, after the user is
             created.
@@ -70,7 +74,25 @@
               <mat-error>Username is required</mat-error>
             </mat-form-field>
 
-            <mat-checkbox formControlName="enabled">User enabled</mat-checkbox>
+            <mat-checkbox
+              formControlName="enabled"
+              [disabledInteractive]="accountLocked"
+              [aria-describedby]="accountLocked ? 'user-account-lock' : ''"
+              >User enabled</mat-checkbox
+            >
+            @if (accountLocked) {
+              <p class="account-lock">
+                <span id="user-account-lock"
+                  >This Keycloak account is not marked as created by EUDIPLO, so other applications
+                  may use it. Enable or disable it, or set its password, in Keycloak.</span
+                >&ngsp;<a
+                  href="https://docs.eudiplo.dev/operate/keycloak#4-give-people-access"
+                  target="_blank"
+                  rel="noopener"
+                  >Learn how to manage such an account in EUDIPLO</a
+                >
+              </p>
+            }
           </mat-card-content>
         </mat-card>
       </section>

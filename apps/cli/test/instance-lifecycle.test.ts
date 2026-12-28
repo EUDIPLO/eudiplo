@@ -1076,6 +1076,114 @@ describe("eudiplo status", () => {
     });
 });
 
+describe("explicit instance selection", () => {
+    const config: CliConfig = {
+        defaultInstance: "production",
+        instances: { production, staging },
+    };
+
+    it.each([
+        { mode: "text", args: ["--instance", ""] },
+        { mode: "JSON", args: ["--instance", "", "--format", "json"] },
+        { mode: "equals syntax", args: ["--instance="] },
+    ])(
+        "rejects an empty instance in $mode without a health request",
+        async ({ args }) => {
+            const requests: string[] = [];
+            const { context, output, configPath } = await createContext(
+                config,
+                {
+                    fetch: async (input) => {
+                        requests.push(String(input));
+                        return new Response(null, { status: 200 });
+                    },
+                },
+            );
+            const before = await readFile(configPath, "utf8");
+
+            expect(await runCli(["status", ...args], context)).toBe(1);
+            expect(output.stdout).toBe("");
+            expect(output.stderr).toBe("--instance must not be empty.\n");
+            expect(requests).toEqual([]);
+            expect(await readFile(configPath, "utf8")).toBe(before);
+        },
+    );
+
+    it("rejects an empty instance even when no default is configured", async () => {
+        const { context, output } = await createContext({
+            instances: { production },
+        });
+
+        expect(await runCli(["status", "--instance", ""], context)).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toBe("--instance must not be empty.\n");
+    });
+
+    it("rejects an empty instance before dispatching a deployment command", async () => {
+        // The default is external; no container runtime is needed to reproduce
+        // the unwanted fallback and its different error.
+        const { context, output, configPath } = await createContext(config);
+        const before = await readFile(configPath, "utf8");
+
+        expect(await runCli(["up", "--instance", ""], context)).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toBe("--instance must not be empty.\n");
+        expect(await readFile(configPath, "utf8")).toBe(before);
+    });
+
+    it("rejects an empty name during init without registering a local instance", async () => {
+        const { context, output, configPath } = await createContext(config);
+        const before = await readFile(configPath, "utf8");
+        const entries = await readdir(context.cwd);
+
+        expect(
+            await runCli(
+                [
+                    "init",
+                    "--target",
+                    "external",
+                    "--url",
+                    "https://new.example.com",
+                    "--instance",
+                    "",
+                ],
+                context,
+            ),
+        ).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toBe("--instance must not be empty.\n");
+        expect(await readFile(configPath, "utf8")).toBe(before);
+        expect(await readdir(context.cwd)).toEqual(entries);
+    });
+
+    it("rejects an empty instance before creating a tenant at an explicit config root", async () => {
+        const { context, output, configPath } = await createContext(config);
+        const before = await readFile(configPath, "utf8");
+        const root = join(context.cwd, "tenant-config");
+        const entries = await readdir(context.cwd);
+
+        expect(
+            await runCli(
+                [
+                    "config",
+                    "tenant",
+                    "create",
+                    "synthetic",
+                    "--instance",
+                    "",
+                    "--config-directory",
+                    root,
+                ],
+                context,
+            ),
+        ).toBe(1);
+        expect(output.stdout).toBe("");
+        expect(output.stderr).toBe("--instance must not be empty.\n");
+        expect(await readFile(configPath, "utf8")).toBe(before);
+        expect(await readdir(context.cwd)).toEqual(entries);
+    });
+});
+
 describe("CLI config writes", () => {
     it("creates the config with mode 0600 and leaves no temporary files", async () => {
         const configPath = join(

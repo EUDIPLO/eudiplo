@@ -74,12 +74,12 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
             client_id: id,
             client_secret: secret,
         });
-    const personLogin = (username: string) =>
+    const personLogin = (username: string, password = PASSWORD) =>
         tokenResponse({
             grant_type: "password",
             client_id: "eudiplo-ui",
             username,
-            password: PASSWORD,
+            password,
         });
     const root = async () =>
         as((await clientLogin(ROOT.id, ROOT.secret)).token);
@@ -412,7 +412,7 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
         const lena = await addPerson("lena", staff, [Role.IssuanceOffer]);
         await addPerson("mona", staff, [Role.IssuanceOffer]);
 
-        // An update keeps the mark and what else the account has.
+        // An update keeps the mark, and leaves an account without it alone.
         for (const id of [own, lena])
             await http()
                 .patch(`/user/${id}`)
@@ -487,6 +487,78 @@ describeWithContainers("Keycloak: tenants and their accounts (e2e)", () => {
             Buffer.from(token.split(".")[1], "base64url").toString(),
         );
         expect(claims).not.toHaveProperty("tenant_id");
+    });
+
+    test("sets the password and enabled only of accounts EUDIPLO created", async () => {
+        const created = await createTenant("upsilon", [Role.TenantAdmin]);
+        const { clientSecret } = created.body.client;
+        const admin = as(
+            (await clientLogin("upsilon-admin", clientSecret)).token,
+        );
+        const patch = (id: string, change: object) =>
+            http().patch(`/user/${id}`).set(admin).send(change);
+        const nora = await addPerson("nora", { tenant_id: ["upsilon"] }, [
+            Role.IssuanceOffer,
+        ]);
+
+        for (const change of [
+            { password: "taken-over-1" },
+            { enabled: false },
+        ]) {
+            const refused = await patch(nora, {
+                ...change,
+                roles: [Role.PresentationRequest],
+            });
+            expect(refused.status).toBe(409);
+            expect(refused.body.message).toContain(
+                "is not marked as created by EUDIPLO",
+            );
+        }
+        // Nothing changed: same password, enabled and roles.
+        expect((await personLogin("nora")).status).toBe(200);
+        const unchanged = await http()
+            .get(`/user/${nora}`)
+            .set(admin)
+            .expect(200);
+        expect(unchanged.body).toMatchObject({
+            enabled: true,
+            createdByEudiplo: false,
+            roles: [Role.IssuanceOffer],
+        });
+
+        const updated = await patch(nora, {
+            enabled: true,
+            roles: [Role.PresentationRequest],
+        });
+        expect(updated.status).toBe(200);
+        expect(updated.body.roles).toEqual([Role.PresentationRequest]);
+
+        // An operator marks an account that EUDIPLO 11.x created.
+        const account = await person("nora");
+        await kc.users.update(
+            { id: nora },
+            {
+                ...account,
+                attributes: {
+                    ...account.attributes,
+                    eudiplo_created: ["true"],
+                },
+            },
+        );
+        const set = await patch(nora, { password: "new-password-1" });
+        expect(set.status).toBe(200);
+        expect((await personLogin("nora", "new-password-1")).status).toBe(200);
+        expect((await personLogin("nora")).token).toBe("");
+        expect((await patch(nora, { enabled: false })).status).toBe(200);
+        // Keycloak clears what an update leaves out; nothing else was lost.
+        const changed = await person("nora");
+        expect(changed).toMatchObject({
+            enabled: false,
+            firstName: "nora",
+            lastName: "Test",
+            email: "nora@example.com",
+        });
+        expect(changed.attributes?.eudiplo_created).toEqual(["true"]);
     });
 
     test("keeps the tenant of a person whose Keycloak group also names it", async () => {

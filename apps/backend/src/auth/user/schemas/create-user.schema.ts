@@ -18,7 +18,7 @@ export const UpdateUserSchema = CreateUserSchema.partial().extend({
         .min(8)
         .optional()
         .describe(
-            "New permanent password for the user, at least 8 characters. Only with Keycloak.",
+            "New permanent password for the user, at least 8 characters. Only with Keycloak, and only for an account that EUDIPLO created.",
         ),
 });
 
