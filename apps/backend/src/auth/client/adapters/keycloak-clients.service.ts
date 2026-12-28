@@ -81,6 +81,11 @@ export class KeycloakClientsProvider
         );
     }
 
+    /**
+     * Refuses a Keycloak client that does not name the tenant, also when the
+     * mirror lists it: the record can be left from the built-in server and
+     * share its ID with a client of another application in the realm.
+     */
     private ensureTenantOwnership(
         tenantId: string,
         kcClient: any,
@@ -88,12 +93,14 @@ export class KeycloakClientsProvider
     ): void {
         const ownerTenantId = this.getTenantOwnerFromKcClient(kcClient);
 
-        if (!ownerTenantId || ownerTenantId === tenantId) {
+        if (ownerTenantId === tenantId) {
             return;
         }
 
         throw new ConflictException(
-            `Client '${kcClient.clientId}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'.`,
+            ownerTenantId
+                ? `Client '${kcClient.clientId}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'.`
+                : `Client '${kcClient.clientId}' has no '${TENANT_ATTRIBUTE}' attribute in Keycloak and cannot be ${action} by tenant '${tenantId}'.`,
         );
     }
 

@@ -213,6 +213,12 @@ update, and to grant each requested role. A
 Keycloak client without that attribute, or with another tenant's, is never
 taken over.
 
+The same attribute decides whether EUDIPLO changes or deletes a client or
+rotates its secret. Without it the request answers `409`, even if EUDIPLO lists
+the client for the tenant, for example since it used the built-in server: a
+client of another application can have the same ID. If the client does belong to
+the tenant, set the attribute in Keycloak.
+
 **Checkpoint:** sign in to the web client as a tenant user. The dashboard loads
 and shows only that tenant's data.
 
