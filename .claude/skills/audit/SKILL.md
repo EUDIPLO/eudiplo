@@ -1,5 +1,6 @@
 ---
-description: Audit an area of the current checkout (not a diff) with the relevant reviewers, verify every finding adversarially, and write a report with candidate issues
+name: audit
+description: Audit an area of the current checkout (not a diff) with the relevant reviewers, verify every finding adversarially, and write a report with candidate issues. Use only when the user asks for an audit; for a change set use review.
 argument-hint: "<area> [goal: <attacker goal>]   areas: auth crypto issuer-config oid4vci status-list trust oid4vp session platform webhook cli client config-format sdk docs deployment release, or a path"
 ---
 
@@ -37,7 +38,7 @@ Any other argument is treated as a path and reviewed by all six reviewers (ux on
 
 2. Load the ledger: `gh issue list --label audit --state all --limit 200 --json number,title,state,url,body`. If the label does not exist, say so once and continue with an empty ledger. Known findings are open issues (reported before) and issues closed as not planned (accepted); issues closed as completed count as fixed and a recurrence is new.
 
-3. Spawn the area's reviewers in parallel, in one message, `run_in_background: false`, with this prompt and nothing else:
+3. Spawn the area's reviewers in parallel, in one message, with this prompt and nothing else, and wait until all of them have reported before you go on:
 
    > audit <area>. Paths: <comma-separated paths>. Follow the audit mode of your own instructions.
 
@@ -50,33 +51,6 @@ Any other argument is treated as a path and reviewed by all six reviewers (ux on
    - Mark a finding as known when a ledger issue names the same file and the same claim; link the issue.
    - Order: security critical and high, non-conformant protocol behavior, breaking changes without migration path, then by severity within each reviewer.
 
-6. Write the report to `tmp/audit/<area>-<YYYY-MM-DD>.md` (create the folder; `tmp/` is git-ignored) with this structure, and print the summary section in the chat:
-
-   ```
-   # Audit: <area> at <commit> (<date>)
-
-   Reviewers: <list>. Findings: <n> reported, <n> confirmed, <n> unverifiable, <n> refuted, <n> known.
-
-   ## Summary
-   <one line per confirmed or unverifiable new finding: severity, claim, file:line>
-
-   ## Candidate issues
-   For each new confirmed finding, a ready-to-file issue:
-   ### <title>
-   Labels: audit, <security|spec|docs|compat|quality|ux>
-   <body: claim, scenario, independent trace from the verifier, fix, reviewer and verifier verdicts>
-
-   ## Known findings
-   <finding → issue link>
-
-   ## Unverifiable
-   <finding → what would settle it>
-
-   ## Reviewer reports
-   <each report verbatim under its own heading>
-
-   ## Appendix: refuted
-   <finding → verifier reason>
-   ```
+6. Write the report to `tmp/audit/<area>-<YYYY-MM-DD>.md` (create the folder; `tmp/` is git-ignored) with the structure in [report-template.md](report-template.md), and print the summary section in the chat.
 
 7. Write one body file per candidate issue to `tmp/audit/<area>-<date>-issues/NN-<slug>.md` and a `create-all.sh` next to them. Rules for the commands: single-quote the title, keep backticks and `$` out of titles (the shell expands them), and use only labels that exist (`gh label list`; this repository has `security`, `documentation`, `testing`, `frontend`, `compliance`, `backend`, `audit`). End with the commands. Do not run them unless the user asks.

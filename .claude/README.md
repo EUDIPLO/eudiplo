@@ -1,8 +1,12 @@
 # Claude Code setup for EUDIPLO
 
-This folder holds the project's Claude Code configuration: six read-only reviewer agents and a finding verifier in `agents/`, the `/review` and `/audit` commands in `commands/`, and task skills in `skills/`. The rules Claude follows in every session are in the repository root `CLAUDE.md`.
+This folder holds the project's Claude Code configuration: six read-only reviewer agents and a finding verifier in `agents/`, the `/review` and `/audit` skills and the task skills in `skills/`, and path-scoped rules in `rules/`. The rules Claude follows in every session are in the repository root `CLAUDE.md`.
 
-## Skills
+## Rules
+
+A rule with `paths` loads on its own when Claude reads or edits a matching file. `rules/backend.md` points Claude to the backend architecture instructions for `apps/backend/**/*.ts`. Keep rules short and link to the guide that owns the topic.
+
+## Task skills
 
 Claude loads a skill on its own when a task matches its description; you can also call one by name, for example `/e2e`.
 
@@ -14,11 +18,13 @@ Claude loads a skill on its own when a task matches its description; you can als
 
 Skills hold the steps and pitfalls; the contributor guides in `apps/docs/docs/contributing/` stay the reference.
 
-## Commands
+## Review skills and built-in commands
+
+`/review` and `/audit` are skills in `skills/review/` and `skills/audit/`; the others are built into Claude Code.
 
 | Command | What it does |
 | --- | --- |
-| `/review` | Runs all six reviewers in parallel on the working tree and unpushed commits against `origin/main`, then prints one merged report. |
+| `/review` | Runs all six reviewers in parallel on the working tree and unpushed commits against `origin/main`, runs `finding-verifier` on every security and spec finding, then prints one merged report. |
 | `/review 1180` | Same for pull request 1180. |
 | `/review fix/some-branch` | Same for a branch. |
 | `/audit oid4vp` | Audits an area of the current checkout, not a diff: the relevant reviewers read the whole area, every finding goes through `finding-verifier`, and the report with ready-to-file issues lands in `tmp/audit/<area>-<date>.md`. Areas: `auth`, `crypto`, `issuer-config`, `oid4vci`, `status-list`, `trust`, `oid4vp`, `session`, `platform`, `webhook`, `cli`, `client`, `config-format`, `sdk`, `docs`, `deployment`, `release`, or a path. |
@@ -63,7 +69,7 @@ prints the merged report to stdout, for example to attach it to a PR comment.
 
 | Agent | Scope | Model |
 | --- | --- | --- |
-| `security-reviewer` | Authorization and tenancy, outbound URL policy, OAuth/OID4VP binding, resource bounds, secrets | inherit |
+| `security-reviewer` | Authorization and tenancy, outbound URL policy, OAuth/OID4VP binding, OAuth client and broker attacks, resource bounds, secrets | inherit |
 | `spec-compliance-reviewer` | Conformance to the specifications on the protocols reference page (OIDF, IETF, ISO, ETSI); quotes the normative text | inherit |
 | `docs-alignment-reviewer` | Code and `apps/docs` describe the same system | inherit |
 | `compat-reviewer` | Breaking-change classification, DB and config-format migration path, release follow-ups | inherit |
@@ -73,4 +79,6 @@ prints the merged report to stdout, for example to attach it to a PR comment.
 
 Every reviewer accepts two targets: a change set (`/review`) or `audit <area>` with paths (`/audit`), described in its "Audit mode" section. You can also verify a single finding by hand: "Run the finding-verifier on finding 3 of the security review."
 
-Every agent reports `Out of scope, noticed` lines for things it saw but does not own; another reviewer or the main session picks those up. To add a reviewer, copy one of the files, keep the frontmatter shape (`name`, `description`, `tools`, `model`) and add it to the list in `commands/review.md` and to the list and the trigger table in `CLAUDE.md`.
+The spec versions in `spec-compliance-reviewer` carry the date they were checked. Refresh them, and the attack list in `security-reviewer`, before a major release.
+
+Every agent reports `Out of scope, noticed` lines for things it saw but does not own; another reviewer or the main session picks those up. To add a reviewer, copy one of the files, keep the frontmatter shape (`name`, `description`, `tools`, `model`) and add it to the list in `skills/review/SKILL.md` and to the list and the trigger table in `CLAUDE.md`.

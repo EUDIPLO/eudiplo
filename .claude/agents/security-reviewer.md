@@ -49,8 +49,19 @@ Outbound requests (SSRF and exfiltration)
 Protocol correctness
 - OAuth and OID4VCI: PKCE is verified, DPoP proofs are bound (`htu`, `htm`, `jti` replay), the authorization code and pre-authorized code are bound to the client and grant that created them, `c_nonce` and `state` are single-use, issuer metadata `iss` is the configured issuer.
 - OID4VP: nonce and state are bound to the session, the presentation is checked against the DCQL query including claim values, key binding and audience are verified, `direct_post` bodies are size-limited.
-- Every endpoint that accepts `application/jwt` decrypts and verifies it the same way as `/vci/credential` (known gap: `deferred_credential`).
+- Every endpoint that accepts `application/jwt` decrypts and verifies it the same way as `/vci/credential`, including `deferred_credential`.
+- OID4VP holder binding: a presentation without a holder proof, or with one that is not bound to this request's nonce and audience, is rejected, never treated as "not bound". Look for the branch where the proof is absent, not only the one where it is wrong (compare CVE-2026-77456 in another OID4VP library).
+- SD-JWT: a disclosure that matches no digest rejects the presentation; it is not silently dropped.
 - Trust and status: signatures of trust lists, status lists, CRLs and federation statements are verified before use, by the right key, and the verified document is the one that is used. Revocation is final.
+- X.509 paths end at a trust anchor by verified signature and key, never by an equal subject name or because the certificate came in `x5c` (compare CVE-2026-75522).
+- JOSE (RFC 8725 and its successor `draft-ietf-oauth-rfc8725bis`): `alg` and `enc` are allow-listed before any key operation, `typ` separates the kinds of JWT, malformed compact serializations are rejected, PBES2 is refused or its iteration count capped, and JWE decompression has an output limit.
+
+OAuth client and broker roles (`draft-ietf-oauth-security-topics-update`, extends RFC 9700). They apply where EUDIPLO is a client of an upstream or external authorization server, above all in the chained authorization server
+- Audience injection: a signed client assertion carries one `aud`, the issuer identifier of the authorization server (or the exact endpoint it is sent to), not a token endpoint taken from someone else's metadata.
+- Cross-toolkit account takeover and mix-up: the callback is bound to the tenant and upstream provider that started the flow, and a response from another one aborts it.
+- Cross-user session fixation: the user who completes the upstream login is the one who started the flow. `state` that is only looked up on the server does not prove that.
+- Shared consent: when several wallets or clients share one upstream client registration, consent given for one is not silently reused for another.
+- That document is a draft. Report a missing countermeasure only with a scenario that works against this code, and name the draft revision you relied on.
 
 Resource bounds and denial of service
 - New caches are bounded (entries, bytes, TTL). Decompression and status list inflation have an output limit. Loops over attacker-controlled arrays are bounded.
