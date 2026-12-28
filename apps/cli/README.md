@@ -168,6 +168,9 @@ eudiplo config show
 eudiplo config show --json
 ```
 
+Both `config show` formats mask credentials in instance URLs as
+`https://***@host/`, so back up the file itself, not this output.
+
 Do not store secrets in the CLI config. Commands that need authenticated API
 access read credentials from environment variables such as `EUDIPLO_CLIENT_ID`
 and `EUDIPLO_CLIENT_SECRET`.

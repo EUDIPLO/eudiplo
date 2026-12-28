@@ -1,4 +1,5 @@
 import { resolveConfigPath } from "../../services/cli-config.js";
+import { redactUrl } from "../../services/url.js";
 import type { CliConfig, CommandContext, InstanceConfig } from "../../types.js";
 
 export function runConfigPath(context: CommandContext): number {
@@ -12,8 +13,9 @@ export function runConfigShow(
     json: boolean,
     context: CommandContext,
 ): number {
+    const printable = redactConfig(config);
     if (json) {
-        context.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
+        context.stdout.write(`${JSON.stringify(printable, null, 2)}\n`);
         return 0;
     }
 
@@ -21,8 +23,8 @@ export function runConfigShow(
     context.stdout.write(
         `Default instance: ${config.defaultInstance ?? "none"}\n`,
     );
-    const instances = Object.entries(config.instances).sort(([left], [right]) =>
-        left.localeCompare(right),
+    const instances = Object.entries(printable.instances).sort(
+        ([left], [right]) => left.localeCompare(right),
     );
     if (instances.length === 0) {
         context.stdout.write("Instances: none\n");
@@ -37,6 +39,26 @@ export function runConfigShow(
         writeInstance(instance, context);
     }
     return 0;
+}
+
+/** Copies the config for printing, with user info in instance URLs masked. */
+function redactConfig(config: CliConfig): CliConfig {
+    return {
+        ...config,
+        instances: Object.fromEntries(
+            Object.entries(config.instances).map(([name, instance]) => [
+                name,
+                {
+                    ...instance,
+                    url: redactUrl(instance.url),
+                    clientUrl:
+                        instance.clientUrl === undefined
+                            ? undefined
+                            : redactUrl(instance.clientUrl),
+                },
+            ]),
+        ),
+    };
 }
 
 function writeInstance(
