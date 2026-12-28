@@ -1,15 +1,18 @@
-/** Granularity for credential time claims so batch credentials are not linkable (RFC 9901 Section 10.1). */
-const CREDENTIAL_TIME_GRANULARITY_SECONDS = 3600;
+import { DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "../domain/credential-lifetime.js";
 
 /**
  * Issuance time rounded down and expiry rounded up, so validity never shrinks.
+ *
+ * @param granularitySeconds The configuration's `timeGranularity`; the hour
+ * when it sets none
  */
 export function roundedCredentialValidity(
     lifeTimeSeconds: number,
+    granularitySeconds: number | null | undefined,
     nowMs = Date.now(),
 ): { issuedAt: number; expiresAt: number } {
     const now = Math.floor(nowMs / 1000);
-    const g = CREDENTIAL_TIME_GRANULARITY_SECONDS;
+    const g = granularitySeconds ?? DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS;
     return {
         issuedAt: Math.floor(now / g) * g,
         expiresAt: Math.ceil((now + lifeTimeSeconds) / g) * g,

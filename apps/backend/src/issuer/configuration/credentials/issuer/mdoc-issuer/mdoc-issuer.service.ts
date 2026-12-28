@@ -301,6 +301,7 @@ export class MdocIssuerService {
         );
         const rounded = roundedCredentialValidity(
             lifetime.seconds ?? DEFAULT_MDOC_LIFETIME_SECONDS,
+            credentialConfiguration.timeGranularity,
         );
         const boundExpiry =
             boundCredentialExpiry(

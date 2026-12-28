@@ -7701,6 +7701,15 @@ export const CredentialConfigSchema = {
                 ]
             }
         },
+        timeGranularity: {
+            type: [
+                'integer',
+                'null'
+            ],
+            description: 'Granularity in seconds of the credential\'s time claims, 1 to 3600: the\nissuance time is rounded down to a multiple of it and the expiry\n(`lifeTime`) up. Null: 3600, the full hour. With a smaller value,\ncredentials of one batch, and of requests close together, can be linked\nby their times.',
+            minimum: 1,
+            maximum: 3600
+        },
         schemaMeta: {
             description: 'TS11 schema metadata configuration for EUDI Catalogue of Attestations.\n\nWhen present, EUDIPLO can generate a SchemaMeta object per the TS11 spec\nusing the GET /issuer/credentials/:id/schema-metadata endpoint.\n\n The underlying TS11 specification is not yet finalized.',
             anyOf: [
@@ -7956,6 +7965,15 @@ export const CredentialConfigCreateSchema = {
                 ]
             }
         },
+        timeGranularity: {
+            type: [
+                'integer',
+                'null'
+            ],
+            description: 'Granularity in seconds of the credential\'s time claims, 1 to 3600: the\nissuance time is rounded down to a multiple of it and the expiry\n(`lifeTime`) up. Null: 3600, the full hour. With a smaller value,\ncredentials of one batch, and of requests close together, can be linked\nby their times.',
+            minimum: 1,
+            maximum: 3600
+        },
         schemaMeta: {
             description: 'TS11 schema metadata configuration for EUDI Catalogue of Attestations.\n\nWhen present, EUDIPLO can generate a SchemaMeta object per the TS11 spec\nusing the GET /issuer/credentials/:id/schema-metadata endpoint.\n\n The underlying TS11 specification is not yet finalized.',
             anyOf: [
@@ -8155,6 +8173,15 @@ export const CredentialConfigUpdateSchema = {
                     }
                 ]
             }
+        },
+        timeGranularity: {
+            type: [
+                'integer',
+                'null'
+            ],
+            description: 'Granularity in seconds of the credential\'s time claims, 1 to 3600: the\nissuance time is rounded down to a multiple of it and the expiry\n(`lifeTime`) up. Null: 3600, the full hour. With a smaller value,\ncredentials of one batch, and of requests close together, can be linked\nby their times.',
+            minimum: 1,
+            maximum: 3600
         },
         schemaMeta: {
             description: 'TS11 schema metadata configuration for EUDI Catalogue of Attestations.\n\nWhen present, EUDIPLO can generate a SchemaMeta object per the TS11 spec\nusing the GET /issuer/credentials/:id/schema-metadata endpoint.\n\n The underlying TS11 specification is not yet finalized.',

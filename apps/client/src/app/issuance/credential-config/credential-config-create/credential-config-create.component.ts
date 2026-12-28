@@ -289,7 +289,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
 
   get settingsSummary(): string {
     const value = this.form.getRawValue();
-    return `Lifetime: ${this.formatLifetime(value.lifeTime)} · Signing: ${value.keyChainId || 'Default key chain'} · Holder binding: ${value.keyBinding ? 'On' : 'Off'} · Status management: ${value.statusManagement ? 'On' : 'Off'} · Revoke with wallet unit: ${value.revokeWithWalletUnit ? 'On' : 'Off'} · Trust: ${this.isMdocFormat ? 'mDOC certificate chain' : value.sdJwtTrustFormat} · Proofs: ${value.proofTypesSupported.join(', ')} · Credential reuse: ${value.credentialReusePolicyEnabled ? value.credentialReusePolicyDetails.join(', ') : 'Not configured'}`;
+    const rounding = value.timeGranularity ? ` · Times rounded to: ${value.timeGranularity} s` : '';
+    return `Lifetime: ${this.formatLifetime(value.lifeTime)}${rounding} · Signing: ${value.keyChainId || 'Default key chain'} · Holder binding: ${value.keyBinding ? 'On' : 'Off'} · Status management: ${value.statusManagement ? 'On' : 'Off'} · Revoke with wallet unit: ${value.revokeWithWalletUnit ? 'On' : 'Off'} · Trust: ${this.isMdocFormat ? 'mDOC certificate chain' : value.sdJwtTrustFormat} · Proofs: ${value.proofTypesSupported.join(', ')} · Credential reuse: ${value.credentialReusePolicyEnabled ? value.credentialReusePolicyDetails.join(', ') : 'Not configured'}`;
   }
 
   keyChains: KeyChainResponseDto[] = [];
@@ -468,6 +469,12 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       keyChainId: new FormControl(''),
       scope: new FormControl(''),
       lifeTime: new FormControl(3600, [Validators.min(1)]),
+      // Empty: the default, the full hour
+      timeGranularity: new FormControl<number | null>(null, [
+        Validators.min(1),
+        Validators.max(3600),
+        Validators.pattern(/^\d+$/),
+      ]),
       keyBinding: new FormControl(true, [Validators.required]),
       statusManagement: new FormControl(true, [Validators.required]),
       activeCredentialsEnabled: new FormControl(false),
@@ -1039,6 +1046,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       scope: normalizedConfig.config?.scope || '',
       description: normalizedConfig.description || '',
       lifeTime: normalizedConfig.lifeTime || 3600,
+      timeGranularity: normalizedConfig.timeGranularity ?? null,
       keyBinding: normalizedConfig.keyBinding ?? true,
       statusManagement: normalizedConfig.statusManagement ?? true,
       activeCredentialsEnabled: normalizedConfig.activeCredentials?.enabled ?? false,
@@ -1806,6 +1814,9 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       'extract',
       true
     );
+
+    // Null clears it, back to the full hour.
+    formValue.timeGranularity = formValue.timeGranularity || null;
 
     // Handle references - use null to clear
     formValue.attributeProviderId = formValue.attributeProviderId?.trim() || null;

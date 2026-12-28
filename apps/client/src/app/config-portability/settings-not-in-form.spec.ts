@@ -95,6 +95,7 @@ describe('settings not in the form', () => {
         'iaeActions',
         'sdJwtTrustFormat',
         'lifeTime',
+        'timeGranularity',
         'embeddedDisclosurePolicy',
         'claimSources',
         'approval',

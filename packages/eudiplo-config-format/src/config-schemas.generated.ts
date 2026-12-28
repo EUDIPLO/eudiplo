@@ -12751,10 +12751,23 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
             ]
           },
           "lifeTime": {
-            "description": "Credential lifetime in seconds.",
+            "description": "Credential lifetime in seconds. The expiry is rounded up to timeGranularity, by default to the full hour.",
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "timeGranularity": {
+            "description": "Granularity in seconds of the credential's time claims, 1 to 3600: the issuance time is rounded down to a multiple of it and the expiry up. Default 3600. A smaller value keeps a short lifeTime exact (1: no rounding), but credentials of one batch, and of requests close together, can then be linked by their times.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "schemaMeta": {
             "description": "Optional schema metadata and trust bindings.",

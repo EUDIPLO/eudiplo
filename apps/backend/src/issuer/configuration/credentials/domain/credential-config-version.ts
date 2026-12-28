@@ -1,6 +1,7 @@
 import { ConflictError } from "../../../../shared/domain/conflict-error.js";
 import { NotFoundError } from "../../../../shared/domain/not-found-error.js";
 import type { CredentialConfiguration } from "./credential-configuration.js";
+import { DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "./credential-lifetime.js";
 
 /**
  * Fields of a credential configuration that do not make a new version: they
@@ -43,13 +44,14 @@ const UNVERSIONED = new Set<string>(UNVERSIONED_CREDENTIAL_CONFIG_FIELDS);
 /**
  * Values that mean the same as an unset field: the database defaults of the
  * columns, which a stored configuration carries and a document may leave
- * out.
+ * out, and the granularity that applies without `timeGranularity`.
  */
 const DEFAULTS: Readonly<Record<string, unknown>> = {
     keyBinding: false,
     statusManagement: false,
     revokeWithWalletUnit: false,
     sdJwtTrustFormat: "x5c",
+    timeGranularity: DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS,
 };
 
 /**

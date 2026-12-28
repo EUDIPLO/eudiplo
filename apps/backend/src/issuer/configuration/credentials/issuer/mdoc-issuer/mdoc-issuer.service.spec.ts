@@ -137,6 +137,7 @@ describe("MdocIssuerService date claims", () => {
         lifeTime: number | null = 24 * 3600,
         offerLifetimeSeconds?: number,
         sourceValidUntil?: Date,
+        timeGranularity?: number,
     ): Promise<IssuerSigned> {
         const encoded = await service.issue({
             credentialConfiguration: {
@@ -144,6 +145,7 @@ describe("MdocIssuerService date claims", () => {
                 config: { format: "mso_mdoc", docType: NAMESPACE },
                 keyChainId: "attestation",
                 lifeTime,
+                timeGranularity,
                 fields,
             } as unknown as CredentialConfiguration,
             deviceKey: deviceKey as never,
@@ -222,6 +224,18 @@ describe("MdocIssuerService date claims", () => {
             expect(until).toBeLessThanOrEqual(
                 before + 7 * 24 * 3_600_000 + 3_600_000,
             );
+        });
+
+        it("keeps a short lifeTime exact with a granularity of one second", async () => {
+            const before = Math.floor(Date.now() / 1000) * 1000;
+            const { validityInfo } = (
+                await issue(dateFields, {}, 300, undefined, undefined, 1)
+            ).issuerAuth.mobileSecurityObject;
+            const signed = validityInfo.signed.getTime();
+            expect(signed).toBeGreaterThanOrEqual(before);
+            expect(signed).toBeLessThanOrEqual(Date.now());
+            expect(validityInfo.validFrom.getTime()).toBe(signed);
+            expect(validityInfo.validUntil.getTime()).toBe(signed + 300_000);
         });
 
         it("refuses a configured lifetime that outlives the certificate instead of shortening it", async () => {

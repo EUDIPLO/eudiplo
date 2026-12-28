@@ -25,6 +25,7 @@ import { AddSessionClaimsExpireAt1789900000000 } from "../../src/database/migrat
 import { AddSessionLastIssuanceError1790100000000 } from "../../src/database/migrations/1790100000000-AddSessionLastIssuanceError.js";
 import { AddDeferredClaimsValidUntil1790200000000 } from "../../src/database/migrations/1790200000000-AddDeferredClaimsValidUntil.js";
 import { AddSessionRequestedConfigurationIds1790300000000 } from "../../src/database/migrations/1790300000000-AddSessionRequestedConfigurationIds.js";
+import { AddCredentialTimeGranularity1790600000000 } from "../../src/database/migrations/1790600000000-AddCredentialTimeGranularity.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -434,6 +435,21 @@ describe("Migration tests: nullable-columns", () => {
         {
             table: "credential_config",
             column: "subjectBinding",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableColumn(
+        "AddCredentialTimeGranularity1790600000000",
+        new AddCredentialTimeGranularity1790600000000(),
+        {
+            table: "credential_config",
+            column: "timeGranularity",
             entities: credentialConfigEntities,
             seed: [
                 `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,

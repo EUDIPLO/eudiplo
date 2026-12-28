@@ -3322,6 +3322,14 @@ export type CredentialConfig = {
      */
     iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb | IaeActionAuthenticSourceAuthorization> | null;
     /**
+     * Granularity in seconds of the credential's time claims, 1 to 3600: the
+     * issuance time is rounded down to a multiple of it and the expiry
+     * (`lifeTime`) up. Null: 3600, the full hour. With a smaller value,
+     * credentials of one batch, and of requests close together, can be linked
+     * by their times.
+     */
+    timeGranularity?: number | null;
+    /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.
      *
      * When present, EUDIPLO can generate a SchemaMeta object per the TS11 spec
@@ -3463,6 +3471,14 @@ export type CredentialConfigCreate = {
      */
     iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb | IaeActionAuthenticSourceAuthorization> | null;
     /**
+     * Granularity in seconds of the credential's time claims, 1 to 3600: the
+     * issuance time is rounded down to a multiple of it and the expiry
+     * (`lifeTime`) up. Null: 3600, the full hour. With a smaller value,
+     * credentials of one batch, and of requests close together, can be linked
+     * by their times.
+     */
+    timeGranularity?: number | null;
+    /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.
      *
      * When present, EUDIPLO can generate a SchemaMeta object per the TS11 spec
@@ -3571,6 +3587,14 @@ export type CredentialConfigUpdate = {
      * List of IAE actions to execute before credential issuance
      */
     iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb | IaeActionAuthenticSourceAuthorization> | null;
+    /**
+     * Granularity in seconds of the credential's time claims, 1 to 3600: the
+     * issuance time is rounded down to a multiple of it and the expiry
+     * (`lifeTime`) up. Null: 3600, the full hour. With a smaller value,
+     * credentials of one batch, and of requests close together, can be linked
+     * by their times.
+     */
+    timeGranularity?: number | null;
     /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.
      *

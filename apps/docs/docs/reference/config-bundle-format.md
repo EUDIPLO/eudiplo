@@ -52,8 +52,8 @@ of 11.0 writes it, becomes v3; a webhook endpoint file with `events` becomes
 v2 and one whose API key names a secret (`secretRef`) v3; an attribute
 provider file whose API key names a secret becomes v2; an issuance configuration file
 whose upstream client secret names a secret becomes v8; a credential
-configuration file with `revokeWithWalletUnit` but without
-`config.keyAttestationsRequired` becomes v13. The upgrade leaves a bare `kms.json` as it is.
+configuration file with `timeGranularity`, or with `revokeWithWalletUnit` but without
+`config.keyAttestationsRequired`, becomes v13. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -346,9 +346,12 @@ built-in authorization server can name the wallet unit instead
 ([Revoke credentials with their wallet unit](../trust/attestation.md#revoke-credentials-with-their-wallet-unit)).
 The plan warns with `WALLET_UNIT_NOT_FOLLOWED` when neither is required once the
 import is applied, if the import changes the credential configuration or the
-issuance configuration. The v12 to v13 step changes nothing, and `eudiplo config
-upgrade` wraps a bare credential configuration file with the flag and without
-the key attestation as v13. Earlier versions cannot read v13 files.
+issuance configuration. It also adds the optional `timeGranularity`, the seconds
+the issuance and expiry times are rounded to
+([Set the lifetime and signing key](../issuance/credential-configuration.md#5-set-the-lifetime-and-signing-key)).
+The v12 to v13 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `timeGranularity`, or with the flag and
+without the key attestation, as v13. Earlier versions cannot read v13 files.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key

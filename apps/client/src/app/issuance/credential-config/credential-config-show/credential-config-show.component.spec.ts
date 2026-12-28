@@ -94,6 +94,14 @@ describe('CredentialConfigShowComponent schema metadata', () => {
     expect(page.querySelector('[aria-label="Create schema for this configuration"]')).toBeNull();
   });
 
+  it('shows the granularity of the times only when the configuration sets one', () => {
+    expect(render(['issuance:manage']).textContent).not.toContain('Times Rounded To');
+    TestBed.resetTestingModule();
+
+    const page = render(['issuance:manage'], { lifeTime: 300, timeGranularity: 60 });
+    expect(page.textContent).toMatch(/Times Rounded To\s*60 seconds/);
+  });
+
   it('shows the linked schema ID as text', () => {
     const page = render(['issuance:manage', 'registrar:manage'], linked);
 

@@ -213,6 +213,28 @@ describe("SdjwtvcIssuerService validity period", () => {
         expect(exp).toBeGreaterThan(nbf);
     });
 
+    it("keeps a short lifeTime exact with a granularity of one second", async () => {
+        const before = Math.floor(Date.now() / 1000);
+        const { iat, nbf, exp } = payloadOf(
+            await service(30).issue({
+                credentialConfiguration: {
+                    id: "loyalty-short",
+                    config: { format: "dc+sd-jwt" },
+                    vct: "urn:example:loyalty",
+                    lifeTime: 300,
+                    timeGranularity: 1,
+                    fields: [],
+                } as unknown as CredentialConfiguration,
+                session: { id: "session", tenantId: "tenant" } as SessionData,
+                claims: {},
+            }),
+        );
+        expect(iat).toBeGreaterThanOrEqual(before);
+        expect(iat).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+        expect(nbf).toBe(iat);
+        expect(exp).toBe(iat + 300);
+    });
+
     it("keeps nbf at the issuance time when a claim names nbf", async () => {
         const payload = payloadOf(
             await service(30).issue({
