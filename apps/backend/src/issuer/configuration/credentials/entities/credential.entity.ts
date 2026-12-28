@@ -18,6 +18,7 @@ import { KeyChainEntity } from "../../../../crypto/key/entities/key-chain.entity
 import { AttributeProviderEntity } from "../../attribute-provider/entities/attribute-provider.entity.js";
 import { KeyAttestationsRequired } from "../../issuance/dto/key-attestations-required.dto.js";
 import { WebhookEndpointEntity } from "../../webhook-endpoint/entities/webhook-endpoint.entity.js";
+import { MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "../domain/credential-lifetime.js";
 import { ActiveCredentialPolicy } from "../dto/active-credential-policy.dto.js";
 import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
 import { ClaimSources } from "../dto/claim-sources.dto.js";
@@ -361,6 +362,22 @@ export class CredentialConfig {
 
     @Column("int", { nullable: true })
     lifeTime?: number;
+
+    /**
+     * Granularity in seconds of the credential's time claims, 1 to 3600: the
+     * issuance time is rounded down to a multiple of it and the expiry
+     * (`lifeTime`) up. Null: 3600, the full hour. With a smaller value,
+     * credentials of one batch, and of requests close together, can be linked
+     * by their times.
+     */
+    @ApiPropertyOptional({
+        type: "integer",
+        nullable: true,
+        minimum: 1,
+        maximum: MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS,
+    })
+    @Column("int", { nullable: true })
+    timeGranularity?: number | null;
 
     /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.

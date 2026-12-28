@@ -1167,6 +1167,20 @@ describe("CredentialConfig v11 claim sources", () => {
             ).toEqual([]);
         });
 
+        it("accepts timeGranularity from v13 on, and reads a bare file with it as v13", () => {
+            const spec = { ...v12.spec, lifeTime: 300, timeGranularity: 1 };
+            const v13 = { $schema: schemaUrl("CredentialConfig", 13), spec };
+            const messages = (file: typeof v13) =>
+                migrateDocument(file, validateConfigDocument).issues.map(
+                    ({ message }) => message,
+                );
+            expect(messages(v13)).toEqual([]);
+            expect(messages({ ...v12, spec })).toEqual([
+                "Unknown property: timeGranularity",
+            ]);
+            expect(bareFileVersion("CredentialConfig", spec)).toBe(13);
+        });
+
         it("reads a bare file that revokes without a key attestation as v13", () => {
             const { keyAttestationsRequired: _, ...config } = v12.spec.config;
             expect(

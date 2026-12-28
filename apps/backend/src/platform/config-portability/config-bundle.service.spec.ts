@@ -359,6 +359,18 @@ describe("ConfigBundleService issuance export", () => {
                 subjectBinding: null,
             }),
         ).not.toHaveProperty("subjectBinding", null);
+        // The granularity survives an export too, and is left out when unset.
+        for (const [stored, exported] of [
+            [60, 60],
+            [null, undefined],
+        ]) {
+            expect(
+                canonicalEntitySpec.call(service, "CredentialConfig", {
+                    ...credentialConfig,
+                    timeGranularity: stored,
+                }).timeGranularity,
+            ).toBe(exported);
+        }
         // The approval rule survives an export, so a re-import keeps it.
         expect(
             canonicalEntitySpec.call(service, "CredentialConfig", {

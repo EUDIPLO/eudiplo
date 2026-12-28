@@ -330,6 +330,67 @@ describe("Credential lifetime per offer", () => {
         });
     });
 
+    describe("timeGranularity of the configuration", () => {
+        const shortLived = (configurationId: string) => ({
+            ...readConfig<Record<string, any>>(
+                resolve(
+                    __dirname,
+                    "../fixtures/haip/issuance/credentials",
+                    `${configurationId}.json`,
+                ),
+            ),
+            id: `short-${configurationId}-${suffix}`,
+            lifeTime: 300,
+            timeGranularity: 1,
+        });
+
+        test.each([
+            [SD_JWT, "sd-jwt"],
+            [MDOC, "mdoc"],
+        ] as const)(
+            "%s with 1 expires after a lifeTime of five minutes, not at the full hour",
+            async (configurationId, format) => {
+                const config = shortLived(configurationId);
+                await api().post("/issuer/credentials", config).expect(201);
+                try {
+                    const created = await offer(config.id).expect(201);
+                    const valid = await secondsValid(
+                        format,
+                        await redeem(created.body.uri, config.id),
+                    );
+                    expect(valid).toBeGreaterThan(240);
+                    expect(valid).toBeLessThanOrEqual(300);
+                } finally {
+                    await api().delete(`/issuer/credentials/${config.id}`);
+                }
+            },
+        );
+
+        test("is stored, cleared with null and refused above an hour", async () => {
+            const config = shortLived(SD_JWT);
+            const path = `/issuer/credentials/${config.id}`;
+            await api().post("/issuer/credentials", config).expect(201);
+            try {
+                expect((await api().get(path)).body.timeGranularity).toBe(1);
+
+                const refused = await api()
+                    .patch(path, { timeGranularity: 3601 })
+                    .expect(400);
+                expect(JSON.stringify(refused.body)).toContain(
+                    "timeGranularity",
+                );
+
+                // Left out, it stays; null brings back the full hour.
+                await api().patch(path, { lifeTime: 600 }).expect(200);
+                expect((await api().get(path)).body.timeGranularity).toBe(1);
+                await api().patch(path, { timeGranularity: null }).expect(200);
+                expect((await api().get(path)).body.timeGranularity).toBeNull();
+            } finally {
+                await api().delete(path);
+            }
+        });
+    });
+
     test("refuses a lifetime for a configuration the offer does not name", async () => {
         const response = await offer(SD_JWT, { [MDOC]: DAY }).expect(400);
         expect(JSON.stringify(response.body)).toContain(

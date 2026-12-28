@@ -7,6 +7,20 @@ export const DEFAULT_MDOC_LIFETIME_SECONDS = 365 * 24 * 60 * 60;
  */
 export const MAX_OFFER_CREDENTIAL_LIFETIME_SECONDS = 100 * 365 * 24 * 60 * 60;
 
+/**
+ * Granularity in seconds of the issuance and expiry time of a credential whose
+ * configuration sets no `timeGranularity`, so that batch credentials are not
+ * linkable by them (RFC 9901 Section 10.1).
+ */
+export const DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS = 3600;
+
+/**
+ * Coarsest `timeGranularity` a configuration may set: a key chain is rotated
+ * early enough for an expiry rounded up by at most this
+ * (`ROTATION_TAIL_MARGIN_MS`).
+ */
+export const MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS = 3600;
+
 /** Where the lifetime a credential is issued with comes from. */
 type CredentialLifetimeSource = "offer" | "configuration" | "default";
 

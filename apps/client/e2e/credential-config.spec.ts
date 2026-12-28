@@ -908,3 +908,66 @@ test('created for a form in another tab, it says to return there', async ({ page
     await writeConfig(() => request.delete(`${url}/${id}`, { headers }), `delete ${id}`);
   }
 });
+
+test('sets what the times of a short-lived credential are rounded to, and clears it', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !hasAuthCredentials,
+    'Set E2E_TENANT_CLIENT_ID and E2E_TENANT_CLIENT_SECRET for tenant flow tests.'
+  );
+  const id = `e2e-short-${Date.now()}`;
+  const url = `${resolvedE2EConfig.apiBaseUrl}/api/issuer/credentials`;
+  const headers = { Authorization: `Bearer ${await tenantToken(request)}` };
+  await writeConfig(
+    () =>
+      request.post(url, {
+        headers,
+        data: {
+          id,
+          description: 'Five-minute card',
+          vct: `urn:${id}`,
+          lifeTime: 300,
+          config: { format: 'dc+sd-jwt', display: [{ name: 'Loyalty', locale: 'en-US' }] },
+          fields: [],
+        },
+      }),
+    `create ${id}`
+  );
+  const stored = async () => {
+    const response = await request.get(`${url}/${id}`, { headers });
+    expect(response.ok(), `GET ${id}`).toBe(true);
+    return ((await response.json()) as { timeGranularity: number | null }).timeGranularity;
+  };
+  const roundTo = page.getByRole('spinbutton', { name: 'Round Times To (seconds)' });
+  const edit = async () => {
+    await page.goto(`/credential-config/${id}/edit`);
+    await page.getByRole('tab', { name: /Settings/ }).click();
+    await page.getByRole('button', { name: 'Signing, lifetime and trust' }).click();
+  };
+
+  try {
+    await edit();
+    await expect(roundTo).toHaveValue('');
+    await roundTo.fill('7200');
+    await roundTo.blur();
+    await expect(page.getByText('Enter a whole number from 1 to 3600')).toBeVisible();
+    await roundTo.fill('1');
+    await page.getByRole('button', { name: 'Save Configuration' }).click();
+    await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
+    const rounding = page.locator('mat-list-item').filter({ hasText: 'Times Rounded To' });
+    await expect(rounding).toContainText('1 second');
+    expect(await stored()).toBe(1);
+
+    await edit();
+    await expect(roundTo).toHaveValue('1');
+    await roundTo.fill('');
+    await page.getByRole('button', { name: 'Save Configuration' }).click();
+    await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
+    await expect(rounding).toContainText('1 hour (default)');
+    expect(await stored()).toBeNull();
+  } finally {
+    await writeConfig(() => request.delete(`${url}/${id}`, { headers }), `delete ${id}`);
+  }
+});

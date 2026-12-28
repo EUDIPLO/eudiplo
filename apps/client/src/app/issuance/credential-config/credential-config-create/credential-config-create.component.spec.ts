@@ -754,6 +754,43 @@ describe('CredentialConfigCreateComponent', () => {
     expect((component as any).buildConfigurationPayload().policyId).toBeNull();
   });
 
+  it('saves the granularity of the times, and null for the default', () => {
+    basics();
+    component.displayConfigs.at(0).patchValue({ name: 'Loyalty' });
+    const payload = () => (component as any).buildConfigurationPayload();
+    expect(payload().timeGranularity).toBeNull();
+    expect(component.settingsSummary).toContain('Times rounded to: 1 hour (default)');
+
+    component.form.patchValue({ timeGranularity: 1 });
+    expect(payload().timeGranularity).toBe(1);
+    expect(component.settingsSummary).toContain('Times rounded to: 1 second ·');
+
+    component.form.patchValue({ timeGranularity: null });
+    expect(payload().timeGranularity).toBeNull();
+  });
+
+  it('reads a stored granularity into the form and refuses values the API refuses', () => {
+    const pid = configs.find((template) => template.name.startsWith('PID'))!;
+    component.loadPredefinedConfig({
+      ...pid,
+      config: { ...pid.config, lifeTime: 300, timeGranularity: 60 },
+    } as any);
+    const control = component.form.get('timeGranularity')!;
+    expect(control.value).toBe(60);
+
+    for (const [value, valid] of [
+      [1, true],
+      [3600, true],
+      [null, true],
+      [0, false],
+      [3601, false],
+      [1.5, false],
+    ] as const) {
+      control.setValue(value);
+      expect(control.valid, String(value)).toBe(valid);
+    }
+  });
+
   it('names each issuance policy with its OID and marks those in approval mode', () => {
     component.issuancePolicies = [
       { id: 'qeaa', tenantId: 't', oid: '1.3.6.1.4.1.99999.1', rules: {}, version: 2 },

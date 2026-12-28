@@ -289,7 +289,8 @@ function namesWalletInitiated(spec: Record<string, unknown>): boolean {
  * CredentialConfig v11 added, or hosted type metadata (`vct` object) with
  * `display`, `claims`, `category` or `transaction_data_types`, which
  * CredentialConfig v12 added, or `revokeWithWalletUnit` without
- * `config.keyAttestationsRequired`, which CredentialConfig v13 allows, and a trust list with an entity whose
+ * `config.keyAttestationsRequired`, which CredentialConfig v13 allows, or
+ * `timeGranularity`, which it added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -333,7 +334,8 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
-        if (revokesWithWalletAttestationOnly(spec)) return 13;
+        if (revokesWithWalletAttestationOnly(spec) || "timeGranularity" in spec)
+            return 13;
         if (hasTypeMetadataV12Member(spec.vct)) return 12;
         if ("claimSources" in spec || hasAuthenticSourceStep(spec)) return 11;
         if ("disabled" in spec) return 10;
@@ -1604,8 +1606,8 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 13,
         // v13 accepts `revokeWithWalletUnit` without
         // `config.keyAttestationsRequired`: the wallet attestation can name
-        // the wallet unit too. A v12 spec is a valid v13 spec with the same
-        // meaning.
+        // the wallet unit too. It also adds the optional `timeGranularity`. A
+        // v12 spec is a valid v13 spec with the same meaning.
         migrate: (spec) => ({ spec }),
     },
     {

@@ -39,6 +39,7 @@ describe("credential configuration versions", () => {
         ["webhookEndpointId", { webhookEndpointId: "other" }],
         ["a cleared unset field", { vct: null }],
         ["a column default", { keyBinding: false, sdJwtTrustFormat: "x5c" }],
+        ["the default granularity", { timeGranularity: 3600 }],
     ])("does not count a change of %s", (_name, change) => {
         expect(
             credentialConfigVersionChanged(base, { ...base, ...change }),
@@ -47,6 +48,7 @@ describe("credential configuration versions", () => {
 
     it.each([
         ["lifeTime", { lifeTime: 60 }],
+        ["the granularity", { timeGranularity: 60 }],
         ["fields", { fields: [{ path: ["name"], type: "string" }] }],
         ["the key chain", { keyChainId: "other" }],
         ["status management", { statusManagement: true }],

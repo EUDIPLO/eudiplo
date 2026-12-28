@@ -3069,6 +3069,9 @@ export class ConfigBundleService {
                     iaeActions: entity.iaeActions,
                     sdJwtTrustFormat: entity.sdJwtTrustFormat,
                     lifeTime: entity.lifeTime ?? undefined,
+                    // Only when set, so that exports of configurations
+                    // without it keep the content of an earlier export.
+                    timeGranularity: entity.timeGranularity ?? undefined,
                     schemaMeta: entity.schemaMeta,
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
                     // Only when set, so that exports of configurations

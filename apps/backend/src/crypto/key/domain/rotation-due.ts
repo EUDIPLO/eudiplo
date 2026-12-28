@@ -4,7 +4,7 @@ const HOUR_MS = 60 * 60 * 1000;
 /**
  * Time a rotation is started ahead of the moment the active certificate can
  * no longer cover the longest signed lifetime: one run of the daily rotation
- * check, plus the hour by which credential expiry is rounded up.
+ * check, plus the hour by which credential expiry is rounded up at most.
  */
 export const ROTATION_TAIL_MARGIN_MS = DAY_MS + HOUR_MS;
 

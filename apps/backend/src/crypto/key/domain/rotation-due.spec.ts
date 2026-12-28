@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "../../../issuer/configuration/credentials/domain/credential-lifetime.js";
 import { ROTATION_TAIL_MARGIN_MS, rotationDue } from "./rotation-due.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -7,6 +8,12 @@ const now = new Date("2026-11-27T00:00:00Z");
 const days = (n: number) => new Date(now.getTime() + n * DAY_MS);
 
 describe("rotationDue", () => {
+    it("leaves a margin for one daily check and the coarsest rounding of an expiry", () => {
+        expect(ROTATION_TAIL_MARGIN_MS).toBeGreaterThanOrEqual(
+            DAY_MS + MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS * 1000,
+        );
+    });
+
     it("is due once the interval has passed", () => {
         expect(
             rotationDue({

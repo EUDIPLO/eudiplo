@@ -124,6 +124,7 @@ export class SdjwtvcIssuerService {
         );
         const { issuedAt: iat, expiresAt } = roundedCredentialValidity(
             lifetime.seconds ?? 0,
+            credentialConfiguration.timeGranularity,
         );
         // Set expiration time if a lifetime applies (the offer's or
         // lifeTime) or the claim source set an end of validity, ending
@@ -248,7 +249,7 @@ export class SdjwtvcIssuerService {
         };
         // The validity period is expressed with `nbf` and `exp` (ETSI TS
         // 119 472-1 EAA-5.2.7.1); it starts at the issuance time, rounded
-        // like `iat` so batch credentials stay unlinkable. Set after the
+        // like `iat` (`timeGranularity`). Set after the
         // claims, so a claim cannot move it; `vct#integrity` only while the
         // claims left `vct` at the document it pins.
         const payload = {

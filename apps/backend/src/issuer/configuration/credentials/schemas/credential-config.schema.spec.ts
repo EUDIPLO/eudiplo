@@ -109,6 +109,30 @@ describe("CredentialConfigCreateSchema revokeWithWalletUnit", () => {
     });
 });
 
+describe("CredentialConfigCreateSchema timeGranularity", () => {
+    test.each([1, 60, 3600, null, undefined])("accepts %s", (value) => {
+        const result = CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            timeGranularity: value,
+        });
+
+        expect(result.success).toBe(true);
+        expect(result.data?.timeGranularity).toBe(value);
+    });
+
+    // Coarser than an hour would outrun the margin key chains are rotated with.
+    test.each([0, -1, 1.5, 3601])("refuses %s", (value) => {
+        const result = CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            timeGranularity: value,
+        });
+
+        expect(result.error?.issues).toEqual([
+            expect.objectContaining({ path: ["timeGranularity"] }),
+        ]);
+    });
+});
+
 describe("CredentialConfigCreateSchema schemaMeta", () => {
     const keys = (schema: { shape: object }) =>
         Object.keys(schema.shape).sort();

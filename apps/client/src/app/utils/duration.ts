@@ -14,6 +14,11 @@ export function formatDuration(seconds: number): string {
   return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
 }
 
+/** What a credential's times are rounded to: its `timeGranularity`, or the hour that applies without one. */
+export function formatTimeGranularity(seconds?: number | null): string {
+  return seconds ? formatDuration(seconds) : `${formatDuration(3_600)} (default)`;
+}
+
 /** A lifetime in seconds in its largest whole unit, such as "1 day", or "Not set" without one. */
 export function formatLifetime(seconds?: number | null): string {
   return seconds ? formatDuration(seconds) : 'Not set';
