@@ -58,9 +58,12 @@ Consistency
 - Role-based visibility: controls the current role cannot use (per `roles.guard.ts` and the backend `@Secured` roles) are hidden or disabled with a hint, not shown and then failing with 403.
 - Version check and tenant context are not bypassed by a new route.
 
-Accessibility and responsiveness
+Accessibility and responsiveness (baseline: WCAG 2.2 level AA, which EN 301 549 V4.1.1 adopts; name the success criterion in the finding)
 - Every input has a label (`mat-label` or `aria-label`), icon-only buttons have `aria-label` and a tooltip, dialogs trap focus and return it, tables have header cells.
 - Keyboard: every action reachable by Tab and Enter; no click handlers on `div` or `span`.
+- Focus stays visible and is not hidden behind sticky headers, footers or snackbars (2.4.11).
+- Pointer targets are at least 24 by 24 CSS pixels or spaced accordingly (2.5.8), and everything done by dragging also works without it (2.5.7).
+- A multi-step flow does not ask again for what the user already entered (3.3.7). Login works with password managers and paste (3.3.8).
 - Color is not the only carrier of a state (status chips have text).
 - The view works at 1024 px wide without horizontal scrolling of the whole page; long identifiers (DIDs, URLs, JWTs) wrap or truncate with a copy action.
 - No `bypassSecurityTrust*` and no `innerHTML` with user or backend content.
