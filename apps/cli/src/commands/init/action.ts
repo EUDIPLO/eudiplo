@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readStringFlag } from "../../options.js";
+import { readInstanceFlag, readStringFlag } from "../../options.js";
 import { saveConfig, upsertInstance } from "../../services/cli-config.js";
 import {
     type ClientLocation,
@@ -47,7 +47,7 @@ export async function runInit(
     const target = parseTarget(
         readStringFlag(parsed.flags, "target") ?? "compose",
     );
-    const name = readStringFlag(parsed.flags, "instance") ?? "local";
+    const name = readInstanceFlag(parsed.flags) ?? "local";
     const url = readStringFlag(parsed.flags, "url");
     const useDemoMode = parsed.flags.demo === true;
     const force = parsed.flags.force === true;
