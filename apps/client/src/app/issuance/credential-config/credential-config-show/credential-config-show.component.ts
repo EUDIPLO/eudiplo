@@ -21,7 +21,7 @@ import {
 } from '@eudiplo/sdk-core';
 import { CredentialConfigService } from '../credential-config.service';
 import { KEY_ATTESTATION_LEVELS } from '../credential-config.types';
-import { formatLifetime } from '../../../utils/duration';
+import { formatLifetime, formatTimeGranularity } from '../../../utils/duration';
 import { StatusListManagementService } from '../../../status-list-management/status-list-management.service';
 import { ConfigDocumentService } from '../../../config-portability/config-document.service';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
@@ -415,6 +415,10 @@ export class CredentialConfigShowComponent implements OnInit {
 
   formatLifetime(seconds?: number | null): string {
     return formatLifetime(seconds);
+  }
+
+  formatTimeGranularity(seconds?: number | null): string {
+    return formatTimeGranularity(seconds);
   }
 
   /** The claim's JSON Schema constraints, or null when it defines none. */

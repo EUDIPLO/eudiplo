@@ -759,11 +759,11 @@ describe('CredentialConfigCreateComponent', () => {
     component.displayConfigs.at(0).patchValue({ name: 'Loyalty' });
     const payload = () => (component as any).buildConfigurationPayload();
     expect(payload().timeGranularity).toBeNull();
-    expect(component.settingsSummary).not.toContain('Times rounded to');
+    expect(component.settingsSummary).toContain('Times rounded to: 1 hour (default)');
 
     component.form.patchValue({ timeGranularity: 1 });
     expect(payload().timeGranularity).toBe(1);
-    expect(component.settingsSummary).toContain('Times rounded to: 1 s');
+    expect(component.settingsSummary).toContain('Times rounded to: 1 second ·');
 
     component.form.patchValue({ timeGranularity: null });
     expect(payload().timeGranularity).toBeNull();

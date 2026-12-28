@@ -107,7 +107,7 @@ import { LoadErrorComponent } from '../../../common/load-error.component';
 import { SourceLoadState, loadSource, reportSourceFailures } from '../../../common/load-source';
 import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../../common/focus-if-lost.util';
 import { jsonViewUnavailableReason } from '../../../common/json-view';
-import { formatLifetime } from '../../../utils/duration';
+import { formatLifetime, formatTimeGranularity } from '../../../utils/duration';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
 import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events';
 import { DocsLinkComponent } from '../../../docs/docs-link.component';
@@ -289,8 +289,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
 
   get settingsSummary(): string {
     const value = this.form.getRawValue();
-    const rounding = value.timeGranularity ? ` · Times rounded to: ${value.timeGranularity} s` : '';
-    return `Lifetime: ${this.formatLifetime(value.lifeTime)}${rounding} · Signing: ${value.keyChainId || 'Default key chain'} · Holder binding: ${value.keyBinding ? 'On' : 'Off'} · Status management: ${value.statusManagement ? 'On' : 'Off'} · Revoke with wallet unit: ${value.revokeWithWalletUnit ? 'On' : 'Off'} · Trust: ${this.isMdocFormat ? 'mDOC certificate chain' : value.sdJwtTrustFormat} · Proofs: ${value.proofTypesSupported.join(', ')} · Credential reuse: ${value.credentialReusePolicyEnabled ? value.credentialReusePolicyDetails.join(', ') : 'Not configured'}`;
+    return `Lifetime: ${this.formatLifetime(value.lifeTime)} · Times rounded to: ${formatTimeGranularity(value.timeGranularity)} · Signing: ${value.keyChainId || 'Default key chain'} · Holder binding: ${value.keyBinding ? 'On' : 'Off'} · Status management: ${value.statusManagement ? 'On' : 'Off'} · Revoke with wallet unit: ${value.revokeWithWalletUnit ? 'On' : 'Off'} · Trust: ${this.isMdocFormat ? 'mDOC certificate chain' : value.sdJwtTrustFormat} · Proofs: ${value.proofTypesSupported.join(', ')} · Credential reuse: ${value.credentialReusePolicyEnabled ? value.credentialReusePolicyDetails.join(', ') : 'Not configured'}`;
   }
 
   keyChains: KeyChainResponseDto[] = [];

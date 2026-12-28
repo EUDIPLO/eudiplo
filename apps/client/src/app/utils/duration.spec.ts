@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDuration, formatLifetime } from './duration';
+import { formatDuration, formatLifetime, formatTimeGranularity } from './duration';
 
 describe('formatDuration', () => {
   it('names a duration in its largest whole unit', () => {
@@ -29,5 +29,17 @@ describe('formatLifetime', () => {
     expect(formatLifetime(90_000)).toBe('25 hours');
     expect(formatLifetime(5_400)).toBe('90 minutes');
     expect(formatLifetime(30)).toBe('30 seconds');
+  });
+});
+
+describe('formatTimeGranularity', () => {
+  it.each([
+    [undefined, '1 hour (default)'],
+    [null, '1 hour (default)'],
+    [1, '1 second'],
+    [60, '1 minute'],
+    [3600, '1 hour'],
+  ])('reads %s as %s', (seconds, text) => {
+    expect(formatTimeGranularity(seconds)).toBe(text);
   });
 });

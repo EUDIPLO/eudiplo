@@ -18,7 +18,7 @@ import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     activeCredentialsLackStatusManagement,
 } from "../domain/active-credential-policy.js";
-import { DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "../domain/credential-lifetime.js";
+import { MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "../domain/credential-lifetime.js";
 import { mdocImageFieldProblems } from "../domain/mdoc-image-elements.js";
 import { typeMetadataClaimProblems } from "../domain/type-metadata-claims.js";
 import { walletUnitRevocationProblems } from "../domain/wallet-unit-revocation-policy.js";
@@ -672,7 +672,7 @@ export const CredentialConfigCreateSchema = z
             .number()
             .int()
             .min(1)
-            .max(DEFAULT_CREDENTIAL_TIME_GRANULARITY_SECONDS)
+            .max(MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS)
             .nullable()
             .optional()
             .describe(

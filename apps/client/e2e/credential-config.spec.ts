@@ -956,7 +956,8 @@ test('sets what the times of a short-lived credential are rounded to, and clears
     await roundTo.fill('1');
     await page.getByRole('button', { name: 'Save Configuration' }).click();
     await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
-    await expect(page.getByText('Times Rounded To')).toBeVisible();
+    const rounding = page.locator('mat-list-item').filter({ hasText: 'Times Rounded To' });
+    await expect(rounding).toContainText('1 second');
     expect(await stored()).toBe(1);
 
     await edit();
@@ -964,7 +965,7 @@ test('sets what the times of a short-lived credential are rounded to, and clears
     await roundTo.fill('');
     await page.getByRole('button', { name: 'Save Configuration' }).click();
     await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
-    await expect(page.getByText('Times Rounded To')).toHaveCount(0);
+    await expect(rounding).toContainText('1 hour (default)');
     expect(await stored()).toBeNull();
   } finally {
     await writeConfig(() => request.delete(`${url}/${id}`, { headers }), `delete ${id}`);

@@ -18,6 +18,7 @@ import { KeyChainEntity } from "../../../../crypto/key/entities/key-chain.entity
 import { AttributeProviderEntity } from "../../attribute-provider/entities/attribute-provider.entity.js";
 import { KeyAttestationsRequired } from "../../issuance/dto/key-attestations-required.dto.js";
 import { WebhookEndpointEntity } from "../../webhook-endpoint/entities/webhook-endpoint.entity.js";
+import { MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS } from "../domain/credential-lifetime.js";
 import { ActiveCredentialPolicy } from "../dto/active-credential-policy.dto.js";
 import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
 import { ClaimSources } from "../dto/claim-sources.dto.js";
@@ -373,7 +374,7 @@ export class CredentialConfig {
         type: "integer",
         nullable: true,
         minimum: 1,
-        maximum: 3600,
+        maximum: MAX_CREDENTIAL_TIME_GRANULARITY_SECONDS,
     })
     @Column("int", { nullable: true })
     timeGranularity?: number | null;

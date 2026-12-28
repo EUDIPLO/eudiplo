@@ -258,6 +258,20 @@ describe("MdocIssuerService date claims", () => {
             );
         });
 
+        it("rounds the end the claim source sets down to the hour, whatever the granularity", async () => {
+            const hour = 3_600_000;
+            const fullHour = (Math.floor(Date.now() / hour) + 3) * hour;
+            const issuerSigned = await issue(
+                dateFields,
+                {},
+                24 * 3600,
+                undefined,
+                new Date(fullHour + hour / 2),
+                1,
+            );
+            expect(validUntil(issuerSigned).getTime()).toBe(fullHour);
+        });
+
         it("caps the default lifetime at a CA certificate that ends before the leaf", async () => {
             chainEnd = new Date(Date.now() + 10 * 24 * 3_600_000);
             try {

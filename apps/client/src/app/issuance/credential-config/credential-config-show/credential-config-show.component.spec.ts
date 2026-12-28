@@ -94,12 +94,17 @@ describe('CredentialConfigShowComponent schema metadata', () => {
     expect(page.querySelector('[aria-label="Create schema for this configuration"]')).toBeNull();
   });
 
-  it('shows the granularity of the times only when the configuration sets one', () => {
-    expect(render(['issuance:manage']).textContent).not.toContain('Times Rounded To');
-    TestBed.resetTestingModule();
-
-    const page = render(['issuance:manage'], { lifeTime: 300, timeGranularity: 60 });
-    expect(page.textContent).toMatch(/Times Rounded To\s*60 seconds/);
+  it.each([
+    [null, '1 hour (default)'],
+    [1, '1 second'],
+    [60, '1 minute'],
+    [3600, '1 hour'],
+  ])('shows what the times are rounded to with a granularity of %s', (timeGranularity, text) => {
+    const page = render(['issuance:manage'], { lifeTime: 300, timeGranularity });
+    const row = [...page.querySelectorAll('mat-list-item')].find((item) =>
+      item.textContent?.includes('Times Rounded To')
+    );
+    expect(row?.querySelector('[matListItemLine]')?.textContent?.trim()).toBe(text);
   });
 
   it('shows the linked schema ID as text', () => {
