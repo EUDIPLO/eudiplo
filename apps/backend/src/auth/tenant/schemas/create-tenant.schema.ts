@@ -1,4 +1,7 @@
-import { schemaUrl, TENANT_ID_PATTERN } from "@eudiplo/config-format/config-format.js";
+import {
+    schemaUrl,
+    TENANT_ID_PATTERN,
+} from "@eudiplo/config-format/config-format.js";
 import { z } from "zod";
 import { allRoles } from "../../roles/role.enum.js";
 import { SessionStorageConfigSchema } from "./session-storage-config.schema.js";
