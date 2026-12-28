@@ -204,7 +204,7 @@ describe("KeycloakClientsProvider and a mirrored client without a tenant in Keyc
         const refused = expect(call(clients)).rejects;
         await refused.toBeInstanceOf(ConflictException);
         await refused.toThrow(
-            /^Client 'app' has no 'tenant_id' attribute in Keycloak .* set the attribute to 'tenant-1' .* delete only EUDIPLO's record/,
+            /^Client 'app' has no 'tenant_id' attribute in Keycloak .* set the attribute to 'tenant-1' in Keycloak; otherwise delete the client in EUDIPLO: the client in Keycloak stays\.$/,
         );
         for (const method of Object.values(untouched))
             expect(method).not.toHaveBeenCalled();

@@ -220,11 +220,17 @@ another application can have the same ID. What to do depends on whose client it
 is:
 
 - **The tenant's:** set the `tenant_id` attribute of the client in Keycloak to
-  the tenant ID.
+  the tenant ID. If the client has a mapper that puts another tenant into its
+  tokens, set the mapper to the tenant ID too.
 - **Another application's:** do not set the attribute, which would hand the
-  client to the tenant. Delete the client in EUDIPLO instead: this removes only
-  EUDIPLO's record, and the client in Keycloak stays. Detach a `file-managed`
-  client [first](configuration-as-code.md#configuration-model).
+  client to the tenant. Remove the client from the tenant's configuration files
+  and bundles first: the next import would otherwise try to create it again and
+  fail, also if the client was detached. Then delete the client in EUDIPLO: this
+  removes only EUDIPLO's record, and the client in Keycloak stays. Detach a
+  `file-managed` client [before you delete
+  it](configuration-as-code.md#configuration-model). With
+  `CONFIG_IMPORT_MODE=replace`, the next startup import deletes a `file-managed`
+  client that came from the tenant folder by itself.
 
 Planning or importing a configuration bundle that contains such a client with
 `roles` answers `409` too, even if the bundle would not change it.
@@ -232,7 +238,8 @@ Planning or importing a configuration bundle that contains such a client with
 Deleting a client is refused with this `409` only when the Keycloak client lacks
 the attribute, or names another tenant in it, but has a mapper that puts the
 tenant ID into its tokens. It could still get tokens for the tenant, so correct
-the attribute or remove the mapper first. EUDIPLO checks only the client's own
+the attribute or remove the mapper first; until then, a startup import in
+`replace` mode that would delete the client stops too. EUDIPLO checks only the client's own
 mapper with a fixed `tenant_id`. If a client that stays gets the tenant ID in
 another way, such as from a client scope, and `OIDC_AUDIENCE` is set, its tokens
 keep their access, without the client's config limits: disable it in Keycloak.
@@ -293,6 +300,6 @@ before you delete the tenant.
 | API calls return 401 "The tenant is being deleted" | The tenant's delete runs, or was interrupted | If it stays, send `DELETE /api/tenant/{id}` again; it answers `409` until 10 minutes after the interruption |
 | `POST /api/tenant` returns 409 "Keycloak still has accounts for the tenant ID …" | Users or clients of the realm carry the tenant ID, such as those of a deleted tenant | See [Delete a tenant](#5-delete-a-tenant) |
 | `DELETE /api/tenant/{id}` returns 502 "Keycloak did not remove every …" | Keycloak failed on the way; the log has the cause | Send the request again until it answers `204` |
-| `409` "Client … has no 'tenant_id' attribute in Keycloak …" or "Client … is managed by tenant …" | EUDIPLO lists the client for the tenant, but the Keycloak client with this ID does not name the tenant | Set the attribute if the client is the tenant's; otherwise delete the client in EUDIPLO, which keeps the one in Keycloak. If deleting answers this too, remove the client's `tenant_id` mapper first ([step 4](#4-give-people-access)) |
+| `409` "Client … has no 'tenant_id' attribute in Keycloak …" or "Client … is managed by tenant …" | EUDIPLO lists the client for the tenant, but the Keycloak client with this ID does not name the tenant | Set the attribute if the client is the tenant's; otherwise remove the client from the tenant's configuration files, then delete it in EUDIPLO, which keeps the one in Keycloak. If deleting answers this too, remove the client's `tenant_id` mapper first ([step 4](#4-give-people-access)) |
 | `403` on an endpoint                                 | Missing realm role                                          | Assign the role listed for the endpoint in the [roles reference](../reference/roles.md#endpoints) |
 | `403` "Cannot grant …" or "Cannot manage …"          | The roles involved go beyond the caller's own               | Assign the realm role to the caller in Keycloak ([granting roles](../reference/roles.md#granting-roles)). A target with a `realm-management` role or another client role can only be managed in Keycloak |

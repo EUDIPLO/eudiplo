@@ -98,14 +98,17 @@ export class KeycloakClientsProvider
             return;
         }
 
-        const otherwise =
+        // With the mapper, `removeClient` refuses the client too.
+        const mapperStep =
             hardcodedTenantClaim(kcClient) === tenantId
-                ? "remove its mapper that puts the tenant into its tokens"
-                : "it is a client of another application: delete only EUDIPLO's record of it";
+                ? "remove its mapper that puts the tenant into its tokens, then "
+                : "";
+        const removal = `${mapperStep}delete the client in EUDIPLO: the client in Keycloak stays`;
+        // Does not suggest to take over a client that names another tenant.
         throw new ConflictException(
             ownerTenantId
-                ? `Client '${kcClient.clientId}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'.`
-                : `Client '${kcClient.clientId}' has no '${TENANT_ATTRIBUTE}' attribute in Keycloak and cannot be ${action} by tenant '${tenantId}'. If it belongs to the tenant, set the attribute to '${tenantId}' in Keycloak; otherwise ${otherwise}.`,
+                ? `Client '${kcClient.clientId}' is managed by tenant '${ownerTenantId}' and cannot be ${action} by tenant '${tenantId}'. To remove it from tenant '${tenantId}', ${removal}.`
+                : `Client '${kcClient.clientId}' has no '${TENANT_ATTRIBUTE}' attribute in Keycloak and cannot be ${action} by tenant '${tenantId}'. If it belongs to the tenant, set the attribute to '${tenantId}' in Keycloak; otherwise ${removal}.`,
         );
     }
 

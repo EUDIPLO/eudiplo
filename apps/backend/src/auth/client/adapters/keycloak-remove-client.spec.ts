@@ -97,11 +97,19 @@ describe("KeycloakClientsProvider.removeClient", () => {
 
     // Such a client still gets tokens for the tenant.
     it.each([
-        ["lacks the attribute", {}],
-        ["names another tenant", { attributes: { tenant_id: "tenant-2" } }],
+        [
+            "lacks the attribute",
+            {},
+            "set the attribute to 'tenant-1' in Keycloak; otherwise",
+        ],
+        [
+            "names another tenant",
+            { attributes: { tenant_id: "tenant-2" } },
+            "To remove it from tenant 'tenant-1',",
+        ],
     ])(
         "keeps client and record when a mapper names the tenant but the client %s",
-        async (_name, kcClient) => {
+        async (_name, kcClient, advice) => {
             const { clients, del, deleteRecord } = setup({
                 id: "kc-app",
                 clientId: "app",
@@ -116,43 +124,11 @@ describe("KeycloakClientsProvider.removeClient", () => {
             ).rejects.toBeInstanceOf(ConflictException);
             await expect(
                 clients.removeClient("tenant-1", "app"),
-            ).rejects.toBeInstanceOf(ConflictException);
+            ).rejects.toThrow(
+                `${advice} remove its mapper that puts the tenant into its tokens, then delete the client in EUDIPLO: the client in Keycloak stays.`,
+            );
             expect(del).not.toHaveBeenCalled();
             expect(deleteRecord).not.toHaveBeenCalled();
         },
     );
-});
-
-describe("KeycloakClientsProvider refusing a client whose mapper names the tenant", () => {
-    it("says to set the attribute or remove the mapper", async () => {
-        const clients = Object.assign(
-            Object.create(KeycloakClientsProvider.prototype),
-            {
-                kc: {
-                    clients: {
-                        find: vi.fn().mockResolvedValue([
-                            {
-                                id: "kc-app",
-                                clientId: "app",
-                                protocolMappers: [
-                                    {
-                                        protocolMapper:
-                                            "oidc-hardcoded-claim-mapper",
-                                        config: {
-                                            "claim.name": "tenant_id",
-                                            "claim.value": "tenant-1",
-                                        },
-                                    },
-                                ],
-                            },
-                        ]),
-                    },
-                },
-            },
-        ) as KeycloakClientsProvider;
-
-        await expect(clients.removeClient("tenant-1", "app")).rejects.toThrow(
-            "set the attribute to 'tenant-1' in Keycloak; otherwise remove its mapper",
-        );
-    });
 });
