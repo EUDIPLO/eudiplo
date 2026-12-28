@@ -2046,6 +2046,7 @@ describe("EUDIPLO CLI", () => {
             await runCli(["config", "validate", "--format", "json"], context),
         ).toBe(0);
         expect(JSON.parse(output.stdout)).toEqual({
+            valid: true,
             configPath,
             defaultInstance: "production",
             instances: [
@@ -2064,8 +2065,27 @@ describe("EUDIPLO CLI", () => {
         expect(output.stdout).not.toContain("demo-user");
         expect(output.stdout).not.toContain("demo-password");
         expect(output.stderr).toBe("");
+    });
 
-        output.stdout = "";
+    it("prints the local config validation as text by default and with --format text", async () => {
+        const { context, output, configPath } = await createContext();
+        await writeFile(
+            configPath,
+            JSON.stringify({
+                defaultInstance: "production",
+                instances: {
+                    production: {
+                        target: "external",
+                        url: "https://demo-user:demo-password@example.com:8443/api",
+                    },
+                    local: {
+                        target: "compose",
+                        url: "http://localhost:3000",
+                    },
+                },
+            }),
+        );
+
         expect(
             await runCli(["config", "validate", "--format", "text"], context),
         ).toBe(0);
@@ -2079,12 +2099,13 @@ describe("EUDIPLO CLI", () => {
         expect(output.stderr).toBe("");
     });
 
-    it("reports an empty local config as JSON without a default instance", async () => {
+    it("reports a missing local config file as a valid empty config in JSON", async () => {
         const { context, output, configPath } = await createContext();
         expect(
             await runCli(["config", "validate", "--format", "json"], context),
         ).toBe(0);
         expect(JSON.parse(output.stdout)).toEqual({
+            valid: true,
             configPath,
             defaultInstance: null,
             instances: [],
