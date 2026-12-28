@@ -4,7 +4,7 @@ This folder holds the project's Claude Code configuration: six read-only reviewe
 
 ## Rules
 
-A rule with `paths` loads on its own when Claude reads or edits a matching file. `rules/backend.md` points Claude to the backend architecture instructions for `apps/backend/**/*.ts`. Keep rules short and link to the guide that owns the topic.
+A rule with `paths` loads on its own when Claude reads or edits a matching file. `rules/backend.md` points Claude to the backend architecture instructions for `apps/backend/**/*.ts`, `rules/client.md` to the client guide for `apps/client`. Keep rules short and link to the guide that owns the topic.
 
 ## Task skills
 
@@ -51,7 +51,7 @@ Give it only the target. Do not tell it what you expect it to find; an agent han
 
 ## Reviews without being asked
 
-Claude runs the matching reviewers on its own before it commits a change it made, following the trigger table in the root `CLAUDE.md` (for example `security-reviewer` for auth or outbound HTTP, `ux-reviewer` for `apps/client`). Say "skip the review" to turn it off for one change. `/review` with all six reviewers is still the step before a pull request.
+Claude runs the matching reviewers on its own before it commits a change it made, following the trigger table in the root `CLAUDE.md` (for example `security-reviewer` for auth or outbound HTTP, `ux-reviewer` for `apps/client`). Say "skip the review" to turn it off for one change. Serious security and spec findings go through `finding-verifier` before Claude acts on them. `/review` with all six reviewers is for large or risky changes, before the pull request.
 
 ## After a review
 
