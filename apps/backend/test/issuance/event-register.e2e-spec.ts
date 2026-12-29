@@ -12,6 +12,7 @@ import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { RegisterEventEntity } from "../../src/event-register/entities/register-event.entity.js";
+import { OtelCredentialMetrics } from "../../src/issuer/configuration/credentials/adapters/otel-credential-metrics.js";
 import { DeferredTransactionStatus } from "../../src/issuer/issuance/oid4vci/domain/deferred-transaction-status.js";
 import { DeferredTransactionEntity } from "../../src/issuer/issuance/oid4vci/entities/deferred-transaction.entity.js";
 import {
@@ -169,7 +170,18 @@ describe("Event register", () => {
     let completed: string;
 
     test("a completed issuance records its steps in order, without gaps", async () => {
+        const count = vi.spyOn(
+            app.get(OtelCredentialMetrics, { strict: false })["issued"],
+            "add",
+        );
         completed = (await issue()).session;
+        // The metric listens to `credential.signed`.
+        expect(count).toHaveBeenCalledWith(1, {
+            tenant_id: "root",
+            credential_configuration_id: CONFIGURATION,
+            format: "dc+sd-jwt",
+        });
+        count.mockRestore();
         const events = await eventsOf(completed);
         expect(events.map((event) => event.type)).toEqual([
             "offer.created",

@@ -1,6 +1,7 @@
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
+import { MetricService } from "nestjs-otel";
 import { describe, expect, it, vi } from "vitest";
 import { CryptoService } from "../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../crypto/key/key-chain.service.js";
@@ -27,6 +28,7 @@ import { OID4VCI_SETTINGS } from "../oid4vci-settings.js";
 import { DISABLED_CREDENTIAL_CONFIGURATIONS } from "../ports/disabled-credential-configurations.js";
 import { DPOP_PROOF_REPLAY_REGISTRY } from "../ports/dpop-proof-replay-registry.js";
 import { ISSUANCE_WEBHOOK_ENDPOINTS } from "../ports/issuance-webhook-endpoints.js";
+import { OtelTxCodeLockoutReporter } from "./adapters/otel-tx-code-lockout-reporter.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
 import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-built-in-authorization-server-metadata.js";
 import { ExchangeAccessToken } from "./application/exchange-access-token.js";
@@ -44,6 +46,8 @@ describe("AuthorizationModule wiring", () => {
         };
         const dpopProofs = { register: vi.fn() };
         const events = { ...NO_EVENTS };
+        const lockouts = { add: vi.fn() };
+        const getCounter = vi.fn(() => lockouts);
         const endpointSides = {
             claimUnrecorded: vi.fn().mockResolvedValue(false),
         };
@@ -86,6 +90,10 @@ describe("AuthorizationModule wiring", () => {
                             .mockResolvedValue(86400),
                     },
                 },
+                {
+                    provide: MetricService,
+                    useValue: { getCounter },
+                },
                 { provide: WalletAttestationService, useValue: {} },
                 { provide: KeyChainService, useValue: {} },
                 { provide: SessionStore, useValue: {} },
@@ -122,6 +130,16 @@ describe("AuthorizationModule wiring", () => {
         expect(moduleRef.get(HostedSealedRefresh)).toBeInstanceOf(
             HostedSealedRefresh,
         );
+        const { txCodeLockouts } = moduleRef.get(ExchangeAccessToken) as any;
+        expect(txCodeLockouts).toBeInstanceOf(OtelTxCodeLockoutReporter);
+        expect(getCounter).toHaveBeenCalledWith(
+            "eudiplo_tx_code_lockouts",
+            expect.anything(),
+        );
+        txCodeLockouts.locked("t");
+        expect(lockouts.add).toHaveBeenCalledExactlyOnceWith(1, {
+            tenant_id: "t",
+        });
         // Both servers check the grant's credentials with the status lists.
         for (const checker of [
             (moduleRef.get(HostedSealedRefresh) as any).statuses,

@@ -13,6 +13,7 @@ import {
     test,
     vi,
 } from "vitest";
+import { OtelWebhookDeliveryReporter } from "../../src/webhook/adapters/otel-webhook-delivery-reporter.js";
 import { WebhookOutbox } from "../../src/webhook/application/webhook-outbox.js";
 import { verifyWebhookSignature } from "../../src/webhook/domain/webhook-signature.js";
 import { WebhookEventEntity } from "../../src/webhook/entities/webhook-event.entity.js";
@@ -113,12 +114,24 @@ describe("Webhook outbox and event API", () => {
         expect(secret).toMatch(/^whsec_/);
         const deliveries: Delivery[] = [];
         receive(deliveries, 200);
+        const count = vi.spyOn(
+            app.get(OtelWebhookDeliveryReporter)["deliveries"],
+            "add",
+        );
 
         const session = await cancelledOffer();
 
         await vi.waitFor(() => expect(deliveries).toHaveLength(1), {
             timeout: 10_000,
         });
+        await vi.waitFor(() =>
+            expect(count).toHaveBeenCalledWith(1, {
+                tenant_id: "root",
+                event_type: "session.cancelled",
+                result: "delivered",
+            }),
+        );
+        count.mockRestore();
         const [delivery] = deliveries;
         expect(delivery.body).toEqual({
             event_id: delivery.headers["webhook-id"],

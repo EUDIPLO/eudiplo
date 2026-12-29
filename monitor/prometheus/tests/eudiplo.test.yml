@@ -154,3 +154,89 @@ tests:
             exp_annotations:
               summary: "Container restarts repeatedly"
               description: "Container d restarted 3 times in the last hour"
+
+  # Webhooks: the receiver of tenant a is down (one attempt a minute), tenant b
+  # loses one request in ten, tenant c has one failed attempt and tenant d one
+  # event given up at 10m, the first of its series.
+  - interval: 1m
+    input_series:
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="a",event_type="presentation.result",result="retrying",process_pid="1"}'
+        values: '1+1x90'
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="b",event_type="presentation.result",result="delivered",process_pid="1"}'
+        values: '0+9x90'
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="b",event_type="presentation.result",result="retrying",process_pid="1"}'
+        values: '0+1x90'
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="c",event_type="presentation.result",result="retrying",process_pid="1"}'
+        values: '0x5 1x85'
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="d",event_type="session.expired",result="failed",process_pid="1"}'
+        values: '_x10 1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WebhookDeliveryFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: WebhookDeliveryFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, tenant_id: a}
+            exp_annotations:
+              summary: "Webhook deliveries fail"
+              description: "100% of the webhook deliveries of tenant a failed in the last hour"
+      - eval_time: 9m
+        alertname: WebhookEventGivenUp
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WebhookEventGivenUp
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, tenant_id: d, event_type: session.expired}
+            exp_annotations:
+              summary: "Webhook event was not delivered"
+              description: "EUDIPLO gave up a session.expired event of tenant d; its webhook endpoint may be paused"
+      # Resolved an hour later.
+      - eval_time: 80m
+        alertname: WebhookEventGivenUp
+        exp_alerts: []
+
+  # Tenant e gives up a second event at 91m, on a series older than an hour.
+  # Tenant f only gives up events. Tenant g has one event that is retried with
+  # the backoff, up to once an hour, while its receiver stays down.
+  - interval: 1m
+    input_series:
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="e",event_type="session.expired",result="failed",process_pid="1"}'
+        values: '1x90 2x100'
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="f",event_type="session.fetched",result="failed",process_pid="1"}'
+        values: '1+1x30'
+      - series: 'eudiplo_webhook_deliveries_total{tenant_id="g",event_type="session.fetched",result="retrying",process_pid="1"}'
+        values: '2 3 4x2 5x2 6x5 7x10 8x21 9x42 10x59 11x59'
+    alert_rule_test:
+      - eval_time: 85m
+        alertname: WebhookEventGivenUp
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, tenant_id: f, event_type: session.fetched}
+            exp_annotations:
+              summary: "Webhook event was not delivered"
+              description: "EUDIPLO gave up a session.fetched event of tenant f; its webhook endpoint may be paused"
+      - eval_time: 100m
+        alertname: WebhookEventGivenUp
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, tenant_id: e, event_type: session.expired}
+            exp_annotations:
+              summary: "Webhook event was not delivered"
+              description: "EUDIPLO gave up a session.expired event of tenant e; its webhook endpoint may be paused"
+      - eval_time: 160m
+        alertname: WebhookEventGivenUp
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: WebhookDeliveryFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, service: eudiplo, tenant_id: f}
+            exp_annotations:
+              summary: "Webhook deliveries fail"
+              description: "100% of the webhook deliveries of tenant f failed in the last hour"
+          - exp_labels: {severity: warning, service: eudiplo, tenant_id: g}
+            exp_annotations:
+              summary: "Webhook deliveries fail"
+              description: "100% of the webhook deliveries of tenant g failed in the last hour"
+      # Known limit: too few attempts an hour are left.
+      - eval_time: 180m
+        alertname: WebhookDeliveryFailing
+        exp_alerts: []

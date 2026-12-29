@@ -3,13 +3,15 @@ import {
     Inject,
     Injectable,
     Logger,
+    Optional,
     UnauthorizedException,
 } from "@nestjs/common";
 import { Openid4vciIssuer } from "@openid4vc/openid4vci";
+import type { Counter } from "@opentelemetry/api";
 import type { StatusListReference } from "@owf/token-status-list";
 import * as x509 from "@peculiar/x509";
 import { decodeJwt, decodeProtectedHeader, JWK } from "jose";
-import { Span } from "nestjs-otel";
+import { MetricService, Span } from "nestjs-otel";
 import { CryptoService } from "../crypto/crypto.service.js";
 import { CryptoImplementationService } from "../crypto/key/crypto-implementation/crypto-implementation.service.js";
 import { noteForSession } from "../platform/observability/log-context.js";
@@ -109,6 +111,14 @@ function followedEntries(
     };
 }
 
+/**
+ * The check a refused wallet attestation failed, as a metric label: none was
+ * sent although one is required, its JWT or proof of possession, its
+ * provider in the trust lists (also when these cannot be loaded), or its
+ * revocation status.
+ */
+type FailedAttestationCheck = "missing" | "signature" | "provider" | "status";
+
 /** Answer when the wallet-provider trust lists cannot be loaded. */
 const WALLET_PROVIDER_TRUST_LISTS_UNAVAILABLE =
     "Wallet provider trust lists could not be loaded";
@@ -141,6 +151,7 @@ const revocationListName = (list: ProviderRevocationList) =>
 @Injectable()
 export class WalletAttestationService {
     private readonly logger = new Logger(WalletAttestationService.name);
+    private readonly checks?: Counter;
 
     constructor(
         private readonly cryptoService: CryptoService,
@@ -150,7 +161,21 @@ export class WalletAttestationService {
         private readonly statusListVerifierService: StatusListVerifierService,
         @Inject(WALLET_ATTESTATION_SETTINGS)
         private readonly settings: WalletAttestationSettings,
-    ) {}
+        @Optional() metrics?: MetricService,
+    ) {
+        this.checks = metrics?.getCounter("eudiplo_wallet_attestation_checks", {
+            description:
+                "Wallet attestation checks by result and, when refused, the failed check",
+        });
+    }
+
+    private countCheck(tenantId: string, failed?: FailedAttestationCheck) {
+        this.checks?.add(1, {
+            tenant_id: tenantId,
+            result: failed ? "refused" : "accepted",
+            failed_check: failed ?? "",
+        });
+    }
 
     /**
      * Get the OID4VCI issuer instance for a specific tenant.
@@ -201,6 +226,7 @@ export class WalletAttestationService {
     ): Promise<WalletAttestationStatusReference | undefined> {
         if (!clientAttestation) {
             if (walletAttestationRequired) {
+                this.countCheck(tenantId, "missing");
                 throw new UnauthorizedException(
                     "Wallet attestation is required but not provided",
                 );
@@ -208,6 +234,7 @@ export class WalletAttestationService {
             return undefined;
         }
 
+        let check: FailedAttestationCheck = "signature";
         try {
             const issuer = this.getIssuer(tenantId);
             // First verify the attestation JWT structure and PoP. The reason
@@ -229,6 +256,7 @@ export class WalletAttestationService {
                 );
             }
 
+            check = "provider";
             // Then validate the X.509 certificate against trust lists and get the matched entity
             const { matchedEntity, trustStore, certificates } =
                 await this.validateWalletSolutionCertificate(
@@ -237,6 +265,7 @@ export class WalletAttestationService {
                     tenantId,
                 );
 
+            check = "status";
             // Check the status list if present in the attestation JWT
             // Pass the matched entity and trust store for signature verification
             const statusEntry = await this.validateAttestationStatus(
@@ -248,8 +277,10 @@ export class WalletAttestationService {
             );
 
             this.logger.debug("Wallet attestation verified successfully");
+            this.countCheck(tenantId);
             return statusEntry && { ...statusEntry, certificates };
         } catch (err) {
+            this.countCheck(tenantId, check);
             if (err instanceof UnauthorizedException) {
                 throw err;
             }
