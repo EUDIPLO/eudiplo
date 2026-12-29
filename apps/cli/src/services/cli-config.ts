@@ -36,16 +36,29 @@ export function resolveConfigPath(env: NodeJS.ProcessEnv): string {
     return join(baseDir, "config.json");
 }
 
-export async function loadConfig(path: string): Promise<CliConfig> {
+export async function loadConfig(
+    path: string,
+    redactErrors = false,
+): Promise<CliConfig> {
+    let value: unknown;
     try {
         const contents = await readFile(path, "utf8");
-        return validateConfig(JSON.parse(contents));
+        value = JSON.parse(contents);
     } catch (error) {
         if (isNodeError(error) && error.code === "ENOENT") {
             return emptyConfig();
         }
+        // Parser and filesystem errors can quote the file or its path.
+        if (redactErrors) {
+            throw new Error(
+                error instanceof SyntaxError
+                    ? "Invalid JSON in the CLI configuration."
+                    : "Could not read the CLI configuration.",
+            );
+        }
         throw error;
     }
+    return validateConfig(value, redactErrors);
 }
 
 /**
@@ -190,7 +203,7 @@ async function replaceFile(source: string, target: string): Promise<void> {
     }
 }
 
-function validateConfig(value: unknown): CliConfig {
+function validateConfig(value: unknown, redactErrors = false): CliConfig {
     if (!isRecord(value)) {
         throw new Error("Config must be a JSON object.");
     }
@@ -204,7 +217,7 @@ function validateConfig(value: unknown): CliConfig {
     const instances: Record<string, InstanceConfig> = Object.fromEntries(
         Object.entries(value.instances).map(([name, instance]) => [
             name,
-            validateInstanceConfig(name, instance),
+            validateInstanceConfig(name, instance, redactErrors),
         ]),
     );
 
@@ -212,6 +225,7 @@ function validateConfig(value: unknown): CliConfig {
         defaultInstance: validateDefaultInstance(
             value.defaultInstance,
             instances,
+            redactErrors,
         ),
         instances,
     };
@@ -374,21 +388,29 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
 function validateDefaultInstance(
     value: unknown,
     instances: Record<string, InstanceConfig>,
+    redactErrors: boolean,
 ): string | undefined {
     if (typeof value !== "string") {
         return undefined;
     }
     if (!Object.hasOwn(instances, value)) {
         throw new Error(
-            `Default instance ${value} is not defined in instances.`,
+            redactErrors
+                ? "defaultInstance must name a configured instance."
+                : `Default instance ${value} is not defined in instances.`,
         );
     }
     return value;
 }
 
-function validateInstanceConfig(name: string, value: unknown): InstanceConfig {
+function validateInstanceConfig(
+    name: string,
+    value: unknown,
+    redactErrors: boolean,
+): InstanceConfig {
+    const label = redactErrors ? "Instance" : `Instance ${name}`;
     if (!isRecord(value)) {
-        throw new Error(`Instance ${name} must be an object.`);
+        throw new Error(`${label} must be an object.`);
     }
     if (
         value.target !== "compose" &&
@@ -396,39 +418,41 @@ function validateInstanceConfig(name: string, value: unknown): InstanceConfig {
         value.target !== "kubernetes"
     ) {
         throw new Error(
-            `Instance ${name} has unsupported target ${String(value.target)}.`,
+            redactErrors
+                ? "Instance target must be compose, external or kubernetes."
+                : `${label} has unsupported target ${String(value.target)}.`,
         );
     }
     if (typeof value.url !== "string" || value.url.length === 0) {
-        throw new Error(`Instance ${name} must define a url.`);
+        throw new Error(`${label} must define a url.`);
     }
 
-    validateHttpUrl(value.url, `Instance ${name} url`);
-    validateOptionalHttpUrl(value.clientUrl, `Instance ${name} clientUrl`);
+    validateHttpUrl(value.url, `${label} url`);
+    validateOptionalHttpUrl(value.clientUrl, `${label} clientUrl`);
     if (
         typeof value.projectDirectory === "string" &&
         !isAbsolute(value.projectDirectory)
     ) {
-        throw new Error(`Instance ${name} projectDirectory must be absolute.`);
+        throw new Error(`${label} projectDirectory must be absolute.`);
     }
 
-    const workloads = validateWorkloads(name, value.workloads);
+    const workloads = validateWorkloads(label, value.workloads, redactErrors);
     if (value.target === "kubernetes") {
         if (typeof value.context !== "string") {
-            throw new Error(`Instance ${name} must define a context.`);
+            throw new Error(`${label} must define a context.`);
         }
         if (typeof value.namespace !== "string") {
-            throw new Error(`Instance ${name} must define a namespace.`);
+            throw new Error(`${label} must define a namespace.`);
         }
         if (!workloads) {
-            throw new Error(`Instance ${name} must define workloads.`);
+            throw new Error(`${label} must define workloads.`);
         }
     }
     if (typeof value.context === "string") {
-        assertContextName(value.context, `Instance ${name} context`);
+        assertContextName(value.context, `${label} context`);
     }
     if (typeof value.namespace === "string") {
-        assertNamespace(value.namespace, `Instance ${name} namespace`);
+        assertNamespace(value.namespace, `${label} namespace`);
     }
 
     return {
@@ -452,32 +476,31 @@ function validateInstanceConfig(name: string, value: unknown): InstanceConfig {
 }
 
 function validateWorkloads(
-    name: string,
+    label: string,
     value: unknown,
+    redactErrors: boolean,
 ): Record<string, string> | undefined {
     if (value === undefined) {
         return undefined;
     }
     if (!isRecord(value)) {
-        throw new Error(`Instance ${name} workloads must be an object.`);
+        throw new Error(`${label} workloads must be an object.`);
     }
 
     const workloads: Record<string, string> = {};
     for (const [service, reference] of Object.entries(value)) {
+        const workload = redactErrors
+            ? "Instance workload"
+            : `${label} workload ${service}`;
         if (typeof reference !== "string") {
-            throw new Error(
-                `Instance ${name} workload ${service} must be a string.`,
-            );
+            throw new Error(`${workload} must be a string.`);
         }
-        assertWorkloadReference(
-            reference,
-            `Instance ${name} workload ${service}`,
-        );
+        assertWorkloadReference(reference, workload);
         workloads[service] = reference;
     }
 
     if (Object.keys(workloads).length === 0) {
-        throw new Error(`Instance ${name} must define at least one workload.`);
+        throw new Error(`${label} must define at least one workload.`);
     }
     return workloads;
 }

@@ -1,8 +1,8 @@
 import packageJson from "../../package.json" with { type: "json" };
 import type {
     CheckStatus,
-    CommandContext,
     DoctorCheck,
+    DoctorContext,
     InstanceConfig,
 } from "../types.js";
 import {
@@ -33,7 +33,7 @@ export type { DoctorCheck } from "../types.js";
  */
 interface CheckContext {
     instance: InstanceConfig;
-    context: CommandContext;
+    context: DoctorContext;
     baseUrl?: URL;
     now: Date;
     readCertificate: CertificateReader;
@@ -60,21 +60,24 @@ export interface CheckSummary {
 
 const publicUrlCheck: DoctorCheckDefinition = {
     id: "public-url",
-    async run({ instance, baseUrl }) {
+    async run({ instance, baseUrl, context }) {
         if (!baseUrl) {
             return {
                 name: "public URL",
                 status: "fail",
-                message: `${redactUrl(instance.url)} is not a valid absolute URL`,
+                message: context.redactDetails
+                    ? "The public URL is not a valid absolute URL."
+                    : `${redactUrl(instance.url)} is not a valid absolute URL`,
             };
         }
+        const url = diagnosticUrl(baseUrl, context);
         return {
             name: "public URL",
             status: baseUrl.protocol === "https:" ? "pass" : "warn",
             message:
                 baseUrl.protocol === "https:"
-                    ? `${redactUrl(baseUrl.href)} uses HTTPS`
-                    : `${redactUrl(baseUrl.href)} does not use HTTPS`,
+                    ? `${url} uses HTTPS`
+                    : `${url} does not use HTTPS`,
         };
     },
 };
@@ -95,7 +98,7 @@ const healthEndpointCheck: DoctorCheckDefinition = {
 /** The health check on its own, for `eudiplo status`. */
 export function checkHealthEndpoint(
     instance: InstanceConfig,
-    context: CommandContext,
+    context: DoctorContext,
 ): Promise<DoctorCheck> {
     return requireBaseUrl("health endpoint", parseUrl(instance.url), (url) =>
         checkEndpoint("health endpoint", url, "health", context),
@@ -104,9 +107,12 @@ export function checkHealthEndpoint(
 
 const tlsCertificateCheck: DoctorCheckDefinition = {
     id: "tls-certificate",
-    run: ({ baseUrl, now, readCertificate }) =>
+    run: ({ baseUrl, now, readCertificate, context }) =>
         requireBaseUrl("TLS certificate", baseUrl, (url) =>
-            checkTlsCertificate(url, now, readCertificate),
+            checkTlsCertificate(url, now, {
+                read: readCertificate,
+                redactDetails: context.redactDetails,
+            }),
         ),
 };
 
@@ -141,7 +147,9 @@ const clientConnectivityCheck: DoctorCheckDefinition = {
             return {
                 name: "client connectivity",
                 status: "fail",
-                message: `${redactUrl(instance.clientUrl)} is not a valid absolute URL`,
+                message: context.redactDetails
+                    ? "The client URL is not a valid absolute URL."
+                    : `${redactUrl(instance.clientUrl)} is not a valid absolute URL`,
             };
         }
         return checkEndpoint("client connectivity", clientUrl, "", context);
@@ -186,7 +194,11 @@ const versionCompatibilityCheck: DoctorCheckDefinition = {
                     message: "The backend did not report a version.",
                 };
             }
-            return compareVersions(packageJson.version, backendVersion);
+            return compareVersions(
+                packageJson.version,
+                backendVersion,
+                context.redactDetails,
+            );
         }),
 };
 
@@ -235,6 +247,7 @@ const kmsHealthCheck: DoctorCheckDefinition = {
             try {
                 return summarizeProviderHealth(
                     readProviderHealth(response.body),
+                    context.redactDetails,
                 );
             } catch {
                 return {
@@ -277,7 +290,7 @@ const coreChecks: DoctorCheckDefinition[] = [
 
 export async function runDoctor(
     instance: InstanceConfig,
-    context: CommandContext,
+    context: DoctorContext,
     driverDiagnostics: DoctorCheck[],
     options: DoctorOptions = {},
 ): Promise<DoctorCheck[]> {
@@ -367,6 +380,19 @@ async function requireBaseUrl(
     return run(baseUrl);
 }
 
+type PublicEndpoint = "" | "api/docs" | "health";
+
+function diagnosticUrl(
+    url: URL,
+    context: DoctorContext,
+    endpoint: PublicEndpoint = "",
+): string {
+    // A configured prefix can contain credentials. Only show CLI-defined paths.
+    return context.redactDetails
+        ? `${url.origin}/${endpoint}`
+        : redactUrl(url.href);
+}
+
 /**
  * `path` is relative, so a path prefix in the base URL (e.g.
  * https://example.com/eudiplo) is kept, as for the authenticated checks.
@@ -374,29 +400,25 @@ async function requireBaseUrl(
 async function checkEndpoint(
     name: string,
     baseUrl: URL,
-    path: string,
-    context: CommandContext,
+    path: PublicEndpoint,
+    context: DoctorContext,
 ): Promise<DoctorCheck> {
     const url = new URL(path, withTrailingSlash(baseUrl));
+    const displayUrl = diagnosticUrl(url, context, path);
     try {
         const response = await context.fetch(url, { method: "GET" });
-        if (response.ok) {
-            return {
-                name,
-                status: "pass",
-                message: `${redactUrl(url.href)} returned HTTP ${response.status}`,
-            };
-        }
         return {
             name,
-            status: "fail",
-            message: `${redactUrl(url.href)} returned HTTP ${response.status}`,
+            status: response.ok ? "pass" : "fail",
+            message: `${displayUrl} returned HTTP ${response.status}`,
         };
     } catch (error) {
         return {
             name,
             status: "fail",
-            message: `${redactUrl(url.href)} could not be reached: ${describeRequestError(error, url)}`,
+            message: context.redactDetails
+                ? `${displayUrl} could not be reached.`
+                : `${displayUrl} could not be reached: ${describeRequestError(error, url)}`,
         };
     }
 }

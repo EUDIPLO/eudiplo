@@ -53,12 +53,22 @@ export interface DoctorCheck {
     message: string;
 }
 
+export interface DoctorContext extends CommandContext {
+    /** Omit raw exception text and deployment details from diagnostic messages. */
+    redactDetails?: boolean;
+}
+
+export interface DriverCheck extends DoctorCheck {
+    /** Shown in the JSON report instead of `message`: fixed text and counts, without tool or configuration data. */
+    reportMessage?: string;
+}
+
 export interface DeploymentDriver {
     target: DeploymentTarget;
     diagnostics(
         instance: InstanceConfig,
         context: CommandContext,
-    ): Promise<DoctorCheck[]>;
+    ): Promise<DriverCheck[]>;
     up?(options: DriverCommandOptions): Promise<number>;
     down?(options: DriverCommandOptions): Promise<number>;
     logs?(options: DriverCommandOptions): Promise<number>;

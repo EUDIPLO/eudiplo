@@ -109,6 +109,55 @@ A failed health check still prints the report and exits with code 1. If
 the CLI cannot load the configuration or select an instance, it writes the
 error to stderr, leaves stdout empty and exits with code 1.
 
+## Instance Diagnostics
+
+`eudiplo doctor` checks the default instance and prints text by default.
+Use `--instance` to select one instance or `--all` to check every instance in
+JavaScript `Object.keys` order. Names that are array indices come first in
+ascending numeric order. Other names keep their order in the file.
+
+```bash
+eudiplo doctor --format text
+eudiplo doctor --instance staging --format json
+eudiplo doctor --all --strict --format json
+```
+
+`--format json` writes one object to stdout, even with `--all`. This example
+shows just the first check of an eight-check report.
+
+```json
+{
+  "instances": [
+    {
+      "name": "staging",
+      "target": "external",
+      "checks": [
+        { "name": "public URL", "status": "warn", "message": "http://staging.example.com/ does not use HTTPS" }
+      ],
+      "summary": { "pass": 2, "warn": 2, "fail": 0, "skip": 4 }
+    }
+  ],
+  "failed": false
+}
+```
+
+Each `summary` counts checks by `status`. Use these fields for automation.
+A check `name` can occur more than once, for example `workload` for each
+Kubernetes workload.
+JSON shows URL origins and fixed endpoint labels. It omits configured paths,
+user info, queries, fragments, raw errors, tool output, local paths, KMS
+provider details and the certificate issuer. Most driver checks
+read `Driver details omitted.`, because their messages can contain such details. Use text locally to see them;
+it masks only URL user info.
+Kubernetes permission checks identify the verb and resource without the namespace.
+
+A completed run prints the report and exits with code 1 if any check fails
+or if `--strict` encounters a warning (`failed: true`). Otherwise it exits
+with code 0 (`failed: false`). Skips never fail. If the CLI cannot load the
+configuration, select an instance or finish diagnostics, JSON mode leaves
+stdout empty, writes the error to stderr and exits with code 1. Configuration
+validation errors omit rejected values.
+
 ## Compose Driver Commands
 
 Compose driver commands require a `compose` instance:

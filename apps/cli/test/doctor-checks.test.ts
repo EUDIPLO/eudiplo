@@ -56,11 +56,42 @@ describe("TLS certificate expiry", () => {
         ).toBe("warn");
     });
 
+    it("names the issuer in the text message", () => {
+        expect(
+            evaluateCertificate(certificate("2027-01-01"), now).message,
+        ).toBe(
+            "Valid until 2027-01-01 (96 day(s) left), issued by Example CA.",
+        );
+        expect(
+            evaluateCertificate(certificate("2026-09-01"), now).message,
+        ).toBe("The certificate issued by Example CA expired on 2026-09-01.");
+    });
+
+    it("leaves the issuer out of a redacted message", async () => {
+        const redacted = async (validTo: string) =>
+            (
+                await checkTlsCertificate(
+                    new URL("https://eudiplo.example.com"),
+                    now,
+                    {
+                        read: async () => certificate(validTo),
+                        redactDetails: true,
+                    },
+                )
+            ).message;
+        expect(await redacted("2027-01-01")).toBe(
+            "Valid until 2027-01-01 (96 day(s) left).",
+        );
+        expect(await redacted("2026-09-01")).toBe(
+            "The certificate expired on 2026-09-01.",
+        );
+    });
+
     it("skips plain HTTP instead of failing", async () => {
         const check = await checkTlsCertificate(
             new URL("http://localhost:3000"),
             now,
-            async () => certificate("2027-01-01"),
+            { read: async () => certificate("2027-01-01") },
         );
         expect(check.status).toBe("skip");
     });
@@ -69,8 +100,10 @@ describe("TLS certificate expiry", () => {
         const check = await checkTlsCertificate(
             new URL("https://eudiplo.example.com"),
             now,
-            async () => {
-                throw new Error("self-signed certificate");
+            {
+                read: async () => {
+                    throw new Error("self-signed certificate");
+                },
             },
         );
         expect(check.status).toBe("fail");
@@ -159,6 +192,7 @@ describe("container state parsing", () => {
             name: "service containers",
             status: "pass",
             message: "2 container(s) running, 1 completed.",
+            reportMessage: "2 container(s) running, 1 completed.",
         });
     });
 

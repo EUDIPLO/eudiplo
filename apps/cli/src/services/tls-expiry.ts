@@ -7,6 +7,12 @@ export interface PeerCertificate {
     validTo: Date;
 }
 
+export interface CertificateCheckOptions {
+    read?: CertificateReader;
+    /** Leave the issuer and the text of handshake errors out of the message. */
+    redactDetails?: boolean;
+}
+
 export type CertificateReader = (url: URL) => Promise<PeerCertificate>;
 
 /** Days before expiry at which the certificate check starts warning. */
@@ -15,7 +21,7 @@ const defaultExpiryWarningDays = 30;
 const dayInMs = 24 * 60 * 60 * 1000;
 
 export function evaluateCertificate(
-    certificate: PeerCertificate,
+    certificate: Pick<PeerCertificate, "validTo"> & { issuer?: string },
     now: Date,
     warningDays = defaultExpiryWarningDays,
 ): DoctorCheck {
@@ -23,12 +29,13 @@ export function evaluateCertificate(
         (certificate.validTo.getTime() - now.getTime()) / dayInMs,
     );
     const expiresOn = certificate.validTo.toISOString().slice(0, 10);
+    const { issuer } = certificate;
 
     if (remainingDays < 0) {
         return {
             name: "TLS certificate",
             status: "fail",
-            message: `The certificate issued by ${certificate.issuer} expired on ${expiresOn}.`,
+            message: `The certificate${issuer ? ` issued by ${issuer}` : ""} expired on ${expiresOn}.`,
         };
     }
     if (remainingDays <= warningDays) {
@@ -41,7 +48,7 @@ export function evaluateCertificate(
     return {
         name: "TLS certificate",
         status: "pass",
-        message: `Valid until ${expiresOn} (${remainingDays} day(s) left), issued by ${certificate.issuer}.`,
+        message: `Valid until ${expiresOn} (${remainingDays} day(s) left)${issuer ? `, issued by ${issuer}` : ""}.`,
     };
 }
 
@@ -86,8 +93,10 @@ export const readPeerCertificate: CertificateReader = (url) =>
 export async function checkTlsCertificate(
     baseUrl: URL,
     now: Date,
-    read: CertificateReader = readPeerCertificate,
-    warningDays = defaultExpiryWarningDays,
+    {
+        read = readPeerCertificate,
+        redactDetails = false,
+    }: CertificateCheckOptions = {},
 ): Promise<DoctorCheck> {
     if (baseUrl.protocol !== "https:") {
         return {
@@ -97,12 +106,18 @@ export async function checkTlsCertificate(
         };
     }
     try {
-        return evaluateCertificate(await read(baseUrl), now, warningDays);
+        const certificate = await read(baseUrl);
+        return evaluateCertificate(
+            redactDetails ? { validTo: certificate.validTo } : certificate,
+            now,
+        );
     } catch (error) {
         return {
             name: "TLS certificate",
             status: "fail",
-            message: `The certificate of ${baseUrl.origin} could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+            message: redactDetails
+                ? `The certificate of ${baseUrl.origin} could not be verified.`
+                : `The certificate of ${baseUrl.origin} could not be verified: ${error instanceof Error ? error.message : String(error)}`,
         };
     }
 }

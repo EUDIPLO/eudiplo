@@ -351,9 +351,12 @@ a different minor version. Within one minor version, it also warns for a
 backend of 10.1.0 or older with a later CLI, which read the escaped form `$${`
 of configuration files differently.
 
-Each check reports `PASS`, `WARN`, `FAIL` or `SKIP`. The exit code is 1 if a
-check failed; `--strict` also fails on warnings, `SKIP` never fails. `--all`
-checks every registered instance.
+Text is the default (`--format text`). Each check reports `PASS`, `WARN`, `FAIL`
+or `SKIP`. Without `--instance`, `doctor` checks the default instance.
+`--all` takes precedence over `--instance` and checks every registered
+instance in JavaScript `Object.keys` order. Names that are array indices come
+first in ascending numeric order. Other names keep their order in the file.
+For example, `z`, `10`, `02`, `2`, `a` are checked as `2`, `10`, `z`, `02`, `a`.
 
 The CLI gets its token from the built-in `POST /api/oauth2/token`. Without
 `EUDIPLO_CLIENT_ID` and `EUDIPLO_CLIENT_SECRET`, the authentication check warns
@@ -366,6 +369,90 @@ is skipped; a
 [tenant client](tenants-and-access.md#api-clients-with-least-privilege) with
 `issuance:read`, `presentation:read` or `keys:manage`, or a role that includes
 one of them, covers it too.
+
+### Use doctor in scripts
+
+```bash
+eudiplo doctor --instance staging --strict --format json
+eudiplo doctor --all --format json
+```
+
+JSON mode writes one object to stdout. The `instances` array contains a
+`name`, deployment `target`, ordered `checks` and a `summary` for each selected
+instance. Here the staging instance uses HTTP and has no client credentials.
+The first command exits with code 1 because `--strict` counts warnings.
+
+```json
+{
+  "instances": [
+    {
+      "name": "staging",
+      "target": "external",
+      "checks": [
+        { "name": "public URL", "status": "warn", "message": "http://staging.example.com/ does not use HTTPS" },
+        { "name": "API reachability", "status": "pass", "message": "http://staging.example.com/api/docs returned HTTP 200" },
+        { "name": "health endpoint", "status": "pass", "message": "http://staging.example.com/health returned HTTP 200" },
+        { "name": "TLS certificate", "status": "skip", "message": "http://staging.example.com does not use HTTPS, so there is no certificate to check." },
+        { "name": "authentication configuration", "status": "warn", "message": "Set EUDIPLO_CLIENT_ID and EUDIPLO_CLIENT_SECRET when commands need authenticated API access." },
+        { "name": "version compatibility", "status": "skip", "message": "Needs authentication: EUDIPLO_CLIENT_ID and EUDIPLO_CLIENT_SECRET are not set." },
+        { "name": "KMS providers", "status": "skip", "message": "Needs authentication: EUDIPLO_CLIENT_ID and EUDIPLO_CLIENT_SECRET are not set." },
+        { "name": "client connectivity", "status": "skip", "message": "No client URL configured for this instance." }
+      ],
+      "summary": { "pass": 2, "warn": 2, "fail": 0, "skip": 4 }
+    }
+  ],
+  "failed": true
+}
+```
+
+Use `status` and the counts in `summary` for decisions. Select a check by its
+`name`, which stays the same within a major version. The `message` is for people
+and can change in any release. A minor release can add checks and fields, so
+ignore those you do not know.
+
+Every instance reports the eight checks of the example. The driver adds its own:
+
+| Target | Driver checks |
+| --- | --- |
+| Compose | `container runtime`, `compose provider`, `service containers`, `config folder owner`, `compose file` |
+| Kubernetes | `kubectl`, `cluster scope`, `namespace`, `permissions`, `workload`, `pods`, `service endpoints` |
+
+A name can occur more than once: `compose file` for each file, `permissions` for
+each permission and `workload` for each workload. Look at all entries with that
+name instead of indexing by it.
+
+A driver check can also be missing. Without a container runtime, Compose leaves
+out `compose provider` and `service containers`; the missing runtime is only a
+`warn`. An instance without registered Compose files, for example one added with
+`instance add --target compose`, has no `compose file` check. Kubernetes stops at
+the first failure of `kubectl`, `cluster scope` or `namespace`. Do not read a
+missing check as passed.
+
+JSON messages leave out details of the deployment:
+
+- URLs show the origin and a fixed endpoint label. Requests still use the
+  configured paths, but JSON omits those paths, user info, queries and fragments.
+- The KMS check counts the providers, for example `1/2 provider(s) unhealthy`,
+  without their IDs, types and latencies.
+- The TLS check omits the certificate issuer.
+- The version check shows the backend version as `major.minor.patch`, or
+  `(unknown)`.
+- Kubernetes permission checks identify the verb and resource (for example,
+  `get pods/log`) without the namespace.
+- Raw exceptions, local paths and tool output are omitted. Most Compose and
+  Kubernetes checks read `Driver details omitted.`, because their messages can
+  contain such details or names from the deployment.
+
+Use text locally to see these details, for example which KMS provider or
+workload failed. Text masks URL user info too.
+
+Both formats exit with code 1 for any `fail`, or any `warn` with `--strict`.
+Otherwise the exit code is 0. A `skip` never fails. The JSON field `failed`
+is true when any selected instance makes the run fail. Check failures still
+produce a complete report. If configuration loading, instance selection or
+diagnostics abort the command, JSON mode writes an error to stderr, leaves
+stdout empty and exits with code 1. Configuration validation errors omit
+rejected values.
 
 ## Troubleshoot sessions
 

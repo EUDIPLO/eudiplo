@@ -6,6 +6,7 @@ import type {
     DeploymentDriver,
     DeploymentTarget,
     DoctorCheck,
+    DriverCheck,
     DriverCommandOptions,
     InstanceConfig,
 } from "../types.js";
@@ -45,6 +46,7 @@ import {
     checkConfigFolderOwner,
     describeUnwritableConfig,
 } from "./data-folder-owner.js";
+import { publicCheck } from "./driver-check.js";
 import type { KubernetesScope } from "./kubectl.js";
 import {
     buildCanIArgs,
@@ -70,16 +72,23 @@ export const drivers: Record<DeploymentTarget, DeploymentDriver> = {
     compose: {
         target: "compose",
         async diagnostics(instance, context) {
-            const checks: DoctorCheck[] = [];
+            const checks: DriverCheck[] = [];
             const projectDirectory = instance.projectDirectory ?? context.cwd;
             const runtime = await resolveComposeRuntime(context.env);
-            checks.push({
-                name: "container runtime",
-                status: runtime ? "pass" : "warn",
-                message: runtime
-                    ? `${runtime.name} found at ${runtime.command}`
-                    : "Docker or Podman was not found in a supported install location.",
-            });
+            checks.push(
+                runtime
+                    ? {
+                          name: "container runtime",
+                          status: "pass",
+                          message: `${runtime.name} found at ${runtime.command}`,
+                      }
+                    : publicCheck({
+                          name: "container runtime",
+                          status: "warn",
+                          message:
+                              "Docker or Podman was not found in a supported install location.",
+                      }),
+            );
             if (runtime) {
                 checks.push(await composeProviderCheck(runtime, context));
                 checks.push(
@@ -288,20 +297,25 @@ async function runKubectl(
 async function kubernetesDiagnostics(
     instance: InstanceConfig,
     context: CommandContext,
-): Promise<DoctorCheck[]> {
-    const checks: DoctorCheck[] = [];
+): Promise<DriverCheck[]> {
+    const checks: DriverCheck[] = [];
 
     const kubectl = await resolveKubectl(context.env);
-    checks.push({
-        name: "kubectl",
-        status: kubectl ? "pass" : "fail",
-        message: kubectl
-            ? `kubectl found at ${kubectl}`
-            : "kubectl was not found on PATH.",
-    });
     if (!kubectl) {
+        checks.push(
+            publicCheck({
+                name: "kubectl",
+                status: "fail",
+                message: "kubectl was not found on PATH.",
+            }),
+        );
         return checks;
     }
+    checks.push({
+        name: "kubectl",
+        status: "pass",
+        message: `kubectl found at ${kubectl}`,
+    });
 
     let scope: KubernetesScope;
     try {
@@ -350,12 +364,14 @@ async function kubernetesDiagnostics(
             context,
         );
         const allowed = permission.stdout.trim() === "yes";
+        const decision = `${allowed ? "may" : "may not"} ${verb} ${resource}`;
         checks.push({
             name: "permissions",
             status: allowed ? "pass" : "fail",
+            reportMessage: decision,
             message: allowed
-                ? `may ${verb} ${resource}`
-                : `may not ${verb} ${resource} in namespace ${scope.namespace}. Grant it with a Role binding covering ${verb} on ${resource}.`,
+                ? decision
+                : `${decision} in namespace ${scope.namespace}. Grant it with a Role binding covering ${verb} on ${resource}.`,
         });
     }
 
@@ -469,7 +485,7 @@ function numberOr(value: unknown, fallback: number): number {
  * localhost but not through the ingress", so it is worth calling out
  * separately from pod status.
  */
-function endpointCheck(endpoints: CapturedCommand): DoctorCheck {
+function endpointCheck(endpoints: CapturedCommand): DriverCheck {
     if (endpoints.code !== 0) {
         return {
             name: "service endpoints",
@@ -482,20 +498,24 @@ function endpointCheck(endpoints: CapturedCommand): DoctorCheck {
     try {
         unready = unreadyEndpoints(endpoints.stdout);
     } catch {
-        return {
+        return publicCheck({
             name: "service endpoints",
             status: "warn",
             message: "endpoints could not be parsed.",
-        };
+        });
     }
 
+    if (unready.length === 0) {
+        return publicCheck({
+            name: "service endpoints",
+            status: "pass",
+            message: "all services have ready addresses",
+        });
+    }
     return {
         name: "service endpoints",
-        status: unready.length === 0 ? "pass" : "fail",
-        message:
-            unready.length === 0
-                ? "all services have ready addresses"
-                : `no ready addresses for: ${unready.join(", ")}`,
+        status: "fail",
+        message: `no ready addresses for: ${unready.join(", ")}`,
     };
 }
 
@@ -953,14 +973,14 @@ async function composeServicesCheck(
     runtime: ComposeRuntime,
     instance: InstanceConfig,
     context: CommandContext,
-): Promise<DoctorCheck> {
+): Promise<DriverCheck> {
     if (!instance.projectName) {
-        return {
+        return publicCheck({
             name: "service containers",
             status: "skip",
             message:
                 "This instance has no Compose project name, so its containers cannot be identified.",
-        };
+        });
     }
     const listed = await captureRuntime(
         runtime.command,
