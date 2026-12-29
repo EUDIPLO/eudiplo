@@ -44,9 +44,9 @@ expect 'JavaScript keeps its type' '200 application/javascript; charset=utf-8' "
   "$base$(curl -s "$base/" | grep -o '/assets/js/main\.[0-9a-f]*\.js' | head -1)"
 
 # docs.eudiplo.dev is the former domain. The second path has a location of its own in nginx.conf.
-expect 'former domain redirects' '302 https://docs.eudiplo.com/issuance/credential-offers?a=1' \
+expect 'former domain redirects' '301 https://docs.eudiplo.com/issuance/credential-offers?a=1' \
   '%{http_code} %{redirect_url}' -H 'Host: docs.eudiplo.dev' "$page?a=1"
-expect 'former domain redirects every path' '302 https://docs.eudiplo.com/security.txt' \
+expect 'former domain redirects every path' '301 https://docs.eudiplo.com/security.txt' \
   '%{http_code} %{redirect_url}' -H 'Host: docs.eudiplo.dev' "$base/security.txt"
 expect 'primary domain does not redirect' "$html" "$status_type" -H 'Host: docs.eudiplo.com' "$page"
 
