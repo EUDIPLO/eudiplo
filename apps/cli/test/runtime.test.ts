@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { runCli } from "../src/runtime.js";
 import {
@@ -285,21 +285,225 @@ describe("EUDIPLO CLI", () => {
         );
     });
 
-    it("prints the package version", async () => {
-        const { context, output } = await createContext();
+    const installed = `${packageJson.name} ${packageJson.version}\n`;
 
-        const code = await runCli(["--version"], context);
+    it.each(["--version", "-v"])("keeps %s local-only", async (flag) => {
+        const { context, output } = await createContext({ fetch: vi.fn() });
 
-        expect(code).toBe(0);
-        expect(output.stdout).toMatch(/^@eudiplo\/cli \d+\.\d+\.\d+/);
+        expect(await runCli([flag], context)).toBe(0);
+        expect(output).toEqual({ stdout: installed, stderr: "" });
+        expect(context.fetch).not.toHaveBeenCalled();
     });
 
-    it("keeps short version aliases local-only", async () => {
-        const { context, output } = await createContext();
+    it("offers text and JSON on version only, without checking for updates", async () => {
+        const { context, output } = await createContext({ fetch: vi.fn() });
 
-        expect(await runCli(["-v"], context)).toBe(0);
-        expect(output.stdout).toMatch(/@eudiplo\/cli \d+\.\d+\.\d+/);
-        expect(output.stdout).not.toContain("latest");
+        expect(await runCli(["--help"], context)).toBe(0);
+        expect(output.stdout).not.toContain("--format");
+        output.stdout = "";
+        expect(await runCli(["version", "--help"], context)).toBe(0);
+        expect(output.stdout).toContain("--format <text|json>");
+        expect(output.stdout).toContain('default: "text"');
+        expect(output.stderr).toBe("");
+        expect(context.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [["--format", "yaml"], "Allowed choices are text, json."],
+        [["--format"], "argument missing"],
+    ] as const)(
+        "rejects version %j before the release lookup",
+        async (args, reason) => {
+            const { context, output } = await createContext({ fetch: vi.fn() });
+
+            expect(await runCli(["version", ...args], context)).toBe(1);
+            expect(output.stdout).toBe("");
+            expect(output.stderr).toContain(reason);
+            expect(context.fetch).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        {
+            release: "a pre-release",
+            fetch: async () => Response.json({ tag_name: "v99.0.0-rc.1" }),
+            text: "latest 99.0.0-rc.1\nupdate available: curl -fsSL https://eudiplo.com/install.sh | bash\n",
+        },
+        {
+            release: "an unrecognized tag",
+            fetch: async () => Response.json({ tag_name: "main" }),
+            text: 'latest unavailable: unrecognized version "main"\n',
+        },
+        {
+            release: "a tag with control characters",
+            fetch: async () =>
+                Response.json({ tag_name: "1.2.3\n\u001b[31mX" }),
+            text: 'latest unavailable: unrecognized version "1.2.3\\n\\u001b[31mX"\n',
+        },
+        {
+            release: "an older release",
+            fetch: async () => Response.json({ tag_name: "v0.0.0" }),
+            text: "latest 0.0.0\nnewer than the latest published version\n",
+        },
+        {
+            release: "a failed lookup",
+            fetch: async () => new Response(null, { status: 503 }),
+            text: "latest unavailable: GitHub releases returned HTTP 503\n",
+        },
+    ])("prints version text for $release", async ({ fetch, text }) => {
+        const { context, output } = await createContext({
+            fetch,
+            installationMethod: "standalone",
+        });
+        for (const args of [[], ["--format", "text"]]) {
+            output.stdout = "";
+            expect(await runCli(["version", ...args], context)).toBe(0);
+            expect(output).toEqual({ stdout: installed + text, stderr: "" });
+        }
+    });
+
+    it("does not consult or overwrite the CLI config for version output", async () => {
+        const { context, configPath } = await createContext({
+            fetch: async () => Response.json({ version: "99.0.0" }),
+        });
+        await writeFile(configPath, "invalid config");
+        const config = vi.fn(() => configPath);
+        Object.defineProperty(context.env, "EUDIPLO_CLI_CONFIG", {
+            get: config,
+        });
+        for (const args of [
+            ["-v"],
+            ["--version"],
+            ["version"],
+            ["version", "--format", "text"],
+            ["version", "--format", "json"],
+        ]) {
+            expect(await runCli(args, context)).toBe(0);
+        }
+        expect(config).not.toHaveBeenCalled();
+        expect(await readFile(configPath, "utf8")).toBe("invalid config");
+    });
+
+    describe("version --format json", () => {
+        const local = {
+            name: packageJson.name,
+            currentVersion: packageJson.version,
+        };
+        const unavailable = {
+            ...local,
+            latestVersion: null,
+            status: "unavailable",
+        };
+        const current = packageJson.version.split("-")[0];
+
+        async function report(
+            installationMethod: CommandContext["installationMethod"],
+            fetch: typeof globalThis.fetch,
+        ) {
+            const { context, output } = await createContext({
+                installationMethod,
+                fetch,
+            });
+            const args = ["version", "--format", "json"];
+            expect(await runCli(args, context)).toBe(0);
+            expect(output.stderr).toBe("");
+            expect(output.stdout).not.toContain("CANARY");
+            return JSON.parse(output.stdout);
+        }
+
+        it.each([
+            ["npm", { version: "99.1.0" }, "99.1.0", "update-available"],
+            ["npx", { version: "0.0.0" }, "0.0.0", "ahead"],
+            [
+                "standalone",
+                { tag_name: `v${current}-rc.CANARY` },
+                current,
+                "up-to-date",
+            ],
+            [
+                "windows-archive",
+                { tag_name: "99.0.0" },
+                "99.0.0",
+                "update-available",
+            ],
+        ] as const)(
+            "reports only local details and numeric update state for %s",
+            async (method, release, latestVersion, status) => {
+                const fetch = vi.fn(async () =>
+                    Response.json({
+                        ...release,
+                        name: "CANARY",
+                        url: "https://user:CANARY@example.test/",
+                    }),
+                );
+                expect(await report(method, fetch)).toEqual({
+                    ...local,
+                    latestVersion,
+                    status,
+                });
+                expect(fetch).toHaveBeenCalledTimes(1);
+            },
+        );
+
+        it("ignores a pre-release suffix that is not strict SemVer", async () => {
+            expect(
+                await report("npm", async () =>
+                    Response.json({ version: "99.0.0-rc.01" }),
+                ),
+            ).toMatchObject({
+                latestVersion: "99.0.0",
+                status: "update-available",
+            });
+        });
+
+        it.each([
+            null,
+            {},
+            { version: 123 },
+            { version: "" },
+            { version: "main" },
+            { version: "1.2" },
+            { version: "1.2.3.4" },
+            { version: "01.2.3" },
+            { version: "1.2.9007199254740992" },
+            { version: "1.2.3+CANARY" },
+            { version: "1.2.3-rc.1\n" },
+            { version: "1.2.3-https://user:CANARY@example.test" },
+            { version: "1.2.3\n\u001b[31mCANARY" },
+        ])(
+            "treats invalid npm metadata %j as unavailable",
+            async (metadata) => {
+                expect(
+                    await report("npm", async () => Response.json(metadata)),
+                ).toEqual(unavailable);
+            },
+        );
+
+        it.each([
+            ["missing tag", async () => Response.json({ name: "CANARY" })],
+            [
+                "malformed tag",
+                async () => Response.json({ tag_name: "v1.2.3\nCANARY" }),
+            ],
+            ["HTTP error", async () => new Response("CANARY", { status: 403 })],
+            ["invalid JSON", async () => new Response("CANARY")],
+            ["non-Error rejection", () => Promise.reject("CANARY")],
+            [
+                "network error",
+                async () => {
+                    throw new Error("https://user:CANARY@example.test/");
+                },
+            ],
+        ] as const)("omits GitHub failure details on %s", async (_, fetch) => {
+            expect(await report("standalone", fetch)).toEqual(unavailable);
+        });
+
+        it("does not expose an unknown installation method or fetch a release", async () => {
+            const fetch = vi.fn();
+            const method = "CANARY" as CommandContext["installationMethod"];
+            expect(await report(method, fetch)).toEqual(unavailable);
+            expect(fetch).not.toHaveBeenCalled();
+        });
     });
 
     it("checks the latest published version", async () => {

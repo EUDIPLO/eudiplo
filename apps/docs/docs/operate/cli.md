@@ -52,9 +52,12 @@ npm install -g @eudiplo/cli   # installs the `eudiplo` command
 npx @eudiplo/cli --version    # one-off run without installing
 ```
 
-`eudiplo version` also checks for a newer CLI and prints how to update
-for the way it was installed. If the lookup fails, it prints `latest unavailable: …`
-and still exits successfully.
+`eudiplo --version` and `eudiplo -v` print the installed CLI version offline.
+`eudiplo version [--format text|json]` also checks for a newer CLI. The
+default text output (`--format text`) shows how to update for the way the
+CLI was installed. If the lookup fails or the release version is unrecognized,
+the text output prints `latest unavailable: …`. The command still exits
+successfully.
 
 | Installation                     | Latest version from | Update hint                                                                            |
 | -------------------------------- | ------------------- | -------------------------------------------------------------------------------------- |
@@ -62,6 +65,36 @@ and still exits successfully.
 | `npx @eudiplo/cli`               | npm registry        | `npx @eudiplo/cli@latest`                                                              |
 | Standalone binary (`install.sh`) | GitHub releases     | `curl -fsSL https://eudiplo.com/install.sh \| bash`                                    |
 | Windows x64 archive              | GitHub releases     | download the Windows archive from `https://github.com/EUDIPLO/eudiplo/releases/latest` |
+
+For scripts, `eudiplo version --format json` writes one object to stdout.
+`name` and `currentVersion` identify the installed package.
+
+```json
+{
+  "name": "@eudiplo/cli",
+  "currentVersion": "10.1.0",
+  "latestVersion": "10.2.0",
+  "status": "update-available"
+}
+```
+
+| `status` | Meaning |
+| --- | --- |
+| `update-available` | The published release is newer than the installed CLI. |
+| `up-to-date` | The two versions have the same major, minor and patch numbers. |
+| `ahead` | The installed CLI is newer than the published release. |
+| `unavailable` | The lookup failed, the installation method is unknown, or the installed or release version was unrecognized. `latestVersion` is `null`. |
+
+When available, `latestVersion` is a `major.minor.patch` string. Each part
+must be a nonnegative JavaScript safe integer without leading zeros. GitHub
+tags may start with `v`. Both formats ignore a pre-release suffix such as
+`-rc.1` when comparing versions. Text displays the suffix, while JSON reports
+`10.2.0` for `v10.2.0-rc.1`. Both formats treat any other version, for example
+`10.2` or one with `+build` metadata, as unavailable.
+
+Both formats exit 0 even if the lookup fails. Check `status` in scripts.
+An unsupported format exits 1 before any lookup. Version checks do not read
+or change the instance file.
 
 To uninstall, delete the
 binary (`rm ~/.local/bin/eudiplo`) or run `npm uninstall -g @eudiplo/cli`;

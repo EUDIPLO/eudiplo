@@ -1,35 +1,83 @@
 import packageJson from "../../../package.json" with { type: "json" };
 import type { CliInstallationMethod, CommandContext } from "../../types.js";
 
+type SemverCore = [major: number, minor: number, patch: number];
+type VersionComparison = "update-available" | "up-to-date" | "ahead";
+
+type ReleaseLookup =
+    | {
+          status: VersionComparison;
+          release: string;
+          latestVersion: string;
+          updateHint: string;
+      }
+    | { status: "unavailable"; reason: string };
+
 export function versionText(): string {
     return `${packageJson.name} ${packageJson.version}`;
 }
 
-export async function versionStatusText(
+export async function versionStatus(
     context: CommandContext,
+    format: "text" | "json",
 ): Promise<string> {
-    const currentVersion = packageJson.version;
-    const lines = [versionText()];
+    const lookup = await lookUpRelease(context);
+    return format === "json" ? renderJson(lookup) : renderText(lookup);
+}
 
+async function lookUpRelease(context: CommandContext): Promise<ReleaseLookup> {
     try {
         const source = updateSource(context);
-        const latestVersion = await source.fetchLatest(context);
-        lines.push(`latest ${latestVersion}`);
-        const comparison = compareSemver(currentVersion, latestVersion);
-        if (comparison < 0) {
-            lines.push(`update available: ${source.updateHint}`);
-        } else if (comparison === 0) {
-            lines.push("up to date");
-        } else {
-            lines.push("newer than the latest published version");
+        const release = await source.fetchLatest(context);
+        const installed = parseSemver(packageJson.version);
+        const latest = parseSemver(release);
+        if (!installed) {
+            throw new Error(
+                `unrecognized installed version ${JSON.stringify(packageJson.version)}`,
+            );
         }
+        if (!latest) {
+            throw new Error(`unrecognized version ${JSON.stringify(release)}`);
+        }
+        return {
+            status: compareSemver(installed, latest),
+            release,
+            latestVersion: latest.join("."),
+            updateHint: source.updateHint,
+        };
     } catch (error) {
-        lines.push(
-            `latest unavailable: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        const reason = error instanceof Error ? error.message : String(error);
+        return { status: "unavailable", reason };
     }
+}
 
-    return lines.join("\n");
+function renderText(lookup: ReleaseLookup): string {
+    if (lookup.status === "unavailable") {
+        return `${versionText()}\nlatest unavailable: ${lookup.reason}`;
+    }
+    const messages: Record<VersionComparison, string> = {
+        "update-available": `update available: ${lookup.updateHint}`,
+        "up-to-date": "up to date",
+        ahead: "newer than the latest published version",
+    };
+    return [
+        versionText(),
+        `latest ${lookup.release}`,
+        messages[lookup.status],
+    ].join("\n");
+}
+
+// Exposes only the numeric version, never a remote pre-release label or the
+// reason of a failed lookup.
+function renderJson(lookup: ReleaseLookup): string {
+    const report = {
+        name: packageJson.name,
+        currentVersion: packageJson.version,
+        latestVersion:
+            lookup.status === "unavailable" ? null : lookup.latestVersion,
+        status: lookup.status,
+    };
+    return JSON.stringify(report, null, 2);
 }
 
 const GITHUB_LATEST_RELEASE =
@@ -124,24 +172,32 @@ function isReleaseMetadata(value: unknown): value is { tag_name: string } {
     );
 }
 
-function compareSemver(left: string, right: string): number {
-    const leftParts = parseSemver(left);
-    const rightParts = parseSemver(right);
-
-    for (let index = 0; index < leftParts.length; index += 1) {
-        if (leftParts[index] > rightParts[index]) {
-            return 1;
+function compareSemver(
+    installed: SemverCore,
+    latest: SemverCore,
+): VersionComparison {
+    for (const [index, part] of installed.entries()) {
+        if (part > latest[index]) {
+            return "ahead";
         }
-        if (leftParts[index] < rightParts[index]) {
-            return -1;
+        if (part < latest[index]) {
+            return "update-available";
         }
     }
-    return 0;
+    return "up-to-date";
 }
 
-function parseSemver(version: string): [number, number, number] {
-    const [major = "0", minor = "0", patch = "0"] = version
-        .split("-", 1)[0]
-        .split(".");
-    return [Number(major) || 0, Number(minor) || 0, Number(patch) || 0];
+/** Reads `major.minor.patch` and ignores a pre-release suffix. */
+function parseSemver(version: string): SemverCore | null {
+    const match =
+        /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.exec(
+            version,
+        );
+    if (!match) return null;
+    const core: SemverCore = [
+        Number(match[1]),
+        Number(match[2]),
+        Number(match[3]),
+    ];
+    return core.every(Number.isSafeInteger) ? core : null;
 }

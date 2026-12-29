@@ -75,6 +75,18 @@ pnpm remove @eudiplo/cli
 The CLI stores instance metadata in `~/.eudiplo/config.json` by default. Remove
 `~/.eudiplo` only if you also want to delete local CLI instance registrations.
 
+## CLI Version
+
+`eudiplo --version` and `eudiplo -v` print the installed package name and
+version offline. `eudiplo version [--format text|json]` also checks for
+updates. The default `--format text` includes an update hint when available.
+
+`eudiplo version --format json` writes one object with `name`,
+`currentVersion`, `latestVersion` and `status` to stdout. Both formats exit 0
+even when the lookup fails, so check `status` in scripts. The
+[CLI documentation](https://docs.eudiplo.com/operate/cli) describes
+the fields and the `status` values.
+
 ## List Instances
 
 `eudiplo instance list` (alias `ls`) lists configured instances in name order.
