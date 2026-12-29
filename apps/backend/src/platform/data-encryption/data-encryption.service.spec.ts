@@ -17,6 +17,9 @@ async function initialized(keyProvider = provider()) {
     return service;
 }
 
+/** AES-GCM tag mismatch: worded by Node.js up to OpenSSL 3, by OpenSSL since 4. */
+const AUTHENTICATION_FAILED = /unable to authenticate data|bad decrypt/;
+
 describe("DataEncryptionService", () => {
     beforeEach(() => {
         vi.spyOn(Logger.prototype, "log").mockImplementation(() => undefined);
@@ -69,15 +72,13 @@ describe("DataEncryptionService", () => {
 
         expect(() =>
             service.decrypt([iv, tag, changed.toString("base64")].join(":")),
-        ).toThrow(/unable to authenticate data/);
+        ).toThrow(AUTHENTICATION_FAILED);
     });
 
     it("rejects a value encrypted with another key", async () => {
         const encrypted = (await initialized()).encrypt("value");
         const other = await initialized();
 
-        expect(() => other.decrypt(encrypted)).toThrow(
-            /unable to authenticate data/,
-        );
+        expect(() => other.decrypt(encrypted)).toThrow(AUTHENTICATION_FAILED);
     });
 });
