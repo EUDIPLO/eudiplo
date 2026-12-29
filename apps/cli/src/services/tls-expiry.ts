@@ -88,6 +88,7 @@ export async function checkTlsCertificate(
     now: Date,
     read: CertificateReader = readPeerCertificate,
     warningDays = defaultExpiryWarningDays,
+    redactDetails = false,
 ): Promise<DoctorCheck> {
     if (baseUrl.protocol !== "https:") {
         return {
@@ -97,12 +98,19 @@ export async function checkTlsCertificate(
         };
     }
     try {
-        return evaluateCertificate(await read(baseUrl), now, warningDays);
+        const certificate = await read(baseUrl);
+        return evaluateCertificate(
+            redactDetails ? { ...certificate, issuer: "***" } : certificate,
+            now,
+            warningDays,
+        );
     } catch (error) {
         return {
             name: "TLS certificate",
             status: "fail",
-            message: `The certificate of ${baseUrl.origin} could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+            message: redactDetails
+                ? `The certificate of ${baseUrl.origin} could not be verified.`
+                : `The certificate of ${baseUrl.origin} could not be verified: ${error instanceof Error ? error.message : String(error)}`,
         };
     }
 }

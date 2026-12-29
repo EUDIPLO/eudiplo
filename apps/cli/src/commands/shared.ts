@@ -62,9 +62,13 @@ export function printable(value: unknown): string {
 
 export async function loadCliState(
     context: CommandContext,
+    redactConfigErrors = false,
 ): Promise<{ configPath: string; config: CliConfig }> {
     const configPath = resolveConfigPath(context.env);
-    return { configPath, config: await loadConfig(configPath) };
+    return {
+        configPath,
+        config: await loadConfig(configPath, redactConfigErrors),
+    };
 }
 
 export function parsedArgs(

@@ -18,10 +18,17 @@ export interface ProviderHealth {
 export function compareVersions(
     cliVersion: string,
     backendVersion: string,
+    redactDetails = false,
 ): DoctorCheck {
     const name = "version compatibility";
     const cli = parse(cliVersion);
     const backend = parse(backendVersion);
+    if (redactDetails) {
+        // Only the numeric version is needed. A server can return arbitrary text.
+        backendVersion = backend
+            ? `${backend.major}.${backend.minor}.${backend.patch}`
+            : "(unknown)";
+    }
 
     if (!cli || !backend) {
         return {
@@ -130,6 +137,7 @@ export function readProviderHealth(body: unknown): ProviderHealth[] {
  */
 export function summarizeProviderHealth(
     providers: ProviderHealth[],
+    redactDetails = false,
 ): DoctorCheck {
     const name = "KMS providers";
     if (providers.length === 0) {
@@ -142,27 +150,33 @@ export function summarizeProviderHealth(
 
     const failing = providers.filter((provider) => !provider.ok);
     if (failing.length > 0) {
+        const summary = `${failing.length}/${providers.length} provider(s) unhealthy`;
         return {
             name,
             status: "fail",
-            message: `${failing.length}/${providers.length} provider(s) unhealthy: ${failing
-                .map(
-                    (provider) =>
-                        `${provider.providerId} (${provider.type})${provider.error ? ", health check reported an error" : ""}`,
-                )
-                .join(", ")}`,
+            message: redactDetails
+                ? summary
+                : `${summary}: ${failing
+                      .map(
+                          (provider) =>
+                              `${provider.providerId} (${provider.type})${provider.error ? ", health check reported an error" : ""}`,
+                      )
+                      .join(", ")}`,
         };
     }
 
+    const summary = `${providers.length} provider(s) healthy`;
     return {
         name,
         status: "pass",
-        message: `${providers.length} provider(s) healthy: ${providers
-            .map(
-                (provider) =>
-                    `${provider.providerId} (${provider.type}${provider.latencyMs === undefined ? "" : `, ${provider.latencyMs}ms`})`,
-            )
-            .join(", ")}`,
+        message: redactDetails
+            ? summary
+            : `${summary}: ${providers
+                  .map(
+                      (provider) =>
+                          `${provider.providerId} (${provider.type}${provider.latencyMs === undefined ? "" : `, ${provider.latencyMs}ms`})`,
+                  )
+                  .join(", ")}`,
     };
 }
 

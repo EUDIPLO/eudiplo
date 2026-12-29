@@ -351,9 +351,12 @@ a different minor version. Within one minor version, it also warns for a
 backend of 10.1.0 or older with a later CLI, which read the escaped form `$${`
 of configuration files differently.
 
-Each check reports `PASS`, `WARN`, `FAIL` or `SKIP`. The exit code is 1 if a
-check failed; `--strict` also fails on warnings, `SKIP` never fails. `--all`
-checks every registered instance.
+Text is the default (`--format text`). Each check reports `PASS`, `WARN`, `FAIL`
+or `SKIP`. Without `--instance`, `doctor` checks the default instance.
+`--all` takes precedence over `--instance` and checks every registered
+instance in JavaScript `Object.keys` order. Names that are array indices come
+first in ascending numeric order. Other names keep their order in the file.
+For example, `z`, `10`, `02`, `2`, `a` are checked as `2`, `10`, `z`, `02`, `a`.
 
 The CLI gets its token from the built-in `POST /api/oauth2/token`. Without
 `EUDIPLO_CLIENT_ID` and `EUDIPLO_CLIENT_SECRET`, the authentication check warns
@@ -366,6 +369,56 @@ is skipped; a
 [tenant client](tenants-and-access.md#api-clients-with-least-privilege) with
 `issuance:read`, `presentation:read` or `keys:manage`, or a role that includes
 one of them, covers it too.
+
+### Use doctor in scripts
+
+```bash
+eudiplo doctor --instance staging --strict --format json
+eudiplo doctor --all --format json
+```
+
+JSON mode writes one object to stdout. The `instances` array contains a
+`name`, deployment `target`, ordered `checks` and a `summary` for each selected
+instance. Here the staging instance uses HTTP and has no client credentials.
+The first command exits with code 1 because `--strict` counts warnings.
+
+```json
+{
+  "instances": [
+    {
+      "name": "staging",
+      "target": "external",
+      "checks": [
+        { "name": "public URL", "status": "warn", "message": "http://staging.example.com/ does not use HTTPS" },
+        { "name": "API reachability", "status": "pass", "message": "http://staging.example.com/api/docs returned HTTP 200" },
+        { "name": "health endpoint", "status": "pass", "message": "http://staging.example.com/health returned HTTP 200" },
+        { "name": "TLS certificate", "status": "skip", "message": "http://staging.example.com does not use HTTPS, so there is no certificate to check." },
+        { "name": "authentication configuration", "status": "warn", "message": "Set EUDIPLO_CLIENT_ID and EUDIPLO_CLIENT_SECRET when commands need authenticated API access." },
+        { "name": "version compatibility", "status": "skip", "message": "Needs authentication: EUDIPLO_CLIENT_ID and EUDIPLO_CLIENT_SECRET are not set." },
+        { "name": "KMS providers", "status": "skip", "message": "Needs authentication: EUDIPLO_CLIENT_ID and EUDIPLO_CLIENT_SECRET are not set." },
+        { "name": "client connectivity", "status": "skip", "message": "No client URL configured for this instance." }
+      ],
+      "summary": { "pass": 2, "warn": 2, "fail": 0, "skip": 4 }
+    }
+  ],
+  "failed": true
+}
+```
+
+Use `status` and the counts in `summary` for decisions. The `message` is for
+people. JSON shows URL origins and fixed endpoint labels. Requests still use
+the configured paths. JSON omits those paths, user info, queries, fragments,
+raw exceptions, local paths and tool output. Kubernetes permission checks
+identify the verb and resource (for example, `get pods/log`) without the
+namespace. Use text locally for detailed driver messages.
+
+Both formats exit with code 1 for any `fail`, or any `warn` with `--strict`.
+Otherwise the exit code is 0. A `skip` never fails. The JSON field `failed`
+is true when any selected instance makes the run fail. Check failures still
+produce a complete report. If configuration loading, instance selection or
+diagnostics abort the command, JSON mode writes an error to stderr, leaves
+stdout empty and exits with code 1. Configuration validation errors omit
+rejected values.
 
 ## Troubleshoot sessions
 

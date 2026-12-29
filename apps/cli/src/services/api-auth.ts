@@ -1,4 +1,4 @@
-import type { CommandContext } from "../types.js";
+import type { DoctorContext } from "../types.js";
 import { describeRequestError } from "./url.js";
 
 /**
@@ -13,7 +13,7 @@ export type TokenResult =
 
 export async function requestAccessToken(
     baseUrl: URL,
-    context: CommandContext,
+    context: DoctorContext,
 ): Promise<TokenResult> {
     const clientId = context.env.EUDIPLO_CLIENT_ID;
     const clientSecret = context.env.EUDIPLO_CLIENT_SECRET;
@@ -59,7 +59,9 @@ export async function requestAccessToken(
     } catch (error) {
         return {
             kind: "error",
-            reason: `the token endpoint could not be reached: ${describeRequestError(error, tokenUrl)}`,
+            reason: context.redactDetails
+                ? "the token endpoint could not be reached"
+                : `the token endpoint could not be reached: ${describeRequestError(error, tokenUrl)}`,
         };
     }
 }
@@ -71,10 +73,11 @@ export async function requestAccessToken(
 export async function fetchAuthenticated(
     url: URL,
     accessToken: string,
-    context: CommandContext,
+    context: DoctorContext,
 ): Promise<
     { ok: true; body: unknown } | { ok: false; status?: number; reason: string }
 > {
+    const endpoint = context.redactDetails ? "the API endpoint" : url.pathname;
     try {
         const response = await context.fetch(url, {
             method: "GET",
@@ -84,14 +87,16 @@ export async function fetchAuthenticated(
             return {
                 ok: false,
                 status: response.status,
-                reason: `${url.pathname} returned HTTP ${response.status}`,
+                reason: `${endpoint} returned HTTP ${response.status}`,
             };
         }
         return { ok: true, body: await response.json() };
     } catch (error) {
         return {
             ok: false,
-            reason: `${url.pathname} could not be reached: ${describeRequestError(error, url)}`,
+            reason: context.redactDetails
+                ? `${endpoint} could not be reached`
+                : `${endpoint} could not be reached: ${describeRequestError(error, url)}`,
         };
     }
 }

@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import type { CommandContext } from "../../types.js";
 import { loadCliState, parsedArgs, type SetExitCode } from "../shared.js";
 import { runDoctorCommand } from "./action.js";
@@ -15,8 +15,16 @@ export function createDoctorCommand(
             "--strict",
             "treat warnings as failures (skipped checks never fail)",
         )
+        .addOption(
+            new Option("--format <text|json>", "output format")
+                .choices(["text", "json"])
+                .default("text"),
+        )
         .action(async (options) => {
-            const { config } = await loadCliState(context);
+            const { config } = await loadCliState(
+                context,
+                options.format === "json",
+            );
             setExitCode(
                 await runDoctorCommand(
                     config,

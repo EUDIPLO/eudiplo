@@ -6,6 +6,8 @@ import type {
     DeploymentDriver,
     DeploymentTarget,
     DoctorCheck,
+    DoctorContext,
+    DriverCheck,
     DriverCommandOptions,
     InstanceConfig,
 } from "../types.js";
@@ -287,9 +289,9 @@ async function runKubectl(
 
 async function kubernetesDiagnostics(
     instance: InstanceConfig,
-    context: CommandContext,
-): Promise<DoctorCheck[]> {
-    const checks: DoctorCheck[] = [];
+    context: DoctorContext,
+): Promise<DriverCheck[]> {
+    const checks: DriverCheck[] = [];
 
     const kubectl = await resolveKubectl(context.env);
     checks.push({
@@ -350,12 +352,14 @@ async function kubernetesDiagnostics(
             context,
         );
         const allowed = permission.stdout.trim() === "yes";
+        const decision = `${allowed ? "may" : "may not"} ${verb} ${resource}`;
         checks.push({
             name: "permissions",
             status: allowed ? "pass" : "fail",
+            ...(context.redactDetails && { reportMessage: decision }),
             message: allowed
-                ? `may ${verb} ${resource}`
-                : `may not ${verb} ${resource} in namespace ${scope.namespace}. Grant it with a Role binding covering ${verb} on ${resource}.`,
+                ? decision
+                : `${decision} in namespace ${scope.namespace}. Grant it with a Role binding covering ${verb} on ${resource}.`,
         });
     }
 
