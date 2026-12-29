@@ -429,7 +429,7 @@ describe("Issuance - deferred transaction webhook events", () => {
         });
         await as(adminToken)
             .post(`/issuer/deferred/${deferred.transactionId}/fail`, {
-                error: "Document check failed",
+                error: 'Document "check"\nfailed',
             })
             .expect(200);
 
@@ -441,7 +441,8 @@ describe("Issuance - deferred transaction webhook events", () => {
         expect(events[1]).toMatchObject({
             status: "failed",
             transaction_id: deferred.transactionId,
-            reason: "Document check failed",
+            // As it was sent, unlike the error_description of the wallet.
+            reason: 'Document "check"\nfailed',
         });
     });
 

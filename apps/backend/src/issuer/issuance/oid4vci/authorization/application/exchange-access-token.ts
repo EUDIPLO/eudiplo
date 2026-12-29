@@ -294,10 +294,23 @@ export class ExchangeAccessToken {
                 request,
             });
         } catch (err) {
+            const error = oauthErrorFromLibrary(err);
+            const description =
+                error.description ?? describeMalformedTokenRequest(body);
+            // Malformed client attestation headers are answered and logged
+            // like a rejected attestation below.
             throw new OAuthError(
-                "invalid_request",
-                describeLibraryError(err) ??
-                    describeMalformedTokenRequest(body),
+                error.code,
+                description,
+                error.code === "invalid_client"
+                    ? {
+                          clientAuthenticationFailed: true,
+                          logDetail: clientAttestationLogDetail(
+                              `the token endpoint of tenant ${tenantId}`,
+                              new Error(description),
+                          ),
+                      }
+                    : {},
             );
         }
         const grantType = parsed.grant.grantType;

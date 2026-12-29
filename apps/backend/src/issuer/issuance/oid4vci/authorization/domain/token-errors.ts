@@ -9,12 +9,16 @@ type TokenErrorCode =
     | "invalid_request"
     | "invalid_client"
     | "invalid_grant"
+    | "unauthorized_client"
+    | "unsupported_grant_type"
+    | "invalid_scope"
     | "invalid_tx_code"
     | "invalid_dpop_proof";
 
 /**
  * Map an error code reported by the OAuth library to an OAuth 2.0 token error
- * code (OID4VCI Section 6.3):
+ * code (RFC 6749 Section 5.2, RFC 9449 Section 5, OID4VCI Section 6.3). Codes
+ * the token endpoint defines are kept; of the others:
  * - `invalid_tx_code`: wrong transaction code in the Pre-Authorized Code Flow
  * - `invalid_grant`: wrong or expired pre-authorized code
  * - `invalid_request`: anything else, including a missing code
@@ -29,6 +33,9 @@ export function toTokenErrorCode(
         errorCode === "invalid_grant" ||
         errorCode === "invalid_client" ||
         errorCode === "invalid_request" ||
+        errorCode === "unauthorized_client" ||
+        errorCode === "unsupported_grant_type" ||
+        errorCode === "invalid_scope" ||
         errorCode === "invalid_tx_code" ||
         errorCode === "invalid_dpop_proof"
     ) {

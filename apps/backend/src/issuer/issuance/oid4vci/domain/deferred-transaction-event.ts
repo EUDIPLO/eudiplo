@@ -23,8 +23,9 @@ export interface DeferredTransactionEvent {
     /** When the transaction expires, for `pending`. */
     expiresAt?: Date;
     /**
-     * Why the transaction failed (the `error_description` the wallet
-     * receives), or the rejection reason code.
+     * Why the transaction failed (the wallet receives it as
+     * `error_description`, limited to the characters OID4VCI allows), or the
+     * rejection reason code.
      */
     reason?: string;
     /** Approvals given and required, for `approved`. */

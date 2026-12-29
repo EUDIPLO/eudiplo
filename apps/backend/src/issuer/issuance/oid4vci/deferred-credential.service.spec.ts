@@ -607,6 +607,33 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
         });
         expect(failed.transactions.markRetrieved).not.toHaveBeenCalled();
 
+        const withForbiddenCharacters = setup({
+            stored: {
+                ...transaction,
+                status: DeferredTransactionStatus.Failed,
+                credential: undefined,
+                errorMessage: 'Check "address"\n\tfailed \u2013 see C:\\log',
+            },
+        });
+        expect(
+            await protocolError(retrieve(withForbiddenCharacters.service)),
+        ).toEqual({
+            error: "credential_request_denied",
+            error_description: "Check address failed see C: log",
+        });
+
+        const withoutAllowedCharacters = setup({
+            stored: {
+                ...transaction,
+                status: DeferredTransactionStatus.Failed,
+                credential: undefined,
+                errorMessage: "\u5ba1\u6838",
+            },
+        });
+        expect(
+            await protocolError(retrieve(withoutAllowedCharacters.service)),
+        ).toEqual({ error: "credential_request_denied" });
+
         const withoutMessage = setup({
             stored: {
                 ...transaction,

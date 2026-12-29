@@ -3,6 +3,7 @@ import {
     clientCredentialsGrantIdentifier,
     type GenerateRandomCallback,
     Oauth2AuthorizationServer,
+    Oauth2ServerErrorResponseError,
     preAuthorizedCodeGrantIdentifier,
     refreshTokenGrantIdentifier,
 } from "@openid4vc/oauth2";
@@ -351,6 +352,28 @@ describe("ExchangeAccessToken", () => {
             description: "Wallet provider trust lists could not be loaded",
             clientAuthenticationFailed: true,
             logDetail: `Client attestation validation failed for the token endpoint of tenant tenant-1: Wallet provider trust lists could not be loaded: ${reason}`,
+        });
+    });
+
+    it("logs client attestation headers it cannot parse like a rejected attestation", async () => {
+        const { execute, server } = exchange(
+            {},
+            preAuthorizedCodeRequest,
+            issuanceSession(),
+        );
+        server.parseAccessTokenRequest.mockImplementation(() => {
+            throw new Oauth2ServerErrorResponseError({
+                error: "invalid_client",
+                error_description: "Malformed attestation header",
+            });
+        });
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_client",
+            description: "Malformed attestation header",
+            clientAuthenticationFailed: true,
+            logDetail:
+                "Client attestation validation failed for the token endpoint of tenant tenant-1: Malformed attestation header",
         });
     });
 

@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
+import { sanitizeErrorDescription } from "./token-error.exception.js";
 
 /**
  * OID4VCI Deferred Credential Error Codes as defined in:
@@ -20,6 +21,9 @@ export type DeferredCredentialErrorCode =
  *
  * A transaction that is still pending is not an error: Section 9.2 answers it
  * with HTTP 202, `transaction_id` and `interval`.
+ *
+ * The description can be text of an operator, so it is limited to the
+ * characters Section 8.3.1.2 allows.
  */
 export class DeferredCredentialException extends HttpException {
     constructor(error: DeferredCredentialErrorCode, errorDescription?: string) {
@@ -29,8 +33,11 @@ export class DeferredCredentialException extends HttpException {
         } = {
             error,
         };
-        if (errorDescription) {
-            response.error_description = errorDescription;
+        const sanitized = errorDescription
+            ? sanitizeErrorDescription(errorDescription)
+            : undefined;
+        if (sanitized) {
+            response.error_description = sanitized;
         }
         super(response, HttpStatus.BAD_REQUEST);
     }
