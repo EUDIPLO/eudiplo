@@ -27,7 +27,7 @@ async function retryWhileWriterActive(send: () => Promise<APIResponse>): Promise
     const response = await send();
     const busy =
       response.status() === 409 &&
-      ((await response.json()) as { code?: string }).code === 'CONFIG_WRITER_ACTIVE';
+      ((await response.json()) as { errorCode?: string }).errorCode === 'CONFIG_WRITER_ACTIVE';
     if (!busy || attempt === 20) return response;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }

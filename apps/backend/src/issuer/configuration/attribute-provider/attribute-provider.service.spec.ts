@@ -130,7 +130,7 @@ describe("AttributeProviderController delete", () => {
 
         expect(error).toBeInstanceOf(ConflictException);
         expect((error as ConflictException).getResponse()).toEqual({
-            code: "ATTRIBUTE_PROVIDER_IN_USE",
+            errorCode: "ATTRIBUTE_PROVIDER_IN_USE",
             message:
                 'Attribute provider "crm" is still used by 1 credential config ("pid"). Remove these references before deleting the attribute provider.',
             references: [pid],

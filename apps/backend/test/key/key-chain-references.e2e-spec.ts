@@ -207,7 +207,7 @@ describe("DELETE /key-chain/{id} while configurations name the key chain", () =>
             .set("Authorization", auth)
             .expect(409);
 
-        expect(response.body.code).toBe("KEY_CHAIN_IN_USE");
+        expect(response.body.errorCode).toBe("KEY_CHAIN_IN_USE");
         expect(response.body.message).toBe(
             `Key chain "${sharedKey}" is still used by 1 credential config ("signed-pid"). Remove these references before deleting the key chain.`,
         );

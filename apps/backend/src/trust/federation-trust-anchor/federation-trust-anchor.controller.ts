@@ -56,7 +56,7 @@ function httpError(error: unknown, token: TokenPayload): never {
                 readRoles[kind].some((role) => token.roles?.includes(role)),
         );
         throw new ConflictException({
-            code: "FEDERATION_TRUST_ANCHOR_IN_USE",
+            errorCode: "FEDERATION_TRUST_ANCHOR_IN_USE",
             message: federationTrustAnchorInUseMessage(
                 error.anchorId,
                 error.entityId,

@@ -389,7 +389,7 @@ interface ApplyOperation {
 
 interface ApplyFailure {
     errorCode?: "CONFIG_APPLY_FAILED";
-    /** The name of `errorCode` before 11.x; older servers send only this. */
+    /** The older name of `errorCode`; servers up to 11.2 send only this. */
     code?: "CONFIG_APPLY_FAILED";
     operationId: string;
     message?: string;

@@ -110,13 +110,9 @@ function validationIssueSummary(error: unknown, limit: number): string | undefin
   return hidden > 0 ? `${shown}; ${hidden} more` : shown;
 }
 
-/**
- * The `errorCode` of an SDK error, a stable code to branch on, else its
- * `code`, which backends before 11.x send alone (removed in 12.0).
- */
+/** The `errorCode` of an SDK error, a stable code to branch on. */
 export function errorCodeOf(error: unknown): string | undefined {
-  const body = error as { errorCode?: unknown; code?: unknown } | null | undefined;
-  const code = body?.errorCode ?? body?.code;
+  const code = (error as { errorCode?: unknown } | null | undefined)?.errorCode;
   return typeof code === 'string' ? code : undefined;
 }
 

@@ -191,7 +191,7 @@ describe("default access key chain of a tenant", () => {
             .set("Authorization", auth)
             .expect(409);
         expect(refused.body).toMatchObject({
-            code: "KEY_CHAIN_IN_USE",
+            errorCode: "KEY_CHAIN_IN_USE",
             references: [{ kind: "KeyChainDefaults" }],
         });
         expect(refused.body.message).toContain(
@@ -645,7 +645,9 @@ describe("default access key chain in configuration imports", () => {
                 .send(issuance(keyChainId))
                 .expect(400)
                 .expect((response) =>
-                    expect(response.body.code).toBe("CONFIG_APPLY_BLOCKED"),
+                    expect(response.body.errorCode).toBe(
+                        "CONFIG_APPLY_BLOCKED",
+                    ),
                 );
         }
         expect(refusals(await plan(issuance("missing")))).toEqual([

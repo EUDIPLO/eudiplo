@@ -53,8 +53,8 @@ function createService(
 }
 
 /** The response for one invalid file: `files` holds it alone. */
-function singleFile(response: { code: string } & Record<string, unknown>) {
-    const { code: _code, ...file } = response;
+function singleFile(response: { errorCode: string } & Record<string, unknown>) {
+    const { errorCode: _errorCode, ...file } = response;
     return { ...response, files: [file] };
 }
 
@@ -135,7 +135,7 @@ describe("ConfigFolderBundleService", () => {
             const response = (thrown as BadRequestException).getResponse();
             expect(response).toEqual(
                 singleFile({
-                    code: "CONFIG_FOLDER_INVALID",
+                    errorCode: "CONFIG_FOLDER_INVALID",
                     // The startup import logs it; the format is the one of a
                     // bundle's blocking issues.
                     message: expect.stringMatching(
@@ -183,7 +183,7 @@ describe("ConfigFolderBundleService", () => {
             expect(thrown).toBeInstanceOf(BadRequestException);
             expect((thrown as BadRequestException).getResponse()).toEqual(
                 singleFile({
-                    code: "CONFIG_FOLDER_INVALID",
+                    errorCode: "CONFIG_FOLDER_INVALID",
                     message: "clients/broken.json: is not valid JSON",
                     file: "clients/broken.json",
                     issues: [
@@ -221,7 +221,7 @@ describe("ConfigFolderBundleService", () => {
                 "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.";
             expect((thrown as BadRequestException).getResponse()).toEqual(
                 singleFile({
-                    code: "CONFIG_FOLDER_INVALID",
+                    errorCode: "CONFIG_FOLDER_INVALID",
                     message: `presentation/age-check.json: ${message}`,
                     file: "presentation/age-check.json",
                     issues: [
@@ -428,7 +428,7 @@ describe("ConfigFolderBundleService", () => {
             expect(thrown).toBeInstanceOf(BadRequestException);
             expect((thrown as BadRequestException).getResponse()).toEqual(
                 singleFile({
-                    code: "CONFIG_FOLDER_INVALID",
+                    errorCode: "CONFIG_FOLDER_INVALID",
                     message: `clients/shop.json: ${reason}`,
                     file: "clients/shop.json",
                     issues: [
@@ -465,7 +465,7 @@ describe("ConfigFolderBundleService", () => {
             expect(thrown).toBeInstanceOf(BadRequestException);
             expect((thrown as BadRequestException).getResponse()).toEqual(
                 singleFile({
-                    code: "CONFIG_FOLDER_INVALID",
+                    errorCode: "CONFIG_FOLDER_INVALID",
                     message:
                         "clients/other.json: contains TrustList, expected Client",
                     file: "clients/other.json",
@@ -588,7 +588,7 @@ describe("ConfigFolderBundleService", () => {
                 expect(
                     (thrown as BadRequestException).getResponse(),
                 ).toMatchObject({
-                    code: "CONFIG_FOLDER_INVALID",
+                    errorCode: "CONFIG_FOLDER_INVALID",
                     file: "trust-lists/legacy.json",
                 });
                 expect(apply).not.toHaveBeenCalled();
@@ -717,7 +717,7 @@ describe("ConfigFolderBundleService", () => {
 
     it("names clients that got a generated secret before a startup apply failed", async () => {
         const failure = new InternalServerErrorException({
-            code: "CONFIG_APPLY_FAILED",
+            errorCode: "CONFIG_APPLY_FAILED",
             generatedSecrets: [
                 {
                     kind: "Client",
@@ -778,7 +778,7 @@ describe("ConfigFolderBundleService", () => {
 
     it("names clients from a journal failure that reports generated secrets", async () => {
         const failure = new ServiceUnavailableException({
-            code: "CONFIG_JOURNAL_WRITE_FAILED",
+            errorCode: "CONFIG_JOURNAL_WRITE_FAILED",
             generatedSecrets: [
                 {
                     kind: "Client",

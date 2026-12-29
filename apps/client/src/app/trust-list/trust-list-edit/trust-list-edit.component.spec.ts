@@ -304,7 +304,6 @@ describe('TrustListEditComponent save', () => {
               ? {
                   statusCode: 403,
                   errorCode: 'REFERENCED_BY_OTHER_SIDE',
-                  code: 'REFERENCED_BY_OTHER_SIDE',
                   message: usedForPresentations,
                 }
               : [{ id: 'trust-list-signing', usageType: 'trustList' }]
@@ -1093,8 +1092,10 @@ describe('TrustListEditComponent loading the trust list', () => {
       roles = ['tenant:admin'];
       // The form does not read the reference, so the save reaches the backend.
       issuerMetadata = 'unknown';
-      // The backend names the code `code`; the client reads either name.
-      saveAnswer = { status: 409, body: { statusCode: 409, code: 'TRUST_LIST_PROFILE_IN_USE' } };
+      saveAnswer = {
+        status: 409,
+        body: { statusCode: 409, errorCode: 'TRUST_LIST_PROFILE_IN_USE' },
+      };
       const { harness, component, page } = await render();
       await vi.waitFor(() => expect(component.loading).toBe(false));
       component.form.patchValue({ profile: 'eaa-providers' });

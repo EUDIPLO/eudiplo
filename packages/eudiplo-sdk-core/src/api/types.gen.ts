@@ -2125,12 +2125,6 @@ export type KeyChainInUseDto = {
      */
     errorCode: 'KEY_CHAIN_IN_USE';
     /**
-     * Same as `errorCode`; sent until 12.0.
-     *
-     * @deprecated
-     */
-    code: 'KEY_CHAIN_IN_USE';
-    /**
      * Names the configurations the caller may read and counts the others.
      */
     message: string;
@@ -2353,12 +2347,6 @@ export type AttributeProviderInUseDto = {
      * Credential configs still name the attribute provider.
      */
     errorCode: 'ATTRIBUTE_PROVIDER_IN_USE';
-    /**
-     * Same as `errorCode`; sent until 12.0.
-     *
-     * @deprecated
-     */
-    code: 'ATTRIBUTE_PROVIDER_IN_USE';
     /**
      * Names the credential configs that use the provider.
      */
@@ -5377,12 +5365,6 @@ export type TrustListInUseDto = {
      */
     errorCode: 'TRUST_LIST_IN_USE';
     /**
-     * Same as `errorCode`; sent until 12.0.
-     *
-     * @deprecated
-     */
-    code: 'TRUST_LIST_IN_USE';
-    /**
      * Names the referencing configurations the caller may read and counts the others.
      */
     message: string;
@@ -5641,12 +5623,6 @@ export type FederationTrustAnchorInUseDto = {
      * Configurations still name the trust anchor's entity ID.
      */
     errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE';
-    /**
-     * Same as `errorCode`; sent until 12.0.
-     *
-     * @deprecated
-     */
-    code: 'FEDERATION_TRUST_ANCHOR_IN_USE';
     /**
      * Names the configurations the caller may read and counts the others.
      */

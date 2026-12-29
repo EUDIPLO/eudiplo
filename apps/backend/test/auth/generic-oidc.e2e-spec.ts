@@ -738,7 +738,7 @@ describe("Generic OIDC provider (e2e)", () => {
                 )
                 .expect(400);
 
-            expect(response.body.code).toBe("CONFIG_APPLY_BLOCKED");
+            expect(response.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
             expect(
                 await app
                     .get(getRepositoryToken(ClientEntity))
@@ -756,7 +756,7 @@ describe("Generic OIDC provider (e2e)", () => {
                 );
 
             expect(failure).toMatchObject({
-                code: "CONFIG_APPLY_BLOCKED",
+                errorCode: "CONFIG_APPLY_BLOCKED",
                 plan: {
                     items: expect.arrayContaining([
                         expect.objectContaining({

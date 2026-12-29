@@ -154,7 +154,6 @@ To manage lists as files, put them into `config/<tenant>/trust-lists/` as docume
     "timestamp": "2026-10-11T12:00:00.000Z",
     "path": "/api/trust-list/membership-issuers",
     "errorCode": "TRUST_LIST_IN_USE",
-    "code": "TRUST_LIST_IN_USE",
     "message": "Trust list \"membership-issuers\" is still referenced by 1 presentation config (\"membership-check\") and the issuance configuration (wallet provider trust lists). Remove these references before deleting the trust list.",
     "references": [
         { "kind": "PresentationConfig", "id": "membership-check", "description": "Verify a membership name and ID" },

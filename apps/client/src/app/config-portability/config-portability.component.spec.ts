@@ -338,7 +338,7 @@ describe('ConfigPortabilityComponent import plan', () => {
     // A refused apply has an operation, but nothing was written.
     portability.import.mockRejectedValue({
       statusCode: 409,
-      code: 'CONFIG_PLAN_STALE',
+      errorCode: 'CONFIG_PLAN_STALE',
       message: 'The bundle, mode or target configuration changed.',
       operationId: 'operation',
     });

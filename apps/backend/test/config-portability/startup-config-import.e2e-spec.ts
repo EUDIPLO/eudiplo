@@ -901,7 +901,7 @@ describe("startup configuration reconciliation", () => {
                     ),
             ).rejects.toMatchObject({
                 response: expect.objectContaining({
-                    code: "CONFIG_PLAN_STALE",
+                    errorCode: "CONFIG_PLAN_STALE",
                 }),
             });
             expect(
@@ -939,7 +939,7 @@ describe("startup configuration reconciliation", () => {
                     .apply("demo", bundle, "upsert"),
             ).rejects.toMatchObject({
                 response: expect.objectContaining({
-                    code: "CONFIG_APPLY_FAILED",
+                    errorCode: "CONFIG_APPLY_FAILED",
                 }),
             });
             expect(
@@ -1347,7 +1347,7 @@ describe("startup configuration reconciliation", () => {
                 thrown as { getResponse: () => Record<string, any> }
             ).getResponse();
             expect(response).toMatchObject({
-                code: "CONFIG_FOLDER_INVALID",
+                errorCode: "CONFIG_FOLDER_INVALID",
                 file: `key-chains/${id}.json`,
                 message: expect.stringMatching(
                     new RegExp(
@@ -2031,7 +2031,7 @@ describe("startup configuration reconciliation", () => {
                 ],
             };
             const expected = {
-                code: "CONFIG_FOLDER_INVALID",
+                errorCode: "CONFIG_FOLDER_INVALID",
                 ...legacyFile,
                 files: [legacyFile],
             };
@@ -2161,7 +2161,7 @@ describe("startup configuration reconciliation", () => {
             });
             // Both files, so that one start or plan shows every file to fix.
             expect(plan.body).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
+                errorCode: "CONFIG_FOLDER_INVALID",
                 ...bareFile("presentation/x.json"),
                 message: `presentation/x.json: ${message} | presentation/y.json: ${message}`,
                 files: [
@@ -2407,7 +2407,7 @@ describe("startup configuration reconciliation", () => {
             ).rejects.toMatchObject({
                 status: 400,
                 response: expect.objectContaining({
-                    code: "CONFIG_APPLY_BLOCKED",
+                    errorCode: "CONFIG_APPLY_BLOCKED",
                 }),
             });
 
@@ -2499,7 +2499,7 @@ describe("startup configuration reconciliation", () => {
                 apply.apply("demo", bundle, "upsert"),
             ).rejects.toMatchObject({
                 response: expect.objectContaining({
-                    code: "CONFIG_APPLY_FAILED",
+                    errorCode: "CONFIG_APPLY_FAILED",
                     failedOperation: {
                         stage: "resource",
                         kind: "KeyChain",

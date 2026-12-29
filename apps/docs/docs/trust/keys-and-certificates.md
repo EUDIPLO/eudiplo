@@ -181,7 +181,6 @@ The response names the configurations in `message` and lists them in `references
     "timestamp": "2026-10-17T12:00:00.000Z",
     "path": "/api/key-chain/pid-signing",
     "errorCode": "KEY_CHAIN_IN_USE",
-    "code": "KEY_CHAIN_IN_USE",
     "message": "Key chain \"pid-signing\" is still used by the issuance configuration and 1 credential config (\"pid\"). Remove these references before deleting the key chain.",
     "references": [
         { "kind": "IssuanceConfig" },

@@ -361,7 +361,7 @@ describe("apply reconciliation and recovery", () => {
         } catch (error: any) {
             response = error.getResponse();
         }
-        expect(response.code).toBe("CONFIG_APPLY_FAILED");
+        expect(response.errorCode).toBe("CONFIG_APPLY_FAILED");
         expect(response.operations).toEqual([
             {
                 stage: "resource",
@@ -433,7 +433,9 @@ describe("reviewed plans and replacement failures", () => {
         await expect(
             service.apply("tenant-a", bundle, "upsert", undefined, "reviewed"),
         ).rejects.toMatchObject({
-            response: expect.objectContaining({ code: "CONFIG_PLAN_STALE" }),
+            response: expect.objectContaining({
+                errorCode: "CONFIG_PLAN_STALE",
+            }),
         });
         expect(service.applyDocument).not.toHaveBeenCalled();
         expect(service.filesService.saveImportedAsset).not.toHaveBeenCalled();

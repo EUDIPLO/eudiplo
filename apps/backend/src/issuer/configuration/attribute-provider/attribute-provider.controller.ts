@@ -159,7 +159,7 @@ export class AttributeProviderController {
         } catch (error) {
             if (error instanceof AttributeProviderInUseError) {
                 throw new ConflictException({
-                    code: "ATTRIBUTE_PROVIDER_IN_USE",
+                    errorCode: "ATTRIBUTE_PROVIDER_IN_USE",
                     message: error.message,
                     references: error.references,
                 });

@@ -40,7 +40,7 @@ export class ConfigImportJournalService {
             });
             if (active)
                 throw new ConflictException({
-                    code: "CONFIG_WRITER_ACTIVE",
+                    errorCode: "CONFIG_WRITER_ACTIVE",
                     message:
                         "A configuration operation is running or needs recovery",
                     operationId: active.id,
@@ -74,7 +74,7 @@ export class ConfigImportJournalService {
     private persistenceFailure(run: ConfigImportRunEntity, result: unknown) {
         const generatedSecrets = generatedSecretsOf(result);
         return new ServiceUnavailableException({
-            code: "CONFIG_JOURNAL_WRITE_FAILED",
+            errorCode: "CONFIG_JOURNAL_WRITE_FAILED",
             operationId: run.id,
             message:
                 "Could not finalize the configuration journal. Inspect the operation and target state before retrying; its tenant lock may still be held.",

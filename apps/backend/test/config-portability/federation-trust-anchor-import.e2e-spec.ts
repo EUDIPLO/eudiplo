@@ -276,7 +276,7 @@ describe("configuration imports and federation trust anchors", () => {
             "upsert",
             result.planFingerprint!,
         ).expect(400);
-        expect(applied.body.code).toBe("CONFIG_APPLY_BLOCKED");
+        expect(applied.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
         expect(await anchorIds()).not.toContain("unrelated-ta");
     });
 
@@ -417,7 +417,7 @@ describe("configuration imports and federation trust anchors", () => {
                 .delete("/federation-trust-anchor/api-ta")
                 .expect(409);
             expect(deleted.body).toMatchObject({
-                code: "FEDERATION_TRUST_ANCHOR_IN_USE",
+                errorCode: "FEDERATION_TRUST_ANCHOR_IN_USE",
                 message: `Federation trust anchor "api-ta" (${apiEntityId}) is still named by 2 presentation configs ("api-stored" and "api-stored-2") and the issuance configuration (federation.trustAnchors). Remove these references before deleting it.`,
             });
             expect(deleted.body.references).toHaveLength(3);
@@ -437,7 +437,9 @@ describe("configuration imports and federation trust anchors", () => {
                     entityId: "https://moved.example.org",
                 })
                 .expect(409);
-            expect(changed.body.code).toBe("FEDERATION_TRUST_ANCHOR_IN_USE");
+            expect(changed.body.errorCode).toBe(
+                "FEDERATION_TRUST_ANCHOR_IN_USE",
+            );
             expect(changed.body.message).toContain(
                 "before changing its entity ID",
             );
@@ -513,7 +515,7 @@ describe("configuration imports and federation trust anchors", () => {
                 "replace",
                 result.planFingerprint!,
             ).expect(400);
-            expect(applied.body.code).toBe("CONFIG_APPLY_BLOCKED");
+            expect(applied.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
             expect(await anchorIds()).toContain("in-use-ta");
         });
 

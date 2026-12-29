@@ -85,7 +85,7 @@ interface ConfigFolderInvalidFile {
  * that names one file; `message` names every file.
  */
 interface ConfigFolderInvalidResponse extends ConfigFolderInvalidFile {
-    code: "CONFIG_FOLDER_INVALID";
+    errorCode: "CONFIG_FOLDER_INVALID";
     /** Every file that cannot be imported, in the order they were read. */
     files: ConfigFolderInvalidFile[];
 }
@@ -561,7 +561,7 @@ function invalidFolder(
     cause: unknown,
 ): BadRequestException {
     const response: ConfigFolderInvalidResponse = {
-        code: "CONFIG_FOLDER_INVALID",
+        errorCode: "CONFIG_FOLDER_INVALID",
         ...invalid[0],
         message: invalid.map(({ message }) => message).join(" | "),
         files: invalid,

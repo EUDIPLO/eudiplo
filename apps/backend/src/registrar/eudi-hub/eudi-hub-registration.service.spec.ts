@@ -18,11 +18,11 @@ vi.mock("node:timers/promises", () => ({
 
 const ORG = "01932c5a-9abc-7000-8000-000000000010";
 
-/** The `code` of the answer body of an HTTP exception, if it has one. */
-function codeOf(error: unknown): unknown {
+/** The `errorCode` of the answer body of an HTTP exception, if it has one. */
+function errorCodeOf(error: unknown): unknown {
     const body = (error as BadGatewayException).getResponse();
     return typeof body === "object"
-        ? (body as { code?: unknown }).code
+        ? (body as { errorCode?: unknown }).errorCode
         : undefined;
 }
 
@@ -544,7 +544,9 @@ describe("EudiHubRegistrationService", () => {
                 expect((error as BadGatewayException).message).toBe(
                     "Could not find or register the credential request at the EUDI Hub: the EUDI Hub answered with HTTP 503.",
                 );
-                expect(codeOf(error)).toBe(EUDI_HUB_NO_CERTIFICATE_REQUESTED);
+                expect(errorCodeOf(error)).toBe(
+                    EUDI_HUB_NO_CERTIFICATE_REQUESTED,
+                );
                 expect(
                     client.createRegistrationCertificate,
                 ).not.toHaveBeenCalled();
@@ -565,7 +567,7 @@ describe("EudiHubRegistrationService", () => {
                 .catch((caught: unknown) => caught);
 
             expect(error).toBeInstanceOf(BadGatewayException);
-            expect(codeOf(error)).toBeUndefined();
+            expect(errorCodeOf(error)).toBeUndefined();
         });
     });
 
@@ -814,7 +816,7 @@ describe("EudiHubRegistrationService", () => {
             expect((error as BadGatewayException).message).toBe(
                 "The EUDI Hub did not register credential type org.b for the registration certificate (nor urn:a): the EUDI Hub answered with HTTP 503.",
             );
-            expect(codeOf(error)).toBe(EUDI_HUB_NO_CERTIFICATE_REQUESTED);
+            expect(errorCodeOf(error)).toBe(EUDI_HUB_NO_CERTIFICATE_REQUESTED);
         });
 
         it.each([
@@ -846,7 +848,9 @@ describe("EudiHubRegistrationService", () => {
                 expect((error as BadGatewayException).message).toMatch(
                     /^The EUDI Hub did not register credential type org\.b for the registration certificate \(nor urn:a\)/,
                 );
-                expect(codeOf(error)).toBe(EUDI_HUB_NO_CERTIFICATE_REQUESTED);
+                expect(errorCodeOf(error)).toBe(
+                    EUDI_HUB_NO_CERTIFICATE_REQUESTED,
+                );
             },
         );
 
@@ -869,7 +873,9 @@ describe("EudiHubRegistrationService", () => {
                 expect((error as BadGatewayException).message).toMatch(
                     /^Could not read the credential issuances at the EUDI Hub: /,
                 );
-                expect(codeOf(error)).toBe(EUDI_HUB_NO_CERTIFICATE_REQUESTED);
+                expect(errorCodeOf(error)).toBe(
+                    EUDI_HUB_NO_CERTIFICATE_REQUESTED,
+                );
                 expect(client.createCredentialIssuance).not.toHaveBeenCalled();
             },
         );
@@ -884,7 +890,7 @@ describe("EudiHubRegistrationService", () => {
                 .catch((caught: unknown) => caught);
 
             expect(error).toBeInstanceOf(BadGatewayException);
-            expect(codeOf(error)).toBeUndefined();
+            expect(errorCodeOf(error)).toBeUndefined();
         });
 
         it("says nothing about a certificate in a refusal before requesting one", async () => {
@@ -897,7 +903,7 @@ describe("EudiHubRegistrationService", () => {
                 .catch((caught: unknown) => caught);
 
             expect(error).toBeInstanceOf(BadRequestException);
-            expect(codeOf(error)).toBeUndefined();
+            expect(errorCodeOf(error)).toBeUndefined();
         });
 
         it("reports a refused token when the credential issuances cannot be listed", async () => {

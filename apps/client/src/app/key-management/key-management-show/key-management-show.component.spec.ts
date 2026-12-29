@@ -537,7 +537,7 @@ describe('KeyManagementShowComponent delete', () => {
       ' Remove these references before deleting the key chain.';
     keyChainService.delete.mockRejectedValue({
       statusCode: 409,
-      code: 'KEY_CHAIN_IN_USE',
+      errorCode: 'KEY_CHAIN_IN_USE',
       message,
       references: [{ kind: 'IssuanceConfig' }, { kind: 'CredentialConfig', id: 'pid' }],
     });

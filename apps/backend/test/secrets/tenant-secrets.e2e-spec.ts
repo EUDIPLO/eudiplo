@@ -1666,7 +1666,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                 body,
             );
             expect(stale.status).toBe(409);
-            expect(stale.body.code).toBe("CONFIG_PLAN_STALE");
+            expect(stale.body.errorCode).toBe("CONFIG_PLAN_STALE");
             const kept = await api(target)
                 .get("/secrets/bundle-key")
                 .expect(200);

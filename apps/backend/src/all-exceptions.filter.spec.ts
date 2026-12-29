@@ -154,7 +154,7 @@ describe("AllExceptionsFilter", () => {
     });
 
     describe("errorCode", () => {
-        it("sends the errorCode option of an exception, and code as well", () => {
+        it("sends the errorCode option of an exception, without the former code", () => {
             const { body } = respond(
                 new ConflictException("Key chain is in use", {
                     errorCode: "KEY_CHAIN_IN_USE",
@@ -164,46 +164,34 @@ describe("AllExceptionsFilter", () => {
                 statusCode: 409,
                 message: "Key chain is in use",
                 errorCode: "KEY_CHAIN_IN_USE",
-                code: "KEY_CHAIN_IN_USE",
             });
+            expect(body).not.toHaveProperty("code");
         });
 
-        it("sends the code of an older body as errorCode too", () => {
+        it("sends the errorCode of a body with the body's other members", () => {
             const { body } = respond(
                 new ConflictException({
-                    code: "TRUST_LIST_IN_USE",
+                    errorCode: "TRUST_LIST_IN_USE",
                     message: "Trust list is in use",
                     references: [],
                 }),
             );
             expect(body).toMatchObject({
                 errorCode: "TRUST_LIST_IN_USE",
-                code: "TRUST_LIST_IN_USE",
+                message: "Trust list is in use",
                 references: [],
             });
+            expect(body).not.toHaveProperty("code");
         });
 
-        it("keeps an existing code of the body next to an errorCode option", () => {
+        it("prefers the errorCode option to the errorCode of the body", () => {
             const { body } = respond(
                 new ConflictException(
-                    { message: "x", code: "OLD_NAME" },
-                    { errorCode: "NEW_NAME" },
+                    { message: "x", errorCode: "OF_THE_BODY" },
+                    { errorCode: "OF_THE_OPTION" },
                 ),
             );
-            expect(body).toMatchObject({
-                errorCode: "NEW_NAME",
-                code: "OLD_NAME",
-            });
-        });
-
-        it("adds code to a body that has only errorCode", () => {
-            const { body } = respond(
-                new ConflictException({ message: "x", errorCode: "ONLY_NEW" }),
-            );
-            expect(body).toMatchObject({
-                errorCode: "ONLY_NEW",
-                code: "ONLY_NEW",
-            });
+            expect(body.errorCode).toBe("OF_THE_OPTION");
         });
 
         it.each([
@@ -214,9 +202,12 @@ describe("AllExceptionsFilter", () => {
                 undefined,
             ],
             [
-                "a code that is not an error code",
-                new BadRequestException({ message: "x", code: "abc123" }),
-                "abc123",
+                "a body that has only the former code",
+                new BadRequestException({
+                    message: "x",
+                    code: "KEY_CHAIN_IN_USE",
+                }),
+                "KEY_CHAIN_IN_USE",
             ],
             [
                 "an error that is not an HTTP exception",

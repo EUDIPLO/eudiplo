@@ -64,7 +64,6 @@ In the Web Client, open **Cryptographic Assets → Federation Trust Anchors** (w
     "timestamp": "2026-10-17T12:00:00.000Z",
     "path": "/api/federation-trust-anchor/example-federation",
     "errorCode": "FEDERATION_TRUST_ANCHOR_IN_USE",
-    "code": "FEDERATION_TRUST_ANCHOR_IN_USE",
     "message": "Federation trust anchor \"example-federation\" (https://ta.example.org) is still named by 1 presentation config (\"pid\") and the issuance configuration (federation.trustAnchors). Remove these references before deleting it.",
     "references": [
         { "kind": "PresentationConfig", "id": "pid", "description": "PID check" },

@@ -443,7 +443,7 @@ describe("single-resource configuration documents", () => {
                 folder.applyTenantFolder("haip", "upsert"),
             ).rejects.toMatchObject({
                 response: expect.objectContaining({
-                    code: "CONFIG_APPLY_BLOCKED",
+                    errorCode: "CONFIG_APPLY_BLOCKED",
                     plan: expect.objectContaining({
                         issues: expect.arrayContaining([
                             expect.objectContaining({

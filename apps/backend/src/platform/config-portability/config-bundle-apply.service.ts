@@ -318,7 +318,7 @@ export class ConfigBundleApplyService {
             plan.planFingerprint !== expectedFingerprint
         ) {
             throw new ConflictException({
-                code: "CONFIG_PLAN_STALE",
+                errorCode: "CONFIG_PLAN_STALE",
                 message:
                     "The bundle, mode or target configuration changed. Review a new plan before applying.",
                 operationId: run.id,
@@ -327,7 +327,7 @@ export class ConfigBundleApplyService {
         run.planFingerprint = plan.planFingerprint ?? null;
         if (!plan.applicable) {
             throw new BadRequestException({
-                code: "CONFIG_APPLY_BLOCKED",
+                errorCode: "CONFIG_APPLY_BLOCKED",
                 operationId: run.id,
                 message: "Configuration bundle has blocking issues",
                 plan,
@@ -543,7 +543,7 @@ export class ConfigBundleApplyService {
                     error instanceof Error ? error.stack : undefined,
                 );
                 throw new InternalServerErrorException({
-                    code: "CONFIG_APPLY_FAILED",
+                    errorCode: "CONFIG_APPLY_FAILED",
                     operationId: run.id,
                     failedOperation: {
                         stage: operations[index].stage,

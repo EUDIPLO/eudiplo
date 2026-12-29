@@ -670,7 +670,7 @@ describe("Access certificate from the EUDI Hub (e2e)", () => {
             .expect(502);
 
         expect(res.body).toMatchObject({
-            code: "EUDI_HUB_NO_CERTIFICATE_REQUESTED",
+            errorCode: "EUDI_HUB_NO_CERTIFICATE_REQUESTED",
             message:
                 "Could not read the credential issuances at the EUDI Hub: the EUDI Hub answered with HTTP 503 (Maintenance).",
         });

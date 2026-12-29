@@ -73,12 +73,11 @@ The management API (`/api`) answers errors with a JSON body that has the HTTP `s
     "path": "/api/key-chain/pid-signing",
     "message": "Key chain \"pid-signing\" is still used by ...",
     "errorCode": "KEY_CHAIN_IN_USE",
-    "code": "KEY_CHAIN_IN_USE",
     "references": [{ "kind": "IssuanceConfig" }]
 }
 ```
 
-`code` is the older name of `errorCode` and has the same value. It is deprecated and will be removed in 12.0; read `errorCode`. Wallet-facing endpoints answer the error format of their protocol instead, for example OAuth's `error` and `error_description`; see [What the wallet or browser receives](session-outcome.md#what-the-wallet-or-browser-receives).
+Up to 11.x, these errors also carried the same value as `code`; 12.0 [removed it](../upgrade/11.x-to-12.0.md#integrators-error-responses-without-code). Wallet-facing endpoints answer the error format of their protocol instead, for example OAuth's `error` and `error_description`; see [What the wallet or browser receives](session-outcome.md#what-the-wallet-or-browser-receives).
 
 ## `@eudiplo/sdk-core`
 

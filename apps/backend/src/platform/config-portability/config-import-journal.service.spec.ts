@@ -32,7 +32,7 @@ describe("durable configuration journal", () => {
                 other.run("tenant", "api", async () => undefined),
             ).rejects.toMatchObject({
                 response: expect.objectContaining({
-                    code: "CONFIG_WRITER_ACTIVE",
+                    errorCode: "CONFIG_WRITER_ACTIVE",
                     operationId: run.id,
                 }),
             });
@@ -127,7 +127,7 @@ describe("durable configuration journal", () => {
                 })),
             ).rejects.toMatchObject({
                 response: expect.objectContaining({
-                    code: "CONFIG_JOURNAL_WRITE_FAILED",
+                    errorCode: "CONFIG_JOURNAL_WRITE_FAILED",
                     generatedSecrets,
                 }),
             });

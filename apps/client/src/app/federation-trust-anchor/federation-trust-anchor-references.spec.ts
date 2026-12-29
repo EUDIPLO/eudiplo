@@ -241,10 +241,9 @@ describe('FederationTrustAnchorReferences', () => {
     references.keepRefusal({ statusCode: 409, message: 'Entity ID already registered' });
     expect(references.refusal).toBe('');
 
-    // The backend throws with `code`; the client reads either name.
     references.keepRefusal({
       statusCode: 409,
-      code: 'FEDERATION_TRUST_ANCHOR_IN_USE',
+      errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE',
       message: 'In use.',
     });
     expect(references.refusal).toBe('In use.');
@@ -252,7 +251,7 @@ describe('FederationTrustAnchorReferences', () => {
     expect(references.refusal).toBe('');
 
     // Without a sentence from the backend, the page still says why.
-    references.keepRefusal({ statusCode: 409, code: 'FEDERATION_TRUST_ANCHOR_IN_USE' });
+    references.keepRefusal({ statusCode: 409, errorCode: 'FEDERATION_TRUST_ANCHOR_IN_USE' });
     expect(references.refusal).toBe('Configurations still name this trust anchor.');
   });
 });
