@@ -145,7 +145,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
 
 ## Metrics and Alerts
 
-The metrics the backend exports (HTTP, sessions, process, Node.js runtime and
+The metrics the backend exports (HTTP, sessions, credentials, wallet attestations, webhooks, process, Node.js runtime and
 host) and the alert rules in `prometheus/rules/eudiplo.yml` are listed on the
 [Monitoring](https://docs.eudiplo.com/operate/monitoring#metrics) page of the
 documentation.

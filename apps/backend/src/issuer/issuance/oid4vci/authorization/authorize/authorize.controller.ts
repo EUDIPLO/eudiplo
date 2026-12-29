@@ -19,6 +19,7 @@ import {
 import { ApiBody, ApiConsumes, ApiTags } from "@nestjs/swagger";
 import type { HttpMethod, RequestLike } from "@openid4vc/oauth2";
 import type { Request, Response } from "express";
+import { Span } from "nestjs-otel";
 import {
     AUTHENTIC_SOURCE_AUTHORIZATION_LIFETIME_SECONDS,
     BeginAuthenticSourceAuthorization,
@@ -174,6 +175,7 @@ export class AuthorizeController {
     @Header("Cache-Control", "no-store")
     // RFC 6749 Section 5.1 asks for both headers on a token response.
     @Header("Pragma", "no-cache")
+    @Span("oid4vci.exchangeAccessToken")
     token(
         @Body() body: any,
         @Req() req: Request,

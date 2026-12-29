@@ -15,6 +15,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { ItemsRequest, ReaderAuth } from "@owf/mdoc";
+import { Span } from "nestjs-otel";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { Repository } from "typeorm";
 import { EncryptionService } from "../../crypto/encryption/encryption.service.js";
@@ -240,6 +241,7 @@ export class Iso18013Service {
      * entries: the session would complete without the holder authorizing
      * them.
      */
+    @Span("iso18013.createOffer")
     async createOffer(
         requestId: string,
         tenantId: string,
@@ -466,6 +468,7 @@ export class Iso18013Service {
      * @param encryptedB64  base64url-encoded CBOR EncryptedResponse
      *                      (`["dcapi", { enc, cipherText }]`)
      */
+    @Span("iso18013.processResponse")
     async processResponse(
         walletNonce: string,
         encryptedB64: string,

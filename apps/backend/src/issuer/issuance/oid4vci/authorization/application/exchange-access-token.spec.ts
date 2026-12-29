@@ -82,6 +82,8 @@ function exchange(
         sealed?: SealedRefreshTokens;
         /** Enabled configurations with their scopes. */
         scopes?: { id: string; scope: string }[];
+        /** The `tx_code` attempt the request takes. */
+        txCodeAttempt?: { attempts: number; last: boolean };
     } = {},
 ) {
     const server = {
@@ -123,10 +125,14 @@ function exchange(
         recordQuietly: vi.fn(async () => undefined),
         keyedDigest: vi.fn(async () => ""),
     };
+    const txCodeLockouts = { locked: vi.fn() };
     const useCase = new ExchangeAccessToken(
         servers,
         sessions as any,
-        { reserve: vi.fn(), release: vi.fn() },
+        {
+            reserve: vi.fn(async () => options.txCodeAttempt),
+            release: vi.fn(async () => undefined),
+        },
         {
             issuanceConfiguration: vi.fn().mockResolvedValue(issuanceConfig),
             statusListAggregationEnabled: vi.fn().mockResolvedValue(false),
@@ -158,6 +164,7 @@ function exchange(
             ),
         },
         options.sealed,
+        txCodeLockouts,
     );
     const execute = () =>
         useCase.execute({
@@ -169,7 +176,15 @@ function exchange(
                 headers: new Headers(),
             },
         });
-    return { execute, server, servers, sessions, signingKeys, events };
+    return {
+        execute,
+        server,
+        servers,
+        sessions,
+        signingKeys,
+        events,
+        txCodeLockouts,
+    };
 }
 
 describe("ExchangeAccessToken", () => {
@@ -181,6 +196,46 @@ describe("ExchangeAccessToken", () => {
     afterEach(() => {
         vi.useRealTimers();
     });
+
+    it.each([
+        ["the last attempt with a wrong code", true, "0000", 1],
+        ["an earlier attempt with a wrong code", false, "0000", 0],
+        ["the last attempt with the right code", true, "1234", 0],
+    ])(
+        "reports a tx_code lockout for %s",
+        async (_case, last, txCode, times) => {
+            const { execute, server, txCodeLockouts } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                {
+                    ...preAuthorizedCodeRequest,
+                    grant: { ...preAuthorizedCodeRequest.grant, txCode },
+                },
+                issuanceSession({
+                    credentialPayload: {
+                        flow: "pre_authorized_code",
+                        tx_code: "1234",
+                    } as SessionData["credentialPayload"],
+                }),
+                { txCodeAttempt: { attempts: last ? 5 : 1, last } },
+            );
+            // With the right code, the request fails for another reason.
+            server.verifyPreAuthorizedCodeAccessTokenRequest.mockRejectedValue({
+                errorResponse: { error: "invalid_grant" },
+            });
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+
+            expect(txCodeLockouts.locked).toHaveBeenCalledTimes(times);
+            if (times)
+                expect(txCodeLockouts.locked).toHaveBeenCalledWith("tenant-1");
+        },
+    );
 
     it("issues five minute access tokens with the authorization server key chain and a 30 day refresh token", async () => {
         const { execute, server, sessions, signingKeys } = exchange(

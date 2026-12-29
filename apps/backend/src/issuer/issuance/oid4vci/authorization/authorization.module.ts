@@ -80,6 +80,7 @@ import {
     ChainedAsSessionCleanupJob,
 } from "./adapters/chained-as-session-cleanup.job.js";
 import { JoseRefreshTokenSealer } from "./adapters/jose-refresh-token-sealer.js";
+import { OtelTxCodeLockoutReporter } from "./adapters/otel-tx-code-lockout-reporter.js";
 import { TypeOrmChainedAsSessionRepository } from "./adapters/typeorm-chained-as-session.repository.js";
 import { TypeOrmChainedAsUpstreamClaimsRetention } from "./adapters/typeorm-chained-as-upstream-claims-retention.js";
 import { TypeOrmInteractiveAuthSessionRepository } from "./adapters/typeorm-interactive-auth-session.repository.js";
@@ -138,6 +139,10 @@ import {
     REFRESH_TOKEN_SEALER,
     type RefreshTokenSealer,
 } from "./ports/refresh-token-sealer.js";
+import {
+    TX_CODE_LOCKOUT_REPORTER,
+    type TxCodeLockoutReporter,
+} from "./ports/tx-code-lockout-reporter.js";
 import { RefreshGrantsController } from "./refresh-grants/refresh-grants.controller.js";
 import { ChainedAsSessionEntity } from "./shared/entities/chained-as-session.entity.js";
 import { RefreshGrantEntity } from "./shared/entities/refresh-grant.entity.js";
@@ -284,6 +289,10 @@ export const builtInAuthorizationServerProviders = [
             ),
     },
     {
+        provide: TX_CODE_LOCKOUT_REPORTER,
+        useClass: OtelTxCodeLockoutReporter,
+    },
+    {
         provide: ExchangeAccessToken,
         inject: [
             OAUTH_AUTHORIZATION_SERVER_FACTORY,
@@ -303,6 +312,7 @@ export const builtInAuthorizationServerProviders = [
             ResolveSealedClaims,
             CreateSession,
             REFRESH_GRANT_CREDENTIAL_STATUSES,
+            TX_CODE_LOCKOUT_REPORTER,
         ],
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
@@ -322,6 +332,7 @@ export const builtInAuthorizationServerProviders = [
             claims: ResolveSealedClaims,
             createSession: CreateSession,
             statuses: RefreshGrantCredentialStatuses,
+            txCodeLockouts: TxCodeLockoutReporter,
         ) =>
             new ExchangeAccessToken(
                 servers,
@@ -343,6 +354,7 @@ export const builtInAuthorizationServerProviders = [
                     sessions: createSession,
                     statuses,
                 },
+                txCodeLockouts,
             ),
     },
     {

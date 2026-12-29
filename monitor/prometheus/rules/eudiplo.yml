@@ -158,6 +158,47 @@ groups:
           summary: "Backend event loop is blocked"
           description: "99th percentile event loop delay of process {{ $labels.process_pid }} on {{ $labels.host_name }} is {{ $value | humanizeDuration }}"
 
+  # Webhook deliveries, from the backend's webhook outbox. `retrying` is a
+  # failed attempt that is sent again, `failed` an event that was given up.
+  - name: webhook.rules
+    rules:
+      # Most attempts of a tenant fail: a receiver is down or refuses the
+      # events. At least a few attempts, so that one lost request is no alert.
+      # A single event with no others behind it is retried ever more rarely, up
+      # to once an hour, so its alert resolves after a few hours although the
+      # receiver is still down; WebhookEventGivenUp then reports the end.
+      - alert: WebhookDeliveryFailing
+        expr: >-
+          sum by (tenant_id) (increase(eudiplo_webhook_deliveries_total{result=~"retrying|failed"}[1h]))
+          / sum by (tenant_id) (increase(eudiplo_webhook_deliveries_total[1h]))
+          > 0.5
+          and sum by (tenant_id) (increase(eudiplo_webhook_deliveries_total{result=~"retrying|failed"}[1h])) > 3
+        for: 5m
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Webhook deliveries fail"
+          description: "{{ $value | humanizePercentage }} of the webhook deliveries of tenant {{ $labels.tenant_id }} failed in the last hour"
+
+      # An event was given up: after WEBHOOK_RETRY_WINDOW, which also pauses a
+      # stored webhook endpoint, or because its endpoint was deleted.
+      # increase() misses the first event of a new series, which starts at 1,
+      # so a series that did not exist an hour ago counts.
+      - alert: WebhookEventGivenUp
+        expr: >-
+          sum by (tenant_id, event_type) (increase(eudiplo_webhook_deliveries_total{result="failed"}[1h])) > 0
+          or sum by (tenant_id, event_type) (
+          eudiplo_webhook_deliveries_total{result="failed"}
+          unless eudiplo_webhook_deliveries_total{result="failed"} offset 1h
+          ) > 0
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Webhook event was not delivered"
+          description: "EUDIPLO gave up a {{ $labels.event_type }} event of tenant {{ $labels.tenant_id }}; its webhook endpoint may be paused"
+
   - name: tenant.rules
     rules:
       # Per-tenant active sessions. Every replica reports the same

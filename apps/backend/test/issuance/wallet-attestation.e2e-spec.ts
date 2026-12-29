@@ -43,6 +43,7 @@ import {
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
 import { StatusListVerifierService } from "../../src/trust/status-list-verifier.service.js";
 import { TrustStoreService } from "../../src/trust/trust-store.service.js";
+import { WalletAttestationService } from "../../src/trust/wallet-attestation.service.js";
 import { mdocContext } from "../../src/verifier/presentations/mdoc-context.js";
 import {
     certificateFailure,
@@ -637,6 +638,10 @@ describe("Issuance - Wallet Attestation", () => {
     );
 
     test("should fail when wallet attestation is required but not provided", async () => {
+        const count = vi.spyOn(
+            app.get(WalletAttestationService, { strict: false })["checks"]!,
+            "add",
+        );
         // Configure issuance with wallet attestation required
         const trustListUrl = "http://trust-list.example.com/wallet-providers";
 
@@ -744,6 +749,12 @@ describe("Issuance - Wallet Attestation", () => {
                     preAuthorizedGrant["pre-authorized_code"],
             })
             .expect(401);
+        expect(count).toHaveBeenCalledWith(1, {
+            tenant_id: "root",
+            result: "refused",
+            failed_check: "missing",
+        });
+        count.mockRestore();
     });
 
     test("should fail when wallet provider is not in trust list", async () => {

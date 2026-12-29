@@ -26,6 +26,7 @@ import { IssuancePolicyService } from "../issuance-policy/issuance-policy.servic
 import { ConfiguredClaimSourceCalls } from "./adapters/configured-claim-source-calls.js";
 import { ConfiguredIssuerFederationContext } from "./adapters/issuer-federation-context.js";
 import { MdocCredentialIssuerFormat } from "./adapters/mdoc-credential-issuer-format.js";
+import { OtelCredentialMetrics } from "./adapters/otel-credential-metrics.js";
 import { SdjwtvcCredentialIssuerFormat } from "./adapters/sdjwtvc-credential-issuer-format.js";
 import { SessionStoreCredentialConfigVersionRecorder } from "./adapters/session-store-credential-config-version-recorder.js";
 import { WebhookRemoteCredentialClaims } from "./adapters/webhook-remote-credential-claims.js";
@@ -78,6 +79,7 @@ import {
     ],
     providers: [
         CredentialsService,
+        OtelCredentialMetrics,
         {
             provide: ISSUER_FEDERATION_CONTEXT,
             inject: [IssuanceService, FederationTrustService],

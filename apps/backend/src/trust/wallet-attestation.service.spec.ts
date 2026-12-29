@@ -8,6 +8,7 @@ import {
 } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { base64url, exportJWK } from "jose";
+import type { MetricService } from "nestjs-otel";
 import { describe, expect, it, vi } from "vitest";
 import { notesOf } from "../../test/shared/session-notes.js";
 import { acceptedSequenceNumbersFake } from "../../test/trust/accepted-trust-list-sequence-numbers.fake.js";
@@ -58,6 +59,81 @@ describe("WalletAttestationService trust requirements", () => {
             },
         ) as WalletAttestationService;
     }
+
+    const attestation = {
+        clientAttestationJwt: "signed-attestation",
+        clientAttestationPopJwt: "signed-pop",
+    };
+
+    it.each([
+        ["missing", undefined, true, vi.fn()],
+        [
+            "signature",
+            attestation,
+            false,
+            vi.fn().mockRejectedValue(new Error("expired")),
+        ],
+        ["provider", attestation, false, vi.fn()],
+    ])(
+        "counts a refusal by the failed check: %s",
+        async (check, sent, required, verifySignature) => {
+            const add = vi.fn();
+            const service = Object.assign(createService(), {
+                checks: { add },
+                getIssuer: () => ({ verifyWalletAttestation: verifySignature }),
+            });
+            await expect(
+                service.verifyWalletAttestation(
+                    "tenant",
+                    sent,
+                    "https://as.example",
+                    required,
+                    [],
+                    RevocationCheckMode.Strict,
+                ),
+            ).rejects.toThrow(UnauthorizedException);
+            expect(add).toHaveBeenCalledExactlyOnceWith(1, {
+                tenant_id: "tenant",
+                result: "refused",
+                failed_check: check,
+            });
+        },
+    );
+
+    it("counts with the metric the dashboard queries", () => {
+        const counter = { add: vi.fn() };
+        const getCounter = vi.fn(() => counter);
+        const unused = {} as never;
+        const service = new WalletAttestationService(
+            unused,
+            unused,
+            unused,
+            unused,
+            unused,
+            { cryptoToleranceSeconds: 0 },
+            { getCounter } as unknown as MetricService,
+        );
+        expect(getCounter).toHaveBeenCalledExactlyOnceWith(
+            "eudiplo_wallet_attestation_checks",
+            expect.anything(),
+        );
+        expect(service).toHaveProperty("checks", counter);
+    });
+
+    it("does not count a request without an optional attestation", async () => {
+        const add = vi.fn();
+        await Object.assign(createService(), {
+            checks: { add },
+        }).verifyWalletAttestation(
+            "tenant",
+            undefined,
+            "https://as.example",
+            false,
+            [],
+            RevocationCheckMode.Strict,
+        );
+        expect(add).not.toHaveBeenCalled();
+    });
 
     it("allows an absent optional attestation", async () => {
         await expect(
@@ -194,6 +270,22 @@ describe("WalletAttestationService trust requirements", () => {
             },
         );
 
+        it.each([
+            ["accepted", "", attestationJwt],
+            ["refused", "status", `${attestationJwt.split(".")[0]}.e30.c2ln`],
+        ])("counts an attestation as %s (%s)", async (result, check, jwt) => {
+            const add = vi.fn();
+            const service = Object.assign(accepting(), { checks: { add } });
+            await verify(service, RevocationCheckMode.Strict, jwt).catch(
+                () => undefined,
+            );
+            expect(add).toHaveBeenCalledExactlyOnceWith(1, {
+                tenant_id: "tenant",
+                result,
+                failed_check: check,
+            });
+        });
+
         it("strict rejects an attestation without status entry", async () => {
             const withoutStatus = `${attestationJwt.split(".")[0]}.e30.c2ln`;
             await expect(
@@ -282,6 +374,23 @@ describe("WalletAttestationService error messages for the wallet", () => {
             expect((error?.cause as Error).message).toBe(reason);
         },
     );
+
+    it("counts a trust list that cannot be loaded as a failed provider check", async () => {
+        const add = vi.fn();
+        await verify(
+            Object.assign(
+                createService({
+                    getTrustStore: () => Promise.reject(new Error("timeout")),
+                }),
+                { checks: { add } },
+            ),
+        );
+        expect(add).toHaveBeenCalledExactlyOnceWith(1, {
+            tenant_id: "tenant",
+            result: "refused",
+            failed_check: "provider",
+        });
+    });
 
     it("answers a fixed message for other server-side errors and keeps the reason as cause", async () => {
         const service = createService({});

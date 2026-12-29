@@ -91,6 +91,10 @@ import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorizati
 import type { RefreshGrantRepository } from "../ports/refresh-grant.repository.js";
 import type { RefreshGrantCredentialStatuses } from "../ports/refresh-grant-credential-status.js";
 import type { RefreshTokenSealer } from "../ports/refresh-token-sealer.js";
+import {
+    NO_TX_CODE_LOCKOUT_REPORTER,
+    type TxCodeLockoutReporter,
+} from "../ports/tx-code-lockout-reporter.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
 import {
@@ -248,6 +252,7 @@ export class ExchangeAccessToken {
         private readonly events: EventRecorder = NO_EVENTS,
         private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
         private readonly sealed: SealedRefreshTokens = NO_SEALED_REFRESH_TOKENS,
+        private readonly txCodeLockouts: TxCodeLockoutReporter = NO_TX_CODE_LOCKOUT_REPORTER,
     ) {}
 
     /**
@@ -561,6 +566,8 @@ export class ExchangeAccessToken {
                     attempt,
                 );
                 wrongTxCode = failure.wrongTxCode;
+                if (wrongTxCode && attempt?.last)
+                    this.txCodeLockouts.locked(tenantId);
                 throw failure.error;
             } finally {
                 // An attempt that cannot be given back stays counted. That

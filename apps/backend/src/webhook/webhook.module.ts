@@ -12,6 +12,7 @@ import { provideWebhookEndpointReferenceSource } from "../issuer/configuration/w
 import { SecretsModule } from "../platform/secrets/secrets.module.js";
 import { TenantSecretModule } from "../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { SessionModule } from "../session/session.module.js";
+import { OtelWebhookDeliveryReporter } from "./adapters/otel-webhook-delivery-reporter.js";
 import { PinoWebhookDeliveryReporter } from "./adapters/pino-webhook-delivery-reporter.js";
 import { RegisterWebhookDeliveryReporter } from "./adapters/register-webhook-delivery-reporter.js";
 import { TypeOrmWebhookOutboxStore } from "./adapters/typeorm-webhook-outbox-store.js";
@@ -82,9 +83,10 @@ const LEASE_MS = 3 * WEBHOOK_TIMEOUT_MS;
         },
         PinoWebhookDeliveryReporter,
         RegisterWebhookDeliveryReporter,
+        OtelWebhookDeliveryReporter,
         {
             provide: WEBHOOK_DELIVERY_REPORTER,
-            useExisting: RegisterWebhookDeliveryReporter,
+            useExisting: OtelWebhookDeliveryReporter,
         },
         {
             provide: WEBHOOK_SETTINGS,

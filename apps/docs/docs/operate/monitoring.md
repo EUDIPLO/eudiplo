@@ -397,6 +397,10 @@ Without `OTEL_COLLECTOR_EXTRA_CONFIG`, the file is
 | `eudiplo_sessions_created_total`               | counter   | `tenant_id`, `session_type`, `config_id`                  | Sessions created (credential offers and presentation requests) |
 | `eudiplo_sessions_finished_total`              | counter   | `tenant_id`, `session_type`, `config_id`, `status` (`completed`, `failed`, `expired`, `cancelled`), `failure_code` | Sessions that reached a final status |
 | `eudiplo_session_phase_duration_seconds`       | histogram | `tenant_id`, `session_type`, `config_id`, `phase` (`created_to_fetched`, `created_to_finished`), `status` | Time from creating a session until the wallet fetched it, and until its final status |
+| `eudiplo_credentials_issued_total`             | counter   | `tenant_id`, `credential_configuration_id`, `format`      | Credentials signed for a wallet, one per credential of a batch, also for deferred issuance. Counted when the `credential.signed` event is stored in the [event register](../reference/event-register.md) |
+| `eudiplo_wallet_attestation_checks_total`      | counter   | `tenant_id`, `result` (`accepted`, `refused`), `failed_check` (`missing`, `signature`, `provider`, `status`; empty when accepted) | Wallet attestation checks at the PAR and token endpoints |
+| `eudiplo_tx_code_lockouts_total`               | counter   | `tenant_id`                                               | Wrong transaction codes that used the last attempt of a credential offer and locked it; approximate when requests for one offer run in parallel |
+| `eudiplo_webhook_deliveries_total`             | counter   | `tenant_id`, `event_type`, `result` (`delivered`, `retrying`, `failed`) | Deliveries of [webhook events](#webhook-deliveries) |
 | `federation_trust_cache_hits_total`, `_misses_total`, `_stale_total` | counter | `entity`                          | OpenID Federation trust cache                              |
 | `federation_trust_fetches_total`               | counter   | `entity`                                                  | OpenID Federation trust chain resolutions                  |
 | `oid4vci_as_metadata_cache_hits_total`, `_misses_total`, `_stale_total` | counter | -                              | Cache of external authorization server metadata            |
@@ -438,6 +442,41 @@ short token, and codes beyond the first 50 distinct ones per process, count as
 The **Session outcomes** row of the **EUDIPLO Overview** dashboard shows the
 success rate per configuration, failures by code, created and finished sessions
 and the phase durations.
+
+Presentations have no counter of their own: every presentation is a session of
+type `verification`, so `eudiplo_sessions_finished_total` counts them by
+presentation config, status and failure code:
+
+```text
+sum by (config_id, status, failure_code) (increase(eudiplo_sessions_finished_total{session_type="verification"}[1d]))
+```
+
+`failed_check` of `eudiplo_wallet_attestation_checks_total` is the check that
+refused the wallet:
+
+- `missing`: an attestation is required, but none was sent.
+- `signature`: the attestation or its proof of possession is not valid.
+- `provider`: its certificate chain does not lead to a provider in the trust
+  lists, or no list is configured or could be loaded.
+- `status`: the [status check](../trust/attestation.md#2-require-wallet-attestation)
+  refused it in the configured mode. In `best_effort`, the default, a status
+  list that cannot be fetched is tolerated and counts as `accepted`.
+
+A replayed proof of possession is refused after these checks and counts as
+`accepted`.
+
+### Webhook deliveries
+
+`result` of `eudiplo_webhook_deliveries_total` is `delivered` (the receiver
+answered with 2xx), `retrying` (the attempt failed and EUDIPLO sends the event
+again) or `failed` (EUDIPLO gave up the event, after `WEBHOOK_RETRY_WINDOW` or
+because its webhook endpoint was deleted). After the retry window, a stored
+webhook endpoint is paused until you resume it; the webhook of a single
+presentation request is not ([Delivery](../reference/webhooks.md#delivery)).
+The **Credentials and webhooks** row of the **EUDIPLO Overview** dashboard
+shows these counters.
+
+### Session counts
 
 Since 9.0, `sessions` is read from the database (at most every 30 seconds), so
 every replica reports the same values. Deduplicate with `max` before summing:
@@ -506,14 +545,22 @@ outside a request and only counts in the metrics.
 | `eudiplo.session.status` | Status after the change                            |
 | `eudiplo.failure.code`   | Failure code of a failed session                   |
 
+Besides the automatic HTTP and database spans, the backend adds spans for the
+steps of a flow, for example `oid4vci.createOffer`,
+`oid4vci.exchangeAccessToken` (the token endpoint of the built-in authorization
+server), `oid4vci.getCredential`, `oid4vp.getAuthorizationRequest`,
+`oid4vp.getResponse`, `iso18013.createOffer`, `iso18013.processResponse` and
+`walletAttestation.verify`. A step that ends with an error marks its span as an
+error with the message.
+
 A failed session marks the span that handled the failure as an error, also when
 the wallet sent the error; the HTTP request span keeps the status of its
 response code. Find the traces of a session in Tempo with
 `{ span.session.id = "<id>" }`, and failures of one code with
 `{ event.eudiplo.failure.code = "<code>" }`: the event carries the code in every
-flow, also where no span below the request span made the change (ISO 18013-7,
-cancellation). Telemetry never carries claims,
-credentials, nonces, codes or tokens.
+flow, also where no span below the request span made the change
+(cancellation). Telemetry never carries claims, credentials, nonces, codes or
+tokens.
 
 ## Alerts
 
@@ -532,6 +579,8 @@ credentials, nonces, codes or tokens.
 | `BackendRestarting` | A backend with the same `host_name` started more than twice in the last hour, for example after out-of-memory kills. In a container, `host_name` is the container or pod hostname: restarts of the same container count, a deploy that creates new containers does not. Restarts also reset the trends of `HeapGrowing` and `ProcessMemoryGrowing` | warning |
 | `BackendDown`      | No backend has sent runtime metrics to the collector for about 4 minutes. With several replicas, only when all are gone | critical |
 | `EventLoopBlocked` | 99th percentile event loop delay above 0.5 s, for 5 minutes        | warning  |
+| `WebhookDeliveryFailing` | More than half of a tenant's webhook delivery attempts in the last hour failed, and more than 3 of them, for 5 minutes. A single waiting event is retried ever more rarely, so its alert can resolve while the receiver is still down | warning |
+| `WebhookEventGivenUp` | EUDIPLO gave up a webhook event in the last hour. If the retry window of a stored webhook endpoint's event ended, the endpoint is paused; the webhook of a single presentation request is not ([Webhook deliveries](#webhook-deliveries)) | warning |
 | `ContainerMemoryNearLimit` | A container uses more than 90 % of its memory limit, for 10 minutes; the kernel kills it at the limit. Containers without a limit are skipped. Needs cAdvisor ([Container metrics](#container-metrics)) | warning |
 | `ContainerRestarting` | A container restarted more than twice in the last hour, for example after being killed for memory. Recreating a container (a deploy) does not count. Needs cAdvisor | warning |
 
