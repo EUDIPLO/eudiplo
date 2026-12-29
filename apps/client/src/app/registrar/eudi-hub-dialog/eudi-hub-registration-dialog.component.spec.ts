@@ -407,11 +407,11 @@ describe('EudiHubRegistrationDialogComponent', () => {
     expect(dialogRef.close).not.toHaveBeenCalled();
   });
 
-  it('says nothing was stored when a verifier request fails before a certificate was requested, also from a backend that sends only code', async () => {
+  it('says nothing was stored when a verifier request fails before a certificate was requested', async () => {
     const { dialog, eudiHub } = createDialog();
     eudiHub.requestPresentationRegistrationCertificate.mockRejectedValue({
       statusCode: 502,
-      code: EUDI_HUB_NO_CERTIFICATE_REQUESTED,
+      errorCode: EUDI_HUB_NO_CERTIFICATE_REQUESTED,
       message:
         'Could not find or register the credential request at the EUDI Hub: the EUDI Hub could not be reached.',
     });

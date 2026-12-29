@@ -339,7 +339,7 @@ describe("replace imports and trust lists that configurations reference", () => 
             "replace",
             result.planFingerprint!,
         ).expect(400);
-        expect(applied.body.code).toBe("CONFIG_APPLY_BLOCKED");
+        expect(applied.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
         expect(await trustListIds()).toContain(droppedList);
     });
 

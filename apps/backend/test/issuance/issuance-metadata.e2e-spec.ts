@@ -226,7 +226,7 @@ describe("Issuance - Metadata", () => {
                     .set("Authorization", `Bearer ${authToken}`)
                     .expect(409);
                 expect(refused.body).toMatchObject({
-                    code: "KEY_CHAIN_IN_USE",
+                    errorCode: "KEY_CHAIN_IN_USE",
                     references: [{ kind: "IssuanceConfig" }],
                 });
             });

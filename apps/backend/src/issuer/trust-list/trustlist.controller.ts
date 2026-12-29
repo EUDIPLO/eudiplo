@@ -265,7 +265,7 @@ export class TrustListController {
                             ),
                     );
                     throw new ConflictException({
-                        code: "TRUST_LIST_PROFILE_IN_USE",
+                        errorCode: "TRUST_LIST_PROFILE_IN_USE",
                         message: trustListProfileInUseMessage(
                             id,
                             references,
@@ -314,7 +314,7 @@ export class TrustListController {
                         ),
                 );
                 throw new ConflictException({
-                    code: "TRUST_LIST_IN_USE",
+                    errorCode: "TRUST_LIST_IN_USE",
                     message: trustListInUseMessage(
                         id,
                         references,

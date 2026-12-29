@@ -10,7 +10,7 @@ import { EudiHubRequestError } from "./eudi-hub.client.js";
 export const EUDI_HUB = "EUDI Hub";
 
 /**
- * `code` of a 502 for a failure before EUDIPLO asked the EUDI Hub for a
+ * `errorCode` of a 502 for a failure before EUDIPLO asked the EUDI Hub for a
  * certificate, such as reading or registering the credential issuances, so
  * the request cannot have stored a certificate.
  */
@@ -36,7 +36,7 @@ export function isEudiHubFailure(error: unknown): boolean {
  * request the outbound URL policy blocked are a 400 with the reason; no
  * answer, a server error or an answer that does not match the EUDI Hub API
  * is a 502. An error that is not an EUDI Hub request error is a 502 that
- * points to the log. With `beforeCertificate`, a 502 carries the `code`
+ * points to the log. With `beforeCertificate`, a 502 carries the `errorCode`
  * {@link EUDI_HUB_NO_CERTIFICATE_REQUESTED}.
  */
 export function eudiHubHttpException(
@@ -53,7 +53,7 @@ export function eudiHubHttpException(
             ? new BadGatewayException({
                   statusCode: 502,
                   error: "Bad Gateway",
-                  code: EUDI_HUB_NO_CERTIFICATE_REQUESTED,
+                  errorCode: EUDI_HUB_NO_CERTIFICATE_REQUESTED,
                   message,
               })
             : new BadGatewayException(message);

@@ -786,7 +786,7 @@ describe("Trust List e2e Tests", () => {
                 ],
             });
             const refused = await importBundle(bundle, planned, 400);
-            expect(refused.body.code).toBe("CONFIG_APPLY_BLOCKED");
+            expect(refused.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
             expect(await storedList()).toMatchObject({
                 description: "Before the bundle",
                 keyChainId,
@@ -1325,8 +1325,8 @@ describe("Trust List e2e Tests", () => {
 
             expect(response.body).toMatchObject({
                 errorCode: "TRUST_LIST_IN_USE",
-                code: "TRUST_LIST_IN_USE",
             });
+            expect(response.body).not.toHaveProperty("code");
             expect(response.body.message).toBe(
                 `Trust list "${listId}" is still referenced by 2 presentation configs ("by-id" and "by-url"), 1 credential config ("${credentialConfigId}") and the issuance configuration (wallet provider trust lists). Remove these references before deleting the trust list.`,
             );
@@ -2390,7 +2390,7 @@ describe("Trust List e2e Tests", () => {
                     entities: [eaaEntity()],
                 })
                 .expect(409);
-            expect(refused.body.code).toBe("TRUST_LIST_PROFILE_IN_USE");
+            expect(refused.body.errorCode).toBe("TRUST_LIST_PROFILE_IN_USE");
             expect(refused.body.message).toBe(
                 `Trust list "${id}" publishes the wallet providers that the issuance configuration (wallet provider trust lists) checks wallet and key attestations against. Keep profile "wallet-providers", or remove these references first.`,
             );

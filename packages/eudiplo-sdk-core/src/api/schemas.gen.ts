@@ -5096,14 +5096,6 @@ export const KeyChainInUseDtoSchema = {
             ],
             description: 'Configurations still name the key chain.'
         },
-        code: {
-            type: 'string',
-            enum: [
-                'KEY_CHAIN_IN_USE'
-            ],
-            deprecated: true,
-            description: 'Same as `errorCode`; sent until 12.0.'
-        },
         message: {
             type: 'string',
             description: 'Names the configurations the caller may read and counts the others.',
@@ -5121,7 +5113,6 @@ export const KeyChainInUseDtoSchema = {
         'timestamp',
         'path',
         'errorCode',
-        'code',
         'message',
         'references'
     ]
@@ -5574,14 +5565,6 @@ export const AttributeProviderInUseDtoSchema = {
             ],
             description: 'Credential configs still name the attribute provider.'
         },
-        code: {
-            type: 'string',
-            enum: [
-                'ATTRIBUTE_PROVIDER_IN_USE'
-            ],
-            deprecated: true,
-            description: 'Same as `errorCode`; sent until 12.0.'
-        },
         message: {
             type: 'string',
             description: 'Names the credential configs that use the provider.',
@@ -5599,7 +5582,6 @@ export const AttributeProviderInUseDtoSchema = {
         'timestamp',
         'path',
         'errorCode',
-        'code',
         'message',
         'references'
     ]
@@ -11651,14 +11633,6 @@ export const TrustListInUseDtoSchema = {
             ],
             description: 'Configurations still reference the trust list.'
         },
-        code: {
-            type: 'string',
-            enum: [
-                'TRUST_LIST_IN_USE'
-            ],
-            deprecated: true,
-            description: 'Same as `errorCode`; sent until 12.0.'
-        },
         message: {
             type: 'string',
             description: 'Names the referencing configurations the caller may read and counts the others.',
@@ -11676,7 +11650,6 @@ export const TrustListInUseDtoSchema = {
         'timestamp',
         'path',
         'errorCode',
-        'code',
         'message',
         'references'
     ]
@@ -12254,14 +12227,6 @@ export const FederationTrustAnchorInUseDtoSchema = {
             ],
             description: 'Configurations still name the trust anchor\'s entity ID.'
         },
-        code: {
-            type: 'string',
-            enum: [
-                'FEDERATION_TRUST_ANCHOR_IN_USE'
-            ],
-            deprecated: true,
-            description: 'Same as `errorCode`; sent until 12.0.'
-        },
         message: {
             type: 'string',
             description: 'Names the configurations the caller may read and counts the others.',
@@ -12279,7 +12244,6 @@ export const FederationTrustAnchorInUseDtoSchema = {
         'timestamp',
         'path',
         'errorCode',
-        'code',
         'message',
         'references'
     ]

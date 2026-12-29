@@ -890,7 +890,7 @@ describe('TrustListShowComponent references', () => {
       presentationConfigs = [checkById];
       const deletes = answerDelete(409, {
         statusCode: 409,
-        code: 'TRUST_LIST_IN_USE',
+        errorCode: 'TRUST_LIST_IN_USE',
         message: 'Trust list "membership-issuers" is still referenced by 1 presentation config.',
         references: [{ kind: 'PresentationConfig', id: 'door-check' }],
       });
@@ -916,7 +916,7 @@ describe('TrustListShowComponent references', () => {
       fail = false;
       answerDelete(409, {
         statusCode: 409,
-        code: 'TRUST_LIST_IN_USE',
+        errorCode: 'TRUST_LIST_IN_USE',
         message: 'Trust list "membership-issuers" is still referenced by 1 presentation config.',
         references: [{ kind: 'PresentationConfig', id: 'door-check' }],
       });
@@ -979,7 +979,7 @@ describe('TrustListShowComponent references', () => {
       fail = false;
       answerDelete(409, {
         statusCode: 409,
-        code: 'TRUST_LIST_IN_USE',
+        errorCode: 'TRUST_LIST_IN_USE',
         message:
           'Trust list "membership-issuers" is still referenced by the issuance configuration.',
         references: [{ kind: 'IssuanceConfig' }],
@@ -997,7 +997,7 @@ describe('TrustListShowComponent delete', () => {
   const trustList = { id: 'membership-issuers', tenantId: 'membership-demo', entityConfig: [] };
   const refusal = {
     statusCode: 409,
-    code: 'TRUST_LIST_IN_USE',
+    errorCode: 'TRUST_LIST_IN_USE',
     message:
       'Trust list "membership-issuers" is still referenced by 1 presentation config ("membership"). Remove these references before deleting the trust list.',
     references: [{ kind: 'PresentationConfig', id: 'membership' }],

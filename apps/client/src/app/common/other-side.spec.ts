@@ -8,7 +8,6 @@ const refused = {
   message:
     'Trust list "issuers" is used for presentations, so this also needs the role presentation:manage.',
   errorCode: 'REFERENCED_BY_OTHER_SIDE',
-  code: 'REFERENCED_BY_OTHER_SIDE',
 };
 
 function roleCheck(...roles: Role[]): (role: Role) => boolean {
@@ -19,13 +18,6 @@ function roleCheck(...roles: Role[]): (role: Role) => boolean {
 describe('referencedByOtherSide', () => {
   it('returns the sentence of the refusal, which names the resource and the missing role', () => {
     expect(referencedByOtherSide(refused)).toBe(refused.message);
-  });
-
-  it('reads the code under its name until 12.0 as well', () => {
-    const older: Record<string, unknown> = { ...refused };
-    delete older['errorCode'];
-
-    expect(referencedByOtherSide(older)).toBe(refused.message);
   });
 
   it('is undefined for any other error', () => {

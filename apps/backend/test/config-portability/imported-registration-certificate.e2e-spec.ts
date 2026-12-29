@@ -199,7 +199,7 @@ describe("config bundle plan with an imported registration certificate (e2e)", (
             .set("Authorization", auth)
             .send(bundle)
             .expect(400);
-        expect(applied.body.code).toBe("CONFIG_APPLY_BLOCKED");
+        expect(applied.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
         // No operation ran: not even the valid config listed first is stored.
         const stored = await storedIds();
         expect(stored).not.toContain("first");

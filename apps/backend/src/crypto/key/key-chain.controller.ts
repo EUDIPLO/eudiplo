@@ -532,7 +532,7 @@ export class KeyChainController {
                         ),
                 );
                 throw new ConflictException({
-                    code: "KEY_CHAIN_IN_USE",
+                    errorCode: "KEY_CHAIN_IN_USE",
                     message: keyChainInUseMessage(
                         id,
                         references,

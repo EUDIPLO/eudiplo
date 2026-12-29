@@ -14,9 +14,8 @@ export interface CodedErrorBodyOptions<C extends string> {
 
 /**
  * Base class of a 409 error body that `AllExceptionsFilter` answers with a
- * stable code: `statusCode`, `timestamp`, `path`, `errorCode` and `code`, the
- * deprecated name of `errorCode` until 12.0. Extend it and add the body's own
- * members, such as `message` and `references`.
+ * stable code: `statusCode`, `timestamp`, `path` and `errorCode`. Extend it and
+ * add the body's own members, such as `message` and `references`.
  */
 export function CodedErrorBody<C extends string>(
     options: CodedErrorBodyOptions<C>,
@@ -39,13 +38,6 @@ export function CodedErrorBody<C extends string>(
 
         @ApiProperty({ enum: [options.code], description: options.description })
         errorCode!: C;
-
-        @ApiProperty({
-            enum: [options.code],
-            deprecated: true,
-            description: "Same as `errorCode`; sent until 12.0.",
-        })
-        code!: C;
     }
     return CodedErrorBodyDto;
 }

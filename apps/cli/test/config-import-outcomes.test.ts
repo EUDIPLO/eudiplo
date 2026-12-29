@@ -16,7 +16,7 @@ const operationId = "6f1c2d3e-0000-4000-8000-000000000001";
 /** What the server answers when a step of an import throws (CONFIG_APPLY_FAILED). */
 const applyFailure = {
     statusCode: 500,
-    code: "CONFIG_APPLY_FAILED",
+    errorCode: "CONFIG_APPLY_FAILED",
     operationId,
     failedOperation: { stage: "resource", kind: "KeyChain", id: "signing" },
     message:
@@ -266,7 +266,7 @@ describe("config plan / import outcomes", () => {
             new Response(
                 JSON.stringify({
                     statusCode: 409,
-                    code: "CONFIG_PLAN_STALE",
+                    errorCode: "CONFIG_PLAN_STALE",
                     message: "The configuration changed since the plan",
                 }),
                 { status: 409 },
@@ -277,7 +277,7 @@ describe("config plan / import outcomes", () => {
             run("import", { "plan-fingerprint": fingerprint }),
         ).rejects.toThrow(
             "EUDIPLO API returned 409: " +
-                '{"statusCode":409,"code":"CONFIG_PLAN_STALE","message":"The configuration changed since the plan"}',
+                '{"statusCode":409,"errorCode":"CONFIG_PLAN_STALE","message":"The configuration changed since the plan"}',
         );
         expect(output.stdout).toBe("");
     });
@@ -398,12 +398,16 @@ describe("config plan / import outcomes", () => {
 
     it.each([
         [
-            "errorCode and code, as 11.x sends",
-            { errorCode: "CONFIG_APPLY_FAILED" },
+            "code alone, as sent up to 11.2",
+            { errorCode: undefined, code: "CONFIG_APPLY_FAILED" },
         ],
         [
-            "errorCode alone, as 12.0 will send",
-            { errorCode: "CONFIG_APPLY_FAILED", code: undefined },
+            "errorCode and code, as 11.3 sends",
+            { errorCode: "CONFIG_APPLY_FAILED", code: "CONFIG_APPLY_FAILED" },
+        ],
+        [
+            "errorCode alone, as sent since 12.0",
+            { errorCode: "CONFIG_APPLY_FAILED" },
         ],
     ])("reads the failure report by %s", async (_name, codes) => {
         respond({ ...applyFailure, ...codes }, 500);
@@ -418,14 +422,14 @@ describe("config plan / import outcomes", () => {
 
     it("falls back to the generic error when the failure report has no operations", async () => {
         respond(
-            { statusCode: 500, code: "CONFIG_APPLY_FAILED", message: "x" },
+            { statusCode: 500, errorCode: "CONFIG_APPLY_FAILED", message: "x" },
             500,
         );
 
         await expect(
             run("import", { "plan-fingerprint": fingerprint }),
         ).rejects.toThrow(
-            'EUDIPLO API returned 500: {"statusCode":500,"code":"CONFIG_APPLY_FAILED","message":"x"}',
+            'EUDIPLO API returned 500: {"statusCode":500,"errorCode":"CONFIG_APPLY_FAILED","message":"x"}',
         );
         expect(output.stdout).toBe("");
     });

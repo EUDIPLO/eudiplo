@@ -739,7 +739,6 @@ describe('WebhookEndpointShowComponent', () => {
   const usedForPresentations = {
     statusCode: 403,
     errorCode: 'REFERENCED_BY_OTHER_SIDE',
-    code: 'REFERENCED_BY_OTHER_SIDE',
     message:
       'Webhook endpoint "hook" is used for presentations, so this also needs the role presentation:manage.',
   };

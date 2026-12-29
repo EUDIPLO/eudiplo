@@ -373,11 +373,6 @@ describe('refusalSentence', () => {
       { errorCode: 'IN_USE', message: 'Still used by A.' },
       'Still used by A.',
     ],
-    [
-      'it for the code of an older backend',
-      { code: 'IN_USE', message: 'Still used by A.' },
-      'Still used by A.',
-    ],
     ['the fallback without a sentence', { errorCode: 'IN_USE' }, 'Still in use.'],
     ['nothing for another code', { errorCode: 'OTHER', message: 'Something else.' }, ''],
     [
@@ -393,11 +388,10 @@ describe('refusalSentence', () => {
 
 describe('errorCodeOf', () => {
   it.each([
-    ['errorCode', { errorCode: 'KEY_CHAIN_IN_USE', code: 'KEY_CHAIN_IN_USE' }, 'KEY_CHAIN_IN_USE'],
-    ['code of an older backend', { code: 'KEY_CHAIN_IN_USE' }, 'KEY_CHAIN_IN_USE'],
-    ['errorCode before code', { errorCode: 'NEW', code: 'OLD' }, 'NEW'],
+    ['errorCode', { errorCode: 'KEY_CHAIN_IN_USE' }, 'KEY_CHAIN_IN_USE'],
     ['no code', { statusCode: 500, message: 'x' }, undefined],
-    ['a code that is not a string', { code: 42 }, undefined],
+    ['nothing from the former code', { code: 'KEY_CHAIN_IN_USE' }, undefined],
+    ['a code that is not a string', { errorCode: 42 }, undefined],
     ['no body', undefined, undefined],
   ])('reads %s', (_name, error, expected) => {
     expect(errorCodeOf(error)).toBe(expected);

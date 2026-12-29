@@ -878,7 +878,6 @@ describe('FederationTrustAnchorEditComponent', () => {
     const create = vi.fn().mockRejectedValue({
       statusCode: 403,
       errorCode: 'REFERENCED_BY_OTHER_SIDE',
-      code: 'REFERENCED_BY_OTHER_SIDE',
       message:
         'Federation trust anchor https://ta.example is used for presentations, so this also needs the role presentation:manage.',
     });
@@ -898,7 +897,6 @@ describe('FederationTrustAnchorEditComponent', () => {
     const refused = {
       statusCode: 403,
       errorCode: 'REFERENCED_BY_OTHER_SIDE',
-      code: 'REFERENCED_BY_OTHER_SIDE',
       message:
         'Federation trust anchor https://ta.example is used for presentations, so this also needs the role presentation:manage.',
     };

@@ -739,7 +739,7 @@ describe("Issuance - Configuration", () => {
                 .set("Authorization", auth())
                 .expect(409);
             expect(refused.body).toMatchObject({
-                code: "ATTRIBUTE_PROVIDER_IN_USE",
+                errorCode: "ATTRIBUTE_PROVIDER_IN_USE",
                 message:
                     'Attribute provider "in-use-ap" is still used by 1 credential config ("uses-in-use-ap"). Remove these references before deleting the attribute provider.',
                 references: [
