@@ -1,35 +1,68 @@
 import packageJson from "../../../package.json" with { type: "json" };
 import type { CliInstallationMethod, CommandContext } from "../../types.js";
 
+type VersionComparison = "update-available" | "up-to-date" | "ahead";
+
 export function versionText(): string {
     return `${packageJson.name} ${packageJson.version}`;
 }
 
-export async function versionStatusText(
+export async function versionStatus(
     context: CommandContext,
+    format: "text" | "json",
 ): Promise<string> {
-    const currentVersion = packageJson.version;
-    const lines = [versionText()];
-
     try {
         const source = updateSource(context);
-        const latestVersion = await source.fetchLatest(context);
-        lines.push(`latest ${latestVersion}`);
-        const comparison = compareSemver(currentVersion, latestVersion);
-        if (comparison < 0) {
+        const release = await source.fetchLatest(context);
+        const latestVersion =
+            format === "json" ? numericVersion(release) : release;
+        if (latestVersion === null) return versionJson(null, "unavailable");
+
+        const status = compareSemver(packageJson.version, latestVersion);
+        if (format === "json") return versionJson(latestVersion, status);
+
+        const lines = [versionText(), `latest ${latestVersion}`];
+        if (status === "update-available") {
             lines.push(`update available: ${source.updateHint}`);
-        } else if (comparison === 0) {
+        } else if (status === "up-to-date") {
             lines.push("up to date");
         } else {
             lines.push("newer than the latest published version");
         }
+        return lines.join("\n");
     } catch (error) {
-        lines.push(
-            `latest unavailable: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        if (format === "json") return versionJson(null, "unavailable");
+        const message = error instanceof Error ? error.message : String(error);
+        return `${versionText()}\nlatest unavailable: ${message}`;
     }
+}
 
-    return lines.join("\n");
+function versionJson(
+    latestVersion: string | null,
+    status: VersionComparison | "unavailable",
+): string {
+    const report = {
+        name: packageJson.name,
+        currentVersion: packageJson.version,
+        latestVersion,
+        status,
+    };
+    return JSON.stringify(report, null, 2);
+}
+
+// Text accepts arbitrary release strings. JSON only exposes the numeric
+// components that the comparison uses, never a remote pre-release label.
+function numericVersion(version: string): string | null {
+    const match = /^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version);
+    if (!match) return null;
+    const [, core, prerelease] = match;
+    if (prerelease?.split(".").some((id) => !id || /^0\d+$/.test(id))) {
+        return null;
+    }
+    const parts = parseSemver(core);
+    return parts.every(Number.isSafeInteger) && parts.join(".") === core
+        ? core
+        : null;
 }
 
 const GITHUB_LATEST_RELEASE =
@@ -124,19 +157,19 @@ function isReleaseMetadata(value: unknown): value is { tag_name: string } {
     );
 }
 
-function compareSemver(left: string, right: string): number {
+function compareSemver(left: string, right: string): VersionComparison {
     const leftParts = parseSemver(left);
     const rightParts = parseSemver(right);
 
     for (let index = 0; index < leftParts.length; index += 1) {
         if (leftParts[index] > rightParts[index]) {
-            return 1;
+            return "ahead";
         }
         if (leftParts[index] < rightParts[index]) {
-            return -1;
+            return "update-available";
         }
     }
-    return 0;
+    return "up-to-date";
 }
 
 function parseSemver(version: string): [number, number, number] {
