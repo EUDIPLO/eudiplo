@@ -29,10 +29,14 @@ export class OtelCredentialMetrics {
             return;
         this.issued.add(1, {
             tenant_id: event.tenantId,
-            credential_configuration_id: String(
-                event.details?.credentialConfigurationId ?? "",
+            credential_configuration_id: label(
+                event.details?.credentialConfigurationId,
             ),
-            format: String(event.details?.format ?? ""),
+            format: label(event.details?.format),
         });
     }
 }
+
+/** Event details are untyped; only text becomes a label. */
+const label = (value: unknown): string =>
+    typeof value === "string" ? value : "";
