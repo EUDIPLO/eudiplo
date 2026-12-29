@@ -1,4 +1,5 @@
-import type { DoctorCheck } from "../types.js";
+import type { DriverCheck } from "../types.js";
+import { publicCheck } from "./driver-check.js";
 
 export interface ContainerState {
     name: string;
@@ -50,7 +51,7 @@ export function parseContainerStates(stdout: string): ContainerState[] {
 export function summarizeContainerStates(
     containers: ContainerState[],
     projectName: string,
-): DoctorCheck {
+): DriverCheck {
     const name = "service containers";
     // A container that exited with code 0 has done its job, like the bucket
     // setup (rustfs-init) of the standard preset; it is not a stopped service.
@@ -89,11 +90,11 @@ export function summarizeContainerStates(
     const starting = services.filter((container) =>
         container.status.toLowerCase().includes("starting"),
     ).length;
-    return {
+    return publicCheck({
         name,
         status: "pass",
         message: `${services.length} container(s) running${starting > 0 ? `, ${starting} still starting` : ""}${completed > 0 ? `, ${completed} completed` : ""}.`,
-    };
+    });
 }
 
 function hasCompleted(container: ContainerState): boolean {

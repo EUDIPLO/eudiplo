@@ -10,7 +10,29 @@ import { drivers } from "../src/services/deployment-drivers.js";
 import { formatChecks, formatSummary } from "../src/services/diagnostics.js";
 import type { CliConfig, CommandContext, DoctorCheck } from "../src/types.js";
 
-// Exercise the real Kubernetes checks without ever running kubectl.
+/** What the real drivers find: executables on disk and tool output. */
+const tools = vi.hoisted(() => ({
+    installed: undefined as string[] | undefined,
+    /** Returns stdout, or undefined to let the command fail. */
+    reply: undefined as ((args: string[]) => string | undefined) | undefined,
+}));
+
+// Hide or provide a container runtime, whatever this machine has installed.
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    return {
+        ...actual,
+        access: async (path: string, mode?: number) => {
+            const tool = /[\\/](docker|podman)(\.\w+)?$/.exec(
+                String(path),
+            )?.[1];
+            if (!tool || !tools.installed) return actual.access(path, mode);
+            if (!tools.installed.includes(tool)) throw new Error("ENOENT");
+        },
+    };
+});
+
+// Exercise the real driver checks without ever running kubectl or a runtime.
 vi.mock("node:child_process", () => ({
     spawn: (_command: string, args: string[]) => {
         const child = Object.assign(new EventEmitter(), {
@@ -18,6 +40,12 @@ vi.mock("node:child_process", () => ({
             stderr: new EventEmitter(),
         });
         setImmediate(() => {
+            if (tools.reply) {
+                const stdout = tools.reply(args);
+                child.stdout.emit("data", stdout ?? "");
+                child.emit("close", stdout === undefined ? 1 : 0);
+                return;
+            }
             const allowed = args[0] === "auth" && args[3] === "pods";
             child.stdout.emit(
                 "data",
@@ -190,6 +218,8 @@ async function doctorCli(registry: CliConfig | string = config) {
 describe("doctor output formats", () => {
     afterEach(() => {
         vi.restoreAllMocks();
+        tools.installed = undefined;
+        tools.reply = undefined;
     });
 
     it("advertises a local text default in both forms of help", async () => {
@@ -349,6 +379,9 @@ SKIP client connectivity: No client URL configured for this instance.
         expect(checks[2].message).toBe(
             "https://api.example.com/health returned HTTP 200",
         );
+        expect(checks[3].message).toMatch(
+            /^Valid until \S+ \(\d+ day\(s\) left\)\.$/,
+        );
         expect(checks[6].message).toContain("HTTP 403");
         expect(checks[7].message).toBe(
             "https://client.example.com/ returned HTTP 200",
@@ -485,9 +518,305 @@ FAIL client connectivity: ${proxyUrl}/ could not be reached: canary-client
         const { instances } = await json(1);
         const { checks, summary } = instances[0];
         expect(checks[2].message).toContain("HTTP 503");
+        expect(checks[5].message).toBe(
+            `CLI ${packageJson.version} and backend (unknown) cannot be compared as versions.`,
+        );
         expect(checks[6].message).toBe("1/1 provider(s) unhealthy");
         expect(summary).toEqual({ pass: 4, warn: 1, fail: 2, skip: 1 });
     });
+
+    it("reports only the numeric version and the count of healthy providers", async () => {
+        const { json, context, fetch } = await doctorCli();
+        Object.assign(context.env, credentials);
+        fetch
+            .mockResolvedValueOnce(new Response())
+            .mockResolvedValueOnce(new Response())
+            .mockResolvedValueOnce(
+                Response.json({ access_token: "canary-token" }),
+            )
+            .mockResolvedValueOnce(
+                Response.json({ version: `${packageJson.version}-canary` }),
+            )
+            .mockResolvedValueOnce(
+                Response.json([
+                    {
+                        providerId: "canary-id",
+                        type: "canary-type",
+                        ok: true,
+                        latencyMs: 4,
+                    },
+                ]),
+            );
+        const { checks } = (await json(0)).instances[0];
+        expect(checks[5].message).toBe(
+            `CLI ${packageJson.version} matches backend ${packageJson.version}.`,
+        );
+        expect(checks[6].message).toBe("1 provider(s) healthy");
+    });
+
+    const omitted = "Driver details omitted.";
+    const container = (status: string) =>
+        JSON.stringify({
+            Names: "canary-container",
+            State: "running",
+            Status: status,
+        });
+
+    it.each([
+        {
+            name: "container runtime",
+            status: "warn",
+            message:
+                "Docker or Podman was not found in a supported install location.",
+            installed: [],
+        },
+        {
+            name: "container runtime",
+            status: "pass",
+            message: omitted,
+        },
+        {
+            name: "service containers",
+            status: "skip",
+            message:
+                "This instance has no Compose project name, so its containers cannot be identified.",
+            projectName: undefined,
+        },
+        {
+            name: "service containers",
+            status: "pass",
+            message: "1 container(s) running.",
+            ps: container("Up 2 minutes (healthy)"),
+        },
+        {
+            name: "service containers",
+            status: "warn",
+            message: omitted,
+            ps: "",
+        },
+        {
+            name: "service containers",
+            status: "fail",
+            message: omitted,
+            ps: container("Up 2 minutes (unhealthy)"),
+        },
+    ])(
+        "reports the Compose check $name ($status) as: $message",
+        async ({
+            name,
+            status,
+            message,
+            installed = ["docker"],
+            ps = "",
+            ...instance
+        }) => {
+            const cli = await doctorCli({
+                defaultInstance: "local",
+                instances: {
+                    local: {
+                        ...staging,
+                        target: "compose",
+                        projectDirectory: join(tmpdir(), "canary-project"),
+                        projectName: "canary-project",
+                        ...instance,
+                    },
+                },
+            });
+            tools.installed = installed;
+            tools.reply = (args) => (args[0] === "ps" ? ps : "canary-version");
+            const { checks } = (await cli.json(status === "fail" ? 1 : 0))
+                .instances[0];
+            expect(
+                checks.filter((check: DoctorCheck) => check.name === name),
+            ).toEqual([{ name, status, message }]);
+        },
+    );
+
+    const slices = (ready: boolean) =>
+        JSON.stringify({
+            items: [
+                {
+                    metadata: { name: "canary-service" },
+                    endpoints: [{ conditions: { ready } }],
+                },
+            ],
+        });
+
+    it.each([
+        {
+            name: "kubectl",
+            status: "fail",
+            message: "kubectl was not found on PATH.",
+            kubectl: "missing-kubectl",
+        },
+        { name: "kubectl", status: "pass", message: omitted },
+        {
+            name: "service endpoints",
+            status: "pass",
+            message: "all services have ready addresses",
+            endpoints: slices(true),
+        },
+        {
+            name: "service endpoints",
+            status: "fail",
+            message: omitted,
+            endpoints: slices(false),
+        },
+        {
+            name: "service endpoints",
+            status: "warn",
+            message: "endpoints could not be parsed.",
+            endpoints: "canary-output",
+        },
+    ])(
+        "reports the Kubernetes check $name ($status) as: $message",
+        async ({
+            name,
+            status,
+            message,
+            kubectl = "config.json",
+            endpoints = slices(true),
+        }) => {
+            const cli = await doctorCli({
+                defaultInstance: "cluster",
+                instances: {
+                    cluster: {
+                        ...staging,
+                        target: "kubernetes",
+                        context: "canary-context",
+                        namespace: "canary-namespace",
+                        workloads: { backend: "deployment/canary-workload" },
+                    },
+                },
+            });
+            // The resolver only needs an existing file.
+            cli.context.env.EUDIPLO_KUBECTL = join(cli.context.cwd, kubectl);
+            tools.reply = (args) => {
+                if (args[0] === "auth") return "yes\n";
+                if (args[1] === "endpointslices") return endpoints;
+                return JSON.stringify({
+                    spec: { replicas: 1 },
+                    status: { readyReplicas: 1 },
+                });
+            };
+            const { checks } = (await cli.json(status === "fail" ? 1 : 0))
+                .instances[0];
+            expect(
+                checks.filter((check: DoctorCheck) => check.name === name),
+            ).toEqual([{ name, status, message }]);
+        },
+    );
+
+    // Scripts select checks by name, so these names are a documented contract.
+    it.each([
+        {
+            target: "compose" as const,
+            settings: {
+                projectDirectory: join(tmpdir(), "canary-project"),
+                projectName: "canary-project",
+                composeFiles: ["canary-one.yml", "canary-two.yml"],
+            },
+            names: [
+                "container runtime",
+                "compose provider",
+                "service containers",
+                "config folder owner",
+                "compose file",
+                "compose file",
+            ],
+        },
+        {
+            target: "kubernetes" as const,
+            settings: {
+                context: "canary-context",
+                namespace: "canary-namespace",
+                workloads: {
+                    backend: "deployment/canary-backend",
+                    client: "deployment/canary-client",
+                },
+            },
+            names: [
+                "kubectl",
+                "cluster scope",
+                "namespace",
+                "permissions",
+                "permissions",
+                "permissions",
+                "permissions",
+                "workload",
+                "workload",
+                "pods",
+                "service endpoints",
+            ],
+        },
+    ])(
+        "keeps the documented $target check names",
+        async ({ target, settings, names }) => {
+            const cli = await doctorCli({
+                defaultInstance: "local",
+                instances: { local: { ...staging, target, ...settings } },
+            });
+            cli.context.env.EUDIPLO_KUBECTL =
+                cli.context.env.EUDIPLO_CLI_CONFIG;
+            tools.installed = ["docker"];
+            tools.reply = (args) => (args[0] === "auth" ? "yes" : "");
+            const { checks } = (await cli.json(0)).instances[0];
+            expect(
+                checks.slice(8).map(({ name }: DoctorCheck) => name),
+            ).toEqual(names);
+        },
+    );
+
+    it.each([
+        {
+            reason: "no container runtime and no Compose files",
+            target: "compose" as const,
+            code: 0,
+            kubectl: "config.json",
+            names: ["container runtime", "config folder owner"],
+        },
+        {
+            reason: "no kubectl",
+            target: "kubernetes" as const,
+            code: 1,
+            kubectl: "missing-kubectl",
+            names: ["kubectl"],
+        },
+        {
+            reason: "an unreadable namespace",
+            target: "kubernetes" as const,
+            code: 1,
+            kubectl: "config.json",
+            names: ["kubectl", "cluster scope", "namespace"],
+        },
+    ])(
+        "leaves out the checks that cannot run with $reason",
+        async ({ target, code, kubectl, names }) => {
+            const cli = await doctorCli({
+                defaultInstance: "local",
+                instances: {
+                    local: {
+                        ...staging,
+                        target,
+                        ...(target === "kubernetes" && {
+                            context: "canary-context",
+                            namespace: "canary-namespace",
+                            workloads: {
+                                backend: "deployment/canary-workload",
+                            },
+                        }),
+                    },
+                },
+            });
+            cli.context.env.EUDIPLO_KUBECTL = join(cli.context.cwd, kubectl);
+            tools.installed = [];
+            tools.reply = () => undefined;
+            const { checks } = (await cli.json(code)).instances[0];
+            expect(
+                checks.slice(8).map(({ name }: DoctorCheck) => name),
+            ).toEqual(names);
+        },
+    );
 
     it("uses Object.keys order for --all even with numeric instance names", async () => {
         // A literal file preserves the order that JSON.stringify would normalize.
@@ -648,7 +977,9 @@ FAIL client connectivity: ${proxyUrl}/ could not be reached: canary-client
         const result = await run("--all", "--format", "json");
         expect(result.code).toBe(1);
         expect(result.stdout).toBe("");
-        expect(result.stderr).toContain("staging");
+        expect(result.stderr).toBe(
+            "Could not run diagnostics for staging. Run it with --format text for details.\n",
+        );
         expect(result.stderr).not.toContain("canary");
         expect(fetch).toHaveBeenCalledTimes(2);
     });

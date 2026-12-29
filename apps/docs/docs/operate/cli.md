@@ -405,12 +405,46 @@ The first command exits with code 1 because `--strict` counts warnings.
 }
 ```
 
-Use `status` and the counts in `summary` for decisions. The `message` is for
-people. JSON shows URL origins and fixed endpoint labels. Requests still use
-the configured paths. JSON omits those paths, user info, queries, fragments,
-raw exceptions, local paths and tool output. Kubernetes permission checks
-identify the verb and resource (for example, `get pods/log`) without the
-namespace. Use text locally for detailed driver messages.
+Use `status` and the counts in `summary` for decisions. Select a check by its
+`name`, which stays the same within a major version. The `message` is for people
+and can change in any release. A minor release can add checks and fields, so
+ignore those you do not know.
+
+Every instance reports the eight checks of the example. The driver adds its own:
+
+| Target | Driver checks |
+| --- | --- |
+| Compose | `container runtime`, `compose provider`, `service containers`, `config folder owner`, `compose file` |
+| Kubernetes | `kubectl`, `cluster scope`, `namespace`, `permissions`, `workload`, `pods`, `service endpoints` |
+
+A name can occur more than once: `compose file` for each file, `permissions` for
+each permission and `workload` for each workload. Look at all entries with that
+name instead of indexing by it.
+
+A driver check can also be missing. Without a container runtime, Compose leaves
+out `compose provider` and `service containers`; the missing runtime is only a
+`warn`. An instance without registered Compose files, for example one added with
+`instance add --target compose`, has no `compose file` check. Kubernetes stops at
+the first failure of `kubectl`, `cluster scope` or `namespace`. Do not read a
+missing check as passed.
+
+JSON messages leave out details of the deployment:
+
+- URLs show the origin and a fixed endpoint label. Requests still use the
+  configured paths, but JSON omits those paths, user info, queries and fragments.
+- The KMS check counts the providers, for example `1/2 provider(s) unhealthy`,
+  without their IDs, types and latencies.
+- The TLS check omits the certificate issuer.
+- The version check shows the backend version as `major.minor.patch`, or
+  `(unknown)`.
+- Kubernetes permission checks identify the verb and resource (for example,
+  `get pods/log`) without the namespace.
+- Raw exceptions, local paths and tool output are omitted. Most Compose and
+  Kubernetes checks read `Driver details omitted.`, because their messages can
+  contain such details or names from the deployment.
+
+Use text locally to see these details, for example which KMS provider or
+workload failed. Text masks URL user info too.
 
 Both formats exit with code 1 for any `fail`, or any `warn` with `--strict`.
 Otherwise the exit code is 0. A `skip` never fails. The JSON field `failed`

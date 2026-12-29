@@ -8,13 +8,13 @@ import {
     runDoctor,
     summarizeChecks,
 } from "../../services/diagnostics.js";
+import { toReportCheck } from "../../services/driver-check.js";
 import { resolveInstance } from "../../services/instance-selection.js";
 import type {
     CliConfig,
     CommandContext,
     DoctorCheck,
     DoctorContext,
-    DriverCheck,
     ParsedArgs,
 } from "../../types.js";
 
@@ -52,8 +52,9 @@ export async function runDoctorCommand(
             options,
         ).catch((error) => {
             if (json) {
+                // No `cause`: the original error can hold deployment details.
                 throw new Error(
-                    `Could not run diagnostics for ${instanceName}.`,
+                    `Could not run diagnostics for ${instanceName}. Run it with --format text for details.`,
                 );
             }
             throw error;
@@ -97,28 +98,7 @@ async function runDiagnostics(
     return runDoctor(
         instance,
         context,
-        context.redactDetails ? checks.map(driverReportCheck) : checks,
+        context.redactDetails ? checks.map(toReportCheck) : checks,
         options,
     );
-}
-
-// Driver messages can quote arbitrary tool output (even on success), paths
-// and environment values. Only pass through messages built by the CLI.
-function driverReportCheck({
-    name,
-    status,
-    message,
-    reportMessage,
-}: DriverCheck): DoctorCheck {
-    const safe =
-        (name === "container runtime" && status === "warn") ||
-        (name === "service containers" &&
-            (status === "pass" || status === "skip")) ||
-        (name === "kubectl" && status === "fail") ||
-        (name === "service endpoints" && status === "pass");
-    return {
-        name,
-        status,
-        message: reportMessage ?? (safe ? message : "Driver details omitted."),
-    };
 }

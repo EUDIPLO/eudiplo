@@ -142,8 +142,13 @@ shows just the first check of an eight-check report.
 ```
 
 Each `summary` counts checks by `status`. Use these fields for automation.
+A check `name` can occur more than once, for example `workload` for each
+Kubernetes workload.
 JSON shows URL origins and fixed endpoint labels. It omits configured paths,
-user info, queries, fragments, raw errors, tool output and local paths.
+user info, queries, fragments, raw errors, tool output, local paths, KMS
+provider details and the certificate issuer. Most driver checks
+read `Driver details omitted.`, because their messages can contain such details. Use text locally to see them;
+it masks only URL user info.
 Kubernetes permission checks identify the verb and resource without the namespace.
 
 A completed run prints the report and exits with code 1 if any check fails

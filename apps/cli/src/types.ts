@@ -59,7 +59,7 @@ export interface DoctorContext extends CommandContext {
 }
 
 export interface DriverCheck extends DoctorCheck {
-    /** A public message built from fixed labels, without tool or configuration data. */
+    /** Shown in the JSON report instead of `message`: fixed text and counts, without tool or configuration data. */
     reportMessage?: string;
 }
 
@@ -67,7 +67,7 @@ export interface DeploymentDriver {
     target: DeploymentTarget;
     diagnostics(
         instance: InstanceConfig,
-        context: DoctorContext,
+        context: CommandContext,
     ): Promise<DriverCheck[]>;
     up?(options: DriverCommandOptions): Promise<number>;
     down?(options: DriverCommandOptions): Promise<number>;

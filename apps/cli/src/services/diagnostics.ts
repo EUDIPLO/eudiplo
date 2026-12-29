@@ -109,13 +109,10 @@ const tlsCertificateCheck: DoctorCheckDefinition = {
     id: "tls-certificate",
     run: ({ baseUrl, now, readCertificate, context }) =>
         requireBaseUrl("TLS certificate", baseUrl, (url) =>
-            checkTlsCertificate(
-                url,
-                now,
-                readCertificate,
-                undefined,
-                context.redactDetails,
-            ),
+            checkTlsCertificate(url, now, {
+                read: readCertificate,
+                redactDetails: context.redactDetails,
+            }),
         ),
 };
 
