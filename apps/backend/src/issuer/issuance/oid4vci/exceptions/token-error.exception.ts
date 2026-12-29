@@ -103,7 +103,8 @@ export function toOAuthHttpError(
 }
 
 /**
- * RFC 6749 Section 5.2 and OID4VCI 1.0 Section 8.3.1.2: `error_description` MUST only contain %x20-21 / %x23-5B / %x5D-7E.
+ * RFC 6749 Section 5.2, RFC 6750 Section 3 and OID4VCI 1.0 Section 8.3.1.2:
+ * `error_description` MUST only contain %x20-21 / %x23-5B / %x5D-7E.
  */
 export function sanitizeErrorDescription(description: string): string {
     return description

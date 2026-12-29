@@ -17420,7 +17420,7 @@ export const DeferredTransactionDtoSchema = {
                 'string',
                 'null'
             ],
-            description: 'Error sent to the wallet for a failed transaction'
+            description: 'Why the transaction failed or was rejected. The wallet receives it as error_description, limited to the characters OpenID4VCI allows there'
         },
         createdAt: {
             type: 'string',
@@ -17555,7 +17555,7 @@ export const DeferredTransactionDetailDtoSchema = {
                 'string',
                 'null'
             ],
-            description: 'Error sent to the wallet for a failed transaction'
+            description: 'Why the transaction failed or was rejected. The wallet receives it as error_description, limited to the characters OpenID4VCI allows there'
         },
         createdAt: {
             type: 'string',

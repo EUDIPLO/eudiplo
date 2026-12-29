@@ -18,7 +18,10 @@ describe("toTokenErrorCode", () => {
         ["transaction_mismatch", "invalid_tx_code"],
         ["expired pre-authorized code", "invalid_grant"],
         ["pre_authorized_code_mismatch", "invalid_grant"],
-        ["unsupported_grant_type", "invalid_request"],
+        ["unsupported_grant_type", "unsupported_grant_type"],
+        ["unauthorized_client", "unauthorized_client"],
+        ["invalid_scope", "invalid_scope"],
+        ["server_error", "invalid_request"],
     ])("maps %s to %s", (input, expected) => {
         expect(toTokenErrorCode(input)).toBe(expected);
     });

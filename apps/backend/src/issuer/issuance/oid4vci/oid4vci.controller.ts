@@ -36,6 +36,7 @@ import { NotificationRequestDto } from "./dto/notification-request.dto.js";
 import {
     CredentialIssuerServerError,
     CredentialRequestException,
+    sanitizeErrorDescription,
 } from "./exceptions/index.js";
 import { NonceService } from "./nonce.service.js";
 import { Oid4vciService } from "./oid4vci.service.js";
@@ -329,6 +330,8 @@ export class Oid4vciController {
  * RFC 6750 Section 3 and RFC 9449 Section 7.1: 401 with the challenge of the
  * failure in `WWW-Authenticate`, so that a wallet can tell a refused DPoP
  * proof (`invalid_dpop_proof`) from a refused token (`invalid_token`).
+ * The library's descriptions can have several lines and quotes; both the body
+ * and the header get only the characters RFC 6750 Section 3 allows.
  * Returns undefined for other errors.
  */
 function toResourceAuthError(
@@ -338,10 +341,20 @@ function toResourceAuthError(
     if (!(err instanceof Oauth2ResourceUnauthorizedError)) return undefined;
     // The challenge of the failure; a request without a usable
     // Authorization header has only the accepted schemes.
-    const failed = err.wwwAuthenticateHeaders.find(
-        (challenge) => challenge.error,
+    const challenges = err.wwwAuthenticateHeaders.map((challenge) => ({
+        ...challenge,
+        error_description:
+            sanitizeErrorDescription(challenge.error_description ?? "") ||
+            undefined,
+    }));
+    const failed = challenges.find((challenge) => challenge.error);
+    res.setHeader(
+        "WWW-Authenticate",
+        new Oauth2ResourceUnauthorizedError(
+            undefined,
+            challenges,
+        ).toHeaderValue(),
     );
-    res.setHeader("WWW-Authenticate", err.toHeaderValue());
     return new HttpException(
         {
             error: failed?.error ?? "invalid_token",

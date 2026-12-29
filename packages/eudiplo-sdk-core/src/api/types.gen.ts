@@ -8181,7 +8181,7 @@ export type DeferredTransactionDto = {
      */
     decidedBy?: string | null;
     /**
-     * Error sent to the wallet for a failed transaction
+     * Why the transaction failed or was rejected. The wallet receives it as error_description, limited to the characters OpenID4VCI allows there
      */
     errorMessage?: string | null;
     createdAt: string;
@@ -8234,7 +8234,7 @@ export type DeferredTransactionDetailDto = {
      */
     decidedBy?: string | null;
     /**
-     * Error sent to the wallet for a failed transaction
+     * Why the transaction failed or was rejected. The wallet receives it as error_description, limited to the characters OpenID4VCI allows there
      */
     errorMessage?: string | null;
     createdAt: string;

@@ -411,16 +411,40 @@ describe("Built-in authorization server token endpoint", () => {
             );
         });
 
-        it("maps an unsupported grant type to invalid_request", async () => {
+        it("answers an unsupported grant type with unsupported_grant_type", async () => {
             expect(await token({ grant_type: "password" })).toEqual(
                 tokenError(
-                    "invalid_request",
+                    "unsupported_grant_type",
                     "The grant type is not supported",
                 ),
             );
         });
 
-        it("rejects a malformed DPoP header as invalid_request", async () => {
+        it.each([
+            ["not a JWT", { "oauth-client-attestation": "not-a-jwt" }],
+            [
+                "a proof of possession alone",
+                { "oauth-client-attestation-pop": "a.b.c" },
+            ],
+        ])(
+            "rejects client attestation headers with %s as 401 invalid_client, like a rejected attestation",
+            async (_case, headers) => {
+                expect(
+                    await token(
+                        { grant_type: "authorization_code", code: "code-1" },
+                        headers,
+                    ),
+                ).toMatchObject({
+                    status: 401,
+                    body: { error: "invalid_client" },
+                });
+                expect(
+                    h.sessions.getByAuthorizationCode,
+                ).not.toHaveBeenCalled();
+            },
+        );
+
+        it("rejects a malformed DPoP header with invalid_dpop_proof", async () => {
             expect(
                 await token(
                     { grant_type: "authorization_code", code: "code-1" },
@@ -428,7 +452,7 @@ describe("Built-in authorization server token endpoint", () => {
                 ),
             ).toEqual(
                 tokenError(
-                    "invalid_request",
+                    "invalid_dpop_proof",
                     "Request contains a 'DPoP' header, but the value is not a valid DPoP jwt",
                 ),
             );

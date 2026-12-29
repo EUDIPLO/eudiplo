@@ -945,7 +945,7 @@ describe("Issuance - Deferred Credential Flow", () => {
             credentialResponse.credentialResponse.transaction_id!;
 
         // Fail the deferred transaction
-        const errorMessage = "KYC verification failed";
+        const errorMessage = 'KYC "address"\nverification failed';
         await request(app.getHttpServer())
             .post(`/issuer/deferred/${transactionId}/fail`)
             .trustLocalhost()
@@ -956,7 +956,8 @@ describe("Issuance - Deferred Credential Flow", () => {
             .expect(200);
 
         // OID4VCI 1.0 Section 9.3: the issuer can no longer issue the
-        // credential, so the poll is denied with the error message.
+        // credential, so the poll is denied with the error message, limited
+        // to the characters error_description may contain.
         const result = await retrieveDeferredCredential(
             app,
             issuerMetadata,
@@ -966,8 +967,16 @@ describe("Issuance - Deferred Credential Flow", () => {
         expect(result.statusCode).toBe(400);
         expect(result.body).toEqual({
             error: "credential_request_denied",
-            error_description: errorMessage,
+            error_description: "KYC address verification failed",
         });
+
+        // The management API keeps the text as it was sent.
+        const stored = await request(app.getHttpServer())
+            .get(`/issuer/deferred/${transactionId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(stored.body.errorMessage).toBe(errorMessage);
     });
 
     test("deferred: a client limited to other credential configurations, or to none, neither completes nor fails the transaction", async () => {

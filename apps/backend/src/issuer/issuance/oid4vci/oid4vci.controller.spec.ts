@@ -112,6 +112,26 @@ describe("Oid4vciController credential endpoint errors", () => {
         },
     );
 
+    it("limits the description to the characters RFC 6750 allows, in the body and the header", async () => {
+        const error = await requestCredential(
+            new Oauth2ResourceUnauthorizedError("refused", {
+                scheme: "DPoP",
+                error: "invalid_token",
+                error_description:
+                    'Invalid "payload"\n\t- C:\\exp \u2013 expected number',
+                additionalPayload: { algs: "ES256" },
+            }),
+        );
+        expect((error as HttpException).getResponse()).toEqual({
+            error: "invalid_token",
+            error_description: "Invalid payload - C: exp expected number",
+        });
+        expect(setHeader).toHaveBeenCalledWith(
+            "WWW-Authenticate",
+            'DPoP error="invalid_token", error_description="Invalid payload - C: exp expected number", algs="ES256"',
+        );
+    });
+
     it("answers a request without a token with 401 invalid_token and the accepted schemes", async () => {
         const error = await requestCredential(
             new Oauth2ResourceUnauthorizedError("No 'Authorization' header", [
@@ -123,8 +143,22 @@ describe("Oid4vciController credential endpoint errors", () => {
         expect((error as HttpException).getResponse()).toMatchObject({
             error: "invalid_token",
         });
-        expect(setHeader.mock.calls[0][1]).toContain("DPoP");
-        expect(setHeader.mock.calls[0][1]).toContain("Bearer");
+        expect(setHeader.mock.calls[0][1]).toBe("DPoP, Bearer");
+    });
+
+    it("leaves a description without an allowed character out of the header", async () => {
+        const error = await requestCredential(
+            new Oauth2ResourceUnauthorizedError("refused", {
+                scheme: "DPoP",
+                error: "invalid_token",
+                error_description: "\u5ba1\u6838",
+            }),
+        );
+        expect((error as HttpException).getResponse()).toEqual({
+            error: "invalid_token",
+            error_description: "The request has no valid access token",
+        });
+        expect(setHeader.mock.calls[0][1]).toBe('DPoP error="invalid_token"');
     });
 
     it("passes a server error through", async () => {

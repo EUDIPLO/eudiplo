@@ -247,7 +247,8 @@ export class DeferredTransactionDto {
     decidedBy?: string | null;
 
     @ApiPropertyOptional({
-        description: "Error sent to the wallet for a failed transaction",
+        description:
+            "Why the transaction failed or was rejected. The wallet receives it as error_description, limited to the characters OpenID4VCI allows there",
         nullable: true,
     })
     errorMessage?: string | null;
