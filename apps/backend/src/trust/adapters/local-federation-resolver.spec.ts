@@ -503,6 +503,10 @@ describe("LocalFederationResolver", () => {
 
         await expect(resolver.resolveEntity(request())).rejects.toMatchObject({
             failure: "unavailable",
+            // One line, with the reason of the request and not the library's
+            message: expect.stringMatching(
+                /^could not fetch federation statements for \S+: (?!Could not fetch).+$/,
+            ),
         });
     });
 
@@ -598,6 +602,9 @@ describe("LocalFederationResolver", () => {
 
         await expect(resolver.resolveEntity(request())).rejects.toMatchObject({
             failure: "untrusted",
+            message: expect.stringMatching(
+                /^no valid trust chain from \S+ to a configured trust anchor: (?!Could not fetch).+$/,
+            ),
         });
     });
 

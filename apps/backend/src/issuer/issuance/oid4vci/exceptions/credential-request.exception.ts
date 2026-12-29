@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus } from "@nestjs/common";
+import { sanitizeErrorDescription } from "./token-error.exception.js";
 
 /**
  * OID4VCI Credential Request Error Codes as defined in:
@@ -46,8 +47,11 @@ export class CredentialRequestException extends HttpException {
         } = {
             error,
         };
-        if (errorDescription) {
-            response.error_description = errorDescription;
+        const sanitized = errorDescription
+            ? sanitizeErrorDescription(errorDescription)
+            : undefined;
+        if (sanitized) {
+            response.error_description = sanitized;
         }
         super(response, HttpStatus.BAD_REQUEST, options);
         // Nest would name the class instead, and the logs with it.

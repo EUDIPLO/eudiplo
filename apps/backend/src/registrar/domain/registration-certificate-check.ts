@@ -1,7 +1,4 @@
-import {
-    getAccessCertificateSubjectIdentifier,
-    parseAccessCertificate,
-} from "@owf/eudi-access-certificate";
+import { parseAccessCertificate } from "@owf/eudi-access-certificate";
 import { decodeJwt } from "jose";
 
 /**
@@ -14,7 +11,7 @@ import { decodeJwt } from "jose";
  *    certificate is given, the identifier the registration certificate names
  *    must be the access certificate subject's `organizationIdentifier` (legal
  *    person) or `serialNumber` (natural person), as
- *    `@owf/eudi-access-certificate` reads it. That identifier is
+ *    `@owf/eudi-access-certificate` parses it. That identifier is
  *    `intermediary.sub` when the relying party acts through an intermediary
  *    (which presents its own access certificate) and must then be present;
  *    otherwise `sub`. The v1.1.1 shapes `act.sub.id` and `sub.id` are read
@@ -234,9 +231,15 @@ function accessCertificateMismatch(
     let presented: string | undefined;
     try {
         // organizationIdentifier of a legal person, serialNumber of a natural
-        // person (ETSI TS 119 475 Tables 1 and 3, ETSI TS 119 411-8).
-        presented = getAccessCertificateSubjectIdentifier(
-            parseAccessCertificate(accessCertificate),
+        // person (ETSI TS 119 475 Tables 1 and 3, ETSI TS 119 411-8). Read
+        // here, as the library's getter throws when there is none, which is
+        // a mismatch and not an unreadable certificate.
+        const { subjectType, certificate } =
+            parseAccessCertificate(accessCertificate);
+        presented = (
+            subjectType === "natural"
+                ? certificate.subject.serialNumber
+                : certificate.subject.organizationIdentifier
         )?.trim();
     } catch (error) {
         const reason = error instanceof Error ? `: ${error.message}` : "";

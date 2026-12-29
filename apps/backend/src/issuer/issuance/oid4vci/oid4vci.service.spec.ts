@@ -1053,8 +1053,10 @@ describe("Oid4vciService credential request error mapping", () => {
             ),
         );
 
-        expect(protocolError(error)).toMatchObject({
+        // The description alone, not the JSON the library's message adds.
+        expect(protocolError(error)).toEqual({
             error: "invalid_credential_request",
+            error_description: "Unknown format",
         });
     });
 

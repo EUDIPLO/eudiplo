@@ -78,10 +78,10 @@ export class LocalFederationResolver implements FederationResolver {
         if (usable.length === 0) {
             if (
                 failures.length > 0 &&
-                failures.every((f) => f.cause instanceof FederationFetchFailed)
+                failures.every((f) => fetchFailure(f.cause) !== undefined)
             ) {
                 throw new FederationResolutionError(
-                    `could not fetch federation statements for ${request.entityId}: ${failures[0].reason}`,
+                    `could not fetch federation statements for ${request.entityId}: ${failureReason(failures[0])}`,
                     "unavailable",
                 );
             }
@@ -154,6 +154,20 @@ export class LocalFederationResolver implements FederationResolver {
     };
 }
 
+/**
+ * The failed request behind a resolution failure, if any. The library throws
+ * its own error for a failed request, with the one of the callback as cause.
+ */
+function fetchFailure(error: unknown): FederationFetchFailed | undefined {
+    if (error instanceof FederationFetchFailed) return error;
+    const cause = error instanceof Error ? error.cause : undefined;
+    return cause instanceof FederationFetchFailed ? cause : undefined;
+}
+
+function failureReason(failure: { reason: string; cause?: unknown }): string {
+    return fetchFailure(failure.cause)?.message ?? failure.reason;
+}
+
 function hasMetadataType(chain: TrustChain, types: string[] | undefined) {
     if (!types?.length) return true;
     const metadata = (chain.resolvedLeafMetadata ?? {}) as Record<
@@ -166,13 +180,13 @@ function hasMetadataType(chain: TrustChain, types: string[] | undefined) {
 function untrustedReason(
     request: FederationResolutionRequest,
     validChains: number,
-    failures: { entityIds: string[]; reason: string }[],
+    failures: { entityIds: string[]; reason: string; cause?: unknown }[],
 ): string {
     if (validChains > 0) {
         return `federation entity ${request.entityId} has no ${request.metadataTypes?.join(" or ")} metadata`;
     }
     if (failures.length > 0) {
-        return `no valid trust chain from ${request.entityId} to a configured trust anchor: ${failures[0].reason}`;
+        return `no valid trust chain from ${request.entityId} to a configured trust anchor: ${failureReason(failures[0])}`;
     }
     return `${request.entityId} does not chain to a configured trust anchor`;
 }
