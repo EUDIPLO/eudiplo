@@ -852,6 +852,29 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 );
             }
         });
+
+        test("describes a request that does not match the schema in the allowed characters", async () => {
+            const { issuerMetadata, accessToken, credentialConfigurationId } =
+                await prepare();
+            const wellFormed = "aGVhZA.Ym9keQ.c2ln";
+            const response = await request(app.getHttpServer())
+                .post(
+                    new URL(issuerMetadata.credentialIssuer.credential_endpoint)
+                        .pathname,
+                )
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${accessToken}`)
+                .send({
+                    credential_configuration_id: credentialConfigurationId,
+                    proofs: { jwt: [wellFormed], attestation: [wellFormed] },
+                });
+            expect(response.status).toBe(400);
+            expect(response.body.error).toBe("invalid_credential_request");
+            // OID4VCI 1.0 Section 8.3.1.2: no line breaks, quotes or backslashes
+            expect(response.body.error_description).toMatch(
+                /^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/,
+            );
+        });
     });
 
     test("rejects attestation proof without x5c when trust list validation is configured", async () => {
@@ -1440,6 +1463,28 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 proofs: { jwt: [proofJwt] },
             });
             expect(await unboundPayload(withProofs)).not.toHaveProperty("cnf");
+
+            // Also more of them than the published batch size allows.
+            const surplusProofs = await request(app.getHttpServer())
+                .post(
+                    new URL(issuerMetadata.credentialIssuer.credential_endpoint)
+                        .pathname,
+                )
+                .trustLocalhost()
+                .set(
+                    "Authorization",
+                    `Bearer ${accessTokenResponse.access_token}`,
+                )
+                .send({
+                    credential_configuration_id: configId,
+                    proofs: { jwt: Array(20).fill(proofJwt) },
+                });
+            expect(surplusProofs.status, surplusProofs.text).toBe(200);
+            expect(
+                await unboundPayload({
+                    credentialResponse: surplusProofs.body,
+                }),
+            ).not.toHaveProperty("cnf");
         } finally {
             await request(app.getHttpServer())
                 .delete(`/issuer/credentials/${configId}`)
@@ -1758,7 +1803,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
     test("rejects webhook claims with an unexpected claim", async () => {
         nock("http://localhost:8787")
             .post("/request", () => true)
-            .reply(200, { citizen: { town: "Köln", nickname: "Kölsche" } });
+            .reply(200, { citizen: { town: "Köln", nickname: "Jeck" } });
 
         const offerResponse = await createWebhookOffer("citizen");
         const errorResponse = await getCredentialErrorResponse(offerResponse);
@@ -1769,7 +1814,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 "/nickname: unexpected claim",
             ),
         });
-        expect(errorResponse?.error_description).not.toContain("Kölsche");
+        expect(errorResponse?.error_description).not.toContain("Jeck");
     });
 
     test("rejects webhook claims with an invalid nested claim", async () => {

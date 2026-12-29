@@ -32,7 +32,7 @@ describe("ValidationErrorFilter", () => {
         const { argumentsHost, status, json } = host();
 
         new ValidationErrorFilter().catch(
-            new ValidationError("Invalid request", [issue]),
+            new ValidationError("Invalid request", { issues: [issue] }),
             argumentsHost,
         );
 
@@ -49,14 +49,16 @@ describe("ValidationErrorFilter", () => {
         const { argumentsHost, status, json } = host();
 
         new ValidationErrorFilter().catch(
-            new JoseValidationError("Invalid JWT claims", [
-                {
-                    ...issue,
-                    code: "claim_value_mismatch",
-                    path: ["sub"],
-                    context: { expected: "session-1", actual: "other" },
-                } as never,
-            ]),
+            new JoseValidationError("Invalid JWT claims", {
+                issues: [
+                    {
+                        ...issue,
+                        code: "claim_value_mismatch",
+                        path: ["sub"],
+                        context: { expected: "session-1", actual: "other" },
+                    } as never,
+                ],
+            }),
             argumentsHost,
         );
 

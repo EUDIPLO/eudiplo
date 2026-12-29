@@ -30,4 +30,17 @@ describe("CredentialRequestException", () => {
                 .message,
         ).toBe("It has expired");
     });
+
+    it("limits the description to the allowed characters, but not its message", () => {
+        const description = 'bad "proof"\n\tline';
+        const error = new CredentialRequestException(
+            "invalid_proof",
+            description,
+        );
+        expect(error.getResponse()).toEqual({
+            error: "invalid_proof",
+            error_description: "bad proof line",
+        });
+        expect(error.message).toBe(description);
+    });
 });

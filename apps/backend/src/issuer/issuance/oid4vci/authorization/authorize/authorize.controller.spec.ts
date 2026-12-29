@@ -415,7 +415,7 @@ describe("Built-in authorization server token endpoint", () => {
             expect(await token({ grant_type: "password" })).toEqual(
                 tokenError(
                     "invalid_request",
-                    "The grant type 'password' is not supported",
+                    "The grant type is not supported",
                 ),
             );
         });

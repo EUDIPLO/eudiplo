@@ -101,6 +101,7 @@ import {
     toSessionPolicy,
     withSessionPolicy,
 } from "./application/resolve-session-issuance-policies.js";
+import { describeLibraryError } from "./authorization/domain/token-errors.js";
 import { resolveWalletAttestationPolicy } from "./authorization/domain/wallet-attestation-policy.js";
 import {
     type CredentialAccessTokenPayload,
@@ -817,7 +818,19 @@ export class Oid4vciService {
         try {
             parsedCredentialRequest =
                 await parsingIssuer.parseCredentialRequest({
-                    issuerMetadata,
+                    // The library refuses more proofs than batch_size before
+                    // it is known whether the configuration needs any; those
+                    // of one that needs none are ignored. The limit is
+                    // applied in ResolveCredentialProofs.
+                    issuerMetadata: {
+                        ...issuerMetadata,
+                        credentialIssuer: {
+                            ...issuerMetadata.credentialIssuer,
+                            batch_credential_issuance: {
+                                batch_size: Number.MAX_SAFE_INTEGER,
+                            },
+                        },
+                    },
                     contentType:
                         jweString === undefined
                             ? "application/json"
@@ -851,11 +864,12 @@ export class Oid4vciService {
                     `A key proof of type '${malformedProofType}' is not a signed compact JWT`,
                 );
             }
+            // The message of the library's error response also holds the
+            // response as JSON, so the wallet gets its description alone.
             throw new CredentialRequestException(
                 "invalid_credential_request",
-                err instanceof Error
-                    ? err.message
-                    : "The Credential Request is malformed or missing required parameters",
+                describeLibraryError(err) ??
+                    "The Credential Request is malformed or missing required parameters",
             );
         }
 
