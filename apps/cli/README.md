@@ -81,24 +81,11 @@ The CLI stores instance metadata in `~/.eudiplo/config.json` by default. Remove
 version offline. `eudiplo version [--format text|json]` also checks for
 updates. The default `--format text` includes an update hint when available.
 
-`eudiplo version --format json` writes one object to stdout.
-
-```json
-{
-  "name": "@eudiplo/cli",
-  "currentVersion": "10.1.0",
-  "latestVersion": "10.2.0",
-  "status": "update-available"
-}
-```
-
-`name` and `currentVersion` come from the installed package. The CLI compares
-major, minor and patch numerically. A newer, equal or older release gives
-`update-available`, `up-to-date` or `ahead`, respectively. JSON drops the
-optional GitHub `v` prefix and pre-release suffix (e.g. `v10.2.0-rc.1` becomes
-`10.2.0`). If the lookup fails or the version is unrecognized, including
-versions with `+build` metadata, `latestVersion` is `null` and `status` is
-`unavailable`. Both formats exit 0 even when the lookup fails.
+`eudiplo version --format json` writes one object with `name`,
+`currentVersion`, `latestVersion` and `status` to stdout. Both formats exit 0
+even when the lookup fails, so check `status` in scripts. The
+[CLI documentation](https://docs.eudiplo.com/operate/cli) describes
+the fields and the `status` values.
 
 ## List Instances
 

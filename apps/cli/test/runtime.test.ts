@@ -332,14 +332,25 @@ describe("EUDIPLO CLI", () => {
         {
             release: "an unrecognized tag",
             fetch: async () => Response.json({ tag_name: "main" }),
-            text: "latest main\nnewer than the latest published version\n",
+            text: 'latest unavailable: unrecognized version "main"\n',
+        },
+        {
+            release: "a tag with control characters",
+            fetch: async () =>
+                Response.json({ tag_name: "1.2.3\n\u001b[31mX" }),
+            text: 'latest unavailable: unrecognized version "1.2.3\\n\\u001b[31mX"\n',
+        },
+        {
+            release: "an older release",
+            fetch: async () => Response.json({ tag_name: "v0.0.0" }),
+            text: "latest 0.0.0\nnewer than the latest published version\n",
         },
         {
             release: "a failed lookup",
             fetch: async () => new Response(null, { status: 503 }),
             text: "latest unavailable: GitHub releases returned HTTP 503\n",
         },
-    ])("preserves version text for $release", async ({ fetch, text }) => {
+    ])("prints version text for $release", async ({ fetch, text }) => {
         const { context, output } = await createContext({
             fetch,
             installationMethod: "standalone",
@@ -434,6 +445,17 @@ describe("EUDIPLO CLI", () => {
             },
         );
 
+        it("ignores a pre-release suffix that is not strict SemVer", async () => {
+            expect(
+                await report("npm", async () =>
+                    Response.json({ version: "99.0.0-rc.01" }),
+                ),
+            ).toMatchObject({
+                latestVersion: "99.0.0",
+                status: "update-available",
+            });
+        });
+
         it.each([
             null,
             {},
@@ -445,8 +467,6 @@ describe("EUDIPLO CLI", () => {
             { version: "01.2.3" },
             { version: "1.2.9007199254740992" },
             { version: "1.2.3+CANARY" },
-            { version: "1.2.3-rc..1" },
-            { version: "1.2.3-rc.01" },
             { version: "1.2.3-rc.1\n" },
             { version: "1.2.3-https://user:CANARY@example.test" },
             { version: "1.2.3\n\u001b[31mCANARY" },

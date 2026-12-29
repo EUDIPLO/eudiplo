@@ -55,8 +55,9 @@ npx @eudiplo/cli --version    # one-off run without installing
 `eudiplo --version` and `eudiplo -v` print the installed CLI version offline.
 `eudiplo version [--format text|json]` also checks for a newer CLI. The
 default text output (`--format text`) shows how to update for the way the
-CLI was installed. If the lookup fails, it prints `latest unavailable: …`
-and still exits successfully.
+CLI was installed. If the lookup fails or the release version is unrecognized,
+the text output prints `latest unavailable: …`. The command still exits
+successfully.
 
 | Installation                     | Latest version from | Update hint                                                                            |
 | -------------------------------- | ------------------- | -------------------------------------------------------------------------------------- |
@@ -82,14 +83,14 @@ For scripts, `eudiplo version --format json` writes one object to stdout.
 | `update-available` | The published release is newer than the installed CLI. |
 | `up-to-date` | The two versions have the same major, minor and patch numbers. |
 | `ahead` | The installed CLI is newer than the published release. |
-| `unavailable` | The lookup failed, the installation method is unknown or the release version was unrecognized. `latestVersion` is `null`. |
+| `unavailable` | The lookup failed, the installation method is unknown, or the installed or release version was unrecognized. `latestVersion` is `null`. |
 
 When available, `latestVersion` is a `major.minor.patch` string. Each part
 must be a nonnegative JavaScript safe integer without leading zeros. GitHub
-tags may start with `v`. Both formats ignore a SemVer pre-release suffix
-when comparing versions. Text displays the suffix, while JSON reports
-`10.2.0` for `v10.2.0-rc.1`. JSON treats malformed versions and versions with
-`+build` metadata as unavailable.
+tags may start with `v`. Both formats ignore a pre-release suffix such as
+`-rc.1` when comparing versions. Text displays the suffix, while JSON reports
+`10.2.0` for `v10.2.0-rc.1`. Both formats treat any other version, for example
+`10.2` or one with `+build` metadata, as unavailable.
 
 Both formats exit 0 even if the lookup fails. Check `status` in scripts.
 An unsupported format exits 1 before any lookup. Version checks do not read
