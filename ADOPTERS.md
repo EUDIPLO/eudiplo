@@ -21,6 +21,7 @@ before they adopt it.
 | conet | Issuer and verifier | Evaluation | [conet](https://conet.de): research and evaluation of EUDI Wallet workflows for public and private organizations. |
 | eIDAS2.CLICK | Issuer and verifier | Evaluation | [eIDAS2.CLICK Playground](https://playground.eidas2.click/): an independent experimental and educational laboratory exploring the European Digital Identity Wallet ecosystem through practical use cases, including credential issuance and verification, digital onboarding, OpenID Connect authentication, age verification and payment authorisation. |
 | espuni | Verifier | Production | [Multi-tenant age verification as a service](https://www.espuni.com/) for online platforms subject to DSA Article 28, following the EU age verification blueprint. |
+| Freie Universität Berlin | Issuer and verifier | Pilot | Issuing [Student IDs](https://www.fu-berlin.de/campusleben/campus/2026/260928-eudi-wallet/index.html) as EAAs to students and verifying them in proximity and remote use cases. |
 | German EUDI Wallet Ecosystem | Issuer and verifier | Pilot | [EUDI Wallet Playground](https://playground.eudi-wallet.org/) for testing wallets of the German EUDI ecosystem and their interoperability. |
 | Open Elements | Issuer and verifier | Evaluation | [EUDI Wallet Examples](https://eudi.solutions/) for testing general EUDI features on concrete examples. |
 
