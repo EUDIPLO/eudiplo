@@ -405,7 +405,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.com/schemas/v7/PresentationConfigFile.schema.json",
+            "https://eudiplo.com/schemas/v8/PresentationConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });

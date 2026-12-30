@@ -36,7 +36,10 @@ function setup(
     result: Partial<CredentialVerificationResult> = {},
     request: Record<string, unknown> = {},
     credentialSets?: PresentationQuery["dcql_query"]["credential_sets"],
-    options: { allowUntrustedIssuers?: boolean } = {},
+    options: {
+        allowUntrustedIssuers?: boolean;
+        dropUnrequestedClaims?: boolean;
+    } = {},
 ) {
     const format: CredentialVerifierFormat = {
         format: "dc+sd-jwt",
@@ -77,6 +80,7 @@ function setup(
         // Most cases are about other checks; the requirement itself has its
         // own cases.
         allowUntrustedIssuers: options.allowUntrustedIssuers ?? true,
+        dropUnrequestedClaims: options.dropUnrequestedClaims,
         dcql_query: { credentials, credential_sets: credentialSets },
     };
     const run = (
@@ -117,6 +121,25 @@ describe("VerifyPresentationResponse", () => {
             }),
         );
     });
+
+    it.each([
+        [undefined, false],
+        [true, true],
+    ])(
+        "passes dropUnrequestedClaims %s to the format as %s",
+        async (dropUnrequestedClaims, expected) => {
+            const { run, format } = setup([{ id: "pid" }], {}, {}, undefined, {
+                dropUnrequestedClaims,
+            });
+
+            await run({ pid: ["vp"] });
+
+            expect(format.verify).toHaveBeenCalledWith(
+                "vp",
+                expect.objectContaining({ dropUnrequestedClaims: expected }),
+            );
+        },
+    );
 
     it("refuses a response for a session whose request was never fetched, before verifying anything", async () => {
         const { run, format } = setup([{ id: "pid" }]);

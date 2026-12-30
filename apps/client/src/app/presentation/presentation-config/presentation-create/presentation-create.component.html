@@ -274,6 +274,28 @@
                     </mat-hint>
                   </mat-form-field>
 
+                  <div class="setting-toggle">
+                    <mat-slide-toggle
+                      formControlName="dropUnrequestedClaims"
+                      aria-describedby="drop-unrequested-claims-hint"
+                    >
+                      Drop claims the query did not request
+                    </mat-slide-toggle>
+                    <p id="drop-unrequested-claims-hint" class="hint">
+                      A wallet can present more claims than requested; the presentation is accepted
+                      either way. Off by default: all presented claims are stored and sent to your
+                      webhook. On: only the requested ones are, so request every claim you use,
+                      including the subject claims of an OpenID Connect client. Raw tokens sent to a
+                      webhook are not changed.
+                      <a
+                        href="https://docs.eudiplo.com/presentation/dcql#drop-claims-that-were-not-requested"
+                        target="_blank"
+                        rel="noopener"
+                        >What is dropped (opens in a new tab)</a
+                      >
+                    </p>
+                  </div>
+
                   <mat-form-field>
                     <mat-label>Access Key Chain (optional)</mat-label>
                     <mat-select formControlName="accessKeyChainId">
@@ -720,6 +742,10 @@
                     <div>
                       <dt>Status checks</dt>
                       <dd>{{ selectedStatusCheckModeLabel }}</dd>
+                    </div>
+                    <div>
+                      <dt>Claims the query did not request</dt>
+                      <dd>{{ form.get('dropUnrequestedClaims')?.value ? 'Dropped' : 'Kept' }}</dd>
                     </div>
                     <div>
                       <dt>Signing key chain</dt>

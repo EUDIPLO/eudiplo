@@ -101,6 +101,25 @@ With `claim_sets`, a set counts only if all its claims are disclosed with accept
 }
 ```
 
+## Drop claims that were not requested
+
+A wallet can present more claims than the query requests. EUDIPLO accepts such a presentation and, by default, returns every presented claim. Set `"dropUnrequestedClaims": true` in the presentation configuration (**Drop claims the query did not request** in the Web Client) to keep only the requested ones in the session and in what your webhook receives. The presentation is still accepted, and the server log names the dropped claims without their values.
+
+| Credential query | What stays |
+| --- | --- |
+| With `claims` | The claims the paths select. `["address"]` keeps the whole object, `["address", "locality"]` only that member. |
+| With `claim_sets` | The claims of the first set the credential satisfies. |
+| Without `claims`, SD-JWT VC | The claims the issuer did not make selectively disclosable, which is what such a query requests. |
+| Without `claims`, mDOC | No data elements. |
+
+- An SD-JWT VC keeps `iss`, `iat`, `nbf`, `exp`, `vct`, `vct#integrity` and `aka_vcts` if it has them, since they describe the credential. An `iat` that the wallet disclosed by choice is dropped unless the query names it.
+- In a query with `claims`, a claim that the issuer always discloses is dropped too unless the query names it. Request every claim you use, including the [subject claims](openid-connect.md#stable-subject-and-top-level-claims) of an OpenID Connect client. When the presentation authorizes an issuance, attribute providers get only the requested claims too, and the [subject binding](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) compares only those.
+- A path with an array index, such as `["nationalities", 0]`, keeps the whole presented array: elements the wallet withheld leave no gap, so EUDIPLO cannot tell which element the index means.
+- A `rawToken` ([`includeRawTokensFor`](../reference/webhooks.md)) is the token as the wallet presented it and still contains every disclosed claim.
+- The setting also applies to [ISO 18013-7 requests](requests.md#iso-18013-7-annex-c). They ignore `claim_sets`, so every element listed in `claims` stays.
+
+With or without this setting, EUDIPLO rejects a response with a credential for an `id` that is not in the query, or with a credential of another type than requested. Of an mDOC response with several documents, it reads only the first and ignores the others.
+
 ## Alternative credentials
 
 `credential_sets` combines credential queries by `id`. Each entry has `options`, a list of alternatives; every option lists queries that must be presented together. A set is required unless it has `"required": false`. Without `credential_sets`, every query in `credentials` is required.

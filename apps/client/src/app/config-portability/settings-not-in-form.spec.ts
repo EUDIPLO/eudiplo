@@ -72,6 +72,7 @@ describe('settings not in the form', () => {
         'allowedOrigins',
         'allowUntrustedIssuers',
         'allowOverasking',
+        'dropUnrequestedClaims',
       ],
     ],
     [

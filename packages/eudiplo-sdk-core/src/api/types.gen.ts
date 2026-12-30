@@ -4091,6 +4091,10 @@ export type PresentationConfig = {
      */
     allowOverasking?: boolean;
     /**
+     * Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.
+     */
+    dropUnrequestedClaims?: boolean;
+    /**
      * Unique identifier for the VP request.
      */
     id: string;
@@ -4703,6 +4707,10 @@ export type PresentationConfigCreateDto = {
      * Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate's other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.
      */
     allowOverasking?: boolean;
+    /**
+     * Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.
+     */
+    dropUnrequestedClaims?: boolean;
 };
 
 export type PresentationConfigUpdateDto = {
@@ -5045,6 +5053,10 @@ export type PresentationConfigUpdateDto = {
      * Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate's other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.
      */
     allowOverasking?: boolean;
+    /**
+     * Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.
+     */
+    dropUnrequestedClaims?: boolean;
 };
 
 export type TrustListWalletSolution = {

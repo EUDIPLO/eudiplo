@@ -2994,6 +2994,7 @@ describe("PresentationConfig v1 to v2", () => {
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
             "presentation-config-v7-schema-domain",
+            "presentation-config-v8-drop-unrequested-claims",
         ]);
         expect(result.document.spec.registration_cert).toEqual({
             privacy_policy: privacy.privacy_policy,
@@ -3103,6 +3104,7 @@ describe("PresentationConfig v2 to v3", () => {
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
             "presentation-config-v7-schema-domain",
+            "presentation-config-v8-drop-unrequested-claims",
         ]);
         expect(result.document.$schema).toBe(
             schemaUrl("PresentationConfig"),
@@ -3175,6 +3177,7 @@ describe("PresentationConfig v3 to v4", () => {
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
             "presentation-config-v7-schema-domain",
+            "presentation-config-v8-drop-unrequested-claims",
         ]);
         expect(result.document.$schema).toBe(
             schemaUrl("PresentationConfig"),
@@ -3893,6 +3896,7 @@ describe("PresentationConfig v4 to v5", () => {
             "presentation-config-v5-registration-certificate",
             "presentation-config-v6-allow-untrusted-issuers",
             "presentation-config-v7-schema-domain",
+            "presentation-config-v8-drop-unrequested-claims",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registration_cert).toEqual({
@@ -4114,6 +4118,7 @@ describe("PresentationConfig v5 to v6", () => {
         expect(result.migrations).toEqual([
             "presentation-config-v6-allow-untrusted-issuers",
             "presentation-config-v7-schema-domain",
+            "presentation-config-v8-drop-unrequested-claims",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.$schema).toBe(schemaUrl("PresentationConfig"));
@@ -4197,6 +4202,41 @@ describe("PresentationConfig v5 to v6", () => {
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(document.spec);
         expect(result.document.spec).not.toHaveProperty("allowOverasking");
+    });
+
+    it("accepts dropUnrequestedClaims only from v8 on and upgrades a v7 document unchanged", () => {
+        const document = (version: number, extra = {}) =>
+            normalizeDocument({
+                $schema: schemaUrl("PresentationConfig", version),
+                spec: {
+                    id: "age",
+                    dcql_query: { credentials: [trusted] },
+                    ...extra,
+                },
+            });
+        const optIn = { dropUnrequestedClaims: true };
+        expect(validateConfigDocument(document(7, optIn))).not.toEqual([]);
+        expect(validateConfigDocument(document(8, optIn))).toEqual([]);
+
+        const v7 = document(7);
+        const upgraded = migrateDocument(v7, validateConfigDocument);
+        expect(upgraded.issues).toEqual([]);
+        expect(upgraded.document.spec).toEqual(v7.spec);
+        const again = migrateDocument(
+            upgraded.document,
+            validateConfigDocument,
+        );
+        expect(again.document).toEqual(upgraded.document);
+    });
+
+    it("reads a bare file with dropUnrequestedClaims as v8", () => {
+        expect(
+            bareFileVersion("PresentationConfig", {
+                id: "age",
+                allowOverasking: true,
+                dropUnrequestedClaims: false,
+            }),
+        ).toBe(8);
     });
 
     it("reads a bare file with allowOverasking as v6", () => {

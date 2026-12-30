@@ -14,7 +14,7 @@ Every portable resource is one JSON document:
 
 ```json
 {
-    "$schema": "https://eudiplo.com/schemas/v7/PresentationConfigFile.schema.json",
+    "$schema": "https://eudiplo.com/schemas/v8/PresentationConfigFile.schema.json",
     "metadata": { "generation": 3, "ownership": "file-managed" },
     "spec": { "id": "age-check" }
 }
@@ -44,7 +44,8 @@ tenant and presentation files with fields of a later version (below).
 documents it writes mean what the files meant to 10.x. A bare file with a
 field that only a later version has, which 10.x therefore refused, gets the
 first version with that field: a presentation file with
-`allowUntrustedIssuers` or `allowOverasking` becomes v6, and a trust list file with `website` or
+`allowUntrustedIssuers` or `allowOverasking` becomes v6 and one with
+`dropUnrequestedClaims` v8, and a trust list file with `website` or
 `phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` of 10.x
 writes it, v2, whose upgrade then stops at the v2 → v3 step with the
 required inputs of TrustList v3; one with `scheme` or `profile`, as the export
@@ -67,9 +68,10 @@ identifier: every version has exactly one URL, and the same path on another host
 is rejected.
 
 EUDIPLO 12.0 moved the URLs from eudiplo.dev, the project's former domain, to
-eudiplo.com. Each kind got a new version for this, the current one below, whose
-content is the same as that of the version before. All earlier versions keep
-`https://eudiplo.dev/schemas/…` and are still read.
+eudiplo.com. Each kind got a new version for this, whose content is the same as that
+of the version before: the current one below, except for `PresentationConfig`,
+where it was v7. All earlier versions keep `https://eudiplo.dev/schemas/…` and
+are still read.
 
 Older versions are migrated on import and by `eudiplo config upgrade`; a backend
 rejects versions newer than its own.
@@ -83,7 +85,7 @@ rejects versions newer than its own.
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 3               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 12              | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 14              |           |
-| `PresentationConfig` | `PresentationConfigFile`      | 7               |           |
+| `PresentationConfig` | `PresentationConfigFile`      | 8               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 3               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 4               |           |
 | `TrustList`          | `TrustListConfigFile`         | 4               |           |
@@ -172,6 +174,13 @@ query is refused on import (`REGISTRATION_CERTIFICATE_REFUSED`) until the file
 sets it. `eudiplo config upgrade` wraps a bare presentation file with
 `allowUntrustedIssuers` or `allowOverasking` as v6 (10.x read it as v5 and
 refused it). 10.x cannot read v6 files.
+
+**PresentationConfig v8** came with EUDIPLO 12.1. It adds the optional
+`dropUnrequestedClaims`
+([DCQL](../presentation/dcql.md#drop-claims-that-were-not-requested)). A v7
+file is a valid v8 file and is migrated unchanged; its results keep every
+presented claim. `eudiplo config upgrade` wraps a bare presentation file with
+the field as v8. 12.0 cannot read v8 files.
 
 **IssuanceConfig v4** came with EUDIPLO 10.0. It adds the optional
 `walletAttestationStatusCheckMode` (`strict`, `best_effort` or `disabled`) to the

@@ -782,6 +782,23 @@ describe('SessionManagementShowComponent', () => {
     expect(fixture.nativeElement.querySelector('.result-credentials')).toBeNull();
   });
 
+  it('does not claim that the wallet disclosed nothing when the result has no claims', () => {
+    component.session = {
+      ...presentation,
+      status: 'completed',
+      createdAt: '2026-10-16T07:04:22.000Z',
+      updatedAt: '2026-10-16T07:04:29.000Z',
+      notifications: [],
+      // An mdoc query without claims whose configuration drops unrequested claims.
+      credentials: [{ id: 'mdl', values: [{}] }],
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    const card: HTMLElement = fixture.nativeElement.querySelector('.presented-card');
+    expect(card.textContent).toContain('The result contains no claims.');
+    expect(card.textContent).not.toContain('disclosed');
+  });
+
   it('labels an OpenID4VP mdoc with the docType from the outcome', () => {
     component.session = {
       ...presentation,

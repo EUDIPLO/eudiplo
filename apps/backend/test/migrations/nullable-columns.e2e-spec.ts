@@ -26,6 +26,7 @@ import { AddSessionLastIssuanceError1790100000000 } from "../../src/database/mig
 import { AddDeferredClaimsValidUntil1790200000000 } from "../../src/database/migrations/1790200000000-AddDeferredClaimsValidUntil.js";
 import { AddSessionRequestedConfigurationIds1790300000000 } from "../../src/database/migrations/1790300000000-AddSessionRequestedConfigurationIds.js";
 import { AddCredentialTimeGranularity1790600000000 } from "../../src/database/migrations/1790600000000-AddCredentialTimeGranularity.js";
+import { AddDropUnrequestedClaimsToPresentationConfig1790700000000 } from "../../src/database/migrations/1790700000000-AddDropUnrequestedClaimsToPresentationConfig.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -216,6 +217,44 @@ describe("Migration tests: nullable-columns", () => {
         {
             table: "presentation_config",
             column: "allowOverasking",
+            entities: async () => {
+                const [
+                    { PresentationConfig },
+                    { WebhookEndpointEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../../src/verifier/presentations/entities/presentation-config.entity.js"
+                    ),
+                    import(
+                        "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                    import("../../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    PresentationConfig,
+                    WebhookEndpointEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "presentation_config" ("id", "tenantId", "dcql_query") VALUES ('pid', 't', '{"credentials":[]}')`,
+            ],
+            row: `"id" = 'pid'`,
+            defaultValue: { sqlite: 0, postgres: false },
+        },
+    );
+
+    describeNullableColumn(
+        "AddDropUnrequestedClaimsToPresentationConfig1790700000000",
+        new AddDropUnrequestedClaimsToPresentationConfig1790700000000(),
+        {
+            table: "presentation_config",
+            column: "dropUnrequestedClaims",
             entities: async () => {
                 const [
                     { PresentationConfig },

@@ -64,7 +64,7 @@ export const CONFIG_FORMATS = {
     PresentationConfig: {
         slug: "presentation-config",
         file: "PresentationConfigFile",
-        version: 7,
+        version: 8,
     },
     AttributeProvider: {
         slug: "attribute-provider",
@@ -303,7 +303,8 @@ function namesWalletInitiated(spec: Record<string, unknown>): boolean {
  * PresentationConfig v4 added, or with `registration_cert.purpose` or
  * `registration_cert.privacy_policy`, which PresentationConfig v5 added, or
  * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
- * v6 added (10.x read such a file as v5 and refused it), a credential
+ * v6 added (10.x read such a file as v5 and refused it), or with
+ * `dropUnrequestedClaims`, which PresentationConfig v8 added, a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
  * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
  * which CredentialConfig v7 added, `approval`, which CredentialConfig v8
@@ -370,6 +371,7 @@ export function bareFileVersion(
         return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     }
     if (kind === "PresentationConfig") {
+        if ("dropUnrequestedClaims" in spec) return 8;
         if ("allowUntrustedIssuers" in spec || "allowOverasking" in spec)
             return 6;
         const certificate = spec.registration_cert;
@@ -1691,6 +1693,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     trustListV1ToV2,
     trustListV2ToV3,
     ...schemaDomainSteps,
+    {
+        id: "presentation-config-v8-drop-unrequested-claims",
+        kind: "PresentationConfig",
+        from: 7,
+        to: 8,
+        // v8 only adds the optional `dropUnrequestedClaims`: a v7 spec is a
+        // valid v8 spec whose results keep every presented claim, as before.
+        migrate: (spec) => ({ spec }),
+    },
 ];
 export function schemaUrl(
     kind: ConfigResourceKind,

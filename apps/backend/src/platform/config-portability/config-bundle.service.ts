@@ -3107,6 +3107,8 @@ export class ConfigBundleService {
                     allowUntrustedIssuers:
                         entity.allowUntrustedIssuers || undefined,
                     allowOverasking: entity.allowOverasking || undefined,
+                    dropUnrequestedClaims:
+                        entity.dropUnrequestedClaims || undefined,
                 };
             case "AttributeProvider":
                 return {

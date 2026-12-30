@@ -22,6 +22,7 @@ import {
     isClaimSelectionSatisfied,
     mdocClaimName,
 } from "../domain/dcql-claim-policy.js";
+import { requestedMdocClaims } from "../domain/unrequested-claims.js";
 
 const REASON_BY_FAILURE_TYPE: Record<VerificationFailureType, string> = {
     signature_invalid: "mDOC signature is invalid",
@@ -83,13 +84,33 @@ export class MdocCredentialVerifierFormat implements CredentialVerifierFormat {
         );
         return {
             verified: true,
-            claims: result.claims,
+            claims: this.returnedClaims(result, context.claims, context),
             docType: result.docType,
             credentialType: result.docType,
             provenance: result.provenance,
             missingClaims: claimCheck.missing,
             mismatchedClaims: claimCheck.mismatched,
         };
+    }
+
+    /** The claims for the relying party, see `dropUnrequestedClaims`. */
+    private returnedClaims(
+        result: MdocVerificationResult,
+        selectedClaims: DcqlClaimQuery[] | undefined,
+        context: CredentialVerificationContext,
+    ): Record<string, unknown> {
+        if (!context.dropUnrequestedClaims) return result.claims;
+        const { claims, dropped } = requestedMdocClaims(
+            result.claims,
+            selectedClaims,
+        );
+        if (dropped.length > 0) {
+            this.logger.info(
+                { credentialId: context.credentialId, droppedClaims: dropped },
+                "Dropped claims the DCQL query did not request",
+            );
+        }
+        return claims;
     }
 
     /**
@@ -140,7 +161,11 @@ export class MdocCredentialVerifierFormat implements CredentialVerifierFormat {
             if (isClaimSelectionSatisfied(claimCheck)) {
                 return {
                     verified: true,
-                    claims: result.claims,
+                    claims: this.returnedClaims(
+                        result,
+                        selectedClaims,
+                        context,
+                    ),
                     docType: result.docType,
                     credentialType: result.docType,
                     provenance: result.provenance,

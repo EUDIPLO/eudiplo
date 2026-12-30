@@ -268,6 +268,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
       ]),
       allowUntrustedIssuers: new FormControl<boolean>(false, { nonNullable: true }),
       allowOverasking: new FormControl<boolean>(false, { nonNullable: true }),
+      dropUnrequestedClaims: new FormControl<boolean>(false, { nonNullable: true }),
       lifeTime: new FormControl(300, [Validators.required, Validators.min(1)]),
       statusCheckMode: new FormControl<'strict' | 'best_effort' | 'disabled'>('strict'),
       registrationCertJwt: new FormControl(undefined),
@@ -354,6 +355,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
           }
           formData.allowUntrustedIssuers = formData.allowUntrustedIssuers === true;
           formData.allowOverasking = formData.allowOverasking === true;
+          formData.dropUnrequestedClaims = formData.dropUnrequestedClaims === true;
           if (formData.dcql_query && typeof formData.dcql_query === 'object') {
             formData.dcql_query = JSON.stringify(formData.dcql_query, null, 2);
           }
@@ -980,6 +982,10 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
     if (forExport && !formValue.allowOverasking) {
       formValue.allowOverasking = undefined;
     }
+    formValue.dropUnrequestedClaims = formValue.dropUnrequestedClaims === true;
+    if (forExport && !formValue.dropUnrequestedClaims) {
+      formValue.dropUnrequestedClaims = undefined;
+    }
 
     const allowedOrigins = parseAllowedOrigins(formValue.allowedOrigins);
     // null clears the list on update; exports leave an empty list out
@@ -1056,7 +1062,8 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
       value.lifeTime !== 300 ||
       value.statusCheckMode !== 'strict' ||
       value.allowUntrustedIssuers === true ||
-      value.allowOverasking === true
+      value.allowOverasking === true ||
+      value.dropUnrequestedClaims === true
     );
   }
 
@@ -1135,6 +1142,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
         webhookEndpointId: '',
         allowUntrustedIssuers: false,
         allowOverasking: false,
+        dropUnrequestedClaims: false,
       });
       this.loadRegistrationCertIntoForm(registrationCert);
       (formData.attached || []).forEach(() => this.addAttachment());

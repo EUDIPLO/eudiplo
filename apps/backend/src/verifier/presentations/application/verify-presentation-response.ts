@@ -47,6 +47,8 @@ export interface PresentationQuery {
     skewSeconds?: number;
     /** Accept credential queries without `trusted_authorities`. */
     allowUntrustedIssuers?: boolean | null;
+    /** Return only the claims the credential queries request. */
+    dropUnrequestedClaims?: boolean | null;
     dcql_query: {
         credentials: Array<
             DcqlCredentialQuery & {
@@ -287,6 +289,9 @@ export class VerifyPresentationResponse {
                                         claimSets: hasClaimSets
                                             ? selections
                                             : undefined,
+                                        dropUnrequestedClaims:
+                                            query.dropUnrequestedClaims ===
+                                            true,
                                     }),
                         );
 

@@ -574,6 +574,42 @@ describe("single-resource configuration documents", () => {
         }
     });
 
+    it("exports dropUnrequestedClaims only when a presentation configuration opts in", async () => {
+        const repository = app
+            .get(DataSource)
+            .getRepository(PresentationConfig);
+        const [optedIn, without] = await repository.find({
+            where: { tenantId: "demo" },
+            order: { id: "ASC" },
+            take: 2,
+        });
+        const auth = await token(adminClientId("demo"), adminSecret);
+        await repository.update(
+            { tenantId: "demo", id: optedIn.id },
+            { dropUnrequestedClaims: true },
+        );
+        try {
+            const exported = await download(
+                auth,
+                "PresentationConfig",
+                optedIn.id,
+            ).expect(200);
+            expect(exported.body.spec.dropUnrequestedClaims).toBe(true);
+
+            const plain = await download(
+                auth,
+                "PresentationConfig",
+                without.id,
+            ).expect(200);
+            expect(plain.body.spec).not.toHaveProperty("dropUnrequestedClaims");
+        } finally {
+            await repository.update(
+                { tenantId: "demo", id: optedIn.id },
+                { dropUnrequestedClaims: false },
+            );
+        }
+    });
+
     it("exports the allowed origins of a presentation configuration", async () => {
         const repository = app
             .get(DataSource)

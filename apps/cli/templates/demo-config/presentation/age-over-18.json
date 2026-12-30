@@ -1,5 +1,5 @@
 {
-  "$schema": "https://eudiplo.com/schemas/v7/PresentationConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v8/PresentationConfigFile.schema.json",
   "metadata": {
     "generation": 1
   },

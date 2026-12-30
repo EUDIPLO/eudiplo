@@ -174,7 +174,7 @@ EUDIPLO sends a `POST` per presentation after the session reached its final stat
 | `type`             | Always `presentation.result`                                                                                                                      |
 | `status`           | `completed` or `failed`                                                                                                                           |
 | `outcome`          | Structured result with machine-readable `error` codes; see [Session outcome](session-outcome.md)                                                  |
-| `credentials`      | Only on success. OID4VP: one entry per DCQL credential `id` with the disclosed claims of each presentation in `values` (`cnf` and `status` removed). ISO 18013-7: `id`, `format`, `docType` and `claims` |
+| `credentials`      | Only on success. OID4VP: one entry per DCQL credential `id` with the disclosed claims of each presentation in `values` (`cnf` and `status` removed). ISO 18013-7: `id`, `format`, `docType` and `claims`. Only the requested claims if the configuration sets [`dropUnrequestedClaims`](../presentation/dcql.md#drop-claims-that-were-not-requested) |
 | `session`          | Session ID, as returned by `POST /api/verifier/offer`                                                                                             |
 | `reference`        | Your [reference](../concepts/sessions.md#your-own-reference) of the request; only present when set                                                |
 | `transaction_data` | The transaction data of the request, if it had any                                                                                               |

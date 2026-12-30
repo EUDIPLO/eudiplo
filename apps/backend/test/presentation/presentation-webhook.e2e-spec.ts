@@ -3,7 +3,7 @@ import {
     Openid4vpAuthorizationRequest,
     Openid4vpClient,
 } from "@openid4vc/openid4vp";
-import { CryptoKey } from "jose";
+import { CryptoKey, decodeJwt } from "jose";
 import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
@@ -19,6 +19,7 @@ import {
     createPresentationRequest,
     createTestFetch,
     encryptVpToken,
+    FIXTURE_TRUSTED_AUTHORITIES,
     PresentationTestContext,
     preparePresentation,
     registerEvents,
@@ -304,6 +305,57 @@ describe("Presentation - Webhook Integration", () => {
         expect(submitRes).toBeDefined();
         expect(submitRes.response.status).toBe(200);
         expect(nock.isDone()).toBe(true);
+    });
+
+    test("webhook gets only the requested claims with dropUnrequestedClaims, and the raw token unchanged", async () => {
+        await request(app.getHttpServer())
+            .post("/verifier/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                id: "pid-webhook-drop-extra",
+                dropUnrequestedClaims: true,
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid",
+                            format: "dc+sd-jwt",
+                            meta: {
+                                vct_values: [
+                                    "<TENANT_URL>/credentials-metadata/vct/pid",
+                                ],
+                            },
+                            claims: [{ path: ["birthdate"] }],
+                            trusted_authorities: FIXTURE_TRUSTED_AUTHORITIES,
+                        },
+                    ],
+                },
+            })
+            .expect(201);
+        let received: any;
+        nock("http://localhost:8787")
+            .post("/drop-extra", (body) => {
+                received = body;
+                return true;
+            })
+            .reply(200);
+
+        const { submitRes } = await submitPresentation({
+            requestId: "pid-webhook-drop-extra",
+            privateKey: privateIssuerKey,
+            issuerCert,
+            credentialId: "pid",
+            webhookUrl: "http://localhost:8787/drop-extra",
+            includeRawTokensFor: ["pid"],
+        });
+
+        expect(submitRes.response.status).toBe(200);
+        const [credential] = received.credentials;
+        expect(credential.values[0].birthdate).toBe("1990-01-01");
+        expect(credential.values[0]).not.toHaveProperty("address");
+        expect(decodeJwt(credential.rawToken.split("~")[0])).toHaveProperty(
+            "address",
+        );
     });
 
     test("declined presentation is reported to the webhook", async () => {

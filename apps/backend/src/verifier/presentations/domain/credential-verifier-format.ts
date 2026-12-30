@@ -60,6 +60,11 @@ export interface CredentialVerificationContext {
      * credential must satisfy one of them instead of all `claims`.
      */
     claimSets?: DcqlClaimQuery[][];
+    /**
+     * The presentation config's `dropUnrequestedClaims`: return only what
+     * `claims`, or the satisfied `claimSets` option, requests.
+     */
+    dropUnrequestedClaims?: boolean;
 }
 
 /** Why a credential failed signature, holder-binding or trust checks. */

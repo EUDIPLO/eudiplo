@@ -256,6 +256,57 @@ describe("Presentation - mDOC Credential", () => {
         expect(session.body.status).toBe("completed");
     });
 
+    test("drops mdoc elements that were not requested when the configuration opts in", async () => {
+        await request(app.getHttpServer())
+            .post("/verifier/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                id: "pid-mdoc-drop-extra",
+                dropUnrequestedClaims: true,
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid-mso-mdoc",
+                            format: "mso_mdoc",
+                            meta: {
+                                doctype_value: "eu.europa.ec.eudi.pid.1",
+                            },
+                            claims: [
+                                {
+                                    path: [
+                                        "eu.europa.ec.eudi.pid.1",
+                                        "family_name",
+                                    ],
+                                },
+                            ],
+                            trusted_authorities: FIXTURE_TRUSTED_AUTHORITIES,
+                        },
+                    ],
+                },
+            })
+            .expect(201);
+
+        const { res, submitRes } = await submitMdocPresentation({
+            requestId: "pid-mdoc-drop-extra",
+            privateKey: privateIssuerKey,
+            issuerCert,
+            credentialId: "pid-mso-mdoc",
+            disclosedElements: ["given_name", "family_name"],
+        });
+        expect(submitRes.response.status).toBe(200);
+
+        const session = await request(app.getHttpServer())
+            .get(`/session/${res.body.session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.status).toBe("completed");
+        expect(session.body.credentials[0].values).toEqual([
+            { family_name: "Last" },
+        ]);
+    });
+
     // RP_WS_SH_Encoding_011_UF of the RP conformance suite (#1955).
     test("rejects an mso mdoc whose base64url text holds characters outside the alphabet", async () => {
         const { res, submitRes } = await submitMdocPresentation({

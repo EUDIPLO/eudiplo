@@ -126,7 +126,7 @@ A failed check records the failure as a structured `outcome` on the session, wit
 
 ## Result
 
-On success, EUDIPLO completes the session in a single conditional update, so a second response for the same request is rejected. It stores the disclosed claims and a one-time `response_code`, then:
+On success, EUDIPLO completes the session in a single conditional update, so a second response for the same request is rejected. It stores the disclosed claims (only the requested ones if the configuration sets [`dropUnrequestedClaims`](../presentation/dcql.md#drop-claims-that-were-not-requested)) and a one-time `response_code`, then:
 
 - sends the [presentation webhook](../reference/webhooks.md#presentation-webhook), whose answer may replace the redirect URI;
 - answers the wallet with `redirect_uri` plus `response_code` if a redirect URI is set (from the request, the configuration or the webhook), so the user returns to your page on the same device.
