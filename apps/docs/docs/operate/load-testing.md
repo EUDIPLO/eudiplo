@@ -100,9 +100,10 @@ it. `EUDIPLO_IMAGE` selects the backend version. See
 
 These figures come from the scheduled `smoke`
 [run of 21 December 2026](https://github.com/EUDIPLO/eudiplo/actions/runs/50711792171)
-against a backend built from `main` between versions 11.2.0 and 11.3.0. It ran on
-a GitHub-hosted `ubuntu-latest` runner, with the backend limited to 2 CPUs and
-2 GiB of memory and PostgreSQL to 1 CPU and 1 GiB. k6 ran on the same machine.
+against a backend built from `main` between versions 11.2.0 and 11.3.0, with
+version 1.0.1 of the load-test suite. It ran on a GitHub-hosted `ubuntu-latest`
+runner, with the backend limited to 2 CPUs and 2 GiB of memory and PostgreSQL to
+1 CPU and 1 GiB. k6 ran on the same machine.
 
 | Scenario              | Stage               | Median (ms) | p95 (ms) |
 | --------------------- | ------------------- | ----------: | -------: |
