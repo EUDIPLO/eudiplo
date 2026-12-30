@@ -96,6 +96,44 @@ backend image and PostgreSQL with fixed CPU and memory limits, and runs against
 it. `EUDIPLO_IMAGE` selects the backend version. See
 [Run against the local stack](https://github.com/EUDIPLO/load-test#run-against-the-local-stack).
 
+## Reference figures
+
+These figures come from the scheduled `smoke`
+[run of 21 December 2026](https://github.com/EUDIPLO/eudiplo/actions/runs/50711792171)
+against a backend built from `main` between versions 11.2.0 and 11.3.0, with
+version 1.0.1 of the load-test suite. It ran on a GitHub-hosted `ubuntu-latest`
+runner, with the backend limited to 2 CPUs and 2 GiB of memory and PostgreSQL to
+1 CPU and 1 GiB. k6 ran on the same machine.
+
+| Scenario              | Stage               | Median (ms) | p95 (ms) |
+| --------------------- | ------------------- | ----------: | -------: |
+| `api-auth`            | `token`             |        63.3 |     66.7 |
+| `pre-auth-issuance`   | `credential`        |        51.8 |    110.8 |
+| `pre-auth-issuance`   | `nonce`             |         3.5 |      7.5 |
+| `pre-auth-issuance`   | `offer`             |        16.4 |     21.7 |
+| `pre-auth-issuance`   | `resolve_offer`     |         4.1 |      6.0 |
+| `pre-auth-issuance`   | `revoke`            |        19.5 |     26.2 |
+| `pre-auth-issuance`   | `token_exchange`    |        13.9 |     22.0 |
+| `oid4vp-presentation` | `vp_offer`          |        17.9 |     22.4 |
+| `oid4vp-presentation` | `vp_request_object` |         3.7 |      6.4 |
+| `oid4vp-presentation` | `vp_response`       |        22.7 |     41.8 |
+| `status-list`         | `aggregation`       |         2.9 |      4.4 |
+| `status-list`         | `status_list`       |         2.1 |      3.5 |
+| `mixed`               | `aggregation`       |         2.8 |      7.2 |
+| `mixed`               | `credential`        |        52.8 |     62.7 |
+| `mixed`               | `offer`             |        25.3 |     32.6 |
+| `mixed`               | `revoke`            |        42.3 |     42.3 |
+| `mixed`               | `status_list`       |         1.9 |      5.2 |
+| `mixed`               | `token_exchange`    |        23.5 |     31.8 |
+| `mixed`               | `token`             |        69.4 |     74.5 |
+| `mixed`               | `vp_offer`          |        29.6 |     33.9 |
+| `mixed`               | `vp_request_object` |         4.1 |      6.1 |
+| `mixed`               | `vp_response`       |        32.6 |     44.5 |
+
+They are a reference point, not a sizing guarantee: `smoke` sends 10 % of each
+scenario's rate for one minute, and hosted runners differ from run to run. The
+`mixed` run contained a single revocation, so its `revoke` figure is one request.
+
 ## In this repository
 
 The `Load Tests` workflow builds the backend image from the commit and runs the
