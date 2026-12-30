@@ -62,6 +62,15 @@ describe('PresentationShowComponent issuer trust', () => {
     expect(element.textContent).toContain('Accepted from any issuer (issuer not validated)');
   });
 
+  it('says whether claims the query did not request are dropped', async () => {
+    const config = { id: 'pid', dcql_query: { credentials: [untrusted] } };
+    expect((await render(config)).textContent).toContain('Kept in the result');
+    TestBed.resetTestingModule();
+    expect((await render({ ...config, dropUnrequestedClaims: true })).textContent).toContain(
+      'Dropped before the result is stored and sent'
+    );
+  });
+
   it('says every presentation is refused when a query has no issuer trust and the config does not opt in', async () => {
     const element = await render({
       id: 'stale',

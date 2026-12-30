@@ -639,6 +639,8 @@ export class Iso18013Service {
                         },
                         options: await optionsFor(refs),
                         claims: mdocCred.claims,
+                        dropUnrequestedClaims:
+                            config.dropUnrequestedClaims === true,
                     }),
         ).catch((error: unknown) => {
             // Reported only when no entry verified, for the first entry.

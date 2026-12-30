@@ -155,7 +155,8 @@ app-config-ownership-notice {
   margin: 0;
 }
 
-.untrusted-issuers {
+.untrusted-issuers,
+.setting-toggle {
   display: flex;
   flex-direction: column;
   gap: 8px;

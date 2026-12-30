@@ -811,6 +811,36 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
     });
 
     it.each([
+        [undefined, false],
+        [true, true],
+    ])(
+        "passes dropUnrequestedClaims %s to the verifier as %s",
+        async (dropUnrequestedClaims, expected) => {
+            (
+                service as unknown as {
+                    presentationConfigService: {
+                        getPresentationConfig: ReturnType<typeof vi.fn>;
+                    };
+                }
+            ).presentationConfigService.getPresentationConfig.mockResolvedValue(
+                {
+                    dropUnrequestedClaims,
+                    dcql_query: { credentials: [mdlQuery] },
+                },
+            );
+
+            await service
+                .processResponse("wallet-nonce", "encrypted")
+                .catch(() => undefined);
+
+            expect(verify).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ dropUnrequestedClaims: expected }),
+            );
+        },
+    );
+
+    it.each([
         ["an array-like object", { length: 1_500_000_000 }],
         ["an array", ["AAAA"]],
         ["a number", 42],

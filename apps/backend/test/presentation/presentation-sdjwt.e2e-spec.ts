@@ -287,6 +287,86 @@ describe("Presentation - SD-JWT Credential", () => {
         expect(submitRes.response.status).toBe(200);
     });
 
+    test.each([
+        { id: "keep-extra", dropUnrequestedClaims: false },
+        { id: "drop-extra", dropUnrequestedClaims: true },
+        { id: "drop-extra-no-claims", dropUnrequestedClaims: true, claims: [] },
+    ])(
+        "accepts more claims than requested and returns them as configured: $id",
+        async ({
+            id,
+            dropUnrequestedClaims,
+            claims = [{ path: ["birthdate"] }],
+        }) => {
+            await request(app.getHttpServer())
+                .post("/verifier/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    id,
+                    dropUnrequestedClaims,
+                    dcql_query: {
+                        credentials: [
+                            {
+                                id: "pid",
+                                format: "dc+sd-jwt",
+                                meta: {
+                                    vct_values: [
+                                        "<TENANT_URL>/credentials-metadata/vct/pid",
+                                    ],
+                                },
+                                ...(claims.length ? { claims } : {}),
+                                trusted_authorities:
+                                    FIXTURE_TRUSTED_AUTHORITIES,
+                            },
+                        ],
+                    },
+                })
+                .expect(201);
+
+            // `address` and `family_name` are always disclosed, `given_name` by choice.
+            const { res, submitRes } = await submitPresentation({
+                requestId: id,
+                credentialId: "pid",
+                privateKey: privateIssuerKey,
+                x5c: issuerCertChain,
+                extra: {
+                    claims: { given_name: "Erika", family_name: "Mustermann" },
+                    disclosureFrame: { _sd: ["birthdate", "given_name"] },
+                    presentationFrame: { given_name: true },
+                },
+            });
+            expect(submitRes.response.status).toBe(200);
+
+            const session = await request(app.getHttpServer())
+                .get(`/session/${res.body.session}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            expect(session.body.status).toBe("completed");
+            const [values] = session.body.credentials[0].values;
+            expect(values.vct).toContain("/vct/pid");
+            const subjectClaims = [
+                "birthdate",
+                "given_name",
+                "family_name",
+                "address",
+            ].filter((name) => name in values);
+            expect(subjectClaims).toEqual(
+                {
+                    "keep-extra": [
+                        "birthdate",
+                        "given_name",
+                        "family_name",
+                        "address",
+                    ],
+                    "drop-extra": ["birthdate"],
+                    "drop-extra-no-claims": ["family_name", "address"],
+                }[id],
+            );
+        },
+    );
+
     test("present sd jwt credential without requesting claims", async () => {
         await request(app.getHttpServer())
             .post("/verifier/config")

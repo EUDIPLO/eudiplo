@@ -9113,6 +9113,11 @@ export const PresentationConfigSchema = {
             description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential and claim the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.',
             default: false
         },
+        dropUnrequestedClaims: {
+            type: 'boolean',
+            description: 'Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.',
+            default: false
+        },
         id: {
             type: 'string',
             description: 'Unique identifier for the VP request.'
@@ -10295,6 +10300,10 @@ export const PresentationConfigCreateDtoSchema = {
         allowOverasking: {
             type: 'boolean',
             description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.'
+        },
+        dropUnrequestedClaims: {
+            type: 'boolean',
+            description: 'Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.'
         }
     },
     required: [
@@ -11042,6 +11051,10 @@ export const PresentationConfigUpdateDtoSchema = {
         allowOverasking: {
             type: 'boolean',
             description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.'
+        },
+        dropUnrequestedClaims: {
+            type: 'boolean',
+            description: 'Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.'
         }
     },
     additionalProperties: false

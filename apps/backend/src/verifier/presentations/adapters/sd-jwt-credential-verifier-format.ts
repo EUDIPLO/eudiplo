@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { decodeJwt } from "jose";
 import { PinoLogger } from "nestjs-pino";
 import {
     SdJwtVerificationError,
@@ -13,10 +14,12 @@ import type {
 } from "../domain/credential-verifier-format.js";
 import {
     type ClaimSelectionResult,
+    type DcqlClaimQuery,
     evaluateClaimSelection,
     isClaimSelectionSatisfied,
 } from "../domain/dcql-claim-policy.js";
 import type { TransactionDataKeyBinding } from "../domain/transaction-data-binding.js";
+import { requestedSdJwtClaims } from "../domain/unrequested-claims.js";
 
 /**
  * SD-JWT VC verifier format. The verifier throws `SdJwtVerificationError`
@@ -93,8 +96,14 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
 
         return {
             verified: true,
-            // Holder key and status reference are not claims about the subject.
-            claims: { ...result.payload, cnf: undefined, status: undefined },
+            claims: context.dropUnrequestedClaims
+                ? this.requestedClaims(
+                      credential,
+                      payload,
+                      selections[results.findIndex(isClaimSelectionSatisfied)],
+                      context,
+                  )
+                : subjectClaims(payload),
             credentialType:
                 typeof payload.vct === "string" ? payload.vct : undefined,
             provenance: result.provenance,
@@ -106,6 +115,32 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
             // credentials needs its hash in only one of them.
             keyBinding: (result.kb?.payload ?? {}) as TransactionDataKeyBinding,
         };
+    }
+
+    /**
+     * The disclosed claims the query requests, by the claims or claim set
+     * the credential satisfies. A credential that satisfies none is refused
+     * by the caller, so its claims are not used.
+     */
+    private requestedClaims(
+        credential: string,
+        payload: Record<string, unknown>,
+        satisfied: DcqlClaimQuery[] | undefined,
+        context: CredentialVerificationContext,
+    ): Record<string, unknown> {
+        if (!satisfied) return {};
+        const { claims, dropped } = requestedSdJwtClaims(
+            subjectClaims(payload),
+            satisfied,
+            subjectClaims(decodeJwt(credential.split("~", 1)[0])),
+        );
+        if (dropped.length > 0) {
+            this.logger.info(
+                { credentialId: context.credentialId, droppedClaims: dropped },
+                "Dropped claims the DCQL query did not request",
+            );
+        }
+        return claims;
     }
 
     /**
@@ -138,6 +173,13 @@ export class SdJwtCredentialVerifierFormat implements CredentialVerifierFormat {
         );
         return defaultAudience;
     }
+}
+
+/** The payload without holder key and status reference, which are no claims about the subject. */
+function subjectClaims(
+    payload: Record<string, unknown>,
+): Record<string, unknown> {
+    return { ...payload, cnf: undefined, status: undefined };
 }
 
 /** The mismatched claims of all selections, without duplicates. */

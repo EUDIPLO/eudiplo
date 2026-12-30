@@ -69,6 +69,42 @@ test('Allow overasking warns on the form and is shown on the saved config', asyn
   await expect(page.locator('.hero-meta .badge', { hasText: 'Overasking allowed' })).toHaveCount(0);
 });
 
+test('dropping claims the query did not request is saved and can be turned off again', async ({
+  page,
+}) => {
+  test.skip(
+    !hasAuthCredentials,
+    'Set E2E_TENANT_CLIENT_ID and E2E_TENANT_CLIENT_SECRET for tenant flow tests.'
+  );
+  // Build mode imports the demo tenant with the config "pid".
+  test.skip(!resolvedE2EConfig.useBuild, 'Needs the demo tenant of build mode.');
+
+  await page.goto('/presentation-config/pid/copy');
+  const id = page.getByRole('textbox', { name: 'ID', exact: true });
+  await expect(id).toHaveValue(/^pid-copy(-\d+)?$/);
+  const configId = `drop-claims-${Date.now()}`;
+  await id.fill(configId);
+
+  const toggle = page.getByRole('switch', { name: 'Drop claims the query did not request' });
+  const shown = page
+    .locator('dt', { hasText: 'Claims the query did not request' })
+    .locator('xpath=following-sibling::dd[1]');
+  await page.getByRole('tab', { name: '3. Settings' }).click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await page.getByRole('button', { name: 'Create Verification Config' }).click();
+  await expect(page).toHaveURL(new RegExp(`/presentation-config/${configId}$`));
+  await expect(shown).toHaveText('Dropped before the result is stored and sent');
+
+  await page.goto(`/presentation-config/${configId}/edit`);
+  await page.getByRole('tab', { name: '3. Settings' }).click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(page).toHaveURL(new RegExp(`/presentation-config/${configId}$`));
+  await expect(shown).toHaveText('Kept in the result');
+});
+
 test('a file-managed presentation config is locked for a client without tenant:admin', async ({
   page,
 }) => {

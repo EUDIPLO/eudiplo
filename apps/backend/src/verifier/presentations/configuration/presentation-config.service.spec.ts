@@ -156,6 +156,23 @@ describe("PresentationConfigService trusted authorities", () => {
         );
     });
 
+    it("stores dropUnrequestedClaims and turns it off when a replacing config leaves it out", async () => {
+        const { service, repository } = setup();
+        const config = { id: "pid", dcql_query: { credentials: [trustedPid] } };
+
+        await service.storePresentationConfig("tenant", {
+            ...config,
+            dropUnrequestedClaims: true,
+        } as any);
+        await service.storePresentationConfig("tenant", config as any);
+
+        expect(
+            repository.save.mock.calls.map(
+                ([saved]: any[]) => saved.dropUnrequestedClaims,
+            ),
+        ).toEqual([true, false]);
+    });
+
     it("keeps a stored opt-in on an update that does not name allowUntrustedIssuers", async () => {
         const { service, repository } = setup({
             stored: [untrustedPid],

@@ -355,7 +355,7 @@ function isRequestedValue(
  * A DCQL claims path pointer. Config paths are strings; numbers and `null`
  * come from the OID4VP JSON form.
  */
-type ClaimPath = ReadonlyArray<string | number | null>;
+export type ClaimPath = ReadonlyArray<string | number | null>;
 
 /**
  * The values a claims path pointer selects in `value` (OID4VP 1.0 §7.1): a

@@ -123,3 +123,4 @@ export { CanonicalLegalHoldSessionIds1790410000000 } from "./1790410000000-Canon
 export { SeparateFormerTenants1790420000000 } from "./1790420000000-SeparateFormerTenants.js";
 export { AddWebhookEndpointSides1790500000000 } from "./1790500000000-AddWebhookEndpointSides.js";
 export { AddCredentialTimeGranularity1790600000000 } from "./1790600000000-AddCredentialTimeGranularity.js";
+export { AddDropUnrequestedClaimsToPresentationConfig1790700000000 } from "./1790700000000-AddDropUnrequestedClaimsToPresentationConfig.js";

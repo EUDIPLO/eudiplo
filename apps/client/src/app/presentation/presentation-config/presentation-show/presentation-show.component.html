@@ -197,6 +197,16 @@
                   <dd>{{ statusCheckModeLabels[statusCheckMode] }}</dd>
                 </div>
                 <div>
+                  <dt>Claims the query did not request</dt>
+                  <dd>
+                    {{
+                      config.dropUnrequestedClaims
+                        ? 'Dropped before the result is stored and sent'
+                        : 'Kept in the result'
+                    }}
+                  </dd>
+                </div>
+                <div>
                   <dt>Credentials without issuer trust</dt>
                   <dd>
                     {{

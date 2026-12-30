@@ -468,7 +468,7 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
   private presentedFor: unknown = undefined;
   private presentedCache: PresentedCredential[] = [];
 
-  /** The claims a completed presentation disclosed, one entry per presented credential. */
+  /** The claims in the result of a completed presentation, one entry per presented credential. */
   presented(): PresentedCredential[] {
     const credentials = this.session?.status === 'completed' ? this.session.credentials : null;
     if (credentials !== this.presentedFor) {

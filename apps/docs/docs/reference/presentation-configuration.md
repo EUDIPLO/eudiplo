@@ -32,6 +32,7 @@ The table is generated at build time from the Zod schema the backend validates w
 | `readerAuth`            | `false`. ISO 18013-7 only: sign the `DeviceRequest` with the access key chain, through its KMS provider.                                                                                                                                    |
 | `allowUntrustedIssuers` | `false`. `true` accepts credential queries without `trusted_authorities`; their credentials are verified without checking the issuer, so any issuer with a valid signature is accepted. For development and interoperability tests only. See [DCQL](../presentation/dcql.md#accept-only-trusted-issuers). |
 | `allowOverasking`       | `false`. `true` attaches a `registration_cert.jwt` that does not authorize every credential and claim of the DCQL query instead of refusing it; the certificate's other checks still apply. No effect without a registration certificate. For development and interoperability tests only. See [Overasking check](../trust/registration-certificates.md#overasking-check). |
+| `dropUnrequestedClaims` | `false`: the result contains every claim the wallet presented. `true` drops the claims the DCQL query does not request before the result is stored and published; the presentation is still accepted, and a `rawToken` is not changed. See [Drop claims that were not requested](../presentation/dcql.md#drop-claims-that-were-not-requested). |
 
 ## Validation rules
 

@@ -498,4 +498,17 @@ export class PresentationConfig {
     })
     @Column("boolean", { default: false })
     allowOverasking?: boolean;
+
+    /**
+     * Drop the claims a wallet presents beyond what the DCQL query requests
+     * before the result is stored and published. The presentation is still
+     * accepted. Defaults to `false`: every presented claim is returned.
+     */
+    @ApiPropertyOptional({
+        description:
+            "Drop the claims a wallet presents beyond what the DCQL query requests before the result is stored and published; the presentation is still accepted. Raw tokens requested with includeRawTokensFor are not changed. Defaults to false: every presented claim is returned.",
+        default: false,
+    })
+    @Column("boolean", { default: false })
+    dropUnrequestedClaims?: boolean;
 }

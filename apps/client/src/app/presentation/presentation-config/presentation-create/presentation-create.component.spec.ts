@@ -824,6 +824,41 @@ describe('Verification config editor', () => {
     );
   });
 
+  it('sends dropUnrequestedClaims, false by default, and exports it only while it is on', () => {
+    fill();
+    expect(component['getCompleteConfiguration'](true).dropUnrequestedClaims).toBeUndefined();
+    component.createOrUpdatePresentation();
+    expect(service.createConfiguration).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dropUnrequestedClaims: false })
+    );
+
+    component.form.patchValue({ dropUnrequestedClaims: true });
+    expect(component['getCompleteConfiguration'](true).dropUnrequestedClaims).toBe(true);
+    expect(component['hasSettingsBeyondName']()).toBe(true);
+  });
+
+  it('loads a stored dropUnrequestedClaims into the toggle and the review step', async () => {
+    route.snapshot.params = { id: 'existing' };
+    route.snapshot.url = [{ path: 'existing' }, { path: 'edit' }];
+    service.getPresentationById.mockResolvedValue({
+      id: 'existing',
+      description: 'Existing request',
+      dropUnrequestedClaims: true,
+      dcql_query: { credentials: [] },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(component.form.get('dropUnrequestedClaims')?.value).toBe(true);
+
+    component.activeStep = 3;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const row = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('dt')).find(
+      (dt) => dt.textContent?.trim() === 'Claims the query did not request'
+    );
+    expect(row?.nextElementSibling?.textContent?.trim()).toBe('Dropped');
+  });
+
   it('warns with a link to the overasking check while overasking is allowed', async () => {
     fixture.detectChanges();
     await fixture.whenStable();
