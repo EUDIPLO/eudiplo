@@ -435,4 +435,18 @@ export class CredentialConfig {
     @ApiPropertyOptional({ type: () => DeferredApprovalRule, nullable: true })
     @Column("json", { nullable: true })
     approval?: DeferredApprovalRule | null;
+
+    /**
+     * IDs of the authorization server entries of the issuance configuration
+     * that may authorize this credential. Null when every authorization
+     * server of the tenant may.
+     */
+    @ApiPropertyOptional({
+        description:
+            "IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.",
+        type: [String],
+        nullable: true,
+    })
+    @Column("json", { nullable: true })
+    authorizationServers?: string[] | null;
 }

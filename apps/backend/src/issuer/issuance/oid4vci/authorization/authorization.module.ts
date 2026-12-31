@@ -53,6 +53,7 @@ import { CredentialNonceModule } from "../credential-nonce.module.js";
 import { DpopProofModule } from "../dpop-proof.module.js";
 import { InteractiveAuthSessionEntity } from "../entities/interactive-auth-session.entity.js";
 import { OID4VCI_SETTINGS, type Oid4vciSettings } from "../oid4vci-settings.js";
+import { CREDENTIAL_AUTHORIZATION_SERVER_BINDINGS } from "../ports/credential-authorization-server-bindings.js";
 import {
     DISABLED_CREDENTIAL_CONFIGURATIONS,
     type DisabledCredentialConfigurations,
@@ -372,6 +373,10 @@ export const builtInAuthorizationServerProviders = [
         useExisting: RepositoryCredentialConfigurationAvailability,
     },
     {
+        provide: CREDENTIAL_AUTHORIZATION_SERVER_BINDINGS,
+        useExisting: RepositoryCredentialConfigurationAvailability,
+    },
+    {
         provide: PushAuthorizationRequest,
         inject: [
             OAUTH_AUTHORIZATION_SERVER_FACTORY,
@@ -509,6 +514,9 @@ export const builtInAuthorizationServerProviders = [
     exports: [
         OID4VCI_SETTINGS,
         DISABLED_CREDENTIAL_CONFIGURATIONS,
+        // Offers and the credential endpoint read which authorization
+        // servers a configuration names.
+        CREDENTIAL_AUTHORIZATION_SERVER_BINDINGS,
         // The credential endpoint stops by the rule of the refresh check.
         REFRESH_GRANT_CREDENTIAL_STATUSES,
         // Credential offers keep their endpoint for the issuance side.

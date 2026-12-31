@@ -11,6 +11,7 @@ import {
   HostListener,
   Injector,
   QueryList,
+  inject,
   ViewChild,
   ViewChildren,
 } from '@angular/core';
@@ -106,6 +107,7 @@ import {
 import { issuanceConfigTrustAnchorIds } from '../../../federation-trust-anchor/federation-trust-anchor-reference';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
 import { DocsLinkComponent } from '../../../docs/docs-link.component';
+import { CredentialConfigService } from '../../credential-config/credential-config.service';
 
 /** A managed list of this tenant, or an external list given by URL and signer certificate. */
 type WalletProviderTrustListMode = 'managed' | 'external';
@@ -494,6 +496,20 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
   /** True when the backend did not report PUBLIC_URL and expectedEntityId uses the instance URL. */
   expectedEntityIdUsesInstanceUrl = false;
 
+  private readonly credentialConfigs = inject(CredentialConfigService);
+
+  /** IDs of the authorization servers as the backend has them, not as JSON View left them. */
+  private loadedServerIds = new Set<string>();
+
+  /** The ID each server row had in the loaded settings; a row added since has none. */
+  private readonly storedServerIds = new WeakMap<AbstractControl, string>();
+
+  /** True when the credential configurations could not be loaded, so nothing here is checked. */
+  credentialBindingsFailed = false;
+
+  /** IDs of the credential configurations that name each authorization server ID. */
+  private credentialsByServer = new Map<string, string[]>();
+
   /** IDs of the tenant's key chains with usage type federation; null while unknown. */
   private federationKeyChainIds: string[] | null = null;
 
@@ -639,7 +655,68 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       void this.loadConfigForEdit();
       void this.loadTrustLists();
       void this.loadFederationSetup();
+      void this.loadCredentialBindings();
     }, 0);
+  }
+
+  /**
+   * Loads which credential configurations name which authorization server, for the notice in a
+   * server's panel. Without them the form cannot keep a named server; it says so, and the backend
+   * still refuses to remove or rename one and lists the configurations.
+   */
+  async loadCredentialBindings(): Promise<void> {
+    let configs: Awaited<ReturnType<CredentialConfigService['loadConfigurations']>>;
+    try {
+      configs = await this.credentialConfigs.loadConfigurations();
+    } catch {
+      this.credentialBindingsFailed = true;
+      return;
+    }
+    this.credentialBindingsFailed = false;
+    const byServer = new Map<string, string[]>();
+    for (const config of configs) {
+      for (const serverId of config.authorizationServers ?? []) {
+        byServer.set(serverId, [...(byServer.get(serverId) ?? []), config.id]);
+      }
+    }
+    this.credentialsByServer = byServer;
+    for (const server of this.authorizationServers.controls) {
+      server.get('id')?.updateValueAndValidity();
+    }
+  }
+
+  /** IDs of the credential configurations that name the server as it is stored. */
+  credentialsNaming(server: AbstractControl): string[] {
+    const storedId = this.storedServerIds.get(server);
+    return storedId ? (this.credentialsByServer.get(storedId) ?? []) : [];
+  }
+
+  /** What the ID field says when the ID of a named server was changed. */
+  serverIdError(server: AbstractControl): string {
+    const naming = this.credentialsNaming(server);
+    return `Keep the ID ${this.storedServerIds.get(server)}: ${naming.length === 1 ? 'credential configuration' : 'credential configurations'} ${naming.join(', ')} ${naming.length === 1 ? 'names' : 'name'} it. Change Authorization Servers there first.`;
+  }
+
+  /** Why the server cannot be removed, or an empty string when it can. */
+  serverRemovalBlockedReason(server: AbstractControl): string {
+    const naming = this.credentialsNaming(server);
+    if (naming.length === 0) return '';
+    return `Cannot be removed: ${naming.length === 1 ? 'credential configuration' : 'credential configurations'} ${naming.join(', ')} ${naming.length === 1 ? 'names' : 'name'} this authorization server. Change Authorization Servers there first, or disable this server instead.`;
+  }
+
+  /**
+   * Remembers the ID a server row was loaded with, and keeps that ID while credential
+   * configurations name it: the backend refuses the save otherwise.
+   */
+  private trackStoredServer(server: AbstractControl, storedId: string): void {
+    this.storedServerIds.set(server, storedId);
+    server
+      .get('id')
+      ?.addValidators((id) =>
+        this.credentialsNaming(server).length > 0 && `${id.value ?? ''}`.trim() !== storedId
+          ? { namedByCredentials: true }
+          : null
+      );
   }
 
   /**
@@ -755,6 +832,8 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
 
   async loadConfigForEdit(): Promise<void> {
     const retrying = this.loadError !== '';
+    // The first attempt most likely failed together with the settings.
+    if (retrying && this.credentialBindingsFailed) void this.loadCredentialBindings();
     this.loadingConfig = true;
     this.loadError = '';
     try {
@@ -766,6 +845,11 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
           server?.token?.refreshTokenClaims === 'token' && typeof server.id === 'string'
             ? [server.id]
             : []
+        )
+      );
+      this.loadedServerIds = new Set(
+        (config.authorizationServers ?? []).flatMap((server: any) =>
+          typeof server?.id === 'string' ? [server.id] : []
         )
       );
       // The Trust step checks added trust anchors against this list; the pickers share it.
@@ -899,6 +983,12 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
           await this.yieldToUi();
         }
       }
+    }
+
+    // JSON View applies its text here too: only an ID the backend has is a stored one.
+    for (const server of authorizationServersArray.controls) {
+      const id = server.get('id')?.value;
+      if (this.loadedServerIds.has(id)) this.trackStoredServer(server, id);
     }
 
     await this.yieldToUi();
@@ -1578,6 +1668,8 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     if (this.expandedServers.delete(this.authorizationServers.at(index))) {
       this.expandedServers.add(next);
     }
+    const storedId = this.storedServerIds.get(this.authorizationServers.at(index));
+    if (storedId) this.trackStoredServer(next, storedId);
     this.authorizationServers.setControl(index, next);
     this.revalidateClientSecretRefs();
     focusAfterRenderIfLost(this.injector, () => this.serverTypes?.get(index)?.nativeElement);
@@ -1629,6 +1721,12 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
   }
 
   removeAuthorizationServer(index: number): void {
+    // The button stays focusable while it is unavailable, and Material does not block its click.
+    const blocked = this.serverRemovalBlockedReason(this.authorizationServers.at(index));
+    if (blocked) {
+      openErrorSnackBar(this.snackBar, blocked);
+      return;
+    }
     this.authorizationServers.removeAt(index);
     // A row button changes the form without marking it dirty.
     this.authorizationServers.markAsDirty();

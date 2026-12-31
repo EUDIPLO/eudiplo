@@ -381,6 +381,12 @@ export class InteractiveAuthorizationService {
                 tenantId,
                 request,
                 offerConfigurationIds,
+                findBuiltInAuthorizationServer(
+                    await this.issuanceService.getIssuanceConfigurationOrDefault(
+                        tenantId,
+                        { store: false },
+                    ),
+                )?.id,
             );
         } catch (error) {
             if (error instanceof OAuthError) {

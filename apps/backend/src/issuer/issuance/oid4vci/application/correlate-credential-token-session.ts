@@ -2,6 +2,15 @@ import { SessionNotFound } from "../../../../session/application/session-errors.
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import { isBoundToExternalUser } from "../../../../session/domain/external-authorization.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import {
+    AUTHORIZATION_SERVER_ID_CLAIM,
+    AUTHORIZATION_SERVER_UPSTREAM_CLAIM,
+} from "../authorization/domain/chained-as-session.js";
+import {
+    notAuthorizedBy,
+    notAuthorizedDescription,
+} from "../domain/credential-authorization-servers.js";
+import type { CredentialAuthorizationServerBindings } from "../ports/credential-authorization-server-bindings.js";
 import type { CredentialAuthorizationSources } from "../ports/credential-authorization-sources.js";
 import { ClassifyAuthorizationServerToken } from "./classify-authorization-server-token.js";
 
@@ -20,12 +29,19 @@ export interface VerifiedCredentialToken extends Record<string, unknown> {
 
 /** The session an access token claims to belong to, and how it was derived. */
 export type CredentialTokenSessionReference =
-    | { kind: "local"; sessionId: string }
+    | {
+          kind: "local";
+          sessionId: string;
+          /** The entry that issued the token, when one is configured. */
+          authorizationServerId: string | undefined;
+      }
     | {
           kind: "chained";
           sessionId: string;
           /** The token was issued by the tenant's legacy chained AS. */
           viaChainedIssuer: boolean;
+          /** The entry that issued the token, when one is configured. */
+          authorizationServerId: string | undefined;
       }
     | {
           kind: "external";
@@ -45,13 +61,45 @@ export class CorrelateCredentialTokenSession {
     constructor(
         private readonly sources: Pick<
             CredentialAuthorizationSources,
-            "tokenIssuers" | "externalServer"
+            | "tokenIssuers"
+            | "externalServer"
+            | "authorizationServerId"
+            | "chainedAuthorizationServerId"
         >,
         private readonly sessions: Pick<
             SessionStore,
             "getForTenant" | "getIssuanceForWalletReference"
         >,
+        private readonly bindings: CredentialAuthorizationServerBindings,
     ) {}
+
+    /**
+     * Refuses a token of an authorization server that the credential
+     * configuration does not allow (`authorizationServers`). Decided at the
+     * credential and deferred credential endpoints for every flow: the
+     * wallet chooses the authorization server, and the checks of offers and
+     * authorization requests do not see a configuration that was bound
+     * later.
+     *
+     * @param reference the result of {@link execute} for the token
+     * @throws CredentialSessionAuthorizationDenied
+     */
+    async assertServerAuthorizes(
+        tenantId: string,
+        reference: CredentialTokenSessionReference,
+        credentialConfigurationId: string,
+    ): Promise<void> {
+        const refused = notAuthorizedBy(
+            await this.bindings.boundAmong(tenantId, [
+                credentialConfigurationId,
+            ]),
+            reference.authorizationServerId,
+        );
+        if (refused.length > 0)
+            throw new CredentialSessionAuthorizationDenied(
+                notAuthorizedDescription(refused),
+            );
+    }
 
     /** @throws CredentialSessionAuthorizationDenied when the token names no session. */
     async execute(
@@ -69,10 +117,27 @@ export class CorrelateCredentialTokenSession {
                 throw new CredentialSessionAuthorizationDenied(
                     "Chained AS token is missing issuer_state claim",
                 );
+            const viaChainedIssuer = token.iss === issuers.chainedIssuer;
+            const entryId = token[AUTHORIZATION_SERVER_ID_CLAIM];
+            const upstream = token[AUTHORIZATION_SERVER_UPSTREAM_CLAIM];
             return {
                 kind,
                 sessionId: issuerState,
-                viaChainedIssuer: token.iss === issuers.chainedIssuer,
+                viaChainedIssuer,
+                // Every `chained` entry issues tokens under the same issuer,
+                // so the token names its entry. One that names none (issued
+                // before the claim existed) counts for no entry: resolving
+                // it by issuer would credit the entry that is first now.
+                authorizationServerId: viaChainedIssuer
+                    ? await this.sources.chainedAuthorizationServerId(
+                          tenantId,
+                          typeof entryId === "string" ? entryId : undefined,
+                          typeof upstream === "string" ? upstream : undefined,
+                      )
+                    : await this.sources.authorizationServerId(
+                          tenantId,
+                          token.iss,
+                      ),
             };
         }
         if (kind === "external") {
@@ -102,7 +167,14 @@ export class CorrelateCredentialTokenSession {
                 authorizationServerId: server.configuration.id,
             };
         }
-        return { kind, sessionId: token.sub };
+        return {
+            kind,
+            sessionId: token.sub,
+            authorizationServerId: await this.sources.authorizationServerId(
+                tenantId,
+                token.iss,
+            ),
+        };
     }
 
     /**

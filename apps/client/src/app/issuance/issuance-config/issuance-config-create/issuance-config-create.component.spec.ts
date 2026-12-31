@@ -10,6 +10,7 @@ import { EMPTY, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IssuanceConfigCreateComponent } from './issuance-config-create.component';
 import { IssuanceConfigService } from '../issuance-config.service';
+import { CredentialConfigService } from '../../credential-config/credential-config.service';
 import { loseFocus } from '../../../common/settings-screen.testing';
 import { expectAvailable, expectUnavailable } from '../../../common/unavailable-action.testing';
 import { ConfigOwnershipService } from '../../../config-portability/config-ownership.service';
@@ -1054,7 +1055,7 @@ describe('issuer settings Save', () => {
   afterEach(() => vi.restoreAllMocks());
 
   /** Renders the issuer settings once they can be saved; the save never answers. */
-  async function render() {
+  async function render(credentialConfigs: unknown[] | Error = []) {
     const save = vi.fn(() => new Promise(() => undefined));
     vi.spyOn(client, 'get').mockResolvedValue({ data: [] } as any);
     await TestBed.configureTestingModule({
@@ -1068,6 +1069,15 @@ describe('issuer settings Save', () => {
         },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: MatDialog, useValue: { open: vi.fn() } },
+        {
+          provide: CredentialConfigService,
+          useValue: {
+            loadConfigurations:
+              credentialConfigs instanceof Error
+                ? vi.fn().mockRejectedValue(credentialConfigs)
+                : vi.fn().mockResolvedValue(credentialConfigs),
+          },
+        },
         {
           provide: PresentationManagementService,
           useValue: { loadConfigurations: vi.fn().mockResolvedValue([]) },
@@ -1171,6 +1181,161 @@ describe('issuer settings Save', () => {
     expect(save).toHaveBeenCalledOnce();
     expect(component.activeStep).toBe(3);
     expectUnavailable(fixture, back, 'Saving the issuer settings…');
+  });
+
+  describe('an authorization server that credential configurations name', () => {
+    const removeButton = (page: HTMLElement) =>
+      page.querySelector<HTMLButtonElement>('button[aria-label="Remove authorization server 1"]')!;
+    /** Opens the Wallet access tab, whose content is rendered only then, and returns the page. */
+    async function walletAccess(
+      rendered: Awaited<ReturnType<typeof render>>
+    ): Promise<HTMLElement> {
+      const { fixture, component } = rendered;
+      component.activeStep = 1;
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(removeButton(fixture.nativeElement)).not.toBeNull();
+      });
+      return fixture.nativeElement;
+    }
+    const reason =
+      'Cannot be removed: credential configurations pid, diploma name this authorization server. Change Authorization Servers there first, or disable this server instead.';
+
+    it('says so, and is neither removed nor renamed', async () => {
+      const rendered = await render([
+        { id: 'pid', authorizationServers: ['issuer-built-in'] },
+        { id: 'diploma', authorizationServers: ['issuer-built-in', 'keycloak'] },
+        { id: 'open' },
+      ]);
+      const { fixture, component } = rendered;
+      const page = await walletAccess(rendered);
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(page.querySelector('.named-by-credentials')).not.toBeNull();
+      });
+      const server = component.authorizationServers.at(0);
+
+      expect(
+        page.querySelector('.named-by-credentials')?.textContent?.replace(/\s+/g, ' ').trim()
+      ).toBe(
+        'info Credential configurations pid, diploma name this server under Authorization Servers. It cannot be removed or renamed while they do. While this server is disabled, wallets get those credentials only through another server they name.'
+      );
+      expectUnavailable(fixture, removeButton(page), reason);
+      removeButton(page).click();
+      expect(component.authorizationServers.length).toBe(1);
+      // The handler checks again, for a click the button lets through.
+      const open = vi
+        .spyOn((component as unknown as { snackBar: MatSnackBar }).snackBar, 'open')
+        .mockReturnValue(undefined as never);
+      component.removeAuthorizationServer(0);
+      expect(component.authorizationServers.length).toBe(1);
+      expect(open).toHaveBeenCalledWith(reason, expect.anything(), expect.anything());
+
+      server.get('id')!.setValue('renamed');
+      expect(server.get('id')!.hasError('namedByCredentials')).toBe(true);
+      server.get('id')!.markAsTouched();
+      fixture.detectChanges();
+      expect(
+        [...page.querySelectorAll('mat-error')].map((error) => error.textContent?.trim())
+      ).toContain(
+        'Keep the ID issuer-built-in: credential configurations pid, diploma name it. Change Authorization Servers there first.'
+      );
+      expect(component.form.valid).toBe(false);
+      server.get('id')!.setValue(' issuer-built-in ');
+      expect(server.get('id')!.valid).toBe(true);
+      // Disabling stays possible.
+      server.get('enabled')!.setValue(false);
+      expect(server.valid).toBe(true);
+
+      // The check follows the row to the group of another type.
+      component.onAuthorizationServerTypeChange(0, 'oid4vp');
+      const changed = component.authorizationServers.at(0);
+      expect(component.credentialsNaming(changed)).toEqual(['pid', 'diploma']);
+      changed.get('id')!.setValue('renamed');
+      expect(changed.get('id')!.hasError('namedByCredentials')).toBe(true);
+    });
+
+    it('counts the IDs the backend has as stored, not those JSON View applied', async () => {
+      const rendered = await render([{ id: 'pid', authorizationServers: ['renamed'] }]);
+      const { component } = rendered;
+      await rendered.fixture.whenStable();
+
+      await (
+        component as unknown as { applyConfiguration(config: object): Promise<void> }
+      ).applyConfiguration({
+        ...config,
+        authorizationServers: [{ type: 'built-in', id: 'renamed', enabled: true }],
+      });
+
+      // The row was never saved under this ID, so nothing keeps it.
+      expect(component.credentialsNaming(component.authorizationServers.at(0))).toEqual([]);
+      expect(component.serverRemovalBlockedReason(component.authorizationServers.at(0))).toBe('');
+    });
+
+    it('leaves other servers and added ones alone', async () => {
+      const rendered = await render([{ id: 'pid', authorizationServers: ['other'] }]);
+      const { fixture, component } = rendered;
+      const page = await walletAccess(rendered);
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(page.querySelector('.named-by-credentials')).toBeNull();
+      expectAvailable(fixture, removeButton(page), 'Remove authorization server 1');
+      component.authorizationServers.at(0).get('id')!.setValue('other');
+      expect(component.authorizationServers.at(0).valid).toBe(true);
+      removeButton(page).click();
+      expect(component.authorizationServers.length).toBe(0);
+    });
+
+    it('words the notice, the reason and the ID error for one configuration', async () => {
+      const rendered = await render([{ id: 'pid', authorizationServers: ['issuer-built-in'] }]);
+      const { fixture, component } = rendered;
+      const page = await walletAccess(rendered);
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(page.querySelector('.named-by-credentials')).not.toBeNull();
+      });
+      const server = component.authorizationServers.at(0);
+
+      expect(
+        page.querySelector('.named-by-credentials')?.textContent?.replace(/\s+/g, ' ').trim()
+      ).toBe(
+        'info Credential configuration pid names this server under Authorization Servers. It cannot be removed or renamed while it does. While this server is disabled, wallets get that credential only through another server it names.'
+      );
+      expect(component.serverRemovalBlockedReason(server)).toBe(
+        'Cannot be removed: credential configuration pid names this authorization server. Change Authorization Servers there first, or disable this server instead.'
+      );
+      expect(component.serverIdError(server)).toBe(
+        'Keep the ID issuer-built-in: credential configuration pid names it. Change Authorization Servers there first.'
+      );
+    });
+
+    it('says that nothing is checked when the credential configurations cannot be loaded', async () => {
+      const rendered = await render(new Error('offline'));
+      const { fixture } = rendered;
+      const page = await walletAccess(rendered);
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(page.querySelector('.named-by-credentials')).toBeNull();
+      expectAvailable(fixture, removeButton(page), 'Remove authorization server 1');
+      expect(
+        page.querySelector('.bindings-not-checked span')?.textContent?.replace(/\s+/g, ' ').trim()
+      ).toBe(
+        'Could not load the credential configurations, so this form does not show which servers they name. Saving is refused when it removes or renames a server a credential configuration names.'
+      );
+
+      // Retry loads them, and the notice replaces the warning.
+      TestBed.inject(CredentialConfigService).loadConfigurations = vi
+        .fn()
+        .mockResolvedValue([{ id: 'pid', authorizationServers: ['issuer-built-in'] }]);
+      page.querySelector<HTMLButtonElement>('.bindings-not-checked button')!.click();
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(page.querySelector('.named-by-credentials')).not.toBeNull();
+      });
+      expect(page.querySelector('.bindings-not-checked')).toBeNull();
+    });
   });
 });
 

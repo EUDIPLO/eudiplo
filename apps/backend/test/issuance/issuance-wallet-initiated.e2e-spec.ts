@@ -7,6 +7,7 @@ import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import {
     afterAll,
+    afterEach,
     beforeAll,
     beforeEach,
     describe,
@@ -614,6 +615,307 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
 
             expect(refused.body.error).toBe("invalid_dpop_proof");
             expect(await sessionCount()).toBe(before);
+        });
+    });
+
+    describe("credential configurations bound to authorization servers", () => {
+        const chained = servers[0];
+        const vp = servers[1];
+        const NOT_AUTHORIZED = `This authorization server does not authorize: ${CONFIG_ID}`;
+
+        const bind = (authorizationServers: string[] | null) =>
+            request(app.getHttpServer())
+                .patch(`/issuer/credentials/${CONFIG_ID}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ authorizationServers });
+
+        const offer = (body: object) =>
+            post("/issuer/offer", {
+                response_type: "uri",
+                credentialConfigurationIds: [CONFIG_ID],
+                flow: "authorization_code",
+                ...body,
+            }).set("Authorization", `Bearer ${authToken}`);
+
+        afterEach(async () => {
+            await bind(null).expect(200);
+        });
+
+        test("issues the credential only through a server the configuration names", async () => {
+            await configure(true);
+            await bind(["chained-auth"]).expect(200);
+            const before = await sessionCount();
+
+            // The wallet chooses the server: another one refuses the request.
+            const refused = await par(vp.path, requestConfiguration).expect(
+                400,
+            );
+            expect(refused.body).toMatchObject({
+                error: "invalid_authorization_details",
+                error_description: NOT_AUTHORIZED,
+            });
+            expect(await sessionCount()).toBe(before);
+
+            const token = await authorize(
+                chained.type,
+                chained.path,
+                requestConfiguration,
+            );
+            const issued = await requestCredential(token.access_token);
+            expect(issued.body.credentials).toHaveLength(1);
+        });
+
+        test("refuses a token another server issued before the configuration was bound", async () => {
+            await configure(true);
+            const token = await authorize(
+                vp.type,
+                vp.path,
+                requestConfiguration,
+            );
+            await bind(["chained-auth"]).expect(200);
+
+            const refused = await requestCredential(token.access_token);
+            expect(refused.status).toBe(400);
+            expect(refused.body).toMatchObject({
+                error: "credential_request_denied",
+                error_description: NOT_AUTHORIZED,
+            });
+        });
+
+        test("offers the credential through an allowed server only", async () => {
+            await configure(false);
+            await bind(["vp-as"]).expect(200);
+
+            // Not the first server of the list, which is the chained one.
+            const created = await offer({}).expect(201);
+            const session = await app
+                .get(SessionStore)
+                .getForTenant(tenantId, created.body.session);
+            expect(session.authorizationServerId).toBe("vp-as");
+
+            const named = await offer({
+                authorization_server: "chained-auth",
+            }).expect(400);
+            expect(named.body.message).toBe(
+                `Authorization server 'chained-auth' is not allowed by the credential configuration '${CONFIG_ID}' (authorizationServers)`,
+            );
+        });
+
+        test("keeps the credential from the built-in server, which asks for no login", async () => {
+            const builtIn = "/issuers/root/authorize";
+            await post("/issuer/config", {
+                walletAttestationRequired: false,
+                dPopRequired: false,
+                authorizationServers: [
+                    { id: "built-in-as", type: "built-in" },
+                    {
+                        id: "chained-auth",
+                        type: "chained",
+                        upstream: {
+                            issuer: UPSTREAM,
+                            clientId: "eudiplo",
+                            clientSecret: "secret",
+                            scopes: ["openid"],
+                        },
+                    },
+                ],
+            })
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(201);
+
+            // Unbound, any wallet gets a request_uri there without an offer.
+            await par(builtIn, requestConfiguration).expect(201);
+
+            await bind(["chained-auth"]).expect(200);
+            const before = await sessionCount();
+            const refused = await par(builtIn, requestConfiguration).expect(
+                400,
+            );
+            expect(refused.body).toMatchObject({
+                error: "invalid_authorization_details",
+                error_description: NOT_AUTHORIZED,
+            });
+            expect(await sessionCount()).toBe(before);
+
+            // Only the built-in server redeems pre-authorized codes.
+            const preAuthorized = await offer({
+                flow: "pre_authorized_code",
+            }).expect(400);
+            expect(preAuthorized.body.message).toBe(
+                `No enabled authorization server that this offer can use is allowed by the credential configuration '${CONFIG_ID}' (authorizationServers)`,
+            );
+            // An authorization code offer uses the chained server instead.
+            const created = await offer({}).expect(201);
+            const session = await app
+                .get(SessionStore)
+                .getForTenant(tenantId, created.body.session);
+            expect(session.authorizationServerId).toBe("chained-auth");
+
+            await bind(["built-in-as"]).expect(200);
+            await par(builtIn, requestConfiguration).expect(201);
+            await offer({ flow: "pre_authorized_code" }).expect(201);
+        });
+
+        test("refuses an authorization server the issuance configuration does not have", async () => {
+            await configure(false);
+            const refused = await bind(["keycloak"]).expect(400);
+            expect(refused.body.message).toBe(
+                "authorizationServers names 'keycloak', which the issuance configuration does not have as an authorization server",
+            );
+            await bind([]).expect(400);
+        });
+
+        test("credits a chained token to the entry of its login, not to the first one now", async () => {
+            const entry = (id: string) => ({
+                id,
+                type: "chained",
+                upstream: {
+                    issuer: UPSTREAM,
+                    clientId: "eudiplo",
+                    clientSecret: "secret",
+                    scopes: ["openid"],
+                },
+                walletAttestationRequired: false,
+                token: { refreshTokenEnabled: true },
+                walletInitiatedRedirectUris: [REDIRECT_URI],
+            });
+            const save = (authorizationServers: object[]) =>
+                post("/issuer/config", { authorizationServers })
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(201);
+            const refresh = async (refreshToken: string | undefined) =>
+                (
+                    await post(`${chained.path}/token`, {
+                        grant_type: "refresh_token",
+                        refresh_token: refreshToken,
+                    }).expect(200)
+                ).body as { access_token: string; refresh_token: string };
+            const DENIED = {
+                error: "credential_request_denied",
+                error_description: NOT_AUTHORIZED,
+            };
+
+            // All chained entries share one issuer and one set of endpoints.
+            await save([entry("first-login"), entry("second-login")]);
+            const token = await authorize(
+                chained.type,
+                chained.path,
+                requestConfiguration,
+            );
+
+            // Another login becomes the tenant's chained server, and the
+            // credential is bound to it.
+            await save([entry("second-login"), entry("first-login")]);
+            await bind(["second-login"]).expect(200);
+            const stale = await requestCredential(token.access_token);
+            expect(stale.status).toBe(400);
+            expect(stale.body).toMatchObject(DENIED);
+            // A refresh keeps the entry of the login.
+            const refreshed = await refresh(token.refresh_token);
+            const renewed = await requestCredential(refreshed.access_token);
+            expect(renewed.status).toBe(400);
+            expect(renewed.body).toMatchObject(DENIED);
+
+            // The entry of the login is disabled: it authorizes nothing.
+            await bind(["first-login"]).expect(200);
+            await save([
+                entry("second-login"),
+                { ...entry("first-login"), enabled: false },
+            ]);
+            const disabled = await requestCredential(refreshed.access_token);
+            expect(disabled.status).toBe(400);
+            expect(disabled.body).toMatchObject(DENIED);
+
+            await save([entry("second-login"), entry("first-login")]);
+            const issued = await requestCredential(refreshed.access_token);
+            expect(issued.body.credentials).toHaveLength(1);
+
+            // The entry gets another identity provider under the same ID.
+            const other = entry("first-login");
+            await save([
+                entry("second-login"),
+                {
+                    ...other,
+                    upstream: {
+                        ...other.upstream,
+                        issuer: "http://other-keycloak:8080/realms/test",
+                    },
+                },
+            ]);
+            const replaced = await requestCredential(refreshed.access_token);
+            expect(replaced.status).toBe(400);
+            expect(replaced.body).toMatchObject(DENIED);
+
+            // A login counts for the entry whose upstream verified it, also
+            // when the entries change while the user is at the login.
+            await save([entry("first-login"), entry("second-login")]);
+            await bind(null).expect(200);
+            const code = await authorizationCode(
+                chained.type,
+                chained.path,
+                requestConfiguration,
+                () => save([entry("second-login"), entry("first-login")]),
+            );
+            const during = (await redeem(chained.path, code).expect(200))
+                .body as { access_token: string };
+            await bind(["first-login"]).expect(200);
+            const pushedAt = await requestCredential(during.access_token);
+            expect(pushedAt.status).toBe(400);
+            expect(pushedAt.body).toMatchObject(DENIED);
+            await bind(["second-login"]).expect(200);
+            const loggedInAt = await requestCredential(during.access_token);
+            expect(loggedInAt.body.credentials).toHaveLength(1);
+        });
+
+        test("keeps an authorization server that a credential configuration names", async () => {
+            await configure(false);
+            await bind(["vp-as"]).expect(200);
+            const chainedEntry = {
+                id: "chained-auth",
+                type: "chained",
+                upstream: {
+                    issuer: UPSTREAM,
+                    clientId: "eudiplo",
+                    clientSecret: "secret",
+                    scopes: ["openid"],
+                },
+            };
+            const save = (authorizationServers: object[]) =>
+                post("/issuer/config", { authorizationServers }).set(
+                    "Authorization",
+                    `Bearer ${authToken}`,
+                );
+
+            const removed = await save([chainedEntry]).expect(400);
+            expect(removed.body.message).toBe(
+                `Authorization servers that credential configurations name in authorizationServers cannot be removed or renamed: 'vp-as' (named by '${CONFIG_ID}'). Change authorizationServers of these credential configurations first, or disable the authorization server instead.`,
+            );
+            // A rename takes the ID away as well.
+            const renamed = await save([
+                chainedEntry,
+                {
+                    id: "vp-renamed",
+                    type: "oid4vp",
+                    presentationConfigId: "pid",
+                },
+            ]).expect(400);
+            expect(renamed.body.message).toContain(
+                `'vp-as' (named by '${CONFIG_ID}')`,
+            );
+            // Disabling keeps the ID.
+            await save([
+                chainedEntry,
+                {
+                    id: "vp-as",
+                    type: "oid4vp",
+                    presentationConfigId: "pid",
+                    enabled: false,
+                },
+            ]).expect(201);
+
+            await bind(null).expect(200);
+            await save([chainedEntry]).expect(201);
         });
     });
 });

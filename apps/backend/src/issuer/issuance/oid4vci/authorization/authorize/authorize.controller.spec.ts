@@ -207,6 +207,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
     };
 
     const requestable = {
+        boundAmong: vi.fn(async () => []),
         unknownAmong: async () => [],
         scopes: async () => [{ id: "pid", scope: "pid" }],
         withInteractiveSteps: async () => [],

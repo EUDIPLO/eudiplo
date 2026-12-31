@@ -137,6 +137,10 @@ import {
     type HostedAuthorizationServerMetadata,
 } from "./oid4vci/ports/authorization-server-metadata.js";
 import {
+    CREDENTIAL_AUTHORIZATION_SERVER_BINDINGS,
+    type CredentialAuthorizationServerBindings,
+} from "./oid4vci/ports/credential-authorization-server-bindings.js";
+import {
     CREDENTIAL_AUTHORIZATION_SOURCES,
     type CredentialAuthorizationSources,
 } from "./oid4vci/ports/credential-authorization-sources.js";
@@ -377,10 +381,15 @@ interface OfferPreparation {
         },
         {
             provide: SelectAuthorizationServer,
-            inject: [IssuanceService, OID4VCI_SETTINGS],
+            inject: [
+                IssuanceService,
+                OID4VCI_SETTINGS,
+                CREDENTIAL_AUTHORIZATION_SERVER_BINDINGS,
+            ],
             useFactory: (
                 issuance: IssuanceService,
                 settings: Oid4vciSettings,
+                bindings: CredentialAuthorizationServerBindings,
             ) =>
                 new SelectAuthorizationServer(
                     {
@@ -388,6 +397,7 @@ interface OfferPreparation {
                             issuance.getIssuanceConfiguration(tenantId),
                     },
                     settings.publicUrl,
+                    bindings,
                 ),
         },
         {
@@ -795,11 +805,21 @@ interface OfferPreparation {
         },
         {
             provide: CorrelateCredentialTokenSession,
-            inject: [CREDENTIAL_AUTHORIZATION_SOURCES, SessionStore],
+            inject: [
+                CREDENTIAL_AUTHORIZATION_SOURCES,
+                SessionStore,
+                CREDENTIAL_AUTHORIZATION_SERVER_BINDINGS,
+            ],
             useFactory: (
                 sources: CredentialAuthorizationSources,
                 sessions: SessionStore,
-            ) => new CorrelateCredentialTokenSession(sources, sessions),
+                bindings: CredentialAuthorizationServerBindings,
+            ) =>
+                new CorrelateCredentialTokenSession(
+                    sources,
+                    sessions,
+                    bindings,
+                ),
         },
         {
             provide: ResolveCredentialSession,

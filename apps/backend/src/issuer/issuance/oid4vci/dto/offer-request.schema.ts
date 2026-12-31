@@ -88,7 +88,7 @@ export const OfferRequestSchema = z
             .string()
             .optional()
             .describe(
-                "ID of an enabled entry of the issuance configuration's authorizationServers. Defaults to the first enabled entry, with flow pre_authorized_code to the built-in server, the only one that redeems such codes.",
+                "ID of an enabled entry of the issuance configuration's authorizationServers. Defaults to the first enabled entry that every offered credential configuration allows (authorizationServers), with flow pre_authorized_code to the built-in server, the only one that redeems such codes. An entry that an offered configuration does not allow is refused.",
             ),
         credentialClaims: z
             .record(z.string(), ClaimsSourceSchema)

@@ -5,7 +5,15 @@ import {
     authorizationServerIssuer,
     toAuthorizationServerEndpoint,
 } from "../domain/authorization-server-endpoint.js";
-import { AuthorizationServerNotConfigured } from "../domain/authorization-server-errors.js";
+import {
+    AuthorizationServerNotAllowed,
+    AuthorizationServerNotConfigured,
+} from "../domain/authorization-server-errors.js";
+import {
+    type BoundCredentialConfiguration,
+    notAuthorizedBy,
+} from "../domain/credential-authorization-servers.js";
+import type { CredentialAuthorizationServerBindings } from "../ports/credential-authorization-server-bindings.js";
 
 export interface AuthorizationServerSelection {
     /** Issuer identifier put into the credential offer grant. */
@@ -23,8 +31,9 @@ export interface AuthorizationServerSelection {
 /**
  * Chooses the authorization server a credential offer points to: the
  * explicitly requested one, or otherwise the first enabled server that can be
- * advertised. Pre-authorized codes are redeemed only by the built-in server,
- * so an offer with one never points to another.
+ * advertised and that every offered credential configuration allows
+ * (`authorizationServers`). Pre-authorized codes are redeemed only by the
+ * built-in server, so an offer with one never points to another.
  */
 export class SelectAuthorizationServer {
     constructor(
@@ -33,13 +42,26 @@ export class SelectAuthorizationServer {
             "getForTenant"
         >,
         private readonly publicUrl: string,
+        private readonly bindings: CredentialAuthorizationServerBindings,
     ) {}
 
+    /**
+     * @param configurationIds the credential configurations of the offer
+     * @throws AuthorizationServerNotConfigured when no enabled server fits
+     *   the request
+     * @throws AuthorizationServerNotAllowed when a configuration of the
+     *   offer does not allow the server
+     */
     async execute(
         tenantId: string,
         requested: string | undefined,
         flow: SessionOfferRequest["flow"],
+        configurationIds: readonly string[],
     ): Promise<AuthorizationServerSelection> {
+        const bound = await this.bindings.boundAmong(
+            tenantId,
+            configurationIds,
+        );
         const config = await this.issuanceConfigs.getForTenant(tenantId);
         const credentialIssuer = `${this.publicUrl}/issuers/${tenantId}`;
         const preAuthorized = flow === "pre_authorized_code";
@@ -57,7 +79,10 @@ export class SelectAuthorizationServer {
 
         if (requested) {
             const used = requestedServer(requested, enabled, credentialIssuer);
-            if (used) return { ...used, nameInOffer };
+            if (used) {
+                assertAllowed(bound, used.sessionServerId);
+                return { ...used, nameInOffer };
+            }
             const otherType = allEnabled.some(
                 (server) => server.id === requested,
             );
@@ -68,11 +93,29 @@ export class SelectAuthorizationServer {
             );
         }
 
-        const first = enabled.find((server) =>
-            issuerOf(server, credentialIssuer),
+        // Tokens resolve an issuer to its first entry, so only that entry
+        // of each issuer can be chosen.
+        const usable = enabled.filter(
+            (server, index) =>
+                issuerOf(server, credentialIssuer) !== undefined &&
+                enabled.findIndex(
+                    (other) =>
+                        issuerOf(other, credentialIssuer) ===
+                        issuerOf(server, credentialIssuer),
+                ) === index,
+        );
+        const first = usable.find(
+            (server) => notAuthorizedBy(bound, server.id).length === 0,
         );
         const issuer = first && issuerOf(first, credentialIssuer);
         if (issuer) return { issuer, sessionServerId: first.id, nameInOffer };
+        // Some server could be used, but the configurations allow none of
+        // them, or no common one.
+        if (usable.length > 0 && bound.length > 0)
+            throw new AuthorizationServerNotAllowed(
+                undefined,
+                bound.map(({ id }) => id).sort(),
+            );
         throw new AuthorizationServerNotConfigured(
             preAuthorized && allEnabled.length > 0
                 ? "A pre_authorized_code offer needs an enabled built-in authorization server; the issuance configuration has none. Enable it, or use the authorization_code flow."
@@ -117,4 +160,14 @@ function requestedServer(
             `Authorization server '${requested}' is not used: only the first enabled chained server, '${used.id}', is`,
         );
     return { issuer, sessionServerId: used.id };
+}
+
+/** @throws AuthorizationServerNotAllowed */
+function assertAllowed(
+    bound: readonly BoundCredentialConfiguration[],
+    serverId: string,
+): void {
+    const refused = notAuthorizedBy(bound, serverId);
+    if (refused.length > 0)
+        throw new AuthorizationServerNotAllowed(serverId, refused);
 }

@@ -439,6 +439,49 @@ describe('IssuanceOfferComponent', () => {
     expect(component.authCodeAuthorizationServerOptions).toEqual([]);
   });
 
+  it('says why a credential bound to other authorization servers cannot be offered', () => {
+    component.issuanceConfig = {
+      authorizationServers: [
+        { type: 'built-in', id: 'issuer-built-in' },
+        { type: 'oid4vp', id: 'pid-login', presentationConfigId: 'pid' },
+        { type: 'chained', id: 'keycloak', upstream: {} },
+      ],
+    } as any;
+    component.credentialConfigs = [
+      { ...buildMdocConfig(), authorizationServers: ['keycloak'] } as any,
+    ];
+    component.credentialStepForm.patchValue({ credentialConfigurationIds: ['pid'] });
+
+    // Pre-authorized codes are redeemed by the built-in server only.
+    component.flowStepForm.patchValue({ flow: 'pre_authorized_code' });
+    const reason =
+      '"pid" can only be offered with the authorization server keycloak: choose a flow and server it allows.';
+    expect(component.authorizationServerNotAllowedReason).toBe(reason);
+    expect(component.generateUnavailableReason).toBe(reason);
+
+    // Without a choice, some server of the flow is allowed; the API uses it.
+    component.flowStepForm.patchValue({ flow: 'authorization_code_external' });
+    component.configStepForm.patchValue({ authorization_server: '' });
+    expect(component.authorizationServerNotAllowedReason).toBe('');
+    component.configStepForm.patchValue({ authorization_server: 'pid-login' });
+    expect(component.authorizationServerNotAllowedReason).toBe(reason);
+    component.configStepForm.patchValue({ authorization_server: 'keycloak' });
+    expect(component.authorizationServerNotAllowedReason).toBe('');
+
+    // No flow helps while the only allowed server is disabled or gone.
+    component.credentialConfigs = [
+      { ...buildMdocConfig(), authorizationServers: ['removed'] } as any,
+    ];
+    expect(component.authorizationServerNotAllowedReason).toBe(
+      '"pid" can only be offered with the authorization server removed, which is disabled or missing in the Issuer Settings.'
+    );
+
+    // A configuration without the list can be offered with every server.
+    component.credentialConfigs = [buildMdocConfig() as any];
+    component.configStepForm.patchValue({ authorization_server: 'pid-login' });
+    expect(component.authorizationServerNotAllowedReason).toBe('');
+  });
+
   it('selects the only available attribute provider automatically', async () => {
     component.credentialConfigs = [buildMdocConfig() as any];
     component.availableAttributeProviders = [{ id: 'provider-one' } as any];

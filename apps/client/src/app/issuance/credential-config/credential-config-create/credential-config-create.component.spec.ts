@@ -754,6 +754,47 @@ describe('CredentialConfigCreateComponent', () => {
     expect((component as any).buildConfigurationPayload().policyId).toBeNull();
   });
 
+  it('saves the allowed authorization servers, and null for every server', () => {
+    basics();
+    component.displayConfigs.at(0).patchValue({ name: 'Membership' });
+    component.form.patchValue({ authorizationServers: ['keycloak', 'pid-login'] });
+    expect((component as any).buildConfigurationPayload().authorizationServers).toEqual([
+      'keycloak',
+      'pid-login',
+    ]);
+
+    component.form.patchValue({ authorizationServers: [] });
+    expect((component as any).buildConfigurationPayload().authorizationServers).toBeNull();
+  });
+
+  it('offers the authorization servers of the issuer settings and names the ones that cannot authorize', async () => {
+    vi.spyOn(client, 'get').mockResolvedValue({
+      data: {
+        authorizationServers: [
+          { type: 'built-in', id: 'issuer-built-in' },
+          { type: 'chained', id: 'keycloak', label: 'Staff login' },
+          { type: 'oid4vp', id: 'pid-login', enabled: false },
+        ],
+      },
+    } as any);
+    await component.retrySource('authenticSources');
+    component.form.patchValue({ authorizationServers: ['keycloak'] });
+    expect(component.authorizationServerOptions).toEqual([
+      { id: 'issuer-built-in', label: 'issuer-built-in · built-in' },
+      { id: 'keycloak', label: 'Staff login (keycloak) · chained' },
+      { id: 'pid-login', label: 'pid-login · oid4vp (disabled)' },
+    ]);
+    expect(component.unusableAuthorizationServers).toEqual([]);
+
+    component.form.patchValue({ authorizationServers: ['keycloak', 'pid-login', 'gone'] });
+    // The stored server stays an option while the issuer settings miss it.
+    expect(component.authorizationServerOptions.at(-1)).toEqual({
+      id: 'gone',
+      label: 'gone (not in the issuer settings)',
+    });
+    expect(component.unusableAuthorizationServers).toEqual(['pid-login', 'gone']);
+  });
+
   it('saves the granularity of the times, and null for the default', () => {
     basics();
     component.displayConfigs.at(0).patchValue({ name: 'Loyalty' });
@@ -1596,6 +1637,25 @@ describe('CredentialConfigCreateComponent JSON View', () => {
     expect(dialogConfig(true)).toMatchObject({
       data: { resource: { kind: 'CredentialConfig', id: undefined } },
     });
+  });
+
+  it('keeps the allowed authorization servers of an edited config', async () => {
+    const getConfig = vi.fn().mockResolvedValue({
+      id: 'pid',
+      vct: 'urn:pid',
+      config: { format: 'dc+sd-jwt', display: [{ name: 'PID', locale: 'en-US' }] },
+      authorizationServers: ['keycloak'],
+    });
+    const { component } = editor({ id: 'pid' }, { getConfig });
+
+    component.loadConfigForEdit();
+    await vi.waitFor(() => expect(component.loadingConfig).toBe(false));
+
+    // An empty control would be saved as null and remove the list unnoticed.
+    expect(component.form.get('authorizationServers')?.value).toEqual(['keycloak']);
+    expect((component as any).buildConfigurationPayload().authorizationServers).toEqual([
+      'keycloak',
+    ]);
   });
 
   it('opens only with the loaded configuration and says why it waits', async () => {

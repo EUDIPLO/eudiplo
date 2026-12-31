@@ -705,9 +705,29 @@ export const CredentialConfigCreateSchema = z
             .describe(
                 "Optional approval of every credential before it is issued. Without it, credentials are issued without approval.",
             ),
+        authorizationServers: z
+            .array(z.string().min(1))
+            .min(1)
+            .max(100)
+            .nullable()
+            .optional()
+            .describe(
+                "IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.",
+            ),
     })
     .strict()
     .superRefine((value, context) => {
+        if (
+            value.authorizationServers &&
+            new Set(value.authorizationServers).size !==
+                value.authorizationServers.length
+        ) {
+            context.addIssue({
+                code: "custom",
+                path: ["authorizationServers"],
+                message: "authorizationServers must not repeat an ID",
+            });
+        }
         if (activeCredentialsLackStatusManagement(value)) {
             context.addIssue({
                 code: "custom",

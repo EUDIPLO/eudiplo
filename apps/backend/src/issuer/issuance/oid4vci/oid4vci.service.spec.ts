@@ -1793,8 +1793,13 @@ describe("OID4VCI notification endpoint session resolution", () => {
                         bindingClaim: "binding",
                     },
                 }),
+                authorizationServerId: vi.fn().mockResolvedValue(undefined),
+                chainedAuthorizationServerId: vi
+                    .fn()
+                    .mockResolvedValue(undefined),
             },
             sessions,
+            { boundAmong: vi.fn().mockResolvedValue([]) },
         );
         const changeState = vi.fn().mockResolvedValue(true);
         const logError = vi.fn();

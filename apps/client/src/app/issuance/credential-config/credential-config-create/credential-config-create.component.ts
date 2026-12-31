@@ -301,6 +301,43 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   authenticSources: AuthenticSourceDto[] = [];
   /** Whether the enabled built-in authorization server requires a wallet attestation. */
   builtInRequiresWalletAttestation = false;
+  /** Authorization servers of the tenant's issuance configuration. */
+  authorizationServerEntries: { id: string; type: string; label?: string; enabled?: boolean }[] =
+    [];
+
+  /**
+   * The authorization servers to choose from; a stored one stays an option while the issuer
+   * settings miss it, so that saving does not drop it unnoticed.
+   */
+  get authorizationServerOptions(): { id: string; label: string }[] {
+    const options = this.authorizationServerEntries.map((server) => ({
+      id: server.id,
+      label: `${server.label ? `${server.label} (${server.id})` : server.id} · ${server.type}${
+        server.enabled === false ? ' (disabled)' : ''
+      }`,
+    }));
+    const selected: string[] = this.form.get('authorizationServers')?.value ?? [];
+    // Only once the issuer settings are loaded: until then nothing is known to be missing.
+    const missing =
+      this.loadState.authenticSources === 'loaded' ? ' (not in the issuer settings)' : '';
+    for (const id of selected) {
+      if (!options.some((option) => option.id === id))
+        options.push({ id, label: `${id}${missing}` });
+    }
+    return options;
+  }
+
+  /** Selected authorization servers that cannot authorize: disabled or no longer configured. */
+  get unusableAuthorizationServers(): string[] {
+    if (this.loadState.authenticSources !== 'loaded') return [];
+    const selected: string[] = this.form.get('authorizationServers')?.value ?? [];
+    return selected.filter(
+      (id) =>
+        !this.authorizationServerEntries.some(
+          (server) => server.id === id && server.enabled !== false
+        )
+    );
+  }
 
   /**
    * The policies to choose from; the stored one stays an option while the list misses it. A
@@ -494,6 +531,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       attributeProviderId: new FormControl(''),
       webhookEndpointId: new FormControl(''),
       policyId: new FormControl(''),
+      authorizationServers: new FormControl<string[]>([], { nonNullable: true }),
       iaeActions: new FormArray([]),
       // Key attestation requirements (per-credential, HAIP compliance)
       keyAttestationEnabled: new FormControl(false),
@@ -589,6 +627,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       loadSource(this.loadState, 'authenticSources', 'issuer settings', async () => {
         const response = await issuanceConfigControllerGetIssuanceConfigurations({});
         this.authenticSources = response.data?.authenticSources ?? [];
+        this.authorizationServerEntries = response.data?.authorizationServers ?? [];
         this.builtInRequiresWalletAttestation = (response.data?.authorizationServers ?? []).some(
           (server) =>
             server.type === 'built-in' &&
@@ -1055,6 +1094,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       attributeProviderId: normalizedConfig.attributeProviderId || '',
       webhookEndpointId: normalizedConfig.webhookEndpointId || '',
       policyId: normalizedConfig.policyId || '',
+      authorizationServers: normalizedConfig.authorizationServers ?? [],
       // SD-JWT specific
       vct:
         typeof normalizedConfig.vct === 'object' ? this.stringifyField(normalizedConfig.vct) : '',
@@ -1821,6 +1861,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     formValue.attributeProviderId = formValue.attributeProviderId?.trim() || null;
     formValue.webhookEndpointId = formValue.webhookEndpointId?.trim() || null;
     formValue.policyId = formValue.policyId?.trim() || null;
+    // No selection means every authorization server: null clears the list.
+    formValue.authorizationServers = formValue.authorizationServers?.length
+      ? formValue.authorizationServers
+      : null;
 
     // Handle iaeActions - use null to clear, or transform to proper format
     if (formValue.iaeActions?.length) {

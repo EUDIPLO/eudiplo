@@ -195,4 +195,4 @@ Every approval and rejection is recorded in the tenant's [activity log](../opera
 | `rejected` | Rejected by an approver | `credential_request_denied` |
 | `expired` | 24 hours passed since the transaction was created | `invalid_transaction_id` |
 
-Expired transactions are deleted every hour. A poll with an access token that does not belong to the transaction's session also answers `invalid_transaction_id`.
+Expired transactions are deleted every hour. A poll with an access token of an authorization server that the credential configuration [does not allow](credential-configuration.md#limit-the-authorization-servers) answers `credential_request_denied` in every state. A poll with an access token that does not belong to the transaction's session also answers `invalid_transaction_id`.

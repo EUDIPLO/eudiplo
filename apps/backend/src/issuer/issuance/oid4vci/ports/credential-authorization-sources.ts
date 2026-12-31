@@ -20,6 +20,28 @@ export interface CredentialAuthorizationSources {
         advertised: boolean;
         configuration?: ExternalCredentialAuthorizationServer;
     }>;
+    /**
+     * ID of the enabled authorization server entry whose access tokens carry
+     * `issuer`; `undefined` when the issuance configuration has none.
+     * Chained entries share an issuer, which therefore resolves to none: use
+     * {@link chainedAuthorizationServerId} for their tokens.
+     */
+    authorizationServerId(
+        tenantId: string,
+        issuer: string,
+    ): Promise<string | undefined>;
+    /**
+     * `entryId` when the issuance configuration has an enabled `chained`
+     * entry with this ID, else `undefined`: a token of a removed or disabled
+     * entry, or one that names no entry, counts for none. Neither does a
+     * token of a login at another `upstreamIssuer` than the entry has now,
+     * or one that names no upstream issuer.
+     */
+    chainedAuthorizationServerId(
+        tenantId: string,
+        entryId: string | undefined,
+        upstreamIssuer: string | undefined,
+    ): Promise<string | undefined>;
     /** Upstream identity of the login the verified access token comes from. */
     upstreamIdentity(
         tenantId: string,

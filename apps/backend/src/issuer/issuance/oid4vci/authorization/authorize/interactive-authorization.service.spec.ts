@@ -66,6 +66,7 @@ function interactiveAuthorization(
         (ports.presentationConfigService ?? {}) as any,
         authSessionRepository,
         (ports.unknownConfigurations ?? {
+            boundAmong: vi.fn(async () => []),
             unknownAmong: async () => [],
             scopes: async () => [],
         }) as any,
@@ -146,6 +147,7 @@ describe("InteractiveAuthorizationService request errors", () => {
         try {
             const { handle } = interactiveAuthorization(undefined, {
                 unknownConfigurations: {
+                    boundAmong: vi.fn(async () => []),
                     unknownAmong: vi.fn().mockRejectedValue(failure),
                     scopes: vi.fn().mockRejectedValue(failure),
                 },
@@ -1096,6 +1098,7 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
                 ),
             },
             unknownConfigurations: {
+                boundAmong: vi.fn(async () => []),
                 unknownAmong: vi.fn(async (_tenant: string, ids: string[]) =>
                     ids.filter((id) => !configs[id] || configs[id].disabled),
                 ),

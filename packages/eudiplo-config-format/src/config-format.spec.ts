@@ -704,6 +704,7 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v12-type-metadata",
             "credential-config-v13-wallet-attestation-revocation",
             "credential-config-v14-schema-domain",
+            "credential-config-v15-authorization-servers",
         ]);
         expect(result.document.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(result.document.spec).toEqual(v1.spec);
@@ -741,6 +742,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.issues).toEqual([
                 expect.objectContaining({
@@ -843,6 +845,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1099,6 +1102,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1187,6 +1191,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1253,6 +1258,7 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1296,6 +1302,60 @@ describe("CredentialConfig v11 claim sources", () => {
         });
     });
 
+    describe("CredentialConfig v15 authorization servers", () => {
+        const v14 = {
+            $schema: schemaUrl("CredentialConfig", 14),
+            spec: {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+            },
+        };
+        const messages = (file: { $schema: string; spec: object }) =>
+            migrateDocument(file, validateConfigDocument).issues.map(
+                ({ message }) => message,
+            );
+
+        it("upgrades a v14 file unchanged, and again as a no-op", () => {
+            const result = migrateDocument(v14, validateConfigDocument);
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v15-authorization-servers",
+            ]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("CredentialConfig"),
+            );
+            expect(result.document.spec).toEqual(v14.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("accepts authorizationServers from v15 on, and reads a bare file with it as v15", () => {
+            const spec = { ...v14.spec, authorizationServers: ["keycloak"] };
+            expect(
+                messages({ $schema: schemaUrl("CredentialConfig", 15), spec }),
+            ).toEqual([]);
+            expect(messages({ ...v14, spec })).toEqual([
+                "Unknown property: authorizationServers",
+            ]);
+            expect(bareFileVersion("CredentialConfig", spec)).toBe(15);
+            expect(bareFileVersion("CredentialConfig", v14.spec)).toBeLessThan(
+                15,
+            );
+        });
+
+        it("refuses a list that names no authorization server", () => {
+            expect(
+                messages({
+                    $schema: schemaUrl("CredentialConfig", 15),
+                    spec: { ...v14.spec, authorizationServers: [] },
+                }),
+            ).not.toEqual([]);
+        });
+    });
+
     describe("CredentialConfig v6 issuance policy", () => {
         const v5 = {
             $schema: schemaUrl("CredentialConfig", 5),
@@ -1319,6 +1379,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.spec).toEqual(v5.spec);
             expect(
@@ -1450,6 +1511,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1622,6 +1684,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1712,6 +1775,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.$schema).toBe(
                 schemaUrl("CredentialConfig"),
@@ -1771,6 +1835,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v12-type-metadata",
                 "credential-config-v13-wallet-attestation-revocation",
                 "credential-config-v14-schema-domain",
+                "credential-config-v15-authorization-servers",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",

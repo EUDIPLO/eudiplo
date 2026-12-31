@@ -791,13 +791,18 @@ export class ConfigBundleApplyService {
                 // The plan checked the issuance policies against the
                 // configurations as the import leaves them; checking here
                 // would refuse a change whose credential configurations a
-                // later step (higher import phase) rewrites.
+                // later step (higher import phase) rewrites. The same holds
+                // for an authorization server they name: one left naming a
+                // removed entry is not issued through it.
                 await this.issuanceService.storeIssuanceConfiguration(
                     tenantId,
                     spec as any,
                     undefined,
                     undefined,
-                    { checkCredentialConfigs: false },
+                    {
+                        checkCredentialConfigs: false,
+                        keepNamedAuthorizationServers: false,
+                    },
                 );
                 return;
             case "CredentialConfig":

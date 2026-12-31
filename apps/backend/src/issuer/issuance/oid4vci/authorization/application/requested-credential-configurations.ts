@@ -1,5 +1,9 @@
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
+import {
+    notAuthorizedBy,
+    notAuthorizedDescription,
+} from "../../domain/credential-authorization-servers.js";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
 import {
@@ -21,7 +25,9 @@ import { ResolveIssuerState } from "./resolve-issuer-state.js";
  * `authorization_details` name, checked where the request arrives so that
  * the token never covers a configuration the wallet may not get: each entry
  * must be well formed, name a configuration of the offer (`offerIds`, when
- * the request redeems one) and one the tenant has enabled. Empty when the
+ * the request redeems one), one the tenant has enabled and one that the
+ * authorization server entry `serverId`, where the request arrived, may
+ * authorize (`authorizationServers` of the configuration). Empty when the
  * request names none.
  *
  * @throws OAuthError `invalid_authorization_details` (RFC 9396 Section 5)
@@ -31,6 +37,7 @@ export async function requestedCredentialConfigurations(
     tenantId: string,
     authorizationDetails: unknown,
     offerIds: readonly string[] | undefined,
+    serverId: string | undefined,
 ): Promise<string[]> {
     const checked = namedConfigurations(authorizationDetails, offerIds);
     if ("error" in checked) {
@@ -44,6 +51,16 @@ export async function requestedCredentialConfigurations(
         throw new OAuthError(
             "invalid_authorization_details",
             unknownConfigurationsDescription(unknown),
+        );
+    }
+    const elsewhere = notAuthorizedBy(
+        await unknownConfigurations.boundAmong(tenantId, checked.named),
+        serverId,
+    );
+    if (elsewhere.length > 0) {
+        throw new OAuthError(
+            "invalid_authorization_details",
+            notAuthorizedDescription(elsewhere),
         );
     }
     return checked.named;
@@ -60,6 +77,13 @@ export interface GrantedAuthorization extends GrantedConfigurations {
  * its `scope` (see {@link grantedConfigurations}). `ids` is empty for a
  * request without an offer that asks for nothing the tenant issues.
  *
+ * A scope value stands only for the configurations that the authorization
+ * server entry `serverId`, where the request arrived, may authorize
+ * (`authorizationServers`): the others are left out like disabled ones. A
+ * request that gets the whole offer instead may still cover such a
+ * configuration, bound after the offer was made; the credential endpoint
+ * refuses it.
+ *
  * @throws OAuthError `invalid_authorization_details`, or `invalid_scope` when
  * the request asks only for scopes the offer does not contain
  */
@@ -68,16 +92,20 @@ export async function grantRequestedConfigurations(
     tenantId: string,
     request: { authorization_details?: unknown; scope?: string },
     offerIds: readonly string[] | undefined,
+    serverId: string | undefined,
 ): Promise<GrantedAuthorization> {
     const named = await requestedCredentialConfigurations(
         configurations,
         tenantId,
         request.authorization_details,
         offerIds,
+        serverId,
     );
     const granted = grantedConfigurations(
         { named, scope: request.scope, offerIds },
-        request.scope ? await configurations.scopes(tenantId) : [],
+        request.scope
+            ? await scopesOfServer(configurations, tenantId, serverId)
+            : [],
     );
     if (offerIds?.length && granted.ids.length === 0)
         throw new OAuthError(
@@ -91,6 +119,25 @@ export async function grantRequestedConfigurations(
             named.length > 0,
         ),
     };
+}
+
+/** The scopes of the enabled configurations the server may authorize. */
+async function scopesOfServer(
+    configurations: UnknownCredentialConfigurations,
+    tenantId: string,
+    serverId: string | undefined,
+) {
+    const scopes = await configurations.scopes(tenantId);
+    const elsewhere = new Set(
+        notAuthorizedBy(
+            await configurations.boundAmong(
+                tenantId,
+                scopes.map(({ id }) => id),
+            ),
+            serverId,
+        ),
+    );
+    return scopes.filter(({ id }) => !elsewhere.has(id));
 }
 
 /**
@@ -181,6 +228,7 @@ export async function checkedPushedAuthorizationOffer(
         tenantId,
         request,
         offer?.configurationIds,
+        serverId,
     );
     return { offerId: offer?.id, scope, authorizationDetails };
 }

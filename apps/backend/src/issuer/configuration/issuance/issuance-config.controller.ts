@@ -97,7 +97,7 @@ export class IssuanceConfigController {
     @ApiResponse({
         status: 400,
         description:
-            "The body is invalid, or the built-in authorization server would no longer require the wallet attestation that credential configurations with revokeWithWalletUnit rely on",
+            "The body is invalid, the built-in authorization server would no longer require the wallet attestation that credential configurations with revokeWithWalletUnit rely on, or authorizationServers removes or renames an entry that a credential configuration names in its authorizationServers",
     })
     async storeIssuanceConfiguration(
         // The stored configuration is updated field by field.

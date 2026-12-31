@@ -7774,6 +7774,16 @@ export const CredentialConfigSchema = {
                 }
             ]
         },
+        authorizationServers: {
+            description: 'IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string'
+            }
+        },
         id: {
             type: 'string'
         },
@@ -8038,6 +8048,16 @@ export const CredentialConfigCreateSchema = {
                 }
             ]
         },
+        authorizationServers: {
+            description: 'IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string'
+            }
+        },
         id: {
             type: 'string'
         },
@@ -8246,6 +8266,16 @@ export const CredentialConfigUpdateSchema = {
                     type: 'null'
                 }
             ]
+        },
+        authorizationServers: {
+            description: 'IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string'
+            }
         },
         id: {
             type: 'string'
@@ -12956,7 +12986,7 @@ export const OfferRequestDtoSchema = {
             ]
         },
         authorization_server: {
-            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.',
+            description: 'Authorization server id from issuer configuration. If omitted, the first enabled server that every offered credential configuration allows (authorizationServers) is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes. A server that an offered configuration does not allow is refused.',
             type: 'string',
             example: 'issuer-built-in'
         },
