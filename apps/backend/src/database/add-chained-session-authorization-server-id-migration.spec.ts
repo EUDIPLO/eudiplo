@@ -34,6 +34,7 @@ describe("AddChainedSessionAuthorizationServerId1790900000000", () => {
                 id: "a",
                 authorizationServerId: null,
                 authorizationServerUpstream: null,
+                authorizationServerUpstreamClient: null,
             },
         ]);
 
@@ -44,6 +45,9 @@ describe("AddChainedSessionAuthorizationServerId1790900000000", () => {
         ).toBeUndefined();
         expect(
             table?.findColumnByName("authorizationServerUpstream"),
+        ).toBeUndefined();
+        expect(
+            table?.findColumnByName("authorizationServerUpstreamClient"),
         ).toBeUndefined();
         await queryRunner.release();
     });

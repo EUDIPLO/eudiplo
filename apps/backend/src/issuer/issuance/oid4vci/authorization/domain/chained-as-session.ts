@@ -45,6 +45,8 @@ export interface ChainedAsSession {
      * claims are removed: it names the identity provider, not the person.
      */
     authorizationServerUpstream?: string | null;
+    /** `upstream.clientId` of that entry at the login. */
+    authorizationServerUpstreamClient?: string | null;
     clientId: string;
     redirectUri: string;
     codeChallenge?: string;
@@ -83,6 +85,14 @@ export const AUTHORIZATION_SERVER_ID_CLAIM = "authorization_server_id";
  */
 export const AUTHORIZATION_SERVER_UPSTREAM_CLAIM =
     "authorization_server_upstream";
+
+/**
+ * Claim of a chained access token with the `upstream.clientId` that entry
+ * had at the login: clients of one identity provider may admit different
+ * users.
+ */
+export const AUTHORIZATION_SERVER_UPSTREAM_CLIENT_CLAIM =
+    "authorization_server_upstream_client";
 
 /** Claims of a chained access token that tell which login it comes from. */
 export interface AccessTokenOrigin {

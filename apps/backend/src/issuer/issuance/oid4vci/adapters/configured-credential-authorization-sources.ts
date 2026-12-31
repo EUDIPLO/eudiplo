@@ -78,24 +78,29 @@ export class ConfiguredCredentialAuthorizationSources
         tenantId: string,
         entryId: string | undefined,
         upstreamIssuer: string | undefined,
+        upstreamClientId: string | undefined,
     ) {
-        if (!entryId || !upstreamIssuer) return undefined;
+        if (!entryId || !upstreamIssuer || !upstreamClientId) return undefined;
         const { authorizationServers } =
             await this.issuance.getIssuanceConfigurationOrDefault(tenantId, {
                 store: false,
             });
-        return (authorizationServers ?? []).find(
-            (server) =>
+        return (authorizationServers ?? []).find((server) => {
+            const { upstream } = server as {
+                upstream?: { issuer?: string; clientId?: string };
+            };
+            return (
                 // As the chained server sees it: an entry without `upstream`
                 // is none.
                 toAuthorizationServerEndpoint(server)?.kind === "chained-as" &&
                 server.enabled !== false &&
                 server.id === entryId &&
-                // Another value means the entry's upstream was replaced
-                // since the login.
-                (server as { upstream?: { issuer?: string } }).upstream
-                    ?.issuer === upstreamIssuer,
-        )?.id;
+                // Another value means the entry's identity provider or
+                // client was replaced since the login.
+                upstream?.issuer === upstreamIssuer &&
+                upstream?.clientId === upstreamClientId
+            );
+        })?.id;
     }
     upstreamIdentity(
         tenantId: string,

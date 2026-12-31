@@ -63,7 +63,7 @@ describe("ConfiguredCredentialAuthorizationSources.authorizationServerId", () =>
 });
 
 describe("ConfiguredCredentialAuthorizationSources.chainedAuthorizationServerId", () => {
-    const upstream = { issuer: "https://kc.example" };
+    const upstream = { issuer: "https://kc.example", clientId: "eudiplo" };
     const sources = new ConfiguredCredentialAuthorizationSources(
         {} as never,
         {} as never,
@@ -101,32 +101,31 @@ describe("ConfiguredCredentialAuthorizationSources.chainedAuthorizationServerId"
                 "tenant",
                 entryId,
                 upstream.issuer,
+                upstream.clientId,
             ),
         ).resolves.toBe(expected);
     });
 
-    it("counts a login only for the upstream the entry has now", async () => {
-        await expect(
-            sources.chainedAuthorizationServerId(
-                "tenant",
-                "keycloak",
-                "https://kc.example",
-            ),
-        ).resolves.toBe("keycloak");
-        await expect(
-            sources.chainedAuthorizationServerId(
-                "tenant",
-                "keycloak",
-                "https://old-idp.example",
-            ),
-        ).resolves.toBeUndefined();
-        // A token that names no upstream is not credited to the entry.
-        await expect(
-            sources.chainedAuthorizationServerId(
-                "tenant",
-                "keycloak",
-                undefined,
-            ),
-        ).resolves.toBeUndefined();
-    });
+    it.each([
+        ["https://kc.example", "eudiplo", "keycloak"],
+        // The entry points to another identity provider now.
+        ["https://old-idp.example", "eudiplo", undefined],
+        // Or to another client there, which may admit other users.
+        ["https://kc.example", "old-client", undefined],
+        // A token that names no upstream or client is credited to no entry.
+        [undefined, "eudiplo", undefined],
+        ["https://kc.example", undefined, undefined],
+    ])(
+        "counts a login at %s as client %s for %s",
+        async (issuer, clientId, expected) => {
+            await expect(
+                sources.chainedAuthorizationServerId(
+                    "tenant",
+                    "keycloak",
+                    issuer,
+                    clientId,
+                ),
+            ).resolves.toBe(expected);
+        },
+    );
 });

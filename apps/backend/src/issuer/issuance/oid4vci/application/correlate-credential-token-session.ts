@@ -5,6 +5,7 @@ import type { SessionData } from "../../../../session/domain/session-data.js";
 import {
     AUTHORIZATION_SERVER_ID_CLAIM,
     AUTHORIZATION_SERVER_UPSTREAM_CLAIM,
+    AUTHORIZATION_SERVER_UPSTREAM_CLIENT_CLAIM,
 } from "../authorization/domain/chained-as-session.js";
 import {
     notAuthorizedBy,
@@ -101,6 +102,29 @@ export class CorrelateCredentialTokenSession {
             );
     }
 
+    /**
+     * The `chained` entry a token of the tenant's chained issuer counts for.
+     * Every `chained` entry issues tokens under that issuer, so the token
+     * names its entry and the upstream of its login. One that names none
+     * (issued before the claims existed) counts for no entry: resolving it
+     * by issuer would credit the entry that is first now.
+     */
+    private chainedEntryOf(
+        tenantId: string,
+        token: VerifiedCredentialToken,
+    ): Promise<string | undefined> {
+        const text = (claim: string) => {
+            const value = token[claim];
+            return typeof value === "string" ? value : undefined;
+        };
+        return this.sources.chainedAuthorizationServerId(
+            tenantId,
+            text(AUTHORIZATION_SERVER_ID_CLAIM),
+            text(AUTHORIZATION_SERVER_UPSTREAM_CLAIM),
+            text(AUTHORIZATION_SERVER_UPSTREAM_CLIENT_CLAIM),
+        );
+    }
+
     /** @throws CredentialSessionAuthorizationDenied when the token names no session. */
     async execute(
         tenantId: string,
@@ -118,22 +142,12 @@ export class CorrelateCredentialTokenSession {
                     "Chained AS token is missing issuer_state claim",
                 );
             const viaChainedIssuer = token.iss === issuers.chainedIssuer;
-            const entryId = token[AUTHORIZATION_SERVER_ID_CLAIM];
-            const upstream = token[AUTHORIZATION_SERVER_UPSTREAM_CLAIM];
             return {
                 kind,
                 sessionId: issuerState,
                 viaChainedIssuer,
-                // Every `chained` entry issues tokens under the same issuer,
-                // so the token names its entry. One that names none (issued
-                // before the claim existed) counts for no entry: resolving
-                // it by issuer would credit the entry that is first now.
                 authorizationServerId: viaChainedIssuer
-                    ? await this.sources.chainedAuthorizationServerId(
-                          tenantId,
-                          typeof entryId === "string" ? entryId : undefined,
-                          typeof upstream === "string" ? upstream : undefined,
-                      )
+                    ? await this.chainedEntryOf(tenantId, token)
                     : await this.sources.authorizationServerId(
                           tenantId,
                           token.iss,

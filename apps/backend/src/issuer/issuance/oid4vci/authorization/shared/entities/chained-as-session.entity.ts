@@ -66,6 +66,10 @@ export class ChainedAsSessionEntity implements ChainedAsSession {
     @Column("varchar", { nullable: true })
     authorizationServerUpstream?: string | null;
 
+    /** `upstream.clientId` of that entry at the login. */
+    @Column("varchar", { nullable: true })
+    authorizationServerUpstreamClient?: string | null;
+
     /**
      * Client ID from the wallet's PAR request.
      */

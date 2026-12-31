@@ -1,10 +1,11 @@
 import { MigrationInterface, QueryRunner, TableColumn } from "typeorm";
 
 /**
- * Add `chained_as_session.authorizationServerId` and
- * `authorizationServerUpstream`: the ID of the `chained` authorization server
- * entry whose upstream login the session comes from, and the upstream issuer
- * that entry had then. Existing rows get null: their tokens name no entry.
+ * Add `chained_as_session.authorizationServerId`,
+ * `authorizationServerUpstream` and `authorizationServerUpstreamClient`: the
+ * ID of the `chained` authorization server entry whose upstream login the
+ * session comes from, and the upstream issuer and client ID that entry had
+ * then. Existing rows get null: their tokens name no entry.
  */
 export class AddChainedSessionAuthorizationServerId1790900000000
     implements MigrationInterface
@@ -15,6 +16,7 @@ export class AddChainedSessionAuthorizationServerId1790900000000
     private readonly columns = [
         "authorizationServerId",
         "authorizationServerUpstream",
+        "authorizationServerUpstreamClient",
     ];
 
     public async up(queryRunner: QueryRunner): Promise<void> {

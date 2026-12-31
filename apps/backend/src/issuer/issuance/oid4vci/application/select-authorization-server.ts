@@ -114,7 +114,9 @@ export class SelectAuthorizationServer {
         if (usable.length > 0 && bound.length > 0)
             throw new AuthorizationServerNotAllowed(
                 undefined,
-                bound.map(({ id }) => id).sort(),
+                bound
+                    .map(({ id }) => id)
+                    .sort((left, right) => left.localeCompare(right)),
             );
         throw new AuthorizationServerNotConfigured(
             preAuthorized && allEnabled.length > 0

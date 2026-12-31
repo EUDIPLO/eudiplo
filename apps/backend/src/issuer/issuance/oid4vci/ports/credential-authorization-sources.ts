@@ -34,13 +34,14 @@ export interface CredentialAuthorizationSources {
      * `entryId` when the issuance configuration has an enabled `chained`
      * entry with this ID, else `undefined`: a token of a removed or disabled
      * entry, or one that names no entry, counts for none. Neither does a
-     * token of a login at another `upstreamIssuer` than the entry has now,
-     * or one that names no upstream issuer.
+     * token of a login at another `upstreamIssuer` or with another
+     * `upstreamClientId` than the entry has now, or one that names neither.
      */
     chainedAuthorizationServerId(
         tenantId: string,
         entryId: string | undefined,
         upstreamIssuer: string | undefined,
+        upstreamClientId: string | undefined,
     ): Promise<string | undefined>;
     /** Upstream identity of the login the verified access token comes from. */
     upstreamIdentity(

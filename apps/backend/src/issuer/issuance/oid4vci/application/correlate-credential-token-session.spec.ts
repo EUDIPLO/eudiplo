@@ -27,6 +27,7 @@ function fixture(boundSession: Record<string, unknown> = {}) {
                 _tenantId: string,
                 entryId: string | undefined,
                 _upstream: string | undefined,
+                _client: string | undefined,
             ) => (entryId === "keycloak" ? entryId : undefined),
         ),
     };
@@ -122,11 +123,13 @@ describe("CorrelateCredentialTokenSession.execute", () => {
             issuer_state: "session",
             authorization_server_id: "keycloak",
             authorization_server_upstream: "https://kc.example",
+            authorization_server_upstream_client: "eudiplo",
         });
         expect(f.sources.chainedAuthorizationServerId).toHaveBeenLastCalledWith(
             "tenant",
             "keycloak",
             "https://kc.example",
+            "eudiplo",
         );
         await f.useCase.execute("tenant", {
             iss: "chained",
@@ -136,10 +139,12 @@ describe("CorrelateCredentialTokenSession.execute", () => {
             // Not the login's `upstream_iss`, which a refresh may lose.
             upstream_iss: "https://kc.example",
             authorization_server_upstream: 7,
+            authorization_server_upstream_client: ["eudiplo"],
         });
         expect(f.sources.chainedAuthorizationServerId).toHaveBeenLastCalledWith(
             "tenant",
             "keycloak",
+            undefined,
             undefined,
         );
         expect(

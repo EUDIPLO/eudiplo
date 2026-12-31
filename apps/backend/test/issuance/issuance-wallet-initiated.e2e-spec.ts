@@ -846,6 +846,17 @@ describe("Issuance - wallet-initiated on hosted authorization servers", () => {
             const replaced = await requestCredential(refreshed.access_token);
             expect(replaced.status).toBe(400);
             expect(replaced.body).toMatchObject(DENIED);
+            // Or another client of the same identity provider.
+            await save([
+                entry("second-login"),
+                {
+                    ...other,
+                    upstream: { ...other.upstream, clientId: "staff-only" },
+                },
+            ]);
+            const otherClient = await requestCredential(refreshed.access_token);
+            expect(otherClient.status).toBe(400);
+            expect(otherClient.body).toMatchObject(DENIED);
 
             // A login counts for the entry whose upstream verified it, also
             // when the entries change while the user is at the login.

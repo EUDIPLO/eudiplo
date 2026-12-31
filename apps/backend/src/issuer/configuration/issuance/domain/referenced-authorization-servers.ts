@@ -30,7 +30,7 @@ export function referencedAuthorizationServerRefusal(
     references: readonly AuthorizationServerReference[],
 ): string | undefined {
     const problems = [...removed]
-        .sort()
+        .sort((left, right) => left.localeCompare(right))
         .map((serverId) => ({
             serverId,
             configurations: references
@@ -38,7 +38,7 @@ export function referencedAuthorizationServerRefusal(
                     reference.authorizationServers.includes(serverId),
                 )
                 .map((reference) => `'${reference.id}'`)
-                .sort(),
+                .sort((left, right) => left.localeCompare(right)),
         }))
         .filter(({ configurations }) => configurations.length > 0)
         .map(

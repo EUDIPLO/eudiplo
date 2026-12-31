@@ -634,6 +634,7 @@ describe("ChainedAsService refresh token rotation", () => {
         const { service, signJWT } = await refreshable(false, ["pid"], {
             authorizationServerId: "first-login",
             authorizationServerUpstream: "https://kc.example",
+            authorizationServerUpstreamClient: "eudiplo",
             upstreamIdTokenClaims: null,
         });
         (
@@ -647,6 +648,7 @@ describe("ChainedAsService refresh token rotation", () => {
         expect(signJWT.mock.calls[0][0]).toMatchObject({
             authorization_server_id: "first-login",
             authorization_server_upstream: "https://kc.example",
+            authorization_server_upstream_client: "eudiplo",
         });
     });
 
