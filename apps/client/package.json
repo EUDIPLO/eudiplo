@@ -68,7 +68,6 @@
     "eslint-plugin-prettier": "^5.5.7",
     "istanbul-lib-instrument": "^6.0.3",
     "jsdom": "^31.0.1",
-    "karma": "~6.4.4",
     "monocart-coverage-reports": "^3.3.0",
     "playwright-ng-schematics": "22.1.4",
     "prettier": "^3.10.1",
