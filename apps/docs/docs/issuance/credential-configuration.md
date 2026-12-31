@@ -226,7 +226,7 @@ Every credential configuration has a `version`: `1` when it is created, increase
 | `description` | For operators only. |
 | `disabled` | Stops new offers; what is issued does not change. |
 | `schemaMeta` | TS11 catalogue metadata, published to a registrar, not issued. The registrar link also updates it. |
-| `webhookEndpointId` | Where the wallet unit revocation webhook goes. |
+| `webhookEndpointId` | Where the wallet unit revocation, credential status and deferred transaction events go ([where webhooks are referenced](../reference/webhooks.md#where-webhooks-are-referenced)). |
 
 A field that a later release adds is versioned. Setting a field to the value it has, clearing a field that is not set, and setting a default (`keyBinding: false`, `statusManagement: false`, `revokeWithWalletUnit: false`, `sdJwtTrustFormat: "x5c"`, `timeGranularity: 3600`) are no change.
 

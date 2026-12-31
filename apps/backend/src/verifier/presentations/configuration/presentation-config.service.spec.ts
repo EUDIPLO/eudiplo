@@ -1,5 +1,7 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
+import { PresentationConfigReferences } from "../application/presentation-config-references.js";
+import { PresentationConfigInUseError } from "../domain/presentation-config-reference.js";
 import { PresentationConfigService } from "./presentation-config.service.js";
 import { PresentationRegistrationCertificateService } from "./presentation-registration-certificate.service.js";
 
@@ -42,6 +44,7 @@ function setup(
         unregistered:
             options.unregistered ?? vi.fn().mockResolvedValue([] as string[]),
     };
+    const references = new PresentationConfigReferences();
     const service = new PresentationConfigService(
         repository as any,
         registrationCertificates as any,
@@ -49,6 +52,7 @@ function setup(
         { register: vi.fn() } as any,
         auditLogService as any,
         federationTrustAnchors as any,
+        references,
     );
     return {
         service,
@@ -56,6 +60,7 @@ function setup(
         configImportService,
         registrationCertificates,
         federationTrustAnchors,
+        references,
         auditLogService,
     };
 }
@@ -708,5 +713,55 @@ describe("PresentationConfigService unknown config", () => {
         await expect(
             service.getPresentationConfig("pid", "tenant"),
         ).rejects.toThrow("connection lost");
+    });
+});
+
+describe("PresentationConfigService delete", () => {
+    const naming = {
+        kind: "IssuancePolicy" as const,
+        findReferences: vi
+            .fn()
+            .mockResolvedValue([{ kind: "IssuancePolicy", id: "high" }]),
+        namesPresentationConfig: () => true,
+    };
+
+    it("refuses while other configurations name the config, and records nothing", async () => {
+        const { service, repository, references, auditLogService } = setup();
+        references.register(naming);
+
+        const error = await service
+            .deletePresentationConfig("pid", "tenant")
+            .catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(PresentationConfigInUseError);
+        expect((error as PresentationConfigInUseError).references).toEqual([
+            { kind: "IssuancePolicy", id: "high" },
+        ]);
+        expect(naming.findReferences).toHaveBeenCalledWith("tenant", "pid");
+        expect(repository.delete).not.toHaveBeenCalled();
+        expect(auditLogService.record).not.toHaveBeenCalled();
+    });
+
+    it("deletes a config that nothing names", async () => {
+        const { service, repository } = setup();
+
+        await service.deletePresentationConfig("pid", "tenant");
+
+        expect(repository.delete).toHaveBeenCalledOnce();
+    });
+
+    it("skips the check when the caller did it", async () => {
+        const { service, repository, references } = setup();
+        references.register(naming);
+
+        await service.deletePresentationConfig(
+            "pid",
+            "tenant",
+            undefined,
+            undefined,
+            { checkReferences: false },
+        );
+
+        expect(repository.delete).toHaveBeenCalledOnce();
     });
 });

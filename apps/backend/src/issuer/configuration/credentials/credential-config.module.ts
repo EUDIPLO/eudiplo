@@ -6,6 +6,7 @@ import {
     provideKeyChainReferenceSource,
     provideSignedLifetimeSource,
 } from "../../../crypto/key/key-chain-reference-source.provider.js";
+import { providePresentationConfigReferenceSource } from "../../../verifier/presentations/adapters/presentation-config-reference-source.provider.js";
 import { PresentationsModule } from "../../../verifier/presentations/presentations.module.js";
 import { StatusListModule } from "../../status-list/status-list.module.js";
 import { StatusListService } from "../../status-list/status-list.service.js";
@@ -18,11 +19,12 @@ import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.
 import { WalletUnitSourceModule } from "../wallet-unit-source/wallet-unit-source.module.js";
 import { configurationsOf } from "../webhook-endpoint/adapters/configuration-webhook-endpoint-references.js";
 import { WebhookEndpointModule } from "../webhook-endpoint/webhook-endpoint.module.js";
-import { provideWebhookEndpointReferenceSource } from "../webhook-endpoint/webhook-endpoint-reference-source.provider.js";
+import { provideWebhookEndpointConfigurationSource } from "../webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { StatusListIssuedCredentialRevocation } from "./adapters/status-list-issued-credential-revocation.js";
 import { TypeOrmAuthorizationServerIds } from "./adapters/typeorm-authorization-server-ids.js";
 import { TypeOrmCredentialConfigAttributeProviderReferences } from "./adapters/typeorm-credential-config-attribute-provider-references.js";
 import { TypeOrmCredentialConfigKeyChainReferences } from "./adapters/typeorm-credential-config-key-chain-references.js";
+import { TypeOrmCredentialConfigPresentationConfigReferences } from "./adapters/typeorm-credential-config-presentation-config-references.js";
 import { TypeOrmCredentialConfigSignedLifetimes } from "./adapters/typeorm-credential-config-signed-lifetimes.js";
 import { TypeOrmCredentialConfigTrustListReferences } from "./adapters/typeorm-credential-config-trust-list-references.js";
 import { TypeOrmCredentialConfigurationRepository } from "./adapters/typeorm-credential-configuration.repository.js";
@@ -89,9 +91,13 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
             TypeOrmCredentialConfigTrustListReferences,
             CredentialConfig,
         ),
-        provideWebhookEndpointReferenceSource(
+        provideWebhookEndpointConfigurationSource(
             CredentialConfig,
-            configurationsOf("issuance"),
+            configurationsOf("CredentialConfig"),
+        ),
+        providePresentationConfigReferenceSource(
+            TypeOrmCredentialConfigPresentationConfigReferences,
+            CredentialConfig,
         ),
         provideKeyChainReferenceSource(
             TypeOrmCredentialConfigKeyChainReferences,

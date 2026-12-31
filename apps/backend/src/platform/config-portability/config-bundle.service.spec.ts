@@ -1743,3 +1743,127 @@ describe("ConfigBundleService plan of a secret's source", () => {
         ).toEqual([]);
     });
 });
+
+describe("ConfigBundleService documents as the import leaves them", () => {
+    const document = (
+        kind: ConfigResourceKind,
+        spec: Record<string, unknown>,
+    ): ConfigDocument =>
+        ({
+            $schema: schemaUrl(kind),
+            metadata: { generation: 1 },
+            kind,
+            spec,
+        }) as unknown as ConfigDocument;
+
+    /** `withKeptFields` with `stored` as the stored spec of every resource. */
+    const keptFields = async (
+        given: ConfigDocument,
+        stored: Record<string, unknown> | undefined,
+        change: { kind: ConfigResourceKind; action: string } = {
+            kind: "WebhookEndpoint",
+            action: "delete",
+        },
+    ) => {
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        const currentSpec = vi.fn(async () => stored);
+        Reflect.set(service, "registry", new ConfigResourceRegistry());
+        Reflect.set(service, "currentSpec", currentSpec);
+        const [result] = await Reflect.get(service, "withKeptFields").call(
+            service,
+            "acme",
+            [given],
+            [{ ...change, id: "changed" }],
+        );
+        return { spec: result.spec, currentSpec };
+    };
+
+    it.each([
+        "IssuanceConfig",
+        "CredentialConfig",
+        "PresentationConfig",
+        "StatusList",
+    ] as const)(
+        "keeps the stored fields a %s document leaves out",
+        async (kind) => {
+            const { spec } = await keptFields(
+                document(kind, { id: "a", cleared: null, unset: undefined }),
+                { id: "a", cleared: "old", unset: "stored", omitted: "stored" },
+            );
+
+            expect(spec).toEqual({
+                id: "a",
+                cleared: null,
+                unset: "stored",
+                omitted: "stored",
+            });
+        },
+    );
+
+    it("keeps only the signing key chain of a trust list, whose profile goes back to the default", async () => {
+        const { spec } = await keptFields(document("TrustList", { id: "tl" }), {
+            id: "tl",
+            keyChainId: "signing",
+            profile: "wallet-providers",
+        });
+
+        expect(spec).toEqual({ id: "tl", keyChainId: "signing" });
+    });
+
+    it.each([
+        ["Client", { secret: { secretRef: "app-secret" } }],
+        [
+            "Tenant",
+            {
+                statusListPublication: {
+                    secretAccessKey: { secretRef: "s3-key" },
+                },
+            },
+        ],
+    ] as const)(
+        "keeps only the field of a %s that can name a secret",
+        async (kind, naming) => {
+            const { spec } = await keptFields(document(kind, { name: "a" }), {
+                name: "a",
+                description: "stored",
+                ...naming,
+            });
+
+            expect(spec).toEqual({ name: "a", ...naming });
+        },
+    );
+
+    it("leaves a document of a new resource as it is", async () => {
+        const given = document("PresentationConfig", { id: "new" });
+
+        expect((await keptFields(given, undefined)).spec).toEqual(given.spec);
+    });
+
+    it("reads nothing for kinds that keep nothing", async () => {
+        const { currentSpec } = await keptFields(
+            document("WebhookEndpoint", { id: "hook" }),
+            { id: "hook" },
+        );
+
+        expect(currentSpec).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["reads nothing when", "PresentationConfig", "update", 0],
+        ["reads the stored fields when", "FederationTrustAnchor", "update", 1],
+        ["reads the stored fields when", "TrustList", "update", 1],
+    ] as const)(
+        "%s the import changes only a %s (%s)",
+        async (_, kind, action, reads) => {
+            const { currentSpec } = await keptFields(
+                document("PresentationConfig", { id: "p" }),
+                { id: "p" },
+                { kind, action },
+            );
+
+            expect(currentSpec).toHaveBeenCalledTimes(reads);
+        },
+    );
+});

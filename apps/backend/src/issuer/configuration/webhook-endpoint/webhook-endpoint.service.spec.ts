@@ -8,7 +8,9 @@ import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/appl
 import type { ConfigurationSide } from "../../../shared/domain/configuration-side.js";
 import { ConflictError } from "../../../shared/domain/conflict-error.js";
 import { AttributeProviderService } from "../attribute-provider/attribute-provider.service.js";
+import { WebhookEndpointReferences } from "./application/webhook-endpoint-references.js";
 import { WebhookEndpointKeptForOtherSide } from "./application/webhook-endpoint-sides.js";
+import { WebhookEndpointInUseError } from "./domain/webhook-endpoint-reference.js";
 import { WebhookEndpointService } from "./webhook-endpoint.service.js";
 
 const token = { client: { clientId: "admin" } } as TokenPayload;
@@ -50,8 +52,11 @@ describe.each([
             },
             tenantActionLogService: { record },
             outboundUrlPolicyService: { assertSafeUrl: vi.fn() },
-            // Attribute providers only: no credential config names it.
-            references: { find: vi.fn().mockResolvedValue([]) },
+            // No configuration names it; each service has its own lookup.
+            references: {
+                find: vi.fn().mockResolvedValue([]),
+                configurationsNaming: vi.fn().mockResolvedValue([]),
+            },
             secrets,
             secretValues: new SecretFieldValues(secretStore.repo, secrets),
             // Webhook endpoints only: the sides they are kept for.
@@ -400,6 +405,7 @@ describe("WebhookEndpointService recorded sides", () => {
                 ),
                 sides: { claim: vi.fn() },
                 offerUse: { isMarked: vi.fn().mockResolvedValue(marked) },
+                references: new WebhookEndpointReferences(),
             },
         ) as WebhookEndpointService;
         const internals = instance as unknown as {
@@ -639,5 +645,63 @@ describe("WebhookEndpointService recorded sides", () => {
         expect(internals.repo.create).toHaveBeenCalledWith(
             expect.objectContaining({ id: "e", sides: ["presentation"] }),
         );
+    });
+});
+
+describe("WebhookEndpointService delete", () => {
+    const stored = { id: "e", tenantId: "t", name: "Endpoint", sides: [] };
+
+    function service() {
+        const references = new WebhookEndpointReferences();
+        const deleteForTenant = vi.fn();
+        const record = vi.fn();
+        const instance = Object.assign(
+            Object.create(WebhookEndpointService.prototype),
+            {
+                repo: { deleteForTenant },
+                tenantActionLogService: { record },
+                references,
+            },
+        ) as WebhookEndpointService;
+        vi.spyOn(instance, "getById").mockResolvedValue(stored as never);
+        return { instance, references, deleteForTenant, record };
+    }
+
+    it("refuses while configurations name the endpoint, and records nothing", async () => {
+        const { instance, references, deleteForTenant, record } = service();
+        references.registerConfigurations(async () => [
+            { kind: "CredentialConfig", id: "card" },
+        ]);
+
+        const error = await instance.delete("t", "e").catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(WebhookEndpointInUseError);
+        expect((error as WebhookEndpointInUseError).references).toEqual([
+            { kind: "CredentialConfig", id: "card" },
+        ]);
+        expect(deleteForTenant).not.toHaveBeenCalled();
+        expect(record).not.toHaveBeenCalled();
+    });
+
+    it("deletes an endpoint that only offers, sessions or events use", async () => {
+        const { instance, references, deleteForTenant } = service();
+        references.register(async () => ["issuance"]);
+
+        await instance.delete("t", "e");
+
+        expect(deleteForTenant).toHaveBeenCalledOnce();
+    });
+
+    it("skips the check when the caller did it", async () => {
+        const { instance, references, deleteForTenant } = service();
+        references.registerConfigurations(async () => [
+            { kind: "CredentialConfig", id: "card" },
+        ]);
+
+        await instance.delete("t", "e", undefined, undefined, {
+            checkReferences: false,
+        });
+
+        expect(deleteForTenant).toHaveBeenCalledOnce();
     });
 });

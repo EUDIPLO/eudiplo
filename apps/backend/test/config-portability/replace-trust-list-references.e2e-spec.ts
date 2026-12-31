@@ -384,6 +384,31 @@ describe("replace imports and trust lists that configurations reference", () => 
         ).toEqual([]);
     });
 
+    test("counts the stored references of a document that leaves them out", async () => {
+        const bundle = bundleOf([
+            entry("TrustList", keptList),
+            presentationEntry("stored-by-url", { trustListId: keptList }),
+            // The import keeps the stored values of both fields.
+            rewritten(
+                "CredentialConfig",
+                "stored-credential",
+                ({ schemaMeta: _schemaMeta, ...spec }) => spec,
+            ),
+            rewritten(
+                "IssuanceConfig",
+                "issuance",
+                ({ walletProviderTrustLists: _lists, ...spec }) => spec,
+            ),
+        ]);
+
+        const result = await plan(bundle, "replace");
+
+        const [issue] = droppedListItem(result)?.issues ?? [];
+        expect(issue?.code).toBe("TRUST_LIST_IN_USE");
+        expect(issue?.message).toContain('("stored-credential")');
+        expect(issue?.message).toContain("the issuance configuration");
+    });
+
     test("keeps the stored content of a document the plan skips", async () => {
         await request(app.getHttpServer())
             .post("/config-bundles/resources/PresentationConfig/managed/detach")

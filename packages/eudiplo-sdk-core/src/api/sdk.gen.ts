@@ -860,7 +860,8 @@ export const presentationManagementControllerResolveSchemaMetadataJwt = <ThrowOn
 });
 
 /**
- * Deletes a presentation request configuration by its ID.
+ * Deletes a presentation request configuration that no other configuration
+ * of the tenant names.
  */
 export const presentationManagementControllerDeleteConfiguration = <ThrowOnError extends boolean = true>(options: Options<PresentationManagementControllerDeleteConfigurationData, ThrowOnError>): RequestResult<PresentationManagementControllerDeleteConfigurationResponses, PresentationManagementControllerDeleteConfigurationErrors, ThrowOnError> => (options.client ?? client).delete<PresentationManagementControllerDeleteConfigurationResponses, PresentationManagementControllerDeleteConfigurationErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

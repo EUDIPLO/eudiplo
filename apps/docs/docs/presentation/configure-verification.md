@@ -75,9 +75,40 @@ The schema is strict: unknown fields, such as an inline `webhook` or `registrati
 | List configurations   | `GET /api/verifier/config`                                                                     |
 | Read one              | `GET /api/verifier/config/{id}`                                                                |
 | Change fields         | `PATCH /api/verifier/config/{id}`: omitted fields keep their value, `null` clears a field       |
-| Delete                | `DELETE /api/verifier/config/{id}`                                                             |
+| Delete                | `DELETE /api/verifier/config/{id}`, refused while other configuration names it ([Delete a configuration](#delete-a-configuration)) |
 
 To manage configurations as files, place them in `config/<tenant>/presentation/<id>.json` as `PresentationConfig` documents, with this JSON as `spec` ([document envelope](../reference/config-bundle-format.md#document-envelope)); **Download configuration** on a configuration's page saves one. See [Configuration as Code](../operate/configuration-as-code.md).
+
+### Delete a configuration
+
+`DELETE /api/verifier/config/{id}` answers `409` while other configuration of the tenant names the presentation configuration, because that configuration would fail without it. The response names the configurations in `message` and lists them in `references`. References from the issuance side (the issuance configuration, credential configurations and issuance policies) are only counted, without ID and description, for a caller without `issuance:read` or a role that includes it.
+
+```json
+{
+    "statusCode": 409,
+    "timestamp": "2026-12-31T12:00:00.000Z",
+    "path": "/api/verifier/config/membership-check",
+    "errorCode": "PRESENTATION_CONFIG_IN_USE",
+    "message": "Presentation config \"membership-check\" is still used by 1 OpenID Connect client (\"Customer Portal\") and the issuance configuration (authorization servers). Remove these references before deleting the presentation config.",
+    "references": [
+        { "kind": "OidcClient", "id": "0d8a1c5e-6f0b-4c39-9a52-7b1e4f3d2c60", "description": "Customer Portal" },
+        { "kind": "IssuanceConfig" }
+    ]
+}
+```
+
+These entries count as a reference:
+
+- `presentationConfigId` in the `scopes` of an [OpenID Connect client](openid-connect.md),
+- `presentationConfigId` of an `oid4vp` authorization server in the [issuance configuration](../issuance/issuance-configuration.md), also a disabled one,
+- `presentationConfigId` of a presentation step in the `iaeActions` of a credential configuration,
+- `requiredPresentationConfigId` in the current rules of an [issuance policy](../issuance/issuance-policies.md).
+
+Remove these references, or point them to another configuration, then delete the configuration. Sessions do not count, and neither do the lists of allowed presentation configurations of API clients.
+
+A [configuration bundle](../operate/configuration-as-code.md#plan-and-import) or a [config folder](../operate/configuration-as-code.md#provision-tenants-from-a-folder) imported in `replace` mode (`CONFIG_IMPORT_MODE=replace` at startup) deletes a presentation configuration that it created and no longer contains. Its plan is blocked with `PRESENTATION_CONFIG_IN_USE` while a configuration that survives the import names it by the rules above: a stored configuration the import neither deletes nor rewrites, or a document of the import with its new content. A top-level field that a document leaves out [keeps its stored value](../reference/config-bundle-format.md#import-modes-and-plan-actions), so leaving out `iaeActions` does not remove the reference; set it to `null`. OpenID Connect clients are not part of an import, so they always count. Keep the presentation configuration in the import, or remove the references, then plan again.
+
+In the Web Client, deleting a verification config from the list or its page shows the message of the `409`.
 
 ## Send results to your backend
 

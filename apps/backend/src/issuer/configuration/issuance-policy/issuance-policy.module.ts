@@ -2,9 +2,12 @@ import { Module } from "@nestjs/common";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../../audit-log/audit-log.module.js";
+import { providePresentationConfigReferenceSource } from "../../../verifier/presentations/adapters/presentation-config-reference-source.provider.js";
+import { PresentationsModule } from "../../../verifier/presentations/presentations.module.js";
 import { CredentialConfig } from "../credentials/entities/credential.entity.js";
 import { IssuanceConfig } from "../issuance/entities/issuance-config.entity.js";
 import { TypeOrmIssuancePolicyRepository } from "./adapters/typeorm-issuance-policy.repository.js";
+import { TypeOrmIssuancePolicyPresentationConfigReferences } from "./adapters/typeorm-issuance-policy-presentation-config-references.js";
 import { TypeOrmIssuancePolicySubjects } from "./adapters/typeorm-issuance-policy-subjects.js";
 import { IssuancePolicyEntity } from "./entities/issuance-policy.entity.js";
 import { IssuancePolicyVersionEntity } from "./entities/issuance-policy-version.entity.js";
@@ -27,6 +30,7 @@ import { ISSUANCE_POLICY_SUBJECTS } from "./ports/issuance-policy-subjects.js";
             IssuanceConfig,
         ]),
         AuditLogModule,
+        PresentationsModule,
     ],
     controllers: [IssuancePolicyController],
     providers: [
@@ -57,6 +61,10 @@ import { ISSUANCE_POLICY_SUBJECTS } from "./ports/issuance-policy-subjects.js";
                     issuanceConfigs,
                 ),
         },
+        providePresentationConfigReferenceSource(
+            TypeOrmIssuancePolicyPresentationConfigReferences,
+            IssuancePolicyEntity,
+        ),
     ],
     exports: [IssuancePolicyService],
 })

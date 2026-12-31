@@ -22,6 +22,8 @@ import { ResourceIdTaken } from "../../../shared/domain/conflict-error.js";
 import { loadJsonFile } from "../../../shared/utils/config-file-loader.util.js";
 import { unregisteredTrustAnchorsMessage } from "../../../trust/federation-trust-anchor/domain/federation-trust-anchor-errors.js";
 import { FederationTrustAnchorService } from "../../../trust/federation-trust-anchor/federation-trust-anchor.service.js";
+import { PresentationConfigReferences } from "../application/presentation-config-references.js";
+import { PresentationConfigInUseError } from "../domain/presentation-config-reference.js";
 import {
     type TransactionDataCredentialQuery,
     type TransactionDataReferences,
@@ -55,6 +57,7 @@ export class PresentationConfigService {
         configImportOrchestrator: ConfigImportOrchestratorService,
         private readonly auditLogService: AuditLogService,
         private readonly federationTrustAnchors: FederationTrustAnchorService,
+        private readonly references: PresentationConfigReferences,
     ) {
         // Register presentation config import in REFERENCES phase
         // This runs after CORE (keys, certs) and CONFIGURATION phases
@@ -349,15 +352,29 @@ export class PresentationConfigService {
      * Deletes a presentation configuration by its ID and tenant ID.
      * @param id - The ID of the presentation configuration to delete.
      * @param tenantId - The ID of the tenant for which to delete the configuration.
+     * @param options.checkReferences - Refuse while other configurations name it
+     *   (default). A configuration import turns it off: its plan checks the
+     *   configurations that survive the import, and others are deleted later.
      * @returns A promise that resolves when the deletion is complete.
+     * @throws PresentationConfigInUseError naming those configurations
      */
     async deletePresentationConfig(
         id: string,
         tenantId: string,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        { checkReferences = true }: { checkReferences?: boolean } = {},
     ) {
         const existing = await this.getPresentationConfig(id, tenantId);
+        if (checkReferences) {
+            // Not atomic: a configuration saved between this lookup and the
+            // delete can still name it. Accepted for administrative CRUD; its
+            // flows then fail as they did before this check.
+            const references = await this.references.find(tenantId, id);
+            if (references.length > 0) {
+                throw new PresentationConfigInUseError(id, references);
+            }
+        }
         const result = await this.repository.delete({ id, tenantId });
 
         if (actorToken) {

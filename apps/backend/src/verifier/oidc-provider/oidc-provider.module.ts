@@ -8,6 +8,7 @@ import { SessionStore } from "../../session/application/session-store.js";
 import { SessionModule } from "../../session/session.module.js";
 import { Oid4vpModule } from "../oid4vp/oid4vp.module.js";
 import { Oid4vpService } from "../oid4vp/oid4vp.service.js";
+import { providePresentationConfigReferenceSource } from "../presentations/adapters/presentation-config-reference-source.provider.js";
 import { PresentationConfigService } from "../presentations/configuration/presentation-config.service.js";
 import { PresentationsModule } from "../presentations/presentations.module.js";
 import { KeyChainIdTokenSigner } from "./adapters/key-chain-id-token-signer.js";
@@ -15,6 +16,7 @@ import { Oid4vpSignInPresentation } from "./adapters/oid4vp-sign-in-presentation
 import { OidcSignInCleanupJob } from "./adapters/oidc-sign-in-cleanup.job.js";
 import { OidcSubjectKeyBackfill } from "./adapters/oidc-subject-key-backfill.js";
 import { TypeOrmOidcClientRepository } from "./adapters/typeorm-oidc-client.repository.js";
+import { TypeOrmOidcClientPresentationConfigReferences } from "./adapters/typeorm-oidc-client-presentation-config-references.js";
 import { TypeOrmOidcSignInRepository } from "./adapters/typeorm-oidc-sign-in.repository.js";
 import { AuthenticateOidcClient } from "./application/authenticate-client.js";
 import { BuildOidcDiscovery } from "./application/build-oidc-discovery.js";
@@ -226,6 +228,10 @@ const useCaseProviders = [
         OidcClientService,
         OidcSignInCleanupJob,
         OidcSubjectKeyBackfill,
+        providePresentationConfigReferenceSource(
+            TypeOrmOidcClientPresentationConfigReferences,
+            OidcClientEntity,
+        ),
     ],
 })
 export class OidcProviderModule {}

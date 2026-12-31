@@ -35,8 +35,10 @@ import {
 } from "../../../webhook/domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import { assertStoredWebhookSecret } from "../../../webhook/stored-webhook-secret.js";
+import { WebhookEndpointReferences } from "./application/webhook-endpoint-references.js";
 import { WebhookEndpointSides } from "./application/webhook-endpoint-sides.js";
 import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
+import { WebhookEndpointInUseError } from "./domain/webhook-endpoint-reference.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
 import {
     WEBHOOK_ENDPOINT_REPOSITORY,
@@ -70,6 +72,7 @@ export class WebhookEndpointService {
         private readonly sides: WebhookEndpointSides,
         @Inject(WEBHOOK_ENDPOINT_OFFER_USE)
         private readonly offerUse: WebhookEndpointOfferUse,
+        private readonly references: WebhookEndpointReferences,
     ) {
         secretUsage.register(async (tenantId, secretId) =>
             entriesNaming(
@@ -269,13 +272,33 @@ export class WebhookEndpointService {
         return saved;
     }
 
+    /**
+     * @param options.checkReferences Refuse while presentation or credential
+     *   configs name the endpoint (default); offers, sessions and events never
+     *   do. A configuration import turns it off: its plan checks the
+     *   configurations that survive the import.
+     * @throws WebhookEndpointInUseError naming those configurations
+     */
     async delete(
         tenantId: string,
         id: string,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        { checkReferences = true }: { checkReferences?: boolean } = {},
     ) {
         const existing = await this.getById(tenantId, id);
+        if (checkReferences) {
+            // Not atomic: a configuration saved between this lookup and the
+            // delete can still name the endpoint. Accepted for administrative
+            // CRUD; its events are then not delivered.
+            const references = await this.references.configurationsNaming(
+                tenantId,
+                id,
+            );
+            if (references.length > 0) {
+                throw new WebhookEndpointInUseError(id, references);
+            }
+        }
         const result = await this.repo.deleteForTenant(tenantId, id);
 
         if (actorToken) {

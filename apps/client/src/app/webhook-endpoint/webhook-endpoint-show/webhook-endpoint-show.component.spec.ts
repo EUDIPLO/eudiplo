@@ -392,6 +392,34 @@ describe('WebhookEndpointShowComponent', () => {
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
+  it('names the configurations the backend lists when it refuses the delete', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const message =
+      'Webhook endpoint "orders" is still used by 1 presentation config ("door-check").' +
+      ' Remove these references before deleting the webhook endpoint.';
+    const { fixture, snackBar, navigate } = render({
+      getById: async () => endpoint as never,
+      delete: vi.fn().mockRejectedValue({
+        statusCode: 409,
+        errorCode: 'WEBHOOK_ENDPOINT_IN_USE',
+        message,
+        references: [{ kind: 'PresentationConfig', id: 'door-check' }],
+      }),
+    });
+    await loaded(fixture);
+
+    fixture.componentInstance.deleteEndpoint();
+    await vi.waitFor(() => expect(fixture.componentInstance.deleting).toBe(false));
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      `Failed to delete webhook endpoint: ${message}`,
+      'Close',
+      expect.anything()
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('shows a paused endpoint with its counts and resumes it', async () => {
     const paused = {
       signed: true,

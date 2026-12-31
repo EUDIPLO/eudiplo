@@ -12,6 +12,10 @@ import { AllExceptionsFilter } from "../../src/all-exceptions.filter.js";
 import { AppModule } from "../../src/app.module.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
+import {
+    type BundleDocument,
+    documentsBundle,
+} from "../shared/config-bundle.js";
 import { clientToken, getToken } from "../utils.js";
 
 const ROLES = [Role.TenantAdmin, Role.Clients, Role.Secrets];
@@ -548,5 +552,90 @@ describe("Client secrets and the publication key that name a secret of the tenan
                 }),
             ]),
         );
+    });
+
+    it("keeps a secret in replace mode while a field that the import leaves out names it", async () => {
+        const tenant = "namedomitted";
+        const auth = await tokenFor(tenant);
+        const call = async (path: string, bundle: object) => {
+            const response = await api()
+                .post(`/config-bundles/${path}`)
+                .set("Authorization", auth)
+                .send(bundle);
+            expect(response.status, JSON.stringify(response.body)).toBe(201);
+            return response.body;
+        };
+        const replace = async (documents: BundleDocument[]) => {
+            const bundle = documentsBundle(tenant, documents);
+            const planned = await call("plan?mode=replace", bundle);
+            if (planned.applicable)
+                await call(
+                    `import?mode=replace&confirmReplace=true&planFingerprint=${planned.planFingerprint}`,
+                    bundle,
+                );
+            return planned;
+        };
+        const secret = (id: string, spec: object): BundleDocument => ({
+            kind: "Secret",
+            id,
+            path: `secrets/${id}.json`,
+            spec: { id, ...spec },
+        });
+        const client = (spec: object): BundleDocument => ({
+            kind: "Client",
+            id: "omitted-app",
+            path: "clients/omitted-app.json",
+            spec: {
+                clientId: "omitted-app",
+                roles: [Role.IssuanceOffer],
+                ...spec,
+            },
+        });
+        const tenantDocument = (spec: object): BundleDocument => ({
+            kind: "Tenant",
+            id: "tenant",
+            path: "tenant.json",
+            spec: { name: "Omitted", ...spec },
+        });
+        const first = await replace([
+            secret("app-secret", clientSecret("first")),
+            secret("s3-key", publicationKey("s3-value", [target.endpoint])),
+            client({ secret: { secretRef: "app-secret" } }),
+            tenantDocument({ statusListPublication: target }),
+        ]);
+        expect(first.applicable, JSON.stringify(first.issues)).toBe(true);
+
+        // Both fields keep their stored value, so both secrets stay in use.
+        const omitted = await replace([
+            client({ description: "changed" }),
+            tenantDocument({ description: "changed" }),
+        ]);
+
+        expect(omitted.applicable).toBe(false);
+        expect(
+            omitted.issues.map(
+                (issue: { code: string; message: string }) => issue.message,
+            ),
+        ).toEqual([
+            expect.stringContaining('still named by Client "omitted-app".'),
+            expect.stringContaining('still named by Tenant "tenant".'),
+        ]);
+        expect(
+            omitted.issues.map((issue: { code: string }) => issue.code),
+        ).toEqual(["SECRET_IN_USE", "SECRET_IN_USE"]);
+
+        // Another secret for the client frees the first one.
+        const moved = await replace([
+            secret("s3-key", publicationKey("s3-value", [target.endpoint])),
+            secret("new-secret", clientSecret("second")),
+            client({ secret: { secretRef: "new-secret" } }),
+            tenantDocument({}),
+        ]);
+        expect(moved.applicable, JSON.stringify(moved.issues)).toBe(true);
+        await api()
+            .get("/secrets/app-secret")
+            .set("Authorization", auth)
+            .expect(404);
+        await login("omitted-app", "second").expect(201);
     });
 });

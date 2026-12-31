@@ -546,6 +546,39 @@ describe("configuration imports and federation trust anchors", () => {
             ]);
         });
 
+        test("counts the anchors of an issuance configuration that leaves out federation", async () => {
+            const { federation: _federation, ...spec } = issuanceConfig([]);
+            const result = await plan(
+                bundleOf([
+                    anchorEntry("spare-ta", "https://spare.example.org"),
+                    presentationEntry("stored", "https://spare.example.org"),
+                    // The import keeps the stored federation settings.
+                    entryOf(
+                        "IssuanceConfig",
+                        "issuance",
+                        "issuance/issuance.json",
+                        spec,
+                    ),
+                ]),
+                "replace",
+            );
+
+            expect(
+                result.items.find(
+                    (item) =>
+                        item.kind === "FederationTrustAnchor" &&
+                        item.id === "in-use-ta",
+                )?.issues,
+            ).toEqual([
+                expect.objectContaining({
+                    code: "FEDERATION_TRUST_ANCHOR_IN_USE",
+                    message: expect.stringContaining(
+                        "is still named by the issuance configuration (federation.trustAnchors).",
+                    ),
+                }),
+            ]);
+        });
+
         test("keeps the stored entity ID of an anchor that create mode skips", async () => {
             const result = await plan(
                 bundleOf([
