@@ -13,7 +13,10 @@ export interface ConfigurationReference<Kind extends string> {
 interface WrittenConfiguration<Kind extends string> {
     kind: Kind;
     id?: string;
-    /** The configuration in its stored shape, such as a document `spec`. */
+    /**
+     * The configuration in its stored shape, such as a document `spec`,
+     * including the fields the change leaves as they are stored.
+     */
     content: unknown;
 }
 
@@ -121,9 +124,8 @@ export function describeConfigurationReferences<Kind extends string>(
         }
         const named = labels.slice(0, NAMED_PER_KIND);
         const more = ofKind.length - named.length;
-        return [
-            `${noun} (${joinWithAnd(more > 0 ? [...named, `${more} more`] : named)})`,
-        ];
+        if (more > 0) named.push(`${more} more`);
+        return [`${noun} (${joinWithAnd(named)})`];
     });
     return joinWithAnd(parts);
 }

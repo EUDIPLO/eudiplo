@@ -1,11 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { CodedErrorBody } from "../../../../shared/common/coded-error-body.dto.js";
-import type { WebhookEndpointReferenceKind } from "../domain/webhook-endpoint-reference.js";
+import {
+    WEBHOOK_ENDPOINT_REFERENCE_SIDES,
+    type WebhookEndpointReferenceKind,
+} from "../domain/webhook-endpoint-reference.js";
 
 /** A configuration of the tenant that names the webhook endpoint. */
 export class WebhookEndpointReferenceDto {
     @ApiProperty({
-        enum: ["PresentationConfig", "CredentialConfig"],
+        enum: Object.keys(WEBHOOK_ENDPOINT_REFERENCE_SIDES),
         description: "Kind of configuration that names the webhook endpoint.",
     })
     kind!: WebhookEndpointReferenceKind;

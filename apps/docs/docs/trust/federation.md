@@ -72,7 +72,7 @@ In the Web Client, open **Cryptographic Assets → Federation Trust Anchors** (w
 }
 ```
 
-Remove the entity ID from these configurations first. To move to a new entity ID, register it as another trust anchor, switch the configurations to it, then delete the old registration. A configuration import that would give a trust anchor another entity ID, in any mode, or delete it, in `replace` mode, while a configuration surviving the import still names the old entity ID is `blocked` with `FEDERATION_TRUST_ANCHOR_IN_USE`; configurations the same import deletes or rewrites without the entity ID do not count.
+Remove the entity ID from these configurations first. To move to a new entity ID, register it as another trust anchor, switch the configurations to it, then delete the old registration. A configuration import that would give a trust anchor another entity ID, in any mode, or delete it, in `replace` mode, while a configuration surviving the import still names the old entity ID is `blocked` with `FEDERATION_TRUST_ANCHOR_IN_USE`; configurations the same import deletes or rewrites without the entity ID do not count. An issuance configuration document that leaves out `federation` [keeps the stored settings](../reference/config-bundle-format.md#import-modes-and-plan-actions) and still counts.
 
 ## Where federation is checked
 

@@ -354,6 +354,29 @@ function importedResources(
     };
 }
 
+/**
+ * What the importer keeps of the `stored` spec where a document of a kind
+ * that can name other resources leaves it out; undefined for other kinds. A
+ * trust list keeps the key chain that signs it and takes the defaults for
+ * the rest.
+ */
+function keptWhenOmitted(
+    kind: ConfigResourceKind,
+    stored: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+    switch (kind) {
+        case "IssuanceConfig":
+        case "CredentialConfig":
+        case "PresentationConfig":
+        case "StatusList":
+            return stored;
+        case "TrustList":
+            return { keyChainId: stored.keyChainId };
+        default:
+            return undefined;
+    }
+}
+
 /** Records a blocking issue on its plan item, if any, and in `issues`. */
 function block(
     item: ConfigImportPlanItem | undefined,
@@ -1320,29 +1343,41 @@ export class ConfigBundleService {
                     issues: [],
                 });
             }
+        }
+        // Tells which configurations still name a resource that the import
+        // deletes or changes.
+        const documentsAfter = await this.withKeptFields(
+            tenantId,
+            upgradedDocuments,
+            items,
+        );
+        if (mode === "replace") {
             issues.push(
-                // Before the resources that presentation configs name: one
-                // whose delete is blocked stays, so it keeps blocking theirs.
-                ...(await this.blockDeletingPresentationConfigsInUse(
+                // Each before the resources it names: one whose delete is
+                // blocked stays, so it keeps blocking the delete of those.
+                ...(await this.blockDeletingIssuancePoliciesInUse(
                     tenantId,
                     upgradedDocuments,
+                    items,
+                )),
+                ...(await this.blockDeletingPresentationConfigsInUse(
+                    tenantId,
+                    documentsAfter,
                     items,
                 )),
                 ...(await this.blockDeletingWebhookEndpointsInUse(
                     tenantId,
-                    upgradedDocuments,
+                    documentsAfter,
                     items,
                 )),
                 ...(await this.blockDeletingTrustListsInUse(
                     tenantId,
-                    upgradedDocuments,
+                    documentsAfter,
                     items,
                 )),
-                // After the trust lists: a trust list whose delete is blocked
-                // stays, so it keeps blocking the delete of its key chains.
                 ...(await this.blockDeletingKeyChainsInUse(
                     tenantId,
-                    upgradedDocuments,
+                    documentsAfter,
                     items,
                 )),
                 ...(await this.blockDeletingSecretsInUse(
@@ -1377,7 +1412,7 @@ export class ConfigBundleService {
             )),
             ...(await this.blockTrustListProfileChangesInUse(
                 tenantId,
-                upgradedDocuments,
+                documentsAfter,
                 items,
             )),
         );
@@ -1395,7 +1430,7 @@ export class ConfigBundleService {
             )),
             ...(await this.blockChangingTrustAnchorsInUse(
                 tenantId,
-                upgradedDocuments,
+                documentsAfter,
                 items,
                 trustAnchors,
             )),
@@ -1441,9 +1476,49 @@ export class ConfigBundleService {
     }
 
     /**
+     * The documents with the stored value of each top-level field they leave
+     * out and the importer keeps: the configurations as the import leaves
+     * them. In the documents alone, a reference that stays looks removed.
+     * Reads nothing when the import changes no resource whose references are
+     * checked.
+     */
+    private async withKeptFields(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigDocument[]> {
+        const checksReferences = items.some(
+            ({ action, kind }) =>
+                action === "delete" ||
+                (action === "update" &&
+                    (kind === "TrustList" || kind === "FederationTrustAnchor")),
+        );
+        if (!checksReferences) return documents;
+        return Promise.all(
+            documents.map(async (document) => {
+                // Without a query for the kinds that keep nothing.
+                if (!keptWhenOmitted(document.kind, {})) return document;
+                const stored = await this.currentSpec(tenantId, document);
+                if (!stored) return document;
+                const given = Object.entries(document.spec).filter(
+                    ([, value]) => value !== undefined,
+                );
+                return {
+                    ...document,
+                    spec: {
+                        ...keptWhenOmitted(document.kind, stored),
+                        ...Object.fromEntries(given),
+                    },
+                };
+            }),
+        );
+    }
+
+    /**
      * The configurations of the kinds `isKind` accepts that the plan writes,
-     * with their new content, or deletes. A skipped document leaves the
-     * stored configuration in place, so it is neither.
+     * with their content after the import (see {@link withKeptFields}), or
+     * deletes. A skipped document leaves the stored configuration in place,
+     * so it is neither.
      */
     private plannedChange<Kind extends string>(
         documents: ConfigDocument[],
@@ -1723,19 +1798,6 @@ export class ConfigBundleService {
             isKeyChainReferenceKind,
             keyChainReferenceId,
         );
-        // A stored trust list rewritten without keyChainId keeps its signing
-        // key chain (and is deleted with it), so its document counts with it.
-        for (const written of change.written) {
-            const spec = written.content as { keyChainId?: unknown } | null;
-            if (written.kind !== "TrustList" || !written.id || spec?.keyChainId)
-                continue;
-            const stored = await this.repos.trustLists.findOne({
-                where: { tenantId, id: written.id },
-                select: { id: true, keyChainId: true },
-            });
-            if (stored?.keyChainId)
-                written.content = { ...spec, keyChainId: stored.keyChainId };
-        }
         const issues: ConfigMigrationIssue[] = [];
         for (const item of deletedKeyChains) {
             const references = await this.keyChainReferences.findAfter(
@@ -1939,6 +2001,28 @@ export class ConfigBundleService {
     }
 
     /**
+     * Blocks deleting an issuance policy that a credential configuration
+     * surviving the import still references. {@link blockIssuancePolicyConflicts}
+     * would block it too, but only after the checks of what a policy names.
+     */
+    private async blockDeletingIssuancePoliciesInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        if (
+            !items.some(
+                ({ action, kind }) =>
+                    action === "delete" && kind === "IssuancePolicy",
+            )
+        )
+            return [];
+        return this.blockIssuancePolicyConflicts(tenantId, documents, items, {
+            deletesOnly: true,
+        });
+    }
+
+    /**
      * Blocks an import whose issuance policies and the configurations that
      * reference them contradict each other once it is applied
      * (ISSUANCE_POLICY_VIOLATION), so apply, which stores them without the
@@ -1948,6 +2032,7 @@ export class ConfigBundleService {
         tenantId: string,
         documents: ConfigDocument[],
         items: ConfigImportPlanItem[],
+        { deletesOnly = false }: { deletesOnly?: boolean } = {},
     ): Promise<ConfigMigrationIssue[]> {
         const actions = planActions(items);
         const { written, deleted } = importedResources(documents, items);
@@ -2012,6 +2097,14 @@ export class ConfigBundleService {
         );
         const issues: ConfigMigrationIssue[] = [];
         for (const conflict of conflicts) {
+            if (
+                deletesOnly &&
+                !(
+                    conflict.kind === "IssuancePolicy" &&
+                    deletedPolicies.has(conflict.id)
+                )
+            )
+                continue;
             block(actions.get(`${conflict.kind}/${conflict.id}`), issues, {
                 severity: "error",
                 code: "ISSUANCE_POLICY_VIOLATION",

@@ -241,8 +241,10 @@ export class CredentialConfig {
     attributeProvider?: AttributeProviderEntity;
 
     /**
-     * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
-     * Not used for notifications: they go to the webhook endpoint of the offer.
+     * Webhook endpoint for the events of credentials of this configuration:
+     * wallet unit revocation (`revokeWithWalletUnit`), credential status and
+     * deferred transactions. Without it, they go to the webhook endpoint of
+     * the offer, as notifications always do.
      */
     @Column("varchar", { nullable: true })
     webhookEndpointId?: string | null;

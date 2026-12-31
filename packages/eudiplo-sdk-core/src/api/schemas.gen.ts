@@ -7819,7 +7819,7 @@ export const CredentialConfigSchema = {
                 'string',
                 'null'
             ],
-            description: 'Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).\nNot used for notifications: they go to the webhook endpoint of the offer.'
+            description: 'Webhook endpoint for the events of credentials of this configuration:\nwallet unit revocation (`revokeWithWalletUnit`), credential status and\ndeferred transactions. Without it, they go to the webhook endpoint of\nthe offer, as notifications always do.'
         },
         webhookEndpoint: {
             $ref: '#/components/schemas/WebhookEndpointEntity'
@@ -8072,7 +8072,7 @@ export const CredentialConfigCreateSchema = {
                 'string',
                 'null'
             ],
-            description: 'Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).\nNot used for notifications: they go to the webhook endpoint of the offer.'
+            description: 'Webhook endpoint for the events of credentials of this configuration:\nwallet unit revocation (`revokeWithWalletUnit`), credential status and\ndeferred transactions. Without it, they go to the webhook endpoint of\nthe offer, as notifications always do.'
         },
         keyBinding: {
             type: 'boolean'
@@ -8281,7 +8281,7 @@ export const CredentialConfigUpdateSchema = {
                 'string',
                 'null'
             ],
-            description: 'Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).\nNot used for notifications: they go to the webhook endpoint of the offer.'
+            description: 'Webhook endpoint for the events of credentials of this configuration:\nwallet unit revocation (`revokeWithWalletUnit`), credential status and\ndeferred transactions. Without it, they go to the webhook endpoint of\nthe offer, as notifications always do.'
         },
         keyBinding: {
             type: 'boolean'

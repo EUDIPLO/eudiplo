@@ -1,16 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { CodedErrorBody } from "../../../shared/common/coded-error-body.dto.js";
-import type { PresentationConfigReferenceKind } from "../domain/presentation-config-reference.js";
+import {
+    PRESENTATION_CONFIG_REFERENCE_KINDS,
+    type PresentationConfigReferenceKind,
+} from "../domain/presentation-config-reference.js";
 
 /** A configuration of the tenant that names the presentation config. */
 export class PresentationConfigReferenceDto {
     @ApiProperty({
-        enum: [
-            "OidcClient",
-            "IssuanceConfig",
-            "CredentialConfig",
-            "IssuancePolicy",
-        ],
+        enum: PRESENTATION_CONFIG_REFERENCE_KINDS,
         description:
             "Kind of configuration that names the presentation config: an OpenID Connect client in a scope, the issuance configuration in an oid4vp authorization server, a credential config in an openid4vp_presentation step of iaeActions, an issuance policy in requiredPresentationConfigId.",
     })

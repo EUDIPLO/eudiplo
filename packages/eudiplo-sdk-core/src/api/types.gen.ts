@@ -3410,8 +3410,10 @@ export type CredentialConfig = {
     policyId?: string | null;
     attributeProvider?: AttributeProviderEntity;
     /**
-     * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
-     * Not used for notifications: they go to the webhook endpoint of the offer.
+     * Webhook endpoint for the events of credentials of this configuration:
+     * wallet unit revocation (`revokeWithWalletUnit`), credential status and
+     * deferred transactions. Without it, they go to the webhook endpoint of
+     * the offer, as notifications always do.
      */
     webhookEndpointId?: string | null;
     webhookEndpoint?: WebhookEndpointEntity;
@@ -3554,8 +3556,10 @@ export type CredentialConfigCreate = {
      */
     policyId?: string | null;
     /**
-     * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
-     * Not used for notifications: they go to the webhook endpoint of the offer.
+     * Webhook endpoint for the events of credentials of this configuration:
+     * wallet unit revocation (`revokeWithWalletUnit`), credential status and
+     * deferred transactions. Without it, they go to the webhook endpoint of
+     * the offer, as notifications always do.
      */
     webhookEndpointId?: string | null;
     keyBinding?: boolean;
@@ -3671,8 +3675,10 @@ export type CredentialConfigUpdate = {
      */
     policyId?: string | null;
     /**
-     * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
-     * Not used for notifications: they go to the webhook endpoint of the offer.
+     * Webhook endpoint for the events of credentials of this configuration:
+     * wallet unit revocation (`revokeWithWalletUnit`), credential status and
+     * deferred transactions. Without it, they go to the webhook endpoint of
+     * the offer, as notifications always do.
      */
     webhookEndpointId?: string | null;
     keyBinding?: boolean;

@@ -5,7 +5,7 @@ import {
 } from "../../../shared/domain/configuration-reference.js";
 
 /** Kinds of configuration that can name a presentation config. */
-const PRESENTATION_CONFIG_REFERENCE_KINDS = [
+export const PRESENTATION_CONFIG_REFERENCE_KINDS = [
     "OidcClient",
     "IssuanceConfig",
     "CredentialConfig",

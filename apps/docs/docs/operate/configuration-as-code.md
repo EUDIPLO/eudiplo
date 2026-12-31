@@ -446,8 +446,11 @@ presentation configuration (`PRESENTATION_CONFIG_IN_USE`, see
 [Delete a configuration](../presentation/configure-verification.md#delete-a-configuration))
 or a webhook endpoint (`WEBHOOK_ENDPOINT_IN_USE`, see
 [Delete an endpoint](../reference/webhooks.md#delete-an-endpoint)) that such a
-configuration names. It does not block deleting an attribute provider that such a configuration still names.
-It needs its own plan and an explicit confirmation:
+configuration names. A field that a document leaves out keeps its stored value
+and still counts. The plan does not block deleting an attribute provider that
+such a configuration still names.
+
+`replace` needs its own plan and an explicit confirmation:
 
 ```bash
 eudiplo config plan acme.zip --instance staging --mode replace --output replace-plan.json

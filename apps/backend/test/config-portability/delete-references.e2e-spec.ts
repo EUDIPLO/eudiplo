@@ -75,6 +75,41 @@ const vpServer = (presentationConfigId: string, enabled = true) => ({
 });
 const builtInServer = { id: "issuer-built-in", type: "built-in" };
 
+const webhookDocument = (id: string): BundleDocument => ({
+    kind: "WebhookEndpoint",
+    id,
+    path: `issuance/webhook-endpoints/${id}.json`,
+    spec: webhookEndpoint(id),
+});
+
+/** `overrides` may clear a field with null, which leaving it out does not. */
+const presentationDocument = (
+    id: string,
+    overrides: Record<string, unknown> = {},
+): BundleDocument => ({
+    kind: "PresentationConfig",
+    id,
+    path: `presentation/${id}.json`,
+    spec: { ...presentationConfig(id), ...overrides },
+});
+
+const policyDocument = (
+    requiredPresentationConfigId: string,
+): BundleDocument => ({
+    kind: "IssuancePolicy",
+    id: "high",
+    path: "issuance/policies/high.json",
+    spec: {
+        id: "high",
+        oid: "1.3.6.1.4.1.99999.1",
+        rules: { requiredPresentationConfigId },
+    },
+});
+
+/** The plan item of the resource. */
+const item = (result: ConfigImportPlan, kind: ConfigResourceKind, id: string) =>
+    result.items.find((entry) => entry.kind === kind && entry.id === id);
+
 async function createApp(): Promise<INestApplication<App>> {
     const moduleFixture = await Test.createTestingModule({
         imports: [AppModule],
@@ -135,6 +170,28 @@ describe("deleting configuration that other configuration names", () => {
             .expect(201);
         return withAuthorization(`Bearer ${token.body.access_token}`);
     }
+
+    async function plan(
+        admin: Api,
+        bundle: ConfigBundle,
+        mode: "upsert" | "replace",
+    ): Promise<ConfigImportPlan> {
+        const response = await admin
+            .post(`/config-bundles/plan?mode=${mode}`, bundle)
+            .expect(201);
+        return response.body;
+    }
+
+    const apply = (
+        admin: Api,
+        bundle: ConfigBundle,
+        mode: "upsert" | "replace",
+        { planFingerprint }: ConfigImportPlan,
+    ) =>
+        admin.post(
+            `/config-bundles/import?mode=${mode}&confirmReplace=true&planFingerprint=${planFingerprint}`,
+            bundle,
+        );
 
     beforeAll(async () => {
         app = await createApp();
@@ -452,68 +509,7 @@ describe("deleting configuration that other configuration names", () => {
         const tenant = "replace-delete-references";
         let admin: Api;
 
-        const hook: BundleDocument = {
-            kind: "WebhookEndpoint",
-            id: "hook",
-            path: "issuance/webhook-endpoints/hook.json",
-            spec: webhookEndpoint("hook"),
-        };
-        const keptHook: BundleDocument = {
-            ...hook,
-            id: "kept-hook",
-            path: "issuance/webhook-endpoints/kept-hook.json",
-            spec: webhookEndpoint("kept-hook"),
-        };
-        const presentation = (
-            id: string,
-            webhookEndpointId?: string,
-        ): BundleDocument => ({
-            kind: "PresentationConfig",
-            id,
-            path: `presentation/${id}.json`,
-            spec: presentationConfig(id, webhookEndpointId),
-        });
-        const policy = (
-            requiredPresentationConfigId: string,
-        ): BundleDocument => ({
-            kind: "IssuancePolicy",
-            id: "high",
-            path: "issuance/policies/high.json",
-            spec: {
-                id: "high",
-                oid: "1.3.6.1.4.1.99999.1",
-                rules: { requiredPresentationConfigId },
-            },
-        });
-
-        async function plan(
-            bundle: ConfigBundle,
-            mode: "upsert" | "replace",
-        ): Promise<ConfigImportPlan> {
-            const response = await admin
-                .post(`/config-bundles/plan?mode=${mode}`, bundle)
-                .expect(201);
-            return response.body;
-        }
-
-        const apply = (
-            bundle: ConfigBundle,
-            mode: "upsert" | "replace",
-            { planFingerprint }: ConfigImportPlan,
-        ) =>
-            admin.post(
-                `/config-bundles/import?mode=${mode}&confirmReplace=true&planFingerprint=${planFingerprint}`,
-                bundle,
-            );
-
-        const item = (
-            result: ConfigImportPlan,
-            kind: ConfigResourceKind,
-            id: string,
-        ) =>
-            result.items.find(
-                (entry) => entry.kind === kind && entry.id === id,
-            );
+        const keptHook = webhookDocument("kept-hook");
 
         beforeAll(async () => {
             admin = await caller(tenant, [
@@ -524,18 +520,20 @@ describe("deleting configuration that other configuration names", () => {
             // The bundle source takes over these resources, so a replace
             // import without them deletes them.
             const takeOver = documentsBundle(tenant, [
-                hook,
+                webhookDocument("hook"),
                 keptHook,
-                presentation("dropped", "hook"),
-                presentation("kept"),
-                policy("dropped"),
+                presentationDocument("dropped", {
+                    webhookEndpointId: "hook",
+                }),
+                presentationDocument("kept"),
+                policyDocument("dropped"),
             ]);
-            const takeOverPlan = await plan(takeOver, "upsert");
+            const takeOverPlan = await plan(admin, takeOver, "upsert");
             expect(
                 takeOverPlan.applicable,
                 JSON.stringify(takeOverPlan.issues),
             ).toBe(true);
-            await apply(takeOver, "upsert", takeOverPlan).expect(201);
+            await apply(admin, takeOver, "upsert", takeOverPlan).expect(201);
             // Outside any bundle.
             await admin
                 .post("/verifier/oidc-clients", {
@@ -549,11 +547,11 @@ describe("deleting configuration that other configuration names", () => {
         test("blocks deleting what surviving configuration names, also through a blocked delete", async () => {
             const bundle = documentsBundle(tenant, [
                 keptHook,
-                presentation("kept"),
-                policy("dropped"),
+                presentationDocument("kept"),
+                policyDocument("dropped"),
             ]);
 
-            const result = await plan(bundle, "replace");
+            const result = await plan(admin, bundle, "replace");
 
             expect(result.applicable).toBe(false);
             const dropped = item(result, "PresentationConfig", "dropped");
@@ -588,7 +586,12 @@ describe("deleting configuration that other configuration names", () => {
                 ]),
             );
 
-            const applied = await apply(bundle, "replace", result).expect(400);
+            const applied = await apply(
+                admin,
+                bundle,
+                "replace",
+                result,
+            ).expect(400);
             expect(applied.body.errorCode).toBe("CONFIG_APPLY_BLOCKED");
             await admin.get("/verifier/config/dropped").expect(200);
         });
@@ -602,12 +605,15 @@ describe("deleting configuration that other configuration names", () => {
                 .expect(204);
 
             const result = await plan(
+                admin,
                 documentsBundle(tenant, [
                     // The rewritten policy no longer names "dropped"; the
                     // rewritten "kept" now names the endpoint.
                     keptHook,
-                    presentation("kept", "hook"),
-                    policy("kept"),
+                    presentationDocument("kept", {
+                        webhookEndpointId: "hook",
+                    }),
+                    policyDocument("kept"),
                 ]),
                 "replace",
             );
@@ -628,19 +634,169 @@ describe("deleting configuration that other configuration names", () => {
         test("deletes resources together with the configuration that names them", async () => {
             const bundle = documentsBundle(tenant, [
                 keptHook,
-                presentation("kept"),
+                presentationDocument("kept"),
             ]);
 
             // Deletes "dropped", the endpoint it names and the policy that
             // names it.
-            const result = await plan(bundle, "replace");
+            const result = await plan(admin, bundle, "replace");
 
             expect(result.applicable, JSON.stringify(result.issues)).toBe(true);
-            await apply(bundle, "replace", result).expect(201);
+            await apply(admin, bundle, "replace", result).expect(201);
             await admin.get("/verifier/config/dropped").expect(404);
             await admin.get("/issuer/webhook-endpoints/hook").expect(404);
             await admin.get("/issuer/policies/high").expect(404);
             await admin.get("/verifier/config/kept").expect(200);
+        });
+
+        test("counts a reference that a document leaves out, which the import keeps", async () => {
+            const tenant = "replace-omitted-references";
+            const admin = await caller(tenant, [
+                Role.Issuances,
+                Role.Presentations,
+                Role.Keys,
+            ]);
+            await admin
+                .post(
+                    "/key-chain/import",
+                    readConfig<KeyChainImportDto>(
+                        join(fixtures, "key-chains/attestation.json"),
+                    ),
+                )
+                .expect(201);
+            const card = (
+                overrides: Record<string, unknown>,
+            ): BundleDocument => ({
+                kind: "CredentialConfig",
+                id: "card",
+                path: "issuance/credentials/card.json",
+                spec: credentialConfig("card", overrides),
+            });
+            const takeOver = documentsBundle(tenant, [
+                webhookDocument("hook"),
+                presentationDocument("result", { webhookEndpointId: "hook" }),
+                presentationDocument("step"),
+                card({
+                    webhookEndpointId: "hook",
+                    ...presentationStep("step"),
+                }),
+            ]);
+            await apply(
+                admin,
+                takeOver,
+                "upsert",
+                await plan(admin, takeOver, "upsert"),
+            ).expect(201);
+
+            const omitted = await plan(
+                admin,
+                documentsBundle(tenant, [
+                    presentationDocument("result"),
+                    card({}),
+                ]),
+                "replace",
+            );
+
+            expect(omitted.applicable).toBe(false);
+            expect(item(omitted, "WebhookEndpoint", "hook")).toMatchObject({
+                action: "blocked",
+                issues: [
+                    {
+                        code: "WEBHOOK_ENDPOINT_IN_USE",
+                        message: expect.stringContaining(
+                            'still used by 1 presentation config ("result") and 1 credential config ("card").',
+                        ),
+                    },
+                ],
+            });
+            expect(item(omitted, "PresentationConfig", "step")).toMatchObject({
+                action: "blocked",
+                issues: [
+                    {
+                        code: "PRESENTATION_CONFIG_IN_USE",
+                        message: expect.stringContaining(
+                            'still used by 1 credential config ("card").',
+                        ),
+                    },
+                ],
+            });
+
+            // Null clears the stored value, so nothing names them any more.
+            const cleared = documentsBundle(tenant, [
+                presentationDocument("result", { webhookEndpointId: null }),
+                card({ webhookEndpointId: null, iaeActions: null }),
+            ]);
+            const result = await plan(admin, cleared, "replace");
+            expect(result.applicable, JSON.stringify(result.issues)).toBe(true);
+            await apply(admin, cleared, "replace", result).expect(201);
+            await admin.get("/issuer/webhook-endpoints/hook").expect(404);
+            await admin.get("/verifier/config/step").expect(404);
+            const stored = await admin
+                .get("/issuer/credentials/card")
+                .expect(200);
+            expect(stored.body.webhookEndpointId ?? null).toBeNull();
+            expect(stored.body.iaeActions ?? null).toBeNull();
+        });
+
+        test("blocks deleting the presentation config of a policy whose delete is blocked", async () => {
+            const tenant = "replace-blocked-policy";
+            const admin = await caller(tenant, [
+                Role.Issuances,
+                Role.Presentations,
+                Role.Keys,
+            ]);
+            await admin
+                .post(
+                    "/key-chain/import",
+                    readConfig<KeyChainImportDto>(
+                        join(fixtures, "key-chains/attestation.json"),
+                    ),
+                )
+                .expect(201);
+            const takeOver = documentsBundle(tenant, [
+                presentationDocument("required"),
+                policyDocument("required"),
+            ]);
+            await apply(
+                admin,
+                takeOver,
+                "upsert",
+                await plan(admin, takeOver, "upsert"),
+            ).expect(201);
+            // Outside any bundle, it keeps the policy in use.
+            await admin
+                .post(
+                    "/issuer/credentials",
+                    credentialConfig("card", {
+                        policyId: "high",
+                        ...presentationStep("required"),
+                    }),
+                )
+                .expect(201);
+
+            const result = await plan(
+                admin,
+                documentsBundle(tenant, [presentationDocument("other")]),
+                "replace",
+            );
+
+            expect(item(result, "IssuancePolicy", "high")).toMatchObject({
+                action: "blocked",
+                issues: [{ code: "ISSUANCE_POLICY_VIOLATION" }],
+            });
+            expect(
+                item(result, "PresentationConfig", "required"),
+            ).toMatchObject({
+                action: "blocked",
+                issues: [
+                    {
+                        code: "PRESENTATION_CONFIG_IN_USE",
+                        message: expect.stringContaining(
+                            'still used by 1 credential config ("card") and 1 issuance policy ("high").',
+                        ),
+                    },
+                ],
+            });
         });
     });
 });

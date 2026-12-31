@@ -510,7 +510,7 @@ describe("replace imports and key chains that configurations name", () => {
         expect(result.issues).toContainEqual(item?.issues[0]);
     });
 
-    test("unblocks the delete when the bundle rewrites the configuration without the key chain", async () => {
+    test("counts the stored key chain of a status list the bundle rewrites without keyChainId", async () => {
         const result = await plan(
             bundleOf(
                 ["attestation"],
@@ -518,6 +518,34 @@ describe("replace imports and key chains that configurations name", () => {
                     {
                         kind: "StatusList",
                         document: document("StatusList", { id: statusListId }),
+                    },
+                ],
+            ),
+            "replace",
+        );
+
+        // The import keeps a field the document leaves out.
+        expect(statusListKeyChainItem(result)?.issues).toEqual([
+            expect.objectContaining({
+                code: "KEY_CHAIN_IN_USE",
+                message: expect.stringContaining(
+                    `still used by 1 status list ("${statusListId}")`,
+                ),
+            }),
+        ]);
+    });
+
+    test("unblocks the delete when the bundle moves the configuration to another key chain", async () => {
+        const result = await plan(
+            bundleOf(
+                ["attestation"],
+                [
+                    {
+                        kind: "StatusList",
+                        document: document("StatusList", {
+                            id: statusListId,
+                            keyChainId: attestationKeyChain,
+                        }),
                     },
                 ],
             ),
