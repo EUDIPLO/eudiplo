@@ -8,6 +8,7 @@ describe("RepositoryCredentialConfigurationAvailability", () => {
             disabled: boolean;
             config?: { scope?: string };
             iaeActions?: object[] | null;
+            authorizationServers?: string[] | null;
         }[],
     ) => {
         const listForTenant = vi.fn().mockResolvedValue(configurations);
@@ -76,5 +77,26 @@ describe("RepositoryCredentialConfigurationAvailability", () => {
             [],
         );
         expect(listForTenant).not.toHaveBeenCalled();
+    });
+
+    it("returns those that name authorization servers among the IDs", async () => {
+        const { adapter, listForTenant } = adapterWith([
+            { id: "bound", disabled: false, authorizationServers: ["kc"] },
+            { id: "old", disabled: true, authorizationServers: ["kc", "vp"] },
+            { id: "free", disabled: false, authorizationServers: null },
+            { id: "unset", disabled: false },
+        ]);
+        await expect(
+            adapter.boundAmong("t", ["bound", "old", "free", "unset"]),
+        ).resolves.toEqual([
+            { id: "bound", authorizationServers: ["kc"] },
+            { id: "old", authorizationServers: ["kc", "vp"] },
+        ]);
+        expect(listForTenant).toHaveBeenCalledWith("t", [
+            "bound",
+            "old",
+            "free",
+            "unset",
+        ]);
     });
 });

@@ -23,6 +23,11 @@ function setup(
             ...stored,
         }),
         findForTenant: vi.fn().mockResolvedValue(null),
+        listForTenant: vi.fn().mockResolvedValue([
+            { id: "pid", authorizationServers: ["keycloak", "vp"] },
+            { id: "diploma", authorizationServers: ["vp"] },
+            { id: "open", authorizationServers: null },
+        ]),
         save: vi.fn(async (config: unknown) => config),
         create: vi.fn(async (config: unknown) => config),
         existsForTenant: vi.fn().mockResolvedValue(false),
@@ -35,6 +40,9 @@ function setup(
         revokeIssuedUnder: vi.fn().mockResolvedValue(0),
     };
     const auditLog = { record: vi.fn() };
+    const authorizationServerIds = {
+        forTenant: vi.fn().mockResolvedValue(["issuer-built-in", "keycloak"]),
+    };
     const service = new CredentialConfigService(
         repository as never,
         { find: vi.fn() } as never,
@@ -52,8 +60,15 @@ function setup(
             }),
             relyingOnWalletAttestation: async () => [],
         }),
+        authorizationServerIds,
     );
-    return { service, repository, issuedCredentials, auditLog };
+    return {
+        service,
+        repository,
+        issuedCredentials,
+        auditLog,
+        authorizationServerIds,
+    };
 }
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -227,6 +242,122 @@ describe("CredentialConfigService revokeWithWalletUnit", () => {
         const { service, repository } = setup(enabled);
         await service.update("tenant", "pid", { description: "Changed" });
         expect(repository.save).toHaveBeenCalledOnce();
+    });
+});
+
+describe("CredentialConfigService authorizationServers", () => {
+    const message =
+        "authorizationServers names 'gone', 'typo', which the issuance configuration does not have as an authorization server";
+
+    test("lists the configurations that name one of the authorization servers", async () => {
+        const { service, repository } = setup();
+        expect(
+            await service.namingAuthorizationServers("tenant", [
+                "keycloak",
+                "gone",
+            ]),
+        ).toEqual([{ id: "pid", authorizationServers: ["keycloak", "vp"] }]);
+        expect(repository.listForTenant).toHaveBeenCalledWith("tenant");
+
+        repository.listForTenant.mockClear();
+        expect(await service.namingAuthorizationServers("tenant", [])).toEqual(
+            [],
+        );
+        expect(repository.listForTenant).not.toHaveBeenCalled();
+    });
+
+    test("creates a configuration that names authorization servers of the tenant", async () => {
+        const { service, repository, authorizationServerIds } = setup();
+        await service.create("tenant", {
+            ...credentialConfig,
+            authorizationServers: ["keycloak"],
+        });
+        expect(authorizationServerIds.forTenant).toHaveBeenCalledWith("tenant");
+        expect(repository.create).toHaveBeenCalledWith(
+            expect.objectContaining({ authorizationServers: ["keycloak"] }),
+        );
+    });
+
+    test("refuses to create one that names an unknown authorization server", async () => {
+        const { service, repository } = setup();
+        const error = await rejection(
+            service.create("tenant", {
+                ...credentialConfig,
+                authorizationServers: ["gone", "keycloak", "typo"],
+            }),
+        );
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as Error).message).toBe(message);
+        expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    test("stores an imported configuration without the check: the import may bring the server", async () => {
+        const { service, repository, authorizationServerIds } = setup();
+        await service.store("tenant", {
+            ...credentialConfig,
+            authorizationServers: ["gone"],
+        });
+        expect(authorizationServerIds.forTenant).not.toHaveBeenCalled();
+        expect(repository.save).toHaveBeenCalledWith(
+            expect.objectContaining({ authorizationServers: ["gone"] }),
+            expect.anything(),
+        );
+    });
+
+    test("refuses an update that repeats an ID", async () => {
+        const { service, repository } = setup();
+        const error = await rejection(
+            service.update("tenant", "pid", {
+                authorizationServers: ["keycloak", "keycloak"],
+            }),
+        );
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as Error).message).toBe(
+            "authorizationServers must not repeat an ID",
+        );
+        expect(repository.save).not.toHaveBeenCalled();
+    });
+
+    test("does not read the issuance configuration without the field", async () => {
+        const { service, authorizationServerIds } = setup();
+        await service.create("tenant", credentialConfig);
+        await service.update("tenant", "pid", { description: "x" });
+        expect(authorizationServerIds.forTenant).not.toHaveBeenCalled();
+    });
+
+    test("refuses an update that adds an unknown authorization server", async () => {
+        const { service, repository } = setup({
+            authorizationServers: ["keycloak"],
+        });
+        const error = await rejection(
+            service.update("tenant", "pid", {
+                authorizationServers: ["keycloak", "gone", "typo"],
+            }),
+        );
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as Error).message).toBe(message);
+        expect(repository.save).not.toHaveBeenCalled();
+    });
+
+    test("keeps a server that was removed since through an update, and clears the field with null", async () => {
+        const { service, repository } = setup({
+            authorizationServers: ["gone"],
+        });
+        await service.update("tenant", "pid", {
+            description: "x",
+            authorizationServers: ["gone", "keycloak"],
+        });
+        expect(repository.save).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                authorizationServers: ["gone", "keycloak"],
+            }),
+            true,
+        );
+        await service.update("tenant", "pid", { authorizationServers: null });
+        expect(repository.save).toHaveBeenLastCalledWith(
+            expect.objectContaining({ authorizationServers: null }),
+            true,
+        );
     });
 });
 

@@ -4,6 +4,7 @@ import type { Jwk } from "@owf/jose";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../../../session/domain/session-data.js";
 import { RevocationCheckMode } from "../../../trust/types.js";
+import { CredentialSessionAuthorizationDenied } from "./application/correlate-credential-token-session.js";
 import { ResolveAuthorizedCredentialConfiguration } from "./application/resolve-authorized-credential-configuration.js";
 import { ResolveDeferredCredentialRetrieval } from "./application/resolve-deferred-credential-retrieval.js";
 import { DeferredCredentialService } from "./deferred-credential.service.js";
@@ -78,6 +79,12 @@ function setup(
     };
     const tokenSessions = {
         belongsToSession: vi.fn(async () => options.belongsToSession ?? true),
+        execute: vi.fn(async () => ({
+            kind: "local",
+            sessionId: "session",
+            authorizationServerId: "built-in",
+        })),
+        assertServerAuthorizes: vi.fn(async (): Promise<void> => undefined),
     };
     const events = {
         record: vi.fn(async () => undefined),
@@ -537,6 +544,26 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
         );
         expect(foreign.transactions.markRetrieved).not.toHaveBeenCalled();
         expect(foreign.transactions.markExpired).not.toHaveBeenCalled();
+    });
+
+    it("refuses a configuration that no longer allows the token's authorization server", async () => {
+        const { service, tokenSessions, transactions } = setup();
+        tokenSessions.assertServerAuthorizes.mockRejectedValue(
+            new CredentialSessionAuthorizationDenied(
+                "This authorization server does not authorize: pid",
+            ),
+        );
+        expect(await protocolError(retrieve(service))).toEqual({
+            error: "credential_request_denied",
+            error_description:
+                "This authorization server does not authorize: pid",
+        });
+        expect(tokenSessions.assertServerAuthorizes).toHaveBeenCalledWith(
+            "tenant",
+            expect.objectContaining({ authorizationServerId: "built-in" }),
+            "pid",
+        );
+        expect(transactions.markRetrieved).not.toHaveBeenCalled();
     });
 
     it("checks the session before handling an expired transaction", async () => {

@@ -54,7 +54,7 @@ v2 and one whose API key names a secret (`secretRef`) v3; an attribute
 provider file whose API key names a secret becomes v2; an issuance configuration file
 whose upstream client secret names a secret becomes v8; a credential
 configuration file with `timeGranularity`, or with `revokeWithWalletUnit` but without
-`config.keyAttestationsRequired`, becomes v13. The upgrade leaves a bare `kms.json` as it is.
+`config.keyAttestationsRequired`, becomes v13, and one with `authorizationServers` v15. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -84,7 +84,7 @@ rejects versions newer than its own.
 | `KeyChain`           | `KeyChainConfigFile`          | 6               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 3               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 12              | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 14              |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 15              |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 8               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 3               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 4               |           |
@@ -356,6 +356,11 @@ object) carry the SD-JWT VC `display` and `claims` and the EUDI Wallet TS12
 The v11 to v12 step changes nothing, and `eudiplo config upgrade` wraps a bare
 credential configuration file whose `vct` object has one of these members as
 v12. Earlier versions cannot read v12 files.
+
+**CredentialConfig v15** came with EUDIPLO 12.1. It adds the optional
+`authorizationServers`, the authorization servers that may authorize the credential
+([Limit the authorization servers](../issuance/credential-configuration.md#limit-the-authorization-servers)).
+A v14 file is a valid v15 file.
 
 **CredentialConfig v13**, with EUDIPLO 12.0, allows `revokeWithWalletUnit`
 without `config.keyAttestationsRequired`: a wallet attestation required by the

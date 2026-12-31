@@ -230,9 +230,34 @@
                             </mat-panel-description>
                           </mat-expansion-panel-header>
 
+                          @if (credentialsNaming(server); as naming) {
+                            @if (naming.length > 0) {
+                              <p class="section-hint named-by-credentials" role="note">
+                                <mat-icon aria-hidden="true">info</mat-icon>
+                                <span>
+                                  {{
+                                    naming.length === 1
+                                      ? 'Credential configuration'
+                                      : 'Credential configurations'
+                                  }}
+                                  <strong>{{ naming.join(', ') }}</strong>
+                                  {{ naming.length === 1 ? 'names' : 'name' }} this server under
+                                  Authorization Servers. It cannot be removed or renamed while
+                                  {{ naming.length === 1 ? 'it does' : 'they do' }}. While this
+                                  server is disabled, wallets get
+                                  {{
+                                    naming.length === 1 ? 'that credential' : 'those credentials'
+                                  }}
+                                  only through another server
+                                  {{ naming.length === 1 ? 'it names' : 'they name' }}.
+                                </span>
+                              </p>
+                            }
+                          }
+
                           @if (server.get('type')?.value === 'external') {
                             <div class="fx-col gap-16">
-                              <mat-form-field>
+                              <mat-form-field subscriptSizing="dynamic">
                                 <mat-label>ID</mat-label>
                                 <input
                                   (keydown.enter)="onInputEnter($event)"
@@ -241,6 +266,9 @@
                                   placeholder="external-auth"
                                 />
                                 <mat-hint>Unique identifier for this authorization server</mat-hint>
+                                @if (server.get('id')?.hasError('namedByCredentials')) {
+                                  <mat-error>{{ serverIdError(server) }}</mat-error>
+                                }
                               </mat-form-field>
 
                               <mat-form-field>
@@ -321,7 +349,7 @@
                           } @else {
                             <div class="fx-col gap-16">
                               <div class="fx-row gap-16">
-                                <mat-form-field class="flex-1">
+                                <mat-form-field class="flex-1" subscriptSizing="dynamic">
                                   <mat-label>ID</mat-label>
                                   <input
                                     (keydown.enter)="onInputEnter($event)"
@@ -332,6 +360,9 @@
                                   <mat-hint
                                     >Unique identifier for this authorization server</mat-hint
                                   >
+                                  @if (server.get('id')?.hasError('namedByCredentials')) {
+                                    <mat-error>{{ serverIdError(server) }}</mat-error>
+                                  }
                                 </mat-form-field>
                                 <mat-form-field class="flex-1">
                                   <mat-label>Label</mat-label>
@@ -842,7 +873,12 @@
                               type="button"
                               color="warn"
                               (click)="removeAuthorizationServer(i)"
-                              [matTooltip]="'Remove authorization server ' + (i + 1)"
+                              [disabled]="!!serverRemovalBlockedReason(server)"
+                              disabledInteractive
+                              [matTooltip]="
+                                serverRemovalBlockedReason(server) ||
+                                'Remove authorization server ' + (i + 1)
+                              "
                               [attr.aria-label]="'Remove authorization server ' + (i + 1)"
                             >
                               <mat-icon>delete</mat-icon>
@@ -852,6 +888,20 @@
                       }
                     </mat-accordion>
                   </div>
+
+                  @if (credentialBindingsFailed) {
+                    <p class="warning-hint bindings-not-checked" role="note">
+                      <mat-icon aria-hidden="true">warning</mat-icon>
+                      <span>
+                        Could not load the credential configurations, so this form does not show
+                        which servers they name. Saving is refused when it removes or renames a
+                        server a credential configuration names.
+                      </span>
+                      <button matButton type="button" (click)="loadCredentialBindings()">
+                        Retry
+                      </button>
+                    </p>
+                  }
 
                   <div role="status">
                     @for (id of removedSealedServerIds(); track id) {

@@ -50,6 +50,10 @@ import { CredentialConfigCreate } from "../dto/credential-config-create.dto.js";
 import { CredentialConfigUpdate } from "../dto/credential-config-update.dto.js";
 import { IaeActionType } from "../entities/iae-action.dto.js";
 import {
+    AUTHORIZATION_SERVER_IDS,
+    type AuthorizationServerIds,
+} from "../ports/authorization-server-ids.js";
+import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
     type CredentialConfigurationRepository,
 } from "../ports/credential-configuration.repository.js";
@@ -101,6 +105,8 @@ export class CredentialConfigService {
         private readonly issuedCredentials: IssuedCredentialRevocation,
         private readonly issuancePolicies: IssuancePolicyService,
         private readonly walletUnitSource: WalletUnitSourceService,
+        @Inject(AUTHORIZATION_SERVER_IDS)
+        private readonly authorizationServerIds: AuthorizationServerIds,
     ) {
         this.configImportOrchestrator.register(
             "credentials",
@@ -303,6 +309,51 @@ export class CredentialConfigService {
     }
 
     /**
+     * Refuses `authorizationServers` that name an entry the issuance
+     * configuration does not have: the configuration would not be issued.
+     * A disabled entry is accepted, it may be enabled later.
+     * @param ids the IDs a create names, or an update adds
+     * @throws BadRequestException
+     */
+    private async assertAuthorizationServersExist(
+        tenantId: string,
+        ids: readonly string[] | null | undefined,
+    ): Promise<void> {
+        if (!ids?.length) return;
+        const known = new Set(
+            await this.authorizationServerIds.forTenant(tenantId),
+        );
+        const unknown = ids.filter((id) => !known.has(id));
+        if (unknown.length > 0) {
+            const names = unknown.map((id) => `'${id}'`).join(", ");
+            throw new BadRequestException(
+                `authorizationServers names ${names}, which the issuance configuration does not have as an authorization server`,
+            );
+        }
+    }
+
+    /**
+     * The tenant's credential configurations that name at least one of the
+     * authorization server entries, with the entries each names, so the
+     * issuance configuration can refuse to remove such an entry. Disabled
+     * configurations count: they can be enabled again.
+     */
+    async namingAuthorizationServers(
+        tenantId: string,
+        serverIds: readonly string[],
+    ): Promise<Array<{ id: string; authorizationServers: string[] }>> {
+        if (serverIds.length === 0) return [];
+        return (await this.credentialConfigRepository.listForTenant(tenantId))
+            .map((config) => ({
+                id: config.id,
+                authorizationServers: config.authorizationServers ?? [],
+            }))
+            .filter(({ authorizationServers }) =>
+                authorizationServers.some((id) => serverIds.includes(id)),
+            );
+    }
+
+    /**
      * Creates a credential configuration for a given tenant.
      * Refuses an ID the tenant already uses: changes go through
      * {@link update}.
@@ -385,8 +436,14 @@ export class CredentialConfigService {
             config,
         );
         // An import may change the issuance configuration as well: its plan
-        // warns for the state it leaves (WALLET_UNIT_NOT_FOLLOWED).
+        // warns for the state it leaves (WALLET_UNIT_NOT_FOLLOWED), and a
+        // configuration that names an authorization server the import does
+        // not bring is not issued.
         if (!replace) {
+            await this.assertAuthorizationServersExist(
+                tenantId,
+                config.authorizationServers,
+            );
             await this.walletUnitSource.assertCredentialConfigHasSource(
                 tenantId,
                 config,
@@ -668,6 +725,25 @@ export class CredentialConfigService {
             withCredentialConfigChange(existing, config),
             existing,
         );
+        // The update schema carries no cross-field checks of the create
+        // schema, so the list is checked for repeats here.
+        if (
+            config.authorizationServers &&
+            new Set(config.authorizationServers).size !==
+                config.authorizationServers.length
+        ) {
+            throw new BadRequestException(
+                "authorizationServers must not repeat an ID",
+            );
+        }
+        // Only the IDs the update adds: a configuration whose server was
+        // removed since can still be changed otherwise.
+        await this.assertAuthorizationServersExist(
+            tenantId,
+            config.authorizationServers?.filter(
+                (id) => !existing.authorizationServers?.includes(id),
+            ),
+        );
         const keyChainId =
             config.keyChainId !== undefined
                 ? (config.keyChainId ?? undefined)
@@ -768,6 +844,7 @@ export class CredentialConfigService {
             iaeActions: config.iaeActions,
             keyChainId: config.keyChainId,
             approval: config.approval,
+            authorizationServers: config.authorizationServers,
             version: config.version,
             disabled: config.disabled ?? false,
         };

@@ -384,6 +384,18 @@ describe("ConfigBundleService issuance export", () => {
                 approval: null,
             }).approval,
         ).toBeUndefined();
+        // The allowed authorization servers survive an export too.
+        for (const [stored, exported] of [
+            [["keycloak"], ["keycloak"]],
+            [null, undefined],
+        ]) {
+            expect(
+                canonicalEntitySpec.call(service, "CredentialConfig", {
+                    ...credentialConfig,
+                    authorizationServers: stored,
+                }).authorizationServers,
+            ).toEqual(exported);
+        }
         // disabled only when true; the version is instance state.
         expect(
             canonicalEntitySpec.call(service, "CredentialConfig", {

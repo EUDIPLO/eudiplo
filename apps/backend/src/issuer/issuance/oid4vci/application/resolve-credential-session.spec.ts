@@ -26,6 +26,14 @@ function fixture(sessionOverrides: Record<string, unknown> = {}) {
             advertised: true,
             configuration: { id: "external", bindingClaim: "binding" },
         }),
+        authorizationServerId: vi.fn(
+            async (_tenantId: string, issuer: string) =>
+                ({ local: "built-in", managed: "vp" })[issuer],
+        ),
+        chainedAuthorizationServerId: vi.fn(
+            async (_tenantId: string, entryId: string | undefined) =>
+                entryId === "keycloak" ? entryId : undefined,
+        ),
         upstreamIdentity: vi.fn().mockResolvedValue({
             iss: "upstream",
             sub: "user",
@@ -33,6 +41,13 @@ function fixture(sessionOverrides: Record<string, unknown> = {}) {
         }),
     };
     const sessions = { getForTenant: vi.fn().mockResolvedValue(session) };
+    const bindings = {
+        boundAmong: vi.fn(
+            async (): Promise<
+                { id: string; authorizationServers: string[] }[]
+            > => [],
+        ),
+    };
     const external = {
         execute: vi.fn(
             async (
@@ -58,7 +73,7 @@ function fixture(sessionOverrides: Record<string, unknown> = {}) {
         external,
         claims,
         useCase: new ResolveCredentialSession(
-            new CorrelateCredentialTokenSession(sources, sessions),
+            new CorrelateCredentialTokenSession(sources, sessions, bindings),
             sources,
             sessions,
             external,
@@ -68,6 +83,7 @@ function fixture(sessionOverrides: Record<string, unknown> = {}) {
         ),
         subjectBinding,
         statuses,
+        bindings,
     };
 }
 
@@ -91,6 +107,70 @@ describe("ResolveCredentialSession", () => {
     });
 
     const local = { iss: "local", sub: "session" };
+
+    it("refuses a configuration bound to another authorization server before anything else", async () => {
+        const f = fixture();
+        f.bindings.boundAmong.mockResolvedValue([
+            { id: "pid", authorizationServers: ["keycloak"] },
+        ]);
+        const onSession = vi.fn();
+
+        // The built-in server authenticates nobody.
+        await expect(
+            f.useCase.execute("tenant", "pid", local, onSession),
+        ).rejects.toThrow("This authorization server does not authorize: pid");
+        // Nor may an external user be bound to the session by such a token.
+        await expect(
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                { iss: "idp", sub: "user", binding: "wallet-ref" },
+                onSession,
+            ),
+        ).rejects.toThrow("This authorization server does not authorize: pid");
+        expect(f.bindings.boundAmong).toHaveBeenCalledWith("tenant", ["pid"]);
+        expect(f.sessions.getForTenant).not.toHaveBeenCalled();
+        expect(f.external.execute).not.toHaveBeenCalled();
+        expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+        expect(onSession).not.toHaveBeenCalled();
+    });
+
+    it("issues a bound configuration for a token of its server", async () => {
+        const f = fixture();
+        f.bindings.boundAmong.mockResolvedValue([
+            { id: "pid", authorizationServers: ["built-in"] },
+        ]);
+        await expect(
+            f.useCase.execute("tenant", "pid", local, vi.fn()),
+        ).resolves.toMatchObject({ session: f.session });
+    });
+
+    it("credits a chained token to the entry it names, not to the shared issuer", async () => {
+        const f = fixture();
+        f.bindings.boundAmong.mockResolvedValue([
+            { id: "pid", authorizationServers: ["keycloak"] },
+        ]);
+        const chained = { iss: "chained", sub: "wallet", issuer_state: "s" };
+
+        await expect(
+            f.useCase.execute(
+                "tenant",
+                "pid",
+                { ...chained, authorization_server_id: "keycloak" },
+                vi.fn(),
+            ),
+        ).resolves.toMatchObject({ session: f.session });
+        // Another entry's login, and a token from before entries were named.
+        for (const token of [
+            { ...chained, authorization_server_id: "other-login" },
+            chained,
+        ])
+            await expect(
+                f.useCase.execute("tenant", "pid", token, vi.fn()),
+            ).rejects.toThrow(
+                "This authorization server does not authorize: pid",
+            );
+    });
 
     it.each([
         [1, "The credentials of this session were revoked"],

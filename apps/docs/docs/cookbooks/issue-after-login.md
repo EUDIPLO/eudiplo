@@ -114,6 +114,8 @@ Use the ID of your existing built-in entry; `GET /api/issuer/config` shows it.
 
 </details>
 
+With both servers enabled, a wallet could also request the credential at the built-in server, which asks for no login. To let only the Keycloak login authorize the credential, set `"authorizationServers": ["keycloak"]` on its configuration, under **Authorization Servers** in the configuration form or with `PATCH /api/issuer/credentials/{id}` ([Limit the authorization servers](../issuance/credential-configuration.md#limit-the-authorization-servers)). Pre-authorized offers for that configuration are then refused, so do this for a configuration you do not use in the other recipes. The `keycloak` entry must then stay in every `authorizationServers` list you send to `POST /api/issuer/config`: a list without it is refused with `400` while the configuration names it.
+
 **Checkpoint:** the authorization server metadata is published:
 
 ```bash

@@ -3390,6 +3390,10 @@ export type CredentialConfig = {
      * `fourEyes`. Null when credentials are issued without approval.
      */
     approval?: DeferredApprovalRule | null;
+    /**
+     * IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.
+     */
+    authorizationServers?: Array<string> | null;
     id: string;
     description?: string | null;
     /**
@@ -3539,6 +3543,10 @@ export type CredentialConfigCreate = {
      * `fourEyes`. Null when credentials are issued without approval.
      */
     approval?: DeferredApprovalRule | null;
+    /**
+     * IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.
+     */
+    authorizationServers?: Array<string> | null;
     id: string;
     description?: string | null;
     fields: Array<ClaimFieldDefinitionDto>;
@@ -3656,6 +3664,10 @@ export type CredentialConfigUpdate = {
      * `fourEyes`. Null when credentials are issued without approval.
      */
     approval?: DeferredApprovalRule | null;
+    /**
+     * IDs of the authorization servers of the issuance configuration (authorizationServers[].id) that may authorize this credential. When set, the credential is issued only for an access token of one of them: offers use one of them, authorization requests for the configuration are refused at every other server, and so is the credential request. An ID that names no enabled server allows none. Unset: every authorization server of the tenant.
+     */
+    authorizationServers?: Array<string> | null;
     id?: string;
     description?: string | null;
     fields?: Array<ClaimFieldDefinitionDto>;
@@ -5984,7 +5996,7 @@ export type OfferRequestDto = {
      */
     response_type: 'uri' | 'dc-api' | 'iso-18013-7';
     /**
-     * Authorization server id from issuer configuration. If omitted, the first enabled server is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes.
+     * Authorization server id from issuer configuration. If omitted, the first enabled server that every offered credential configuration allows (authorizationServers) is used, or the built-in one with flow pre_authorized_code: only that server redeems pre-authorized codes. A server that an offered configuration does not allow is refused.
      */
     authorization_server?: string;
     /**
@@ -10986,7 +10998,7 @@ export type CredentialConfigControllerStoreCredentialConfigurationData = {
 
 export type CredentialConfigControllerStoreCredentialConfigurationErrors = {
     /**
-     * The body is invalid, or revokeWithWalletUnit is on without a required key attestation or a wallet attestation required by the built-in authorization server
+     * The body is invalid, authorizationServers names an entry the issuance configuration does not have, or revokeWithWalletUnit is on without a required key attestation or a wallet attestation required by the built-in authorization server
      */
     400: unknown;
     /**
@@ -11050,7 +11062,7 @@ export type CredentialConfigControllerUpdateCredentialConfigurationData = {
 
 export type CredentialConfigControllerUpdateCredentialConfigurationErrors = {
     /**
-     * The body is invalid, revokeOnDisclosurePolicyChange is neither true nor false, or the update leaves revokeWithWalletUnit without a required key attestation or a wallet attestation required by the built-in authorization server
+     * The body is invalid, revokeOnDisclosurePolicyChange is neither true nor false, authorizationServers repeats an ID or adds one the issuance configuration does not have, or the update leaves revokeWithWalletUnit without a required key attestation or a wallet attestation required by the built-in authorization server
      */
     400: unknown;
     /**
@@ -12968,7 +12980,7 @@ export type IssuanceConfigControllerStoreIssuanceConfigurationData = {
 
 export type IssuanceConfigControllerStoreIssuanceConfigurationErrors = {
     /**
-     * The body is invalid, or the built-in authorization server would no longer require the wallet attestation that credential configurations with revokeWithWalletUnit rely on
+     * The body is invalid, the built-in authorization server would no longer require the wallet attestation that credential configurations with revokeWithWalletUnit rely on, or authorizationServers removes or renames an entry that a credential configuration names in its authorizationServers
      */
     400: unknown;
 };

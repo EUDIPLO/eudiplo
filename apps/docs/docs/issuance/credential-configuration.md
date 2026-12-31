@@ -236,6 +236,31 @@ The version is instance state like the [version of an issuance policy](issuance-
 
 The [session](../concepts/sessions.md) records `credentialConfigVersions`, one entry per configuration: the version when the offer is created, replaced by the version the credential was issued under. A [deferred](deferred-issuance.md) credential is issued with the configuration as it is when the transaction is completed, so the entry can name a later version than the offer did. In the [event register](../reference/event-register.md), `offer.created` names the version of each offered configuration, and `credential.prepared` the version a credential was signed under (`configurationVersion`).
 
+## Limit the authorization servers
+
+A wallet chooses the [authorization server](authorization-servers.md) itself: without an offer it can use any server the issuer metadata lists, and OpenID4VCI has no metadata that names a server per credential. By default, every authorization server of the tenant can therefore authorize every credential configuration, also the built-in server, which asks the user for nothing. Set `authorizationServers` to the `id` of the entries of the [issuance configuration](issuance-configuration.md) that may authorize the configuration:
+
+```json
+{
+  "id": "membership",
+  "authorizationServers": ["keycloak"]
+}
+```
+
+The credential is then issued only for an access token of one of these servers:
+
+- The credential and [deferred credential](deferred-issuance.md) endpoints refuse a token of any other server with `credential_request_denied` (`This authorization server does not authorize: membership`). This also holds for tokens and refresh tokens that were issued before the configuration named its servers.
+- A pushed authorization request or interactive authorization request at another server whose `authorization_details` name the configuration is refused with `invalid_authorization_details`, with or without an offer. A request by [`scope`](../concepts/issuance.md#requests-by-scope) leaves the configuration out, as for a disabled one.
+- An [offer](credential-offers.md#choose-the-flow-and-authorization-server) without `authorization_server` uses the first enabled server that every offered configuration allows. An offer that names another server is refused with `400` (`Authorization server '<id>' is not allowed by the credential configuration …`), and so is one whose configurations allow no common enabled server (`No enabled authorization server that this offer can use is allowed by the credential configuration …`). A `pre_authorized_code` offer needs the built-in server in the list.
+
+The list holds 1 to 100 IDs, each once; `null` clears it. An ID that the issuance configuration does not have is refused with `400` when the configuration is created or the ID is added. A disabled entry is accepted, but authorizes nothing until it is enabled.
+
+An entry that a credential configuration names cannot be removed or renamed: the issuance configuration refuses that change with `400` and names the credential configurations (`Authorization servers that credential configurations name in authorizationServers cannot be removed or renamed: …`). Take the ID out of their lists first. In the Web Client, **Issuer Settings** shows in the server's panel which credential configurations name it, keeps its remove button unavailable and marks a changed ID as an error. Disabling an entry stays possible: it then authorizes nothing, and with no other enabled server in the list the credential is not issued until you enable the entry or change the list. A configuration import checks neither direction, because the same import may change both resources; a credential configuration it leaves with an ID that no entry has is not issued through that ID.
+
+`chained` entries share one issuer and one set of endpoints, and only the first enabled one takes new requests ([Chained](authorization-servers.md#chained)), so a list with only a later `chained` entry allows no new login. A token keeps the entry of its login: the access token names it (`authorization_server_id`), also after a refresh and with sealed refresh tokens, so a login at one `chained` entry does not count for a configuration that allows only another one, whichever is first now. The token also names the `upstream.issuer` and `upstream.clientId` the entry had at the login (`authorization_server_upstream`, `authorization_server_upstream_client`), so it stops counting once the entry points to another identity provider or another client there. A chained token from a login made before the release that added `authorizationServers` names no entry and gets no configuration that names its servers; the wallet has to authorize again. `external` entries with the same `issuer` count as their first enabled one ([External](authorization-servers.md#external)): name that entry.
+
+The list says where a credential is authorized, not who may get it: every user who passes the login or presentation of a listed server can still request the credential in a [wallet-initiated request](authorization-servers.md#wallet-initiated-requests), if that server allows them. A list that contains the built-in server still lets any wallet get the credential there without an offer. In the Web Client, the list is under **Authorization Servers** in the configuration form. Changing it creates a new [version](#versions).
+
 ## Disable a configuration
 
 Set `disabled: true` (`PATCH /api/issuer/credentials/{id}`, or **Disable** on the configuration's page in the Web Client, which asks for confirmation and needs `issuance:manage`) to stop issuing a configuration without deleting it:

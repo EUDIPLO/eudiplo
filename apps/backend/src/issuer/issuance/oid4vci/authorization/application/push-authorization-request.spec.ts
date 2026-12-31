@@ -15,6 +15,8 @@ function pushAuthorizationRequest(
         knownConfigurationIds?: string[];
         /** Configurations with `iaeActions`. */
         interactiveConfigurationIds?: string[];
+        /** Configurations that name their authorization servers. */
+        boundConfigurations?: { id: string; authorizationServers: string[] }[];
         /** Further fields of the offer's session. */
         offerSession?: Record<string, unknown>;
     } = {},
@@ -51,6 +53,11 @@ function pushAuthorizationRequest(
     const createSession = { execute: vi.fn().mockResolvedValue(undefined) };
     const known = options.knownConfigurationIds ?? ["pid"];
     const unknownConfigurations = {
+        boundAmong: vi.fn(async (_tenantId: string, ids: readonly string[]) =>
+            (options.boundConfigurations ?? []).filter(({ id }) =>
+                ids.includes(id),
+            ),
+        ),
         unknownAmong: vi.fn(async (_tenantId: string, ids: readonly string[]) =>
             ids.filter((id) => !known.includes(id)),
         ),
@@ -290,6 +297,52 @@ describe("PushAuthorizationRequest authorization_details", () => {
         const { expiresAt } = createSession.execute.mock.calls[0][0];
         expect(expiresAt.getTime() - before).toBeGreaterThanOrEqual(120_000);
         expect(expiresAt.getTime() - before).toBeLessThan(125_000);
+    });
+
+    it("refuses a configuration that only another authorization server may authorize, with or without an offer", async () => {
+        // The built-in server asks the user for nothing.
+        const bound = [{ id: "pid", authorizationServers: ["keycloak"] }];
+        for (const request of [
+            { body: { authorization_details: details("pid") } },
+            {
+                body: { authorization_details: details("pid") },
+                offerConfigurationIds: ["pid"],
+            },
+        ]) {
+            const { execute, createSession, server } = pushAuthorizationRequest(
+                builtIn,
+                { ...request, boundConfigurations: bound },
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_authorization_details",
+                description:
+                    "This authorization server does not authorize: pid",
+            });
+            expect(createSession.execute).not.toHaveBeenCalled();
+            expect(
+                server.verifyPushedAuthorizationRequest,
+            ).not.toHaveBeenCalled();
+        }
+
+        // By scope, the configuration is left out like a disabled one.
+        const byScope = pushAuthorizationRequest(builtIn, {
+            boundConfigurations: bound,
+        });
+        await expect(byScope.execute()).rejects.toMatchObject({
+            code: "invalid_scope",
+        });
+        expect(byScope.createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("accepts a configuration that names the built-in server", async () => {
+        const { execute } = pushAuthorizationRequest(builtIn, {
+            body: { authorization_details: details("pid") },
+            boundConfigurations: [
+                { id: "pid", authorizationServers: ["keycloak", "built-in"] },
+            ],
+        });
+        await expect(execute()).resolves.toMatchObject({ expires_in: 60 });
     });
 
     it("refuses an unknown configuration without an offer", async () => {

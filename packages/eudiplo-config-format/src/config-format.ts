@@ -59,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 14,
+        version: 15,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -315,7 +315,8 @@ function namesWalletInitiated(spec: Record<string, unknown>): boolean {
  * `display`, `claims`, `category` or `transaction_data_types`, which
  * CredentialConfig v12 added, or `revokeWithWalletUnit` without
  * `config.keyAttestationsRequired`, which CredentialConfig v13 allows, or
- * `timeGranularity`, which it added, and a trust list with an entity whose
+ * `timeGranularity`, which it added, or `authorizationServers`, which
+ * CredentialConfig v15 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -359,6 +360,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if ("authorizationServers" in spec) return 15;
         if (revokesWithWalletAttestationOnly(spec) || "timeGranularity" in spec)
             return 13;
         if (hasTypeMetadataV12Member(spec.vct)) return 12;
@@ -1700,6 +1702,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 8,
         // v8 only adds the optional `dropUnrequestedClaims`: a v7 spec is a
         // valid v8 spec whose results keep every presented claim, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v15-authorization-servers",
+        kind: "CredentialConfig",
+        from: 14,
+        to: 15,
+        // v15 only adds the optional `authorizationServers`: a v14 spec is a
+        // valid v15 spec whose credential every authorization server of the
+        // tenant may authorize, as before.
         migrate: (spec) => ({ spec }),
     },
 ];

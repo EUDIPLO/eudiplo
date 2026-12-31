@@ -151,6 +151,7 @@ function exchange(
         },
         signingKeys,
         {
+            boundAmong: vi.fn(async () => []),
             unknownAmong: vi.fn().mockResolvedValue([]),
             scopes: vi.fn().mockResolvedValue(options.scopes ?? []),
             withInteractiveSteps: vi.fn().mockResolvedValue([]),

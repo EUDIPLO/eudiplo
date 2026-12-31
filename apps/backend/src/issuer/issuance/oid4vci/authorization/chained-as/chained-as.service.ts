@@ -77,6 +77,9 @@ import {
 } from "../application/wallet-initiated-issuance.js";
 import {
     type AccessTokenOrigin,
+    AUTHORIZATION_SERVER_ID_CLAIM,
+    AUTHORIZATION_SERVER_UPSTREAM_CLAIM,
+    AUTHORIZATION_SERVER_UPSTREAM_CLIENT_CLAIM,
     heldByAuthorizationServer,
     sessionOfAccessToken,
 } from "../domain/chained-as-session.js";
@@ -943,6 +946,11 @@ export class ChainedAsService {
         } catch (err) {
             return this.endFailedSignIn(session, err);
         }
+        // The entry whose upstream verified this login, which the access
+        // token names: the entries may have changed since the pushed request.
+        session.authorizationServerId = config.id;
+        session.authorizationServerUpstream = config.upstream.issuer;
+        session.authorizationServerUpstreamClient = config.upstream.clientId;
 
         // Generate our authorization code for the wallet
         const authorizationCode = randomBytes(32).toString("base64url");
@@ -997,6 +1005,20 @@ export class ChainedAsService {
         if (session.upstreamIdTokenClaims) {
             payload.upstream_sub = session.upstreamIdTokenClaims.sub;
             payload.upstream_iss = session.upstreamIdTokenClaims.iss;
+        }
+        // The entry of the login, also after a refresh under another entry:
+        // a credential configuration may allow only some of them.
+        if (
+            session.authorizationServerId &&
+            session.authorizationServerUpstream &&
+            session.authorizationServerUpstreamClient
+        ) {
+            payload[AUTHORIZATION_SERVER_ID_CLAIM] =
+                session.authorizationServerId;
+            payload[AUTHORIZATION_SERVER_UPSTREAM_CLAIM] =
+                session.authorizationServerUpstream;
+            payload[AUTHORIZATION_SERVER_UPSTREAM_CLIENT_CLAIM] =
+                session.authorizationServerUpstreamClient;
         }
         return payload;
     }

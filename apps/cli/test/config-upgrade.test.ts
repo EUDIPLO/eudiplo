@@ -1049,6 +1049,57 @@ describe("config upgrade", () => {
         expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig"));
         expect(upgraded.spec).toEqual(bare);
     });
+    it("wraps a bare credential configuration with authorizationServers as v15, and upgrades a v14 file unchanged", async () => {
+        const { cwd, context } = await setup();
+        const source = join(cwd, "authorization-servers-folder");
+        await mkdir(join(source, "issuance", "credentials"), {
+            recursive: true,
+        });
+        await writeFile(
+            join(source, "info.json"),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: "Example" },
+            }),
+        );
+        const bare = {
+            id: "membership",
+            config: { format: "dc+sd-jwt", display: [] },
+            fields: [],
+            authorizationServers: ["keycloak"],
+        };
+        const { authorizationServers: _, ...v14 } = { ...bare, id: "badge" };
+        await writeFile(
+            join(source, "issuance", "credentials", "membership.json"),
+            JSON.stringify(bare),
+        );
+        await writeFile(
+            join(source, "issuance", "credentials", "badge.json"),
+            JSON.stringify({
+                $schema: schemaUrl("CredentialConfig", 14),
+                metadata: { generation: 1 },
+                spec: v14,
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        const upgraded = async (file: string) =>
+            JSON.parse(
+                await readFile(
+                    join(`${source}.upgraded`, "issuance", "credentials", file),
+                    "utf8",
+                ),
+            );
+        expect(await upgraded("membership.json")).toMatchObject({
+            $schema: schemaUrl("CredentialConfig", 15),
+            spec: bare,
+        });
+        expect(await upgraded("badge.json")).toMatchObject({
+            $schema: schemaUrl("CredentialConfig", 15),
+            spec: v14,
+        });
+    });
     it("wraps a bare credential configuration that revokes with the wallet attestation alone as v13", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "wallet-attestation-folder");

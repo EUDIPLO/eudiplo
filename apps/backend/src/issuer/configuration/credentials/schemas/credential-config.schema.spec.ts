@@ -133,6 +133,40 @@ describe("CredentialConfigCreateSchema timeGranularity", () => {
     });
 });
 
+describe("CredentialConfigCreateSchema authorizationServers", () => {
+    test.each([
+        [["keycloak"]],
+        [["keycloak", "issuer-built-in"]],
+        [null],
+        [undefined],
+    ])("accepts %j", (value) => {
+        const result = CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            authorizationServers: value,
+        });
+
+        expect(result.success).toBe(true);
+        expect(result.data?.authorizationServers).toEqual(value);
+    });
+
+    // An empty list would allow no server: null or leaving it out means any.
+    test.each([
+        [[]],
+        [[""]],
+        [["keycloak", "keycloak"]],
+        ["keycloak"],
+        [Array.from({ length: 101 }, (_, index) => `as-${index}`)],
+    ])("refuses %j", (value) => {
+        const result = CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            authorizationServers: value,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error?.issues[0].path[0]).toBe("authorizationServers");
+    });
+});
+
 describe("CredentialConfigCreateSchema schemaMeta", () => {
     const keys = (schema: { shape: object }) =>
         Object.keys(schema.shape).sort();

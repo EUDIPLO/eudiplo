@@ -737,6 +737,36 @@ export class IssuanceOfferComponent implements OnInit {
     return !this.isAuthCodeExternalFlow && this.preAuthAuthorizationServerOptions.length === 0;
   }
 
+  /**
+   * Why a selected credential cannot be offered with this flow and authorization server: its
+   * configuration names the servers that may authorize it (`authorizationServers`), and neither
+   * the chosen server nor, without a choice, any server of the flow is one of them. Empty
+   * otherwise; the API refuses such an offer.
+   */
+  get authorizationServerNotAllowedReason(): string {
+    const chosen: string = this.configStepForm.get('authorization_server')?.value || '';
+    const candidates = chosen
+      ? [chosen]
+      : this.authorizationServerOptionsForFlow(this.selectedFlow).map((option) => option.value);
+    // The servers some flow could use: enabled, and the first of the chained ones.
+    const offerable = new Set(
+      [...this.preAuthAuthorizationServerOptions, ...this.authCodeAuthorizationServerOptions].map(
+        (option) => option.value
+      )
+    );
+    for (const id of this.selectedCredentialConfigIds) {
+      const allowed = this.credentialConfigs.find(
+        (config) => config.id === id
+      )?.authorizationServers;
+      if (!allowed?.length || candidates.some((server) => allowed.includes(server))) continue;
+      const servers = allowed.join(' or ');
+      return allowed.some((server) => offerable.has(server))
+        ? `"${id}" can only be offered with the authorization server ${servers}: choose a flow and server it allows.`
+        : `"${id}" can only be offered with the authorization server ${servers}, which is disabled or missing in the Issuer Settings.`;
+    }
+    return '';
+  }
+
   /** The authorization servers `flow` can use; pre-authorized and IAE only the built-in one. */
   private authorizationServerOptionsForFlow(flow: string): { value: string; label: string }[] {
     return flow === 'authorization_code_external'
@@ -1003,6 +1033,7 @@ export class IssuanceOfferComponent implements OnInit {
   get generateUnavailableReason(): string {
     if (this.generatingOffer) return 'Generating the offer…';
     if (this.builtInServerMissing) return 'The built-in authorization server is not enabled.';
+    if (this.authorizationServerNotAllowedReason) return this.authorizationServerNotAllowedReason;
     if (!this.isAuthCodeExternalFlow) return '';
     if (this.authCodeAuthorizationServerOptions.length === 0) {
       return 'No authorization server is configured for this flow.';

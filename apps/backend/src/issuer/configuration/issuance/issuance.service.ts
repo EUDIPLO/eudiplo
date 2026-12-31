@@ -56,10 +56,15 @@ import { IssuancePolicyService } from "../issuance-policy/issuance-policy.servic
 import { WalletUnitSourceService } from "../wallet-unit-source/wallet-unit-source.service.js";
 import { authenticSourceKeyChainRefusal } from "./domain/authentic-source-key-chain.js";
 import {
+    DEFAULT_BUILT_IN_AUTHORIZATION_SERVER_ID,
     type IssuanceConfiguration as IssuanceConfig,
     IssuanceConfigurationNotFound,
 } from "./domain/issuance-configuration.js";
 import { federationEntityIdProblem } from "./domain/own-federation-entity.js";
+import {
+    referencedAuthorizationServerRefusal,
+    removedAuthorizationServerIds,
+} from "./domain/referenced-authorization-servers.js";
 import {
     REMOVED_CHAINED_VP_MESSAGE,
     usesRemovedChainedVp,
@@ -183,7 +188,15 @@ export class IssuanceService {
                         tid,
                     );
 
-                    await this.storeIssuanceConfiguration(tid, issuanceDto);
+                    // The stored configuration is deleted by now, and the
+                    // same import may change the credential configurations.
+                    await this.storeIssuanceConfiguration(
+                        tid,
+                        issuanceDto,
+                        undefined,
+                        undefined,
+                        { keepNamedAuthorizationServers: false },
+                    );
                 },
             },
         );
@@ -321,7 +334,7 @@ export class IssuanceService {
             authorizationServers: [
                 {
                     type: "built-in",
-                    id: "issuer-built-in",
+                    id: DEFAULT_BUILT_IN_AUTHORIZATION_SERVER_ID,
                     enabled: true,
                 },
             ],
@@ -358,6 +371,7 @@ export class IssuanceService {
         requestMeta?: AuditLogRequestMeta,
         {
             checkCredentialConfigs = true,
+            keepNamedAuthorizationServers = true,
         }: {
             /**
              * Refuse a configuration that contradicts an issuance policy a
@@ -367,6 +381,13 @@ export class IssuanceService {
              * import leaves them.
              */
             checkCredentialConfigs?: boolean;
+            /**
+             * Refuse to remove or rename an authorization server that a
+             * credential configuration names (default). Imports turn it off: they may
+             * change the credential configurations as well, and one left
+             * naming a missing entry is not issued through it.
+             */
+            keepNamedAuthorizationServers?: boolean;
         } = {},
     ) {
         if (value.display) {
@@ -542,6 +563,24 @@ export class IssuanceService {
                 { ...existingConfig, ...filteredValue },
                 existingConfig,
             );
+        }
+        if (keepNamedAuthorizationServers && hasIncomingAuthorizationServers) {
+            const removed = removedAuthorizationServerIds(
+                existingConfig.authorizationServers,
+                configuredAuthorizationServers,
+            );
+            // Most saves remove nothing and need no lookup.
+            const refusal =
+                removed.length > 0
+                    ? referencedAuthorizationServerRefusal(
+                          removed,
+                          await this.credentialConfigService.namingAuthorizationServers(
+                              tenantId,
+                              removed,
+                          ),
+                      )
+                    : undefined;
+            if (refusal) throw new BadRequestException(refusal);
         }
 
         const saved = await this.issuanceConfigRepo.save({
