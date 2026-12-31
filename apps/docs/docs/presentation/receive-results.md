@@ -87,6 +87,8 @@ When the request has a `redirectUri`, the wallet sends the user's browser back t
 https://shop.example.com/verified?session=3f0c1d9e-4c1b-4f63-9a59-2f4f0b6a2c11&response_code=6b1f0d0e-1c4e-4a54-8f7e-0b8f1c2d3e4f
 ```
 
+The `redirectUri` is an absolute URI: a web address, or an app scheme such as `com.example.shop://done` when an app started the request. The schemes `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `about:` are refused. EUDIPLO does not decode the URI: encoded characters stay encoded. A `#` fragment stays at the end, after the added parameters. An empty string in the request means no redirect, also when the configuration has one.
+
 Before you accept the result for this browser:
 
 1. Read the session with `GET /api/session/{id}` from your backend.

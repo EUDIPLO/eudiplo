@@ -9228,7 +9228,7 @@ export const PresentationConfigSchema = {
                 'string',
                 'null'
             ],
-            description: 'Redirect URI to which the user-agent should be redirected after the presentation is completed.\nYou can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.',
+            description: 'Redirect URI to which the user-agent should be redirected after the presentation is completed:\nan absolute URI, also with an app scheme, but not javascript:, data:, vbscript:, file:, blob: or about:.\nYou can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.',
             example: 'https://example.com/callback?session={sessionId}'
         },
         accessKeyChainId: {
@@ -10287,7 +10287,7 @@ export const PresentationConfigCreateDtoSchema = {
             ]
         },
         redirectUri: {
-            description: 'Optional redirect URI after presentation completion.',
+            description: 'Redirect URI after presentation completion: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.',
             type: [
                 'string',
                 'null'
@@ -11038,7 +11038,7 @@ export const PresentationConfigUpdateDtoSchema = {
             ]
         },
         redirectUri: {
-            description: 'Optional redirect URI after presentation completion.',
+            description: 'Redirect URI after presentation completion: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.',
             type: [
                 'string',
                 'null'
@@ -18576,7 +18576,7 @@ export const PresentationRequestSchema = {
             description: 'Identifier of the presentation configuration'
         },
         redirectUri: {
-            description: 'Optional redirect URI to which the user-agent should be redirected after the presentation is completed.\nYou can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.',
+            description: 'Optional redirect URI to which the user-agent should be redirected after the presentation is completed:\nan absolute URI, also with an app scheme, but not javascript:, data:, vbscript:, file:, blob: or about:.\nYou can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.',
             type: 'string',
             example: 'https://example.com/callback?session={sessionId}'
         },

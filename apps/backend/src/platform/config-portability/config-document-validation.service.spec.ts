@@ -325,6 +325,32 @@ describe("ConfigDocumentValidationService", () => {
             ).toEqual([]);
         });
 
+        it("reports a redirectUri that cannot be used", () => {
+            const document = presentation([
+                { type: "etsi_tl", values: [{ trustListId: "pid-issuers" }] },
+            ]);
+            expect(
+                service.validate(
+                    {
+                        ...document,
+                        spec: {
+                            ...document.spec,
+                            redirectUri: "javascript:alert(1)",
+                        },
+                    },
+                    undefined,
+                ),
+            ).toEqual([
+                {
+                    severity: "error",
+                    code: "CURRENT_SCHEMA_VALIDATION_FAILED",
+                    path: "/spec/redirectUri",
+                    message: "redirectUri must not use the scheme javascript:",
+                    resource: { kind: "PresentationConfig", id: "pid" },
+                },
+            ]);
+        });
+
         describe("transaction data", () => {
             const withTransactionData = (transaction_data: unknown) => {
                 const document = presentation([

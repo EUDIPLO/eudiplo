@@ -610,6 +610,36 @@ describe("single-resource configuration documents", () => {
         }
     });
 
+    it("leaves a stored redirectUri that an import refuses out of the export", async () => {
+        const repository = app
+            .get(DataSource)
+            .getRepository(PresentationConfig);
+        const [config] = await repository.find({
+            where: { tenantId: "demo" },
+            order: { id: "ASC" },
+            take: 1,
+        });
+        const key = { tenantId: "demo", id: config.id };
+        const auth = await token(adminClientId("demo"), adminSecret);
+        const exportedRedirect = async (redirectUri: string) => {
+            await repository.update(key, { redirectUri });
+            const exported = await download(
+                auth,
+                "PresentationConfig",
+                config.id,
+            ).expect(200);
+            return exported.body.spec.redirectUri;
+        };
+        try {
+            const usable = "com.example.shop://done/{sessionId}";
+            expect(await exportedRedirect(usable)).toBe(usable);
+            // Stored before the URI was checked.
+            expect(await exportedRedirect("/done")).toBeUndefined();
+        } finally {
+            await repository.update(key, { redirectUri: config.redirectUri });
+        }
+    });
+
     it("exports the allowed origins of a presentation configuration", async () => {
         const repository = app
             .get(DataSource)

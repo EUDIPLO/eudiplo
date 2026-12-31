@@ -180,7 +180,9 @@ refused it). 10.x cannot read v6 files.
 ([DCQL](../presentation/dcql.md#drop-claims-that-were-not-requested)). A v7
 file is a valid v8 file and is migrated unchanged; its results keep every
 presented claim. `eudiplo config upgrade` wraps a bare presentation file with
-the field as v8. 12.0 cannot read v8 files.
+the field as v8. 12.0 cannot read v8 files. EUDIPLO 12.1 also refuses a file of
+any version whose `redirectUri` is not an absolute URI or uses a scheme such as
+`javascript:` ([Fixes in 12.x](../upgrade/12.x-fixes.md#redirect-uris-of-presentations-are-checked-and-stay-encoded)).
 
 **IssuanceConfig v4** came with EUDIPLO 10.0. It adds the optional
 `walletAttestationStatusCheckMode` (`strict`, `best_effort` or `disabled`) to the

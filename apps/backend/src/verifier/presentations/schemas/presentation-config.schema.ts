@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isSerializedWebOrigin } from "../../../shared/domain/web-origin.js";
 import { PresentationRegistrationCertificateSchema } from "../dto/registration-certificate.dto.js";
+import { PresentationRedirectUriSchema } from "./presentation-redirect-uri.schema.js";
 
 const CredentialIdSchema = z
     .string()
@@ -508,11 +509,11 @@ export const PresentationConfigCreateSchema = z
             .describe(
                 "Optional attachments included with presentation requests.",
             ),
-        redirectUri: z
-            .string()
-            .nullable()
+        redirectUri: PresentationRedirectUriSchema.nullable()
             .optional()
-            .describe("Optional redirect URI after presentation completion."),
+            .describe(
+                "Redirect URI after presentation completion: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.",
+            ),
         accessKeyChainId: z
             .string()
             .nullable()

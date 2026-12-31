@@ -650,6 +650,55 @@ describe("Presentation - Direct Post Security (Section 13.3)", () => {
         expect(redirectUrl.searchParams.get("error")).toBe("access_denied");
     });
 
+    test("keeps the redirectUri encoded and its fragment last", async () => {
+        const res = await createPresentationRequest(app, authToken, {
+            response_type: ResponseType.URI,
+            requestId: "pid-no-hook",
+            redirectUri:
+                "https://example.com/done/{sessionId}?next=%2Fcart%3Fa%3D1&promo=100%#step",
+        }).expect(201);
+        const walletNonce = new URLSearchParams(res.body.uri)
+            .get("request_uri")!
+            .split("/presentations/")[1]
+            .split("/oid4vp")[0];
+
+        const answer = await request(app.getHttpServer())
+            .post(`/presentations/${walletNonce}/oid4vp`)
+            .trustLocalhost()
+            .send({ error: "access_denied", state: walletNonce })
+            .expect(200);
+
+        expect(answer.body.redirect_uri).toBe(
+            `https://example.com/done/${res.body.session}?next=%2Fcart%3Fa%3D1&promo=100%25&error=access_denied#step`,
+        );
+    });
+
+    test.each([
+        ["/done", "redirectUri must be an absolute URI"],
+        [
+            "javascript:alert(1)",
+            "redirectUri must not use the scheme javascript:",
+        ],
+    ])(
+        "refuses the redirectUri %s in a request and a configuration",
+        async (redirectUri, message) => {
+            const offer = await createPresentationRequest(app, authToken, {
+                response_type: ResponseType.URI,
+                requestId: "pid-no-hook",
+                redirectUri,
+            }).expect(400);
+            expect(JSON.stringify(offer.body)).toContain(message);
+
+            const config = await request(app.getHttpServer())
+                .patch("/verifier/config/pid-no-hook")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ redirectUri })
+                .expect(400);
+            expect(JSON.stringify(config.body)).toContain(message);
+        },
+    );
+
     // ─── walletNonce changes on session re-use ─────────────────────────
 
     test("walletNonce is different for each offer even with same config", async () => {

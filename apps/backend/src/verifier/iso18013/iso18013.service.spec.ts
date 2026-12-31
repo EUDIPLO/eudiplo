@@ -1094,4 +1094,41 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
         });
         expect(sessionStore.updateForTenant).not.toHaveBeenCalled();
     });
+
+    describe("redirect after an accepted presentation", () => {
+        beforeEach(() => {
+            verify.mockResolvedValue({
+                verified: true,
+                docType: "org.iso.18013.5.1.mDL",
+                claims: {},
+                missingClaims: [],
+                mismatchedClaims: [],
+            });
+            session.redirectUri = "https://shop.example/{sessionId}?a=%26#step";
+        });
+
+        it("adds the response code to the configured redirect", async () => {
+            await expect(
+                service.processResponse("wallet-nonce", "encrypted"),
+            ).resolves.toEqual({
+                redirect_uri: expect.stringMatching(
+                    /^https:\/\/shop\.example\/session\?a=%26&response_code=[0-9a-f-]{36}#step$/,
+                ),
+            });
+        });
+
+        it("leaves out an unusable redirect of the webhook and completes", async () => {
+            publish.mockResolvedValue({ redirectUri: "javascript:alert(1)" });
+
+            await expect(
+                service.processResponse("wallet-nonce", "encrypted"),
+            ).resolves.toEqual({});
+            expect(sessionStore.updateIfUnconsumed).toHaveBeenCalledWith(
+                "tenant",
+                "session",
+                expect.objectContaining({ status: "completed" }),
+            );
+            expect(logFlowComplete).toHaveBeenCalledOnce();
+        });
+    });
 });

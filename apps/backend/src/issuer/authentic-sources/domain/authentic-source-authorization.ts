@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JWK } from "jose";
+import { UNSAFE_REDIRECT_SCHEMES } from "../../../shared/domain/unsafe-redirect-schemes.js";
 
 /** What the authorization request needs again at the callback. */
 export interface AuthorizationRequestSecrets {
@@ -94,16 +95,6 @@ export class AuthenticSourceAuthorizationFailed extends Error {
     }
 }
 
-/** Schemes a browser must never be sent to: they run code or read local data. */
-const UNSAFE_SCHEMES = new Set([
-    "javascript:",
-    "data:",
-    "vbscript:",
-    "file:",
-    "blob:",
-    "about:",
-]);
-
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
@@ -127,7 +118,7 @@ export function walletReturnUrl(
     } catch {
         return undefined;
     }
-    if (UNSAFE_SCHEMES.has(url.protocol)) return undefined;
+    if (UNSAFE_REDIRECT_SCHEMES.has(url.protocol)) return undefined;
     if (url.protocol === "http:" && !LOOPBACK_HOSTS.has(url.hostname)) {
         return undefined;
     }
