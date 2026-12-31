@@ -1812,6 +1812,29 @@ describe("ConfigBundleService documents as the import leaves them", () => {
         expect(spec).toEqual({ id: "tl", keyChainId: "signing" });
     });
 
+    it.each([
+        ["Client", { secret: { secretRef: "app-secret" } }],
+        [
+            "Tenant",
+            {
+                statusListPublication: {
+                    secretAccessKey: { secretRef: "s3-key" },
+                },
+            },
+        ],
+    ] as const)(
+        "keeps only the field of a %s that can name a secret",
+        async (kind, naming) => {
+            const { spec } = await keptFields(document(kind, { name: "a" }), {
+                name: "a",
+                description: "stored",
+                ...naming,
+            });
+
+            expect(spec).toEqual({ name: "a", ...naming });
+        },
+    );
+
     it("leaves a document of a new resource as it is", async () => {
         const given = document("PresentationConfig", { id: "new" });
 

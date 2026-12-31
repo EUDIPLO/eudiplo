@@ -356,9 +356,10 @@ function importedResources(
 
 /**
  * What the importer keeps of the `stored` spec where a document of a kind
- * that can name other resources leaves it out; undefined for other kinds. A
- * trust list keeps the key chain that signs it and takes the defaults for
- * the rest.
+ * that can name other resources leaves it out; undefined for kinds that keep
+ * no reference. A trust list keeps the key chain that signs it and takes the
+ * defaults for the rest. Of a client and the tenant only the field that can
+ * name a secret matters here.
  */
 function keptWhenOmitted(
     kind: ConfigResourceKind,
@@ -372,6 +373,10 @@ function keptWhenOmitted(
             return stored;
         case "TrustList":
             return { keyChainId: stored.keyChainId };
+        case "Client":
+            return { secret: stored.secret };
+        case "Tenant":
+            return { statusListPublication: stored.statusListPublication };
         default:
             return undefined;
     }
@@ -1382,7 +1387,7 @@ export class ConfigBundleService {
                 )),
                 ...(await this.blockDeletingSecretsInUse(
                     tenantId,
-                    upgradedDocuments,
+                    documentsAfter,
                     items,
                 )),
             );
@@ -4043,8 +4048,8 @@ export class ConfigBundleService {
      * Blocks the delete of a secret that replace mode leaves out while a
      * webhook endpoint, attribute provider, client, the issuance
      * configuration, the tenant's KMS configuration or its status list
-     * publication target still names it after the plan (`SECRET_IN_USE`): the apply would
-     * refuse the delete after writing the documents before it.
+     * publication target still names it after the plan (`SECRET_IN_USE`): the
+     * apply would refuse the delete after writing the documents before it.
      */
     private async blockDeletingSecretsInUse(
         tenantId: string,

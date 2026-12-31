@@ -271,7 +271,9 @@ and at the first push; a secret the tenant already has is checked at once.
   changes the field to `{ "secretRef": "<id>" }` passes.
 - In `replace` mode, a secret that this folder or bundle imported earlier
   and no longer contains is deleted, unless an entry still names it after
-  the import (`SECRET_IN_USE`). A secret created through the API stays.
+  the import (`SECRET_IN_USE`). An entry also names it when its document
+  leaves out the field, such as `secret` of a client: the field keeps its
+  stored value. A secret created through the API stays.
 - A secret that a tenant folder manages cannot be changed through the API
   until it is [detached](configuration-as-code.md).
 - An import writes no `secret_*` entry; the
