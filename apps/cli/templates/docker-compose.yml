@@ -123,7 +123,7 @@ services:
       - eudiplo-network
 
   rustfs:
-    image: rustfs/rustfs:1.0.7
+    image: rustfs/rustfs:1.1.0
     restart: always
     profiles: ['s3', 'standard', 'full']
     ports:
@@ -148,7 +148,7 @@ services:
 
   # S3 bucket initialization using the AWS CLI
   rustfs-init:
-    image: amazon/aws-cli:2.44.2
+    image: amazon/aws-cli:2.44.8
     profiles: ['s3', 'standard', 'full']
     depends_on:
       rustfs:
