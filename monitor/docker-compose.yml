@@ -106,7 +106,7 @@ services:
   # joins, not on `monitoring`, which a backend may join. Prometheus keeps
   # only container names and Compose project and service (prometheus.yml).
   cadvisor:
-    image: ghcr.io/google/cadvisor:v0.61.1
+    image: ghcr.io/google/cadvisor:v0.62.0
     restart: always
     container_name: cadvisor
     profiles: ['containers']
@@ -148,7 +148,7 @@ services:
 
   # ── Grafana (Dashboards) ──────────────────────────────────────────
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     restart: always
     container_name: grafana
     mem_limit: ${GRAFANA_MEM_LIMIT:-1g}

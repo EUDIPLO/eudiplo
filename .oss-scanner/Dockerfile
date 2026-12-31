@@ -13,7 +13,7 @@
 
 # Same base image as the build stage of the root Dockerfile, so the native
 # modules (better-sqlite3, bcrypt, pkcs11js) compile as they do for a release.
-FROM node:26-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff
+FROM node:26-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
