@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import {
     checkedPushedAuthorizationOffer,
@@ -14,7 +14,16 @@ const details = (...ids: string[]) =>
     }));
 
 /** Port that knows `known` as the tenant's enabled configurations. */
+/** Configurations that name their authorization servers. */
+let bound: { id: string; authorizationServers: string[] }[] = [];
+beforeEach(() => {
+    bound = [];
+});
+
 const knowing = (...known: string[]) => ({
+    boundAmong: vi.fn(async (_tenantId: string, ids: readonly string[]) =>
+        bound.filter(({ id }) => ids.includes(id)),
+    ),
     unknownAmong: vi.fn(async (_tenantId: string, ids: readonly string[]) =>
         ids.filter((id) => !known.includes(id)),
     ),
@@ -60,6 +69,42 @@ describe("requestedCredentialConfigurations", () => {
         ).rejects.toMatchObject({
             code: "invalid_authorization_details",
             description: "Unknown credential configuration: Z",
+        });
+    });
+});
+
+describe("requestedCredentialConfigurations at an authorization server", () => {
+    beforeEach(() => {
+        bound = [{ id: "A", authorizationServers: ["keycloak"] }];
+    });
+
+    it("returns a configuration that names the server", async () => {
+        await expect(
+            requestedCredentialConfigurations(
+                knowing("A", "B"),
+                "t",
+                details("A", "B"),
+                undefined,
+                "keycloak",
+            ),
+        ).resolves.toEqual(["A", "B"]);
+    });
+
+    it.each([
+        ["another server", "built-in"],
+        ["a server without an entry", undefined],
+    ])("refuses a configuration bound elsewhere at %s", async (_name, id) => {
+        await expect(
+            requestedCredentialConfigurations(
+                knowing("A", "B"),
+                "t",
+                details("B", "A"),
+                ["A", "B"],
+                id,
+            ),
+        ).rejects.toMatchObject({
+            code: "invalid_authorization_details",
+            description: "This authorization server does not authorize: A",
         });
     });
 });
@@ -135,6 +180,43 @@ describe("checkedPushedAuthorizationOffer", () => {
                 { credential_configuration_id: "off" },
             ],
         });
+    });
+
+    it("leaves a configuration bound to another server out of a scope request", async () => {
+        bound = [{ id: "A", authorizationServers: ["keycloak"] }];
+        const request = { scope: "A B" };
+        await expect(
+            checkedPushedAuthorizationOffer(
+                sessions({}),
+                knowing("A", "B"),
+                "t",
+                "login",
+                request,
+            ),
+        ).resolves.toEqual({
+            offerId: undefined,
+            scope: "B",
+            authorizationDetails: [{ ...details("B")[0], granted_by: "scope" }],
+        });
+        await expect(
+            checkedPushedAuthorizationOffer(
+                sessions({}),
+                knowing("A", "B"),
+                "t",
+                "keycloak",
+                request,
+            ),
+        ).resolves.toMatchObject({ scope: "A B" });
+        // Nothing is left to grant: refused like an unknown scope.
+        await expect(
+            checkedPushedAuthorizationOffer(
+                sessions({}),
+                knowing("A", "B"),
+                "t",
+                "login",
+                { scope: "A" },
+            ),
+        ).rejects.toMatchObject({ code: "invalid_scope" });
     });
 
     it("refuses a scope whose configurations are all outside the offer", async () => {

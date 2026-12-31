@@ -33,6 +33,20 @@ export interface ChainedAsSession {
      * or `oid4vp:<id>`. Unset on sessions stored before it was recorded.
      */
     authorizationServer?: string | null;
+    /**
+     * ID of the `chained` entry whose upstream login the session comes from,
+     * set once that login is verified. Chained entries share an issuer, so
+     * only this tells which one a token comes from. Unset on sessions of
+     * other servers and on sessions stored before it was recorded.
+     */
+    authorizationServerId?: string | null;
+    /**
+     * `upstream.issuer` of that entry at the login. Kept when the upstream
+     * claims are removed: it names the identity provider, not the person.
+     */
+    authorizationServerUpstream?: string | null;
+    /** `upstream.clientId` of that entry at the login. */
+    authorizationServerUpstreamClient?: string | null;
     clientId: string;
     redirectUri: string;
     codeChallenge?: string;
@@ -57,6 +71,28 @@ export interface ChainedAsSession {
     updatedAt: Date;
     expiresAt: Date;
 }
+
+/**
+ * Claim of a chained access token that names the `chained` entry whose
+ * upstream login the token comes from.
+ */
+export const AUTHORIZATION_SERVER_ID_CLAIM = "authorization_server_id";
+
+/**
+ * Claim of a chained access token with the `upstream.issuer` that entry had
+ * at the login, so that the login does not count for another identity
+ * provider configured under the same entry ID later.
+ */
+export const AUTHORIZATION_SERVER_UPSTREAM_CLAIM =
+    "authorization_server_upstream";
+
+/**
+ * Claim of a chained access token with the `upstream.clientId` that entry
+ * had at the login: clients of one identity provider may admit different
+ * users.
+ */
+export const AUTHORIZATION_SERVER_UPSTREAM_CLIENT_CLAIM =
+    "authorization_server_upstream_client";
 
 /** Claims of a chained access token that tell which login it comes from. */
 export interface AccessTokenOrigin {

@@ -163,6 +163,17 @@ describe('CredentialConfigShowComponent credential features', () => {
     expect(page).toContain('Key AttestationNot required');
   });
 
+  it('shows which authorization servers may authorize the credential', async () => {
+    expect(await businessLogic({})).toContain(
+      'Authorization ServersEvery authorization server of the issuer settings'
+    );
+    TestBed.resetTestingModule();
+
+    expect(await businessLogic({ authorizationServers: ['keycloak', 'pid-login'] })).toContain(
+      'Authorization ServersOnly keycloak, pid-login'
+    );
+  });
+
   it('links the issuance policy the configuration names', async () => {
     expect(await businessLogic({})).not.toContain('Issuance Policy');
     TestBed.resetTestingModule();

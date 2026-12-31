@@ -27,6 +27,8 @@ import { AddDeferredClaimsValidUntil1790200000000 } from "../../src/database/mig
 import { AddSessionRequestedConfigurationIds1790300000000 } from "../../src/database/migrations/1790300000000-AddSessionRequestedConfigurationIds.js";
 import { AddCredentialTimeGranularity1790600000000 } from "../../src/database/migrations/1790600000000-AddCredentialTimeGranularity.js";
 import { AddDropUnrequestedClaimsToPresentationConfig1790700000000 } from "../../src/database/migrations/1790700000000-AddDropUnrequestedClaimsToPresentationConfig.js";
+import { AddCredentialAuthorizationServers1790800000000 } from "../../src/database/migrations/1790800000000-AddCredentialAuthorizationServers.js";
+import { AddChainedSessionAuthorizationServerId1790900000000 } from "../../src/database/migrations/1790900000000-AddChainedSessionAuthorizationServerId.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -495,6 +497,41 @@ describe("Migration tests: nullable-columns", () => {
                 `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
             ],
             row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableColumn(
+        "AddCredentialAuthorizationServers1790800000000",
+        new AddCredentialAuthorizationServers1790800000000(),
+        {
+            table: "credential_config",
+            column: "authorizationServers",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableColumn(
+        "AddChainedSessionAuthorizationServerId1790900000000",
+        new AddChainedSessionAuthorizationServerId1790900000000(),
+        {
+            table: "chained_as_session",
+            column: "authorizationServerId",
+            entities: async () => [
+                (
+                    await import(
+                        "../../src/issuer/issuance/oid4vci/authorization/shared/entities/chained-as-session.entity.js"
+                    )
+                ).ChainedAsSessionEntity,
+            ],
+            seed: [
+                `INSERT INTO "chained_as_session" ("id", "tenantId", "status", "issuerState", "clientId", "redirectUri", "expiresAt") VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae9', 't', 'token_issued', 's', 'wallet', 'https://wallet.example/cb', '2030-01-01 00:00:00')`,
+            ],
+            row: `"id" = '7c9e6679-7425-40de-944b-e07fc1f90ae9'`,
         },
     );
 

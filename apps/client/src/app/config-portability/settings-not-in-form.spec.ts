@@ -100,6 +100,7 @@ describe('settings not in the form', () => {
         'embeddedDisclosurePolicy',
         'claimSources',
         'approval',
+        'authorizationServers',
       ],
     ],
     [

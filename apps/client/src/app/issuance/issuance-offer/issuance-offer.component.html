@@ -224,6 +224,12 @@
             @if (builtInServerMissing) {
               <ng-container [ngTemplateOutlet]="builtInServerHint" />
             }
+            @if (authorizationServerNotAllowedReason) {
+              <div class="no-configs-hint" role="note">
+                <mat-icon aria-hidden="true">info</mat-icon>
+                <span>{{ authorizationServerNotAllowedReason }}</span>
+              </div>
+            }
 
             <!-- Pre-Authorized Code Flow: Claims Configuration -->
             @if (isPreAuthFlow) {

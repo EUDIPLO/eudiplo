@@ -17,7 +17,21 @@ function fixture(boundSession: Record<string, unknown> = {}) {
             advertised: true,
             configuration: { id: "external-as", bindingClaim: "binding" },
         }),
+        authorizationServerId: vi.fn(
+            async (_tenantId: string, issuer: string) =>
+                ({ local: "built-in", managed: "vp" })[issuer],
+        ),
+        // Only `keycloak` is an enabled chained entry.
+        chainedAuthorizationServerId: vi.fn(
+            async (
+                _tenantId: string,
+                entryId: string | undefined,
+                _upstream: string | undefined,
+                _client: string | undefined,
+            ) => (entryId === "keycloak" ? entryId : undefined),
+        ),
     };
+    const bindings = { boundAmong: vi.fn().mockResolvedValue([]) };
     const session = {
         id: "session",
         tenantId: "tenant",
@@ -34,7 +48,12 @@ function fixture(boundSession: Record<string, unknown> = {}) {
     return {
         sources,
         sessions,
-        useCase: new CorrelateCredentialTokenSession(sources, sessions),
+        bindings,
+        useCase: new CorrelateCredentialTokenSession(
+            sources,
+            sessions,
+            bindings,
+        ),
     };
 }
 
@@ -46,7 +65,15 @@ describe("CorrelateCredentialTokenSession.execute", () => {
         const f = fixture();
         expect(
             await f.useCase.execute("tenant", { iss: "local", sub: "session" }),
-        ).toEqual({ kind: "local", sessionId: "session" });
+        ).toEqual({
+            kind: "local",
+            sessionId: "session",
+            authorizationServerId: "built-in",
+        });
+        expect(f.sources.authorizationServerId).toHaveBeenCalledWith(
+            "tenant",
+            "local",
+        );
         expect(f.sources.tokenIssuers).toHaveBeenCalledWith("tenant");
     });
 
@@ -62,7 +89,64 @@ describe("CorrelateCredentialTokenSession.execute", () => {
             kind: "chained",
             sessionId: "session",
             viaChainedIssuer: true,
+            // Chained entries share the issuer; this token names none.
+            authorizationServerId: undefined,
         });
+        expect(f.sources.authorizationServerId).not.toHaveBeenCalled();
+        expect(
+            await f.useCase.execute("tenant", {
+                iss: "chained",
+                sub: "x",
+                issuer_state: "session",
+                authorization_server_id: "keycloak",
+            }),
+        ).toMatchObject({ authorizationServerId: "keycloak" });
+        // An entry that was removed or disabled since, or a malformed claim.
+        for (const authorization_server_id of ["old-login", 7, ["keycloak"]])
+            expect(
+                await f.useCase.execute("tenant", {
+                    iss: "chained",
+                    sub: "x",
+                    issuer_state: "session",
+                    authorization_server_id,
+                }),
+            ).toMatchObject({ authorizationServerId: undefined });
+        // A claim that is no string is not passed on as an entry ID.
+        expect(
+            f.sources.chainedAuthorizationServerId.mock.calls.map(
+                ([, entryId]) => entryId,
+            ),
+        ).toEqual([undefined, "keycloak", "old-login", undefined, undefined]);
+        await f.useCase.execute("tenant", {
+            iss: "chained",
+            sub: "x",
+            issuer_state: "session",
+            authorization_server_id: "keycloak",
+            authorization_server_upstream: "https://kc.example",
+            authorization_server_upstream_client: "eudiplo",
+        });
+        expect(f.sources.chainedAuthorizationServerId).toHaveBeenLastCalledWith(
+            "tenant",
+            "keycloak",
+            "https://kc.example",
+            "eudiplo",
+        );
+        await f.useCase.execute("tenant", {
+            iss: "chained",
+            sub: "x",
+            issuer_state: "session",
+            authorization_server_id: "keycloak",
+            // Not the login's `upstream_iss`, which a refresh may lose.
+            upstream_iss: "https://kc.example",
+            authorization_server_upstream: 7,
+            authorization_server_upstream_client: ["eudiplo"],
+        });
+        expect(f.sources.chainedAuthorizationServerId).toHaveBeenLastCalledWith(
+            "tenant",
+            "keycloak",
+            undefined,
+            undefined,
+        );
         expect(
             await f.useCase.execute("tenant", {
                 iss: "managed",
@@ -73,6 +157,7 @@ describe("CorrelateCredentialTokenSession.execute", () => {
             kind: "chained",
             sessionId: "session",
             viaChainedIssuer: false,
+            authorizationServerId: "vp",
         });
         await expect(
             f.useCase.execute("tenant", { iss: "chained", sub: "x" }),
@@ -253,5 +338,63 @@ describe("CorrelateCredentialTokenSession.belongsToSession", () => {
         expect(
             await f.useCase.belongsToSession("tenant", external, "session"),
         ).toBe(false);
+    });
+});
+
+describe("CorrelateCredentialTokenSession.assertServerAuthorizes", () => {
+    const local = {
+        kind: "local",
+        sessionId: "session",
+        authorizationServerId: "built-in",
+    } as const;
+
+    it("accepts a configuration that names no authorization server", async () => {
+        const f = fixture();
+        await expect(
+            f.useCase.assertServerAuthorizes("tenant", local, "pid"),
+        ).resolves.toBeUndefined();
+        expect(f.bindings.boundAmong).toHaveBeenCalledWith("tenant", ["pid"]);
+    });
+
+    it("accepts a token of a server the configuration names", async () => {
+        const f = fixture();
+        f.bindings.boundAmong.mockResolvedValue([
+            { id: "pid", authorizationServers: ["keycloak", "built-in"] },
+        ]);
+        await expect(
+            f.useCase.assertServerAuthorizes("tenant", local, "pid"),
+        ).resolves.toBeUndefined();
+    });
+
+    it.each([
+        ["another server", local],
+        [
+            "a server without an enabled entry",
+            { ...local, authorizationServerId: undefined },
+        ],
+        [
+            "another external server",
+            {
+                kind: "external",
+                walletReference: "wallet-ref",
+                authorizationServerId: "other-idp",
+            } as const,
+        ],
+    ])("refuses a token of %s", async (_name, reference) => {
+        const f = fixture();
+        f.bindings.boundAmong.mockResolvedValue([
+            { id: "pid", authorizationServers: ["keycloak"] },
+        ]);
+        const refused = f.useCase.assertServerAuthorizes(
+            "tenant",
+            reference,
+            "pid",
+        );
+        await expect(refused).rejects.toBeInstanceOf(
+            CredentialSessionAuthorizationDenied,
+        );
+        await expect(refused).rejects.toThrow(
+            "This authorization server does not authorize: pid",
+        );
     });
 });

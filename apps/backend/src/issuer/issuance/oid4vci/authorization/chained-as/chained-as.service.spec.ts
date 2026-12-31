@@ -500,9 +500,14 @@ describe("ChainedAsService refresh token rotation", () => {
     });
 
     /** Service on a stored session that holds the refresh token `refresh`. */
-    async function refreshable(claimsRemoved = false, offered = ["pid"]) {
+    async function refreshable(
+        claimsRemoved = false,
+        offered = ["pid"],
+        stored: Partial<ChainedAsSessionEntity> = {},
+    ) {
         const id = randomUUID();
         await db.getRepository(ChainedAsSessionEntity).save({
+            ...stored,
             id,
             tenantId: "tenant-1",
             status: ChainedAsSessionStatus.TOKEN_ISSUED,
@@ -617,6 +622,46 @@ describe("ChainedAsService refresh token rotation", () => {
                     credential_identifiers: ["pid"],
                 },
             ]),
+        );
+    });
+
+    it("names the entry of the login in the refreshed token, not the first entry now", async () => {
+        const refresh = {
+            grant_type: "refresh_token",
+            refresh_token: "refresh",
+        } as ChainedAsTokenRequestDto;
+        // Also once the upstream claims of the person are gone.
+        const { service, signJWT } = await refreshable(false, ["pid"], {
+            authorizationServerId: "first-login",
+            authorizationServerUpstream: "https://kc.example",
+            authorizationServerUpstreamClient: "eudiplo",
+            upstreamIdTokenClaims: null,
+        });
+        (
+            service as unknown as {
+                getChainedAsConfig: ReturnType<typeof vi.fn>;
+            }
+        ).getChainedAsConfig.mockResolvedValue({ id: "second-login" });
+
+        await service.handleToken("tenant-1", refresh);
+
+        expect(signJWT.mock.calls[0][0]).toMatchObject({
+            authorization_server_id: "first-login",
+            authorization_server_upstream: "https://kc.example",
+            authorization_server_upstream_client: "eudiplo",
+        });
+    });
+
+    it("names no entry for a session stored before entries were recorded", async () => {
+        const { service, signJWT } = await refreshable();
+
+        await service.handleToken("tenant-1", {
+            grant_type: "refresh_token",
+            refresh_token: "refresh",
+        } as ChainedAsTokenRequestDto);
+
+        expect(signJWT.mock.calls[0][0]).not.toHaveProperty(
+            "authorization_server_id",
         );
     });
 

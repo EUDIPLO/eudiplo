@@ -1,12 +1,13 @@
 import type { CredentialConfigurationRepository } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import type { CredentialConfigurationScope } from "../authorization/domain/requested-scope.js";
+import type { BoundCredentialConfiguration } from "../domain/credential-authorization-servers.js";
 import type { DisabledCredentialConfigurations } from "../ports/disabled-credential-configurations.js";
 import type { UnknownCredentialConfigurations } from "../ports/unknown-credential-configurations.js";
 
 /**
  * Which of a tenant's credential configurations are disabled, which IDs name
- * no enabled configuration, which scopes the enabled ones have, and which
- * need interactive authorization.
+ * no enabled configuration, which scopes the enabled ones have, which need
+ * interactive authorization, and which name their authorization servers.
  */
 export class RepositoryCredentialConfigurationAvailability
     implements DisabledCredentialConfigurations, UnknownCredentialConfigurations
@@ -57,6 +58,18 @@ export class RepositoryCredentialConfigurationAvailability
             .filter((configuration) => configuration.iaeActions?.length)
             .map((configuration) => configuration.id)
             .sort((left, right) => left.localeCompare(right));
+    }
+
+    async boundAmong(
+        tenantId: string,
+        ids: readonly string[],
+    ): Promise<BoundCredentialConfiguration[]> {
+        return (await this.lookUp(tenantId, ids)).configurations.flatMap(
+            ({ id, authorizationServers }) =>
+                authorizationServers
+                    ? [{ id, authorizationServers: [...authorizationServers] }]
+                    : [],
+        );
     }
 
     private async lookUp(tenantId: string, ids: readonly string[]) {

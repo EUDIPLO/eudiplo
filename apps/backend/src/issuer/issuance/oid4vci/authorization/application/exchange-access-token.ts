@@ -937,6 +937,9 @@ export class ExchangeAccessToken {
             tenantId,
             { scope: session.auth_queries?.scope },
             undefined,
+            findBuiltInAuthorizationServer(
+                await this.configuration.issuanceConfiguration(tenantId),
+            )?.id,
         );
         if (ids.length === 0)
             throw new OAuthError(

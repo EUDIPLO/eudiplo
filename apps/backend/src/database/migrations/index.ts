@@ -124,3 +124,5 @@ export { SeparateFormerTenants1790420000000 } from "./1790420000000-SeparateForm
 export { AddWebhookEndpointSides1790500000000 } from "./1790500000000-AddWebhookEndpointSides.js";
 export { AddCredentialTimeGranularity1790600000000 } from "./1790600000000-AddCredentialTimeGranularity.js";
 export { AddDropUnrequestedClaimsToPresentationConfig1790700000000 } from "./1790700000000-AddDropUnrequestedClaimsToPresentationConfig.js";
+export { AddCredentialAuthorizationServers1790800000000 } from "./1790800000000-AddCredentialAuthorizationServers.js";
+export { AddChainedSessionAuthorizationServerId1790900000000 } from "./1790900000000-AddChainedSessionAuthorizationServerId.js";

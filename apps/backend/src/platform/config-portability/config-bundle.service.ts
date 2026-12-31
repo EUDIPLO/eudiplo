@@ -3290,6 +3290,8 @@ export class ConfigBundleService {
                     claimSources: entity.claimSources ?? undefined,
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
+                    authorizationServers:
+                        entity.authorizationServers ?? undefined,
                     // Only when disabled (CredentialConfig v10), so that
                     // exports of enabled configurations stay v9 content. The
                     // version is instance state and never exported.

@@ -171,6 +171,7 @@ export class PushAuthorizationRequest {
             tenantId,
             body,
             offerSession ? offeredConfigurationIds(offerSession) : undefined,
+            builtInServer?.id,
         );
         await assertNoInteractiveSteps(
             this.unknownConfigurations,

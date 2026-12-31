@@ -24,7 +24,10 @@ import {
 } from "../../configuration/credentials/domain/wallet-unit-revocation-policy.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import type { WalletUnitReference } from "../../status-list/domain/wallet-unit-reference.js";
-import { CorrelateCredentialTokenSession } from "./application/correlate-credential-token-session.js";
+import {
+    CorrelateCredentialTokenSession,
+    CredentialSessionAuthorizationDenied,
+} from "./application/correlate-credential-token-session.js";
 import { FailDeferredCredential } from "./application/fail-deferred-credential.js";
 import {
     CredentialAuthorizationError,
@@ -496,6 +499,24 @@ export class DeferredCredentialService {
                 "invalid_transaction_id",
                 "The transaction_id is invalid or has expired",
             );
+        }
+
+        // As at the credential endpoint: a configuration bound to other
+        // authorization servers since the transaction began is not issued.
+        try {
+            await this.tokenSessions.assertServerAuthorizes(
+                tenantId,
+                await this.tokenSessions.execute(tenantId, tokenPayload),
+                transaction.credentialConfigurationId,
+            );
+        } catch (error) {
+            if (error instanceof CredentialSessionAuthorizationDenied) {
+                throw new CredentialRequestException(
+                    "credential_request_denied",
+                    error.message,
+                );
+            }
+            throw error;
         }
 
         // OID4VCI Section 6: when the token carries `authorization_details`,

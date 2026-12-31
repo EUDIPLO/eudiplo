@@ -21,6 +21,9 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                 assertIssuanceConfigMeetsPolicies: vi.fn(),
             },
             walletUnitSource: { assertIssuanceConfigKeepsSource: vi.fn() },
+            credentialConfigService: {
+                namingAuthorizationServers: vi.fn().mockResolvedValue([]),
+            },
             outboundUrlPolicy: { allowHttp: () => allowHttp },
             keyChainService: {
                 authorizationServerKeyChainRefusal: vi.fn(
@@ -206,6 +209,125 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                 }
             ).walletUnitSource.assertIssuanceConfigKeepsSource,
         ).not.toHaveBeenCalled();
+    });
+
+    const serviceWithoutReferences = service;
+
+    describe("an authorization server a credential configuration names", () => {
+        const renamed = {
+            authorizationServers: [{ type: "built-in", id: "renamed" }],
+        };
+        const service = () => {
+            const built = serviceWithoutReferences();
+            (
+                built.issuance as unknown as {
+                    credentialConfigService: {
+                        namingAuthorizationServers: ReturnType<typeof vi.fn>;
+                    };
+                }
+            ).credentialConfigService.namingAuthorizationServers.mockResolvedValue(
+                [{ id: "pid", authorizationServers: ["issuer-built-in"] }],
+            );
+            return built;
+        };
+
+        it("is not removed or renamed", async () => {
+            const { issuance, save } = service();
+
+            await expect(
+                issuance.storeIssuanceConfiguration("tenant-1", renamed),
+            ).rejects.toThrow(
+                "Authorization servers that credential configurations name in authorizationServers cannot be removed or renamed: 'issuer-built-in' (named by 'pid').",
+            );
+            expect(save).not.toHaveBeenCalled();
+            expect(
+                (
+                    issuance as unknown as {
+                        credentialConfigService: {
+                            namingAuthorizationServers: ReturnType<
+                                typeof vi.fn
+                            >;
+                        };
+                    }
+                ).credentialConfigService.namingAuthorizationServers,
+            ).toHaveBeenCalledWith("tenant-1", ["issuer-built-in"]);
+        });
+
+        it("is not removed by the first save of a tenant that has only the default", async () => {
+            const { issuance, save } = service();
+            (
+                issuance as unknown as {
+                    issuanceConfigRepo: {
+                        getForTenant: ReturnType<typeof vi.fn>;
+                    };
+                }
+            ).issuanceConfigRepo.getForTenant.mockRejectedValue(
+                new IssuanceConfigurationNotFound("tenant-1"),
+            );
+
+            await expect(
+                issuance.storeIssuanceConfiguration("tenant-1", renamed),
+            ).rejects.toThrow("'issuer-built-in' (named by 'pid')");
+            expect(save).not.toHaveBeenCalled();
+        });
+
+        it("is kept by an ID sent with surrounding spaces", async () => {
+            const { issuance, save } = service();
+
+            await issuance.storeIssuanceConfiguration("tenant-1", {
+                authorizationServers: [
+                    { type: "built-in", id: " issuer-built-in " },
+                ],
+            } as never);
+            expect(save).toHaveBeenCalled();
+        });
+
+        it("can be disabled, and other fields changed", async () => {
+            const { issuance, save } = service();
+
+            await issuance.storeIssuanceConfiguration("tenant-1", {
+                authorizationServers: [
+                    {
+                        type: "built-in",
+                        id: "issuer-built-in",
+                        enabled: false,
+                    },
+                ],
+            } as never);
+            await issuance.storeIssuanceConfiguration("tenant-1", {
+                batchSize: 2,
+            });
+            expect(save).toHaveBeenCalledTimes(2);
+        });
+
+        it("is removed by a file import, which may change the credential configurations too", async () => {
+            const { issuance, save } = service();
+
+            await issuance.storeIssuanceConfiguration(
+                "tenant-1",
+                renamed,
+                undefined,
+                undefined,
+                { keepNamedAuthorizationServers: false },
+            );
+            expect(save).toHaveBeenCalled();
+        });
+
+        it("is removed by a bundle import, which checks neither direction", async () => {
+            const { issuance, save } = service();
+
+            await issuance.storeIssuanceConfiguration(
+                "tenant-1",
+                renamed,
+                undefined,
+                undefined,
+                {
+                    checkCredentialConfigs: false,
+                    keepNamedAuthorizationServers: false,
+                },
+            );
+            expect(save).toHaveBeenCalled();
+        });
     });
 
     it("keeps accepting a stored token.signingKeyId from before the check", async () => {
@@ -751,6 +873,35 @@ describe("IssuanceService audit log", () => {
             } as any),
         ).rejects.toThrow(/authorizationServers\[0\]\.upstream\.clientSecret/);
         expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it("stores a folder file without keeping servers that credential configurations name", async () => {
+        const { issuance } = service(grantedIdpSecret());
+        const importConfigsForTenant = vi.fn();
+        const store = vi.fn();
+        Object.assign(issuance, {
+            configImportService: { importConfigsForTenant },
+            storeIssuanceConfiguration: store,
+        });
+        await (
+            issuance as unknown as {
+                importForTenant(tenantId: string): Promise<void>;
+            }
+        ).importForTenant("tenant-1");
+        const { processItem } = importConfigsForTenant.mock.calls[0][1];
+        const file = { display: [], authorizationServers: [] };
+
+        // The stored configuration is deleted before, so a refusal here
+        // would leave the tenant with the default.
+        await processItem("tenant-1", file);
+
+        expect(store).toHaveBeenCalledWith(
+            "tenant-1",
+            file,
+            undefined,
+            undefined,
+            { keepNamedAuthorizationServers: false },
+        );
     });
 
     it("keeps the stored configuration when a folder file names a refused reference", async () => {

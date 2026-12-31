@@ -101,7 +101,7 @@ Create these four files in `config/membership-files/`.
 
 ```json
 {
-  "$schema": "https://eudiplo.com/schemas/v14/CredentialConfigFile.schema.json",
+  "$schema": "https://eudiplo.com/schemas/v15/CredentialConfigFile.schema.json",
   "metadata": { "generation": 1 },
   "spec": {
     "id": "membership",

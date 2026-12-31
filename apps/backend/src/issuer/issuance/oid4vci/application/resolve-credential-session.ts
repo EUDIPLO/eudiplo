@@ -25,7 +25,7 @@ export class ResolveCredentialSession {
     constructor(
         private readonly correlation: Pick<
             CorrelateCredentialTokenSession,
-            "execute"
+            "execute" | "assertServerAuthorizes"
         >,
         private readonly sources: Pick<
             CredentialAuthorizationSources,
@@ -54,6 +54,12 @@ export class ResolveCredentialSession {
         isChainedAsToken: boolean;
     }> {
         const reference = await this.correlation.execute(tenantId, token);
+        // Before an external user is bound to a session.
+        await this.correlation.assertServerAuthorizes(
+            tenantId,
+            reference,
+            credentialConfigurationId,
+        );
         let session: SessionData;
         let identity: AuthorizationIdentity = {
             iss: token.iss,

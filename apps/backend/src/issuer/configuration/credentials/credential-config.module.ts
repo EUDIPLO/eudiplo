@@ -14,12 +14,14 @@ import { provideTrustListReferenceSource } from "../../trust-list/trust-list-ref
 import { TrustListModule } from "../../trust-list/trustlist.module.js";
 import { AttributeProviderModule } from "../attribute-provider/attribute-provider.module.js";
 import { provideAttributeProviderReferenceSource } from "../attribute-provider/attribute-provider-reference-source.provider.js";
+import { IssuanceConfig } from "../issuance/entities/issuance-config.entity.js";
 import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
 import { WalletUnitSourceModule } from "../wallet-unit-source/wallet-unit-source.module.js";
 import { configurationsOf } from "../webhook-endpoint/adapters/configuration-webhook-endpoint-references.js";
 import { WebhookEndpointModule } from "../webhook-endpoint/webhook-endpoint.module.js";
 import { provideWebhookEndpointConfigurationSource } from "../webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { StatusListIssuedCredentialRevocation } from "./adapters/status-list-issued-credential-revocation.js";
+import { TypeOrmAuthorizationServerIds } from "./adapters/typeorm-authorization-server-ids.js";
 import { TypeOrmCredentialConfigAttributeProviderReferences } from "./adapters/typeorm-credential-config-attribute-provider-references.js";
 import { TypeOrmCredentialConfigKeyChainReferences } from "./adapters/typeorm-credential-config-key-chain-references.js";
 import { TypeOrmCredentialConfigPresentationConfigReferences } from "./adapters/typeorm-credential-config-presentation-config-references.js";
@@ -30,6 +32,7 @@ import { CredentialConfigService } from "./credential-config/credential-config.s
 import { CredentialConfigController } from "./credential-config.controller.js";
 import { CredentialConfig } from "./entities/credential.entity.js";
 import { CredentialConfigVersionEntity } from "./entities/credential-config-version.entity.js";
+import { AUTHORIZATION_SERVER_IDS } from "./ports/authorization-server-ids.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "./ports/credential-configuration.repository.js";
 import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocation.js";
 
@@ -42,6 +45,8 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
         TypeOrmModule.forFeature([
             CredentialConfig,
             CredentialConfigVersionEntity,
+            // Read only: the IDs a configuration's authorizationServers name.
+            IssuanceConfig,
         ]),
         AttributeProviderModule,
         AuditLogModule,
@@ -69,6 +74,12 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
                     repository,
                     versions,
                 ),
+        },
+        {
+            provide: AUTHORIZATION_SERVER_IDS,
+            inject: [getRepositoryToken(IssuanceConfig)],
+            useFactory: (issuanceConfigs: Repository<IssuanceConfig>) =>
+                new TypeOrmAuthorizationServerIds(issuanceConfigs),
         },
         {
             provide: ISSUED_CREDENTIAL_REVOCATION,
