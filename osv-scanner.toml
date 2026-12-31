@@ -49,3 +49,35 @@ reason = "domutils is fixed only in 4.1.0; the 2.x and 3.x lines have no patched
 [[IgnoredVulns]]
 id = "GHSA-pvqx-4ghw-x6gp"
 reason = "domutils is fixed only in 4.1.0; the 2.x and 3.x lines have no patched release, and forcing 4.x breaks css-select 4/5 and cheerio-select 2, which call the removed DomUtils.isTag. Only build tooling reaches them: the Docusaurus build, which parses files from this repository, never request data, and svgo as an unused optional peer of webpack in the backend's dev dependencies. Drop this entry once those parents accept domutils 4."
+
+[[IgnoredVulns]]
+id = "GHSA-fqqw-8w82-9whr"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-8hjf-fpv2-qp3w"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-xj2w-hgmw-33h3"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-xwg2-h89f-j6f4"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-8qm5-hj8f-2jcg"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-rhj3-8v7v-9x9v"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-64vc-xmc6-68xc"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
+
+[[IgnoredVulns]]
+id = "GHSA-w94h-pxwq-2r67"
+reason = "html-minifier-terser has no patched release; the advisories are fixed in its successor html-minifier, which is ESM-only without a require export, so Docusaurus and html-webpack-plugin cannot load it. The Docusaurus build loads the package but never calls it: it minifies with SWC (future.faster in apps/docs/docusaurus.config.ts), and html-webpack-plugin only serves the dev server, which does not minify. In the backend it is an unused optional peer of webpack. Every page comes from this repository, never from request data. Drop this entry once those parents use a patched minifier."
