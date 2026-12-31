@@ -80,6 +80,41 @@ export function createPortabilityCommands(
         return command;
     };
 
+    const pull = new Command("pull")
+        .description(
+            "Show how the instance differs from a tenant folder and overwrite the files after confirmation",
+        )
+        .argument("<tenant-folder>", "existing tenant config folder to update")
+        .argument(
+            "[resources...]",
+            "resources to pull, as <Kind>/<id>; default: the detached ones",
+        )
+        .option("--all", "compare every resource, not only the detached ones")
+        .option("--check", "exit with status 1 if a file differs; never write")
+        .option("--yes", "overwrite without asking for each file")
+        .option(
+            "--allow-env <names>",
+            "comma-separated environment variables used to compare the folder's ${VAR} placeholders; no others are read",
+        )
+        .option("--instance <name>", "select a configured instance")
+        .option("--token <token>", "management API access token")
+        .action(async (folder, resources, options) => {
+            const { config } = await loadCliState(context);
+            setExitCode(
+                await runPortabilityCommand(
+                    "pull",
+                    config,
+                    parsedArgs(
+                        "config",
+                        "pull",
+                        [folder, ...resources],
+                        options,
+                    ),
+                    context,
+                ),
+            );
+        });
+
     const upgrade = new Command("upgrade")
         .description("Upgrade a local configuration file, folder, or bundle")
         .argument("<file-or-folder>")
@@ -141,6 +176,7 @@ export function createPortabilityCommands(
         });
     return [
         remote("export"),
+        pull,
         remote("plan"),
         remote("import"),
         upgrade,

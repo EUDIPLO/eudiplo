@@ -6,7 +6,8 @@ title: Keep a Tenant in Git
 
 Export a tenant from a running instance as a
 [tenant folder](../reference/config-bundle-format.md#tenant-folder-layout),
-commit it, and plan and import changes to it from the folder. Bundles, plans and
+commit it, plan and import changes to it from the folder, and pull changes
+made in the web client back into it. Bundles, plans and
 ownership are explained in [Configuration as code](configuration-as-code.md);
 this page uses the same commands and token
 ([Export a tenant](configuration-as-code.md#export-a-tenant)).
@@ -114,6 +115,81 @@ reference. A key chain with `"type": "required"` is blocked with
 whose variable has no value is blocked with `SECRET_REFERENCE_REFUSED`: set
 it, or replace the reference with the value
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
+
+## Pull changes made in the web client
+
+A resource you [detached](configuration-as-code.md#configuration-model) and edited in the
+web client differs from its file. `config pull` shows the difference and, after
+you confirm, writes the instance's version into the folder:
+
+```bash
+eudiplo config pull ./config/acme --instance production
+```
+
+```text
+presentation/age-check.json: changed (PresentationConfig/age-check, detached)
+  /metadata/generation: (absent) -> 4
+  /spec/description: "Age check" -> "Age check for the shop"
+Overwrite presentation/age-check.json? [y/N]:
+```
+
+The folder must exist and be named after the tenant of the token; to write a
+new folder, use `config export`. The command needs the same token as the
+export and, like it, exports the tenant: each run, also with `--check`, adds a
+`config_bundle_exported` entry to the audit log.
+
+- **Which resources.** Without further arguments, the resources with the
+  ownership `detached`. `--all` compares every resource of the tenant. To pull
+  single resources whatever their ownership, name them as `<Kind>/<id>` after
+  the folder, for example `PresentationConfig/age-check`; `--all` and names
+  exclude each other, and a name the tenant does not have is refused.
+- **Files.** A resource is matched to its file by the ID in the file, not by
+  the file name. One without a file is written as a new file, named as the
+  export names it, with the `$schema` and `metadata` of the export. If that
+  name is taken by a file that holds something else or cannot be read, or by
+  a symbolic link, the pull stops and names the file. Another file that cannot
+  be read as a document of its kind is named in a warning (`not compared`)
+  and left as it is. A changed file gets the `$schema` of the instance, so a
+  newer instance moves it to the newer format version; a changed `kms.json`
+  without `$schema` is written as a document with one.
+- **Images.** An image in `images/` that is new or differs is part of the
+  pull, except when you name resources.
+- **Confirmation.** The command asks for each file. `--yes` writes all of
+  them; without a terminal it is required. `--check` writes nothing and exits
+  with `1` when a file differs, for example in CI.
+- **Secrets.** Secret values are shown as `[redacted]`. A value the instance
+  does not export, such as a client secret or the private key of a key chain
+  ([exported secrets](../reference/config-bundle-format.md#exported-secrets)),
+  keeps what the file has. A secret or key you rotated in the web client is
+  therefore not in the file: update it by hand. A new file has what the
+  export writes there, a secret reference or
+  `keySource: { "type": "required" }`, and the command lists each value to
+  supply, as the export does.
+- **Placeholders.** The instance stores the value of a `${VAR}` placeholder,
+  not the placeholder. Name the variable in `--allow-env`, as for a plan: when
+  its value gives what the instance holds, the file keeps the placeholder.
+  Otherwise the instance's value replaces it and the command says so. A whole
+  `${VAR}` in a secret field is the reference `${env:VAR}` and stays without
+  `--allow-env` ([below](#placeholders-and-the-clis-environment)).
+- **Generation.** `metadata.generation` is raised to the stored generation, so
+  that the startup import does not skip the file with `STALE_GENERATION`. The
+  rest of `metadata` stays as the file has it.
+- **Never deleted.** A file whose resource the instance no longer has stays;
+  remove it yourself.
+
+A pulled detached resource stays `detached`. Review and commit the files,
+deploy the folder to the instance's `CONFIG_FOLDER`, then
+[reattach](configuration-as-code.md#configuration-model) the resource to make it
+`file-managed` again. The reattach plan then shows no changes, with three
+exceptions that are always applied
+([plan actions](../reference/config-bundle-format.md#import-modes-and-plan-actions)):
+a client whose file says `"secret": "!generate"` gets a new secret and the old
+one stops working
+([clients with generated secrets](configuration-as-code.md#clients-with-generated-secrets)),
+every client is an `update` when the instance uses Keycloak, and a key chain
+whose file says `"type": "regenerate"` gets new keys. A resource of another
+ownership, pulled with `--all` or by name, keeps its ownership: a pull changes
+nothing on the instance.
 
 ## Placeholders and the CLI's environment
 

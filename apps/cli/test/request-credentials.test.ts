@@ -15,6 +15,7 @@ const commands: string[][] = [
     ["config", "export"],
     ["config", "export", "--output", "bundle.json"],
     ["config", "export", "--output", "acme/"],
+    ["config", "pull", "tenant", "--yes"],
     ["config", "plan", "bundle.json"],
     ["config", "plan", "tenant"],
     ["config", "import", "bundle.json", "--plan-fingerprint", fingerprint],

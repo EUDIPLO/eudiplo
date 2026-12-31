@@ -124,7 +124,7 @@ Backends and scripts get tokens with the client credentials grant at the
 provider's token endpoint (advertised as `token_endpoint` in
 `/.well-known/oauth-authorization-server`). Those tokens need the same audience,
 tenant and roles claims as people's tokens; map them on the provider's machine
-client or service account. The CLI's `config export`, `plan`, `import`,
+client or service account. The CLI's `config export`, `pull`, `plan`, `import`,
 `operations` and `recover` commands take the provider's token through `--token`
 or `EUDIPLO_TOKEN` ([CLI](cli.md#environment-variables)). `EudiploClient` of
 `@eudiplo/sdk-core` and the CLI's other commands fetch tokens only from the

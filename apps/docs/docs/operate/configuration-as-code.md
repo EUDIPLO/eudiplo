@@ -41,6 +41,11 @@ chains (`access` and `authorizationServer`) are a resource of their own,
 `KeyChainDefaults/defaults` in `key-chain-defaults.json`, so they are detached
 and reattached apart from them.
 
+To keep your edits, write them into the tenant folder with
+[`eudiplo config pull`](tenant-folders-in-git.md#pull-changes-made-in-the-web-client),
+which shows how each file differs before it overwrites it, deploy the folder,
+then reattach the resource.
+
 To discard your edits and return to the file version, reattach the resource. Plan
 first, review the changes, then apply with the plan's fingerprint:
 

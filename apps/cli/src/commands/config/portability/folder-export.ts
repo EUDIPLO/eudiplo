@@ -83,8 +83,23 @@ async function writeFileIn(
     await atomicWriteFile(target, data);
 }
 
+/**
+ * What a requirement of an export asks for: 11.0 exports name a secret
+ * reference, earlier ones a placeholder, and a private key has neither.
+ */
+export function requirementValue(
+    requirement: ConfigBundle["manifest"]["requirements"][number],
+): string {
+    return (
+        requirement.reference ??
+        (requirement.placeholder
+            ? `\${${requirement.placeholder}}`
+            : "private key")
+    );
+}
+
 /** Folder path of every document of the bundle, keyed `<kind>/<id>`. */
-function folderPaths(bundle: ConfigBundle): Map<string, string> {
+export function folderPaths(bundle: ConfigBundle): Map<string, string> {
     const paths = new Map<string, string>();
     const taken = new Set<string>();
     const ordered = bundle.documents
@@ -121,7 +136,7 @@ function folderPaths(bundle: ConfigBundle): Map<string, string> {
  * `$schema`, `metadata`, `spec` in that order, keys within sorted, two-space
  * indentation and a final newline, like the repository's own config files.
  */
-function serializeForFolder(document: unknown): string {
+export function serializeForFolder(document: unknown): string {
     const { $schema, metadata, spec } = document as Record<string, unknown>;
     return `${JSON.stringify(
         sortKeys({
