@@ -84,6 +84,11 @@ exposed elsewhere, or `SKIP_HEALTH_CHECK=true` if a gateway hides them. For
 private certificate authorities, `K6_INSECURE_SKIP_TLS_VERIFY=true` disables
 certificate checks; use it only in a controlled test environment.
 
+Runs of the image, and runs with `--external`, are not compared with a latency
+baseline by default. To compare a deployment with its own earlier runs, record a
+baseline from one of them first, then set `BASELINE_COMPARE=true`; see
+[Results](https://github.com/EUDIPLO/load-test#results).
+
 To see the backend side of a run, start the [monitoring stack](monitoring.md)
 and set `PROMETHEUS_RW_URL` to its remote-write endpoint. Inside the container
 `localhost` is the container itself: on Linux add `--network host` and
@@ -148,13 +153,18 @@ version of the suite pinned in `LOAD_TEST_REF`
   and optionally another branch, tag or commit of the suite (`suite_ref`)
 
 The results are uploaded as the `k6-results-<run id>` artifact, together with
-the logs of the stack in `compose.log`.
+the logs of the stack in `compose.log`. For `smoke`, the job summary also
+compares the p95 of every stage that has a recorded baseline with the suite's
+[`baseline.json`](https://github.com/EUDIPLO/load-test/blob/main/baseline.json).
+A regression listed there does not fail the workflow, and hosted runners differ
+from run to run, so check whether it persists over several runs.
 
 To run all scenarios with `smoke` locally against a backend you built, install
 k6 and clone the suite next to this repository, at the tag named next to
 `LOAD_TEST_REF`. Nothing may listen on port 3000: the runner uses a backend that
 already answers there instead of starting yours. The reports are written to
-`../load-test/results`.
+`../load-test/results`. This run is compared with the baseline from a
+GitHub-hosted runner, so a slower machine can show regressions.
 
 ```bash
 git clone --branch <tag> https://github.com/EUDIPLO/load-test ../load-test
