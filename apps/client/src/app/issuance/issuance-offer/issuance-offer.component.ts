@@ -749,17 +749,18 @@ export class IssuanceOfferComponent implements OnInit {
       ? [chosen]
       : this.authorizationServerOptionsForFlow(this.selectedFlow).map((option) => option.value);
     // The servers some flow could use: enabled, and the first of the chained ones.
-    const offerable = [
-      ...this.preAuthAuthorizationServerOptions,
-      ...this.authCodeAuthorizationServerOptions,
-    ].map((option) => option.value);
+    const offerable = new Set(
+      [...this.preAuthAuthorizationServerOptions, ...this.authCodeAuthorizationServerOptions].map(
+        (option) => option.value
+      )
+    );
     for (const id of this.selectedCredentialConfigIds) {
       const allowed = this.credentialConfigs.find(
         (config) => config.id === id
       )?.authorizationServers;
       if (!allowed?.length || candidates.some((server) => allowed.includes(server))) continue;
       const servers = allowed.join(' or ');
-      return allowed.some((server) => offerable.includes(server))
+      return allowed.some((server) => offerable.has(server))
         ? `"${id}" can only be offered with the authorization server ${servers}: choose a flow and server it allows.`
         : `"${id}" can only be offered with the authorization server ${servers}, which is disabled or missing in the Issuer Settings.`;
     }

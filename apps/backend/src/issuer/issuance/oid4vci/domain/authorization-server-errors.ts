@@ -28,7 +28,12 @@ export class AuthorizationServerNotAllowed extends AuthorizationServerError {
         readonly serverId: string | undefined,
         readonly configurationIds: readonly string[],
     ) {
-        const names = `the credential configuration${configurationIds.length > 1 ? "s" : ""} ${configurationIds.map((id) => `'${id}'`).join(", ")} (authorizationServers)`;
+        const noun =
+            configurationIds.length > 1
+                ? "the credential configurations"
+                : "the credential configuration";
+        const ids = configurationIds.map((id) => `'${id}'`).join(", ");
+        const names = `${noun} ${ids} (authorizationServers)`;
         super(
             serverId === undefined
                 ? `No enabled authorization server that this offer can use is allowed by ${names}`

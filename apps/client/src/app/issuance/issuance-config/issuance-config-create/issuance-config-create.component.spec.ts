@@ -1222,13 +1222,13 @@ describe('issuer settings Save', () => {
       );
       expectUnavailable(fixture, removeButton(page), reason);
       removeButton(page).click();
-      expect(component.authorizationServers.length).toBe(1);
+      expect(component.authorizationServers).toHaveLength(1);
       // The handler checks again, for a click the button lets through.
       const open = vi
         .spyOn((component as unknown as { snackBar: MatSnackBar }).snackBar, 'open')
         .mockReturnValue(undefined as never);
       component.removeAuthorizationServer(0);
-      expect(component.authorizationServers.length).toBe(1);
+      expect(component.authorizationServers).toHaveLength(1);
       expect(open).toHaveBeenCalledWith(reason, expect.anything(), expect.anything());
 
       server.get('id')!.setValue('renamed');
@@ -1284,7 +1284,7 @@ describe('issuer settings Save', () => {
       component.authorizationServers.at(0).get('id')!.setValue('other');
       expect(component.authorizationServers.at(0).valid).toBe(true);
       removeButton(page).click();
-      expect(component.authorizationServers.length).toBe(0);
+      expect(component.authorizationServers).toHaveLength(0);
     });
 
     it('words the notice, the reason and the ID error for one configuration', async () => {

@@ -325,8 +325,9 @@ export class CredentialConfigService {
         );
         const unknown = ids.filter((id) => !known.has(id));
         if (unknown.length > 0) {
+            const names = unknown.map((id) => `'${id}'`).join(", ");
             throw new BadRequestException(
-                `authorizationServers names ${unknown.map((id) => `'${id}'`).join(", ")}, which the issuance configuration does not have as an authorization server`,
+                `authorizationServers names ${names}, which the issuance configuration does not have as an authorization server`,
             );
         }
     }

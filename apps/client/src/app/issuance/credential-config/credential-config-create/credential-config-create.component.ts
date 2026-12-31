@@ -310,12 +310,11 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
    * settings miss it, so that saving does not drop it unnoticed.
    */
   get authorizationServerOptions(): { id: string; label: string }[] {
-    const options = this.authorizationServerEntries.map((server) => ({
-      id: server.id,
-      label: `${server.label ? `${server.label} (${server.id})` : server.id} · ${server.type}${
-        server.enabled === false ? ' (disabled)' : ''
-      }`,
-    }));
+    const options = this.authorizationServerEntries.map((server) => {
+      const name = server.label ? `${server.label} (${server.id})` : server.id;
+      const state = server.enabled === false ? ' (disabled)' : '';
+      return { id: server.id, label: `${name} · ${server.type}${state}` };
+    });
     const selected: string[] = this.form.get('authorizationServers')?.value ?? [];
     // Only once the issuer settings are loaded: until then nothing is known to be missing.
     const missing =
