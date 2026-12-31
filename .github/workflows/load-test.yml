@@ -81,7 +81,7 @@ jobs:
     env:
       # Commit of the suite to run, with its tag. A commit, not the tag, so
       # that a moved tag cannot change what runs here.
-      LOAD_TEST_REF: 5ef4abcd8cee79d68c4f28c637a098484f8edbae # v1.0.1
+      LOAD_TEST_REF: 4bb1439c8e9021e0b41c5f8daea619b0ddc06ce5 # v1.1.0
       # The weekly load run measures the production-like mixed workload on a
       # database that already holds sessions; everything else runs smoke.
       SCENARIO: ${{ inputs.scenario || (github.event.schedule == '0 2 * * 3' && 'mixed') || 'all' }}
