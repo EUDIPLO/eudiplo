@@ -586,6 +586,38 @@ describe('PresentationShowComponent page', () => {
     expect(fixture.componentInstance.deleting).toBe(false);
   });
 
+  it('names the configurations the backend lists when it refuses the delete', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const message =
+      'Presentation config "age-check" is still used by 1 OpenID Connect client ("Shop") and 1 credential config (issuance:read shows which).' +
+      ' Remove these references before deleting the presentation config.';
+    const { fixture, navigate } = await render(
+      async () => ({ id: 'age-check', dcql_query: { credentials: [] } }),
+      {
+        deleteConfiguration: vi.fn().mockRejectedValue({
+          statusCode: 409,
+          errorCode: 'PRESENTATION_CONFIG_IN_USE',
+          message,
+          references: [
+            { kind: 'OidcClient', id: 'c1', description: 'Shop' },
+            { kind: 'CredentialConfig' },
+          ],
+        }),
+      }
+    );
+    await vi.waitFor(() => expect(fixture.componentInstance.config).toBeTruthy());
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const snackBar = TestBed.inject(MatSnackBar) as unknown as { open: ReturnType<typeof vi.fn> };
+
+    await fixture.componentInstance.deletePresentation();
+
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
+      `Failed to delete verification config: ${message}`
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.deleting).toBe(false);
+  });
+
   it('shows the registration certificate state in the header', async () => {
     const { fixture, page } = await render(async () => ({
       id: 'age-check',

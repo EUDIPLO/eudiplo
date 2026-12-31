@@ -146,6 +146,13 @@ the resource to apply the file version, or raise `metadata.generation` in the
 file to at least the stored generation shown under **Settings > Config
 Portability**.
 
+A tenant folder whose plan has a `blocked` item is not imported on that start:
+none of its files is applied, the other tenants are imported and the backend
+starts. The log names each blocking issue in the error `Failed to import
+tenant: Configuration bundle has blocking issues`. In `replace` mode this
+includes a file you removed while other configuration still names its resource,
+for example with `PRESENTATION_CONFIG_IN_USE` or `KEY_CHAIN_IN_USE`.
+
 A folder of a tenant that does not exist yet is imported only if it contains
 `info.json`. With Keycloak, it is skipped with an error when a
 [deleted tenant](keycloak.md#5-delete-a-tenant) had the ID and its accounts are

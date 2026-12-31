@@ -81,7 +81,7 @@ To manage configurations as files, place them in `config/<tenant>/presentation/<
 
 ### Delete a configuration
 
-`DELETE /api/verifier/config/{id}` answers `409` while other configuration of the tenant names the presentation configuration, because that configuration would fail without it. The response names the configurations in `message` and lists them in `references`. Configurations the caller's roles cannot read are only counted, without ID and description: OpenID Connect clients need `presentation:read`, the others `issuance:read`, or a role that includes it.
+`DELETE /api/verifier/config/{id}` answers `409` while other configuration of the tenant names the presentation configuration, because that configuration would fail without it. The response names the configurations in `message` and lists them in `references`. References from the issuance side (the issuance configuration, credential configurations and issuance policies) are only counted, without ID and description, for a caller without `issuance:read` or a role that includes it.
 
 ```json
 {
@@ -107,6 +107,8 @@ These entries count as a reference:
 Remove these references, or point them to another configuration, then delete the configuration. Sessions do not count, and neither do the lists of allowed presentation configurations of API clients.
 
 A [configuration bundle](../operate/configuration-as-code.md#plan-and-import) or a [config folder](../operate/configuration-as-code.md#provision-tenants-from-a-folder) imported in `replace` mode (`CONFIG_IMPORT_MODE=replace` at startup) deletes a presentation configuration that it created and no longer contains. Its plan is blocked with `PRESENTATION_CONFIG_IN_USE` while a configuration that survives the import names it by the rules above: a stored configuration the import neither deletes nor rewrites, or a document of the import with its new content. A top-level field that a document leaves out [keeps its stored value](../reference/config-bundle-format.md#import-modes-and-plan-actions), so leaving out `iaeActions` does not remove the reference; set it to `null`. OpenID Connect clients are not part of an import, so they always count. Keep the presentation configuration in the import, or remove the references, then plan again.
+
+In the Web Client, deleting a verification config from the list or its page shows the message of the `409`.
 
 ## Send results to your backend
 

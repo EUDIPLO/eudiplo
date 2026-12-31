@@ -472,6 +472,19 @@ describe("deleting configuration that other configuration names", () => {
             expect(JSON.stringify(response.body)).not.toMatch(/"card"/);
         });
 
+        test("ignores configuration of other tenants", async () => {
+            const other = await caller("delete-webhook-endpoint-2", [
+                Role.Issuances,
+                Role.Presentations,
+            ]);
+            await other
+                .post("/issuer/webhook-endpoints", webhookEndpoint("used"))
+                .expect(201);
+
+            await other.delete("/issuer/webhook-endpoints/used").expect(204);
+            await admin.get("/issuer/webhook-endpoints/used").expect(200);
+        });
+
         test("deletes an endpoint that only an offer names", async () => {
             await admin
                 .post("/issuer/offer", {
@@ -596,13 +609,19 @@ describe("deleting configuration that other configuration names", () => {
             await admin.get("/verifier/config/dropped").expect(200);
         });
 
-        test("reads the documents of the import with their new content", async () => {
+        /** Removes the client that names "dropped" outside any bundle. */
+        async function deleteOidcClients() {
             const clients = await admin
                 .get("/verifier/oidc-clients")
                 .expect(200);
-            await admin
-                .delete(`/verifier/oidc-clients/${clients.body[0].id}`)
-                .expect(204);
+            for (const client of clients.body)
+                await admin
+                    .delete(`/verifier/oidc-clients/${client.id}`)
+                    .expect(204);
+        }
+
+        test("reads the documents of the import with their new content", async () => {
+            await deleteOidcClients();
 
             const result = await plan(
                 admin,
@@ -632,6 +651,7 @@ describe("deleting configuration that other configuration names", () => {
         });
 
         test("deletes resources together with the configuration that names them", async () => {
+            await deleteOidcClients();
             const bundle = documentsBundle(tenant, [
                 keptHook,
                 presentationDocument("kept"),
@@ -736,6 +756,80 @@ describe("deleting configuration that other configuration names", () => {
                 .expect(200);
             expect(stored.body.webhookEndpointId ?? null).toBeNull();
             expect(stored.body.iaeActions ?? null).toBeNull();
+        });
+
+        test("counts the oid4vp authorization server of an issuance configuration document", async () => {
+            const tenant = "replace-issuance-config";
+            const admin = await caller(tenant, [
+                Role.Issuances,
+                Role.Presentations,
+                Role.Keys,
+            ]);
+            const issuance = (
+                presentationConfigId: string,
+            ): BundleDocument => ({
+                kind: "IssuanceConfig",
+                id: "issuance",
+                path: "issuance/issuance.json",
+                spec: {
+                    authorizationServers: [
+                        builtInServer,
+                        vpServer(presentationConfigId),
+                    ],
+                    display: [],
+                },
+            });
+            const takeOver = documentsBundle(tenant, [
+                presentationDocument("dropped"),
+                presentationDocument("kept"),
+                issuance("dropped"),
+            ]);
+            const takeOverPlan = await plan(admin, takeOver, "upsert");
+            expect(
+                takeOverPlan.applicable,
+                JSON.stringify(takeOverPlan.issues),
+            ).toBe(true);
+            await apply(admin, takeOver, "upsert", takeOverPlan).expect(201);
+
+            const named = await plan(
+                admin,
+                documentsBundle(tenant, [
+                    presentationDocument("kept"),
+                    issuance("dropped"),
+                ]),
+                "replace",
+            );
+
+            expect(named.applicable).toBe(false);
+            expect(item(named, "PresentationConfig", "dropped")).toMatchObject({
+                action: "blocked",
+                issues: [
+                    {
+                        code: "PRESENTATION_CONFIG_IN_USE",
+                        message: expect.stringContaining(
+                            "still used by the issuance configuration (authorization servers).",
+                        ),
+                    },
+                ],
+            });
+
+            // The rewritten document replaces the stored reference, which
+            // carries no ID.
+            const rewritten = await plan(
+                admin,
+                documentsBundle(tenant, [
+                    presentationDocument("kept"),
+                    issuance("kept"),
+                ]),
+                "replace",
+            );
+
+            expect(
+                item(rewritten, "PresentationConfig", "dropped"),
+            ).toMatchObject({ action: "delete", issues: [] });
+            expect(rewritten.applicable, JSON.stringify(rewritten.issues)).toBe(
+                true,
+            );
         });
 
         test("blocks deleting the presentation config of a policy whose delete is blocked", async () => {

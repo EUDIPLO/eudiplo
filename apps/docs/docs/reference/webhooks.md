@@ -107,7 +107,7 @@ The audit log records a side that an offer, a change, a token request or a renew
 }
 ```
 
-Remove the references, or point them to another endpoint, then delete the endpoint. Credential offers, sessions and stored events that name it do not block the delete; [Delivery](#delivery) says what happens to their events. A caller without the role of every side that uses the endpoint gets the `403` [above](#who-may-change-an-endpoint) instead.
+Remove the references, or point them to another endpoint, then delete the endpoint. Credential offers, sessions and stored events that name it do not block the delete; [Delivery](#delivery) says what happens to their events. A caller without the role of every side that uses the endpoint gets the `403` [above](#who-may-change-an-endpoint) instead. In the Web Client, deleting an endpoint from the list or its page shows the message of the `409`.
 
 A [configuration bundle](../operate/configuration-as-code.md#plan-and-import) or a [config folder](../operate/configuration-as-code.md#provision-tenants-from-a-folder) imported in `replace` mode (`CONFIG_IMPORT_MODE=replace` at startup) deletes an endpoint that it created and no longer contains. Its plan is blocked with `WEBHOOK_ENDPOINT_IN_USE` while a configuration that survives the import names the endpoint: a stored configuration the import neither deletes nor rewrites, or a document of the import with its new content. A document that leaves out `webhookEndpointId` [keeps the stored value](config-bundle-format.md#import-modes-and-plan-actions); set it to `null` to remove the reference.
 
