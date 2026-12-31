@@ -24,9 +24,11 @@ import { webhookEndpointSidesTransformer } from "./webhook-endpoint-sides.transf
  * limited to the events listed in `events`.
  *
  * Webhook Endpoints are configured once per tenant and referenced via
- * `webhookEndpointId` by presentation configurations and credential offer
- * requests. Issuance notifications go to the endpoint of the offer; the field
- * of the same name on a credential configuration is stored but not used.
+ * `webhookEndpointId` by presentation configurations, credential
+ * configurations and credential offer requests. Issuance notifications go to
+ * the endpoint of the offer; wallet unit revocation, credential status and
+ * deferred transaction events go to the one of the credential configuration,
+ * or of the offer when the configuration names none.
  */
 @Entity()
 export class WebhookEndpointEntity {

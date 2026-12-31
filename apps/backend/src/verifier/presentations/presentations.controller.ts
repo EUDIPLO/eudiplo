@@ -1,5 +1,6 @@
 import {
     Body,
+    ConflictException,
     Controller,
     Delete,
     Get,
@@ -15,15 +16,30 @@ import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import { CredentialIssuerMetadataDto } from "../../issuer/issuance/oid4vci/well-known/dto/credential-issuer-metadata.dto.js";
+import { configurationReferencesVisibleTo } from "../../shared/domain/configuration-reference.js";
 import { MetadataImportService } from "./configuration/metadata-import.service.js";
 import { PresentationConfigService } from "./configuration/presentation-config.service.js";
+import {
+    PresentationConfigInUseError,
+    type PresentationConfigReferenceKind,
+    presentationConfigInUseMessage,
+} from "./domain/presentation-config-reference.js";
 import { PresentationConfigCreateDto } from "./dto/presentation-config-create.dto.js";
+import { PresentationConfigInUseDto } from "./dto/presentation-config-in-use.dto.js";
 import { PresentationConfigUpdateDto } from "./dto/presentation-config-update.dto.js";
 import { ResolveIssuerMetadataDto } from "./dto/resolve-issuer-metadata.dto.js";
 import { ResolveSchemaMetadataDto } from "./dto/resolve-schema-metadata.dto.js";
 import { ResolveSchemaMetadataJwtDto } from "./dto/resolve-schema-metadata-jwt.dto.js";
 import { ResolvedSchemaMetadataResponseDto } from "./dto/resolved-schema-metadata-response.dto.js";
 import { PresentationConfig } from "./entities/presentation-config.entity.js";
+
+/** Roles that read each kind of configuration that can name a presentation config. */
+const readRoles: Record<PresentationConfigReferenceKind, Role[]> = {
+    OidcClient: [Role.PresentationRead],
+    IssuanceConfig: [Role.IssuanceRead],
+    CredentialConfig: [Role.IssuanceRead],
+    IssuancePolicy: [Role.IssuanceRead],
+};
 
 /** Why saving a presentation configuration answers 400. */
 const INVALID_CONFIGURATION =
@@ -213,7 +229,8 @@ export class PresentationManagementController {
     }
 
     /**
-     * Deletes a presentation request configuration by its ID.
+     * Deletes a presentation request configuration that no other configuration
+     * of the tenant names.
      * @param id
      * @returns
      */
@@ -227,17 +244,46 @@ export class PresentationManagementController {
         status: 404,
         description: "The tenant has no presentation config with this ID",
     })
+    @ApiResponse({
+        status: 409,
+        type: PresentationConfigInUseDto,
+        description:
+            "OpenID Connect clients, the issuance configuration, credential configs or issuance policies of the tenant still name the presentation config; the response names those the caller may read and counts the others. Sessions do not count",
+    })
     @HttpCode(204)
-    deleteConfiguration(
+    async deleteConfiguration(
         @Param("id") id: string,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
-    ) {
-        return this.presentationConfigService.deletePresentationConfig(
-            id,
-            user.entity!.id,
-            user,
-            requestMeta,
-        );
+    ): Promise<void> {
+        try {
+            await this.presentationConfigService.deletePresentationConfig(
+                id,
+                user.entity!.id,
+                user,
+                requestMeta,
+            );
+        } catch (error) {
+            if (error instanceof PresentationConfigInUseError) {
+                // Configurations the caller may not read are only counted.
+                const references = configurationReferencesVisibleTo(
+                    error.references,
+                    (kind) =>
+                        readRoles[kind].some((role) =>
+                            user.roles?.includes(role),
+                        ),
+                );
+                throw new ConflictException({
+                    errorCode: "PRESENTATION_CONFIG_IN_USE",
+                    message: presentationConfigInUseMessage(
+                        id,
+                        references,
+                        (kind) => readRoles[kind],
+                    ),
+                    references,
+                });
+            }
+            throw error;
+        }
     }
 }

@@ -83,6 +83,11 @@ import {
 import type { IssuancePolicyRules } from "../../issuer/configuration/issuance-policy/domain/issuance-policy.js";
 import { issuancePolicyImportConflicts } from "../../issuer/configuration/issuance-policy/domain/issuance-policy-plan.js";
 import { importedWithoutWalletUnitSource } from "../../issuer/configuration/wallet-unit-source/domain/wallet-unit-source-plan.js";
+import { WebhookEndpointReferences } from "../../issuer/configuration/webhook-endpoint/application/webhook-endpoint-references.js";
+import {
+    describeWebhookEndpointReferences,
+    isWebhookEndpointReferenceKind,
+} from "../../issuer/configuration/webhook-endpoint/domain/webhook-endpoint-reference.js";
 import {
     type ConfigurationChange,
     TrustListReferences,
@@ -115,7 +120,13 @@ import {
     federationTrustAnchorReferenceId,
     isFederationTrustAnchorReferenceKind,
 } from "../../trust/federation-trust-anchor/domain/federation-trust-anchor-reference.js";
+import { PresentationConfigReferences } from "../../verifier/presentations/application/presentation-config-references.js";
 import { PresentationRegistrationCertificateService } from "../../verifier/presentations/configuration/presentation-registration-certificate.service.js";
+import {
+    describePresentationConfigReferences,
+    isPresentationConfigReferenceKind,
+    presentationConfigReferenceId,
+} from "../../verifier/presentations/domain/presentation-config-reference.js";
 import {
     SECRET_REFERENCES,
     type SecretReferences,
@@ -412,6 +423,8 @@ export class ConfigBundleService {
         private readonly trustListReferences: TrustListReferences,
         private readonly federationTrustAnchorReferences: FederationTrustAnchorReferences,
         private readonly keyChainReferences: KeyChainReferences,
+        private readonly presentationConfigReferences: PresentationConfigReferences,
+        private readonly webhookEndpointReferences: WebhookEndpointReferences,
         @Inject(AUTH_SETTINGS)
         private readonly authSettings: AuthSettings,
         private readonly registrationCertificates: PresentationRegistrationCertificateService,
@@ -1308,6 +1321,18 @@ export class ConfigBundleService {
                 });
             }
             issues.push(
+                // Before the resources that presentation configs name: one
+                // whose delete is blocked stays, so it keeps blocking theirs.
+                ...(await this.blockDeletingPresentationConfigsInUse(
+                    tenantId,
+                    upgradedDocuments,
+                    items,
+                )),
+                ...(await this.blockDeletingWebhookEndpointsInUse(
+                    tenantId,
+                    upgradedDocuments,
+                    items,
+                )),
                 ...(await this.blockDeletingTrustListsInUse(
                     tenantId,
                     upgradedDocuments,
@@ -1465,6 +1490,99 @@ export class ConfigBundleService {
         item.issues.push(issue);
         item.action = "blocked";
         return issue;
+    }
+
+    /**
+     * Blocks the planned deletes of `kind` whose resource configurations still
+     * name once the import is applied, as `usedBy` describes them; undefined
+     * when none does.
+     */
+    private async blockDeletesInUse(
+        items: ConfigImportPlanItem[],
+        kind: ConfigResourceKind,
+        code: string,
+        name: string,
+        usedBy: (id: string) => Promise<string | undefined>,
+    ): Promise<ConfigMigrationIssue[]> {
+        const issues: ConfigMigrationIssue[] = [];
+        for (const item of items) {
+            if (item.action !== "delete" || item.kind !== kind) continue;
+            const users = await usedBy(item.id);
+            if (!users) continue;
+            issues.push(
+                this.block(item, {
+                    severity: "error",
+                    code,
+                    path: "/spec/id",
+                    message: `${name} ${JSON.stringify(item.id)} is left out of this import, so replace mode deletes it, but it is still used by ${users}. Keep the ${name.toLowerCase()} in the bundle or folder, or remove these references.`,
+                    resource: { kind, id: item.id },
+                }),
+            );
+        }
+        return issues;
+    }
+
+    /**
+     * Blocks deleting a presentation config that a configuration surviving
+     * the import still names, as for trust lists. OpenID Connect clients are
+     * no part of a bundle, so they always survive.
+     */
+    private blockDeletingPresentationConfigsInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const change = this.plannedChange(
+            documents,
+            items,
+            isPresentationConfigReferenceKind,
+            presentationConfigReferenceId,
+        );
+        return this.blockDeletesInUse(
+            items,
+            "PresentationConfig",
+            "PRESENTATION_CONFIG_IN_USE",
+            "Presentation config",
+            async (id) =>
+                describePresentationConfigReferences(
+                    await this.presentationConfigReferences.findAfter(
+                        tenantId,
+                        id,
+                        change,
+                    ),
+                ) || undefined,
+        );
+    }
+
+    /**
+     * Blocks deleting a webhook endpoint that a presentation or credential
+     * config surviving the import still names, as for trust lists.
+     */
+    private blockDeletingWebhookEndpointsInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const change = this.plannedChange(
+            documents,
+            items,
+            isWebhookEndpointReferenceKind,
+            (_kind, id) => id,
+        );
+        return this.blockDeletesInUse(
+            items,
+            "WebhookEndpoint",
+            "WEBHOOK_ENDPOINT_IN_USE",
+            "Webhook endpoint",
+            async (id) =>
+                describeWebhookEndpointReferences(
+                    await this.webhookEndpointReferences.configurationsNamingAfter(
+                        tenantId,
+                        id,
+                        change,
+                    ),
+                ) || undefined,
+        );
     }
 
     /**

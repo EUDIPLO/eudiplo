@@ -10,7 +10,7 @@ import {
 } from "../../event-register/ports/event-recorder.js";
 import { configurationsOf } from "../../issuer/configuration/webhook-endpoint/adapters/configuration-webhook-endpoint-references.js";
 import { WebhookEndpointModule } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
-import { provideWebhookEndpointReferenceSource } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint-reference-source.provider.js";
+import { provideWebhookEndpointConfigurationSource } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint-reference-source.provider.js";
 import { provideTrustListReferenceSource } from "../../issuer/trust-list/trust-list-reference-source.provider.js";
 import { TrustListModule } from "../../issuer/trust-list/trustlist.module.js";
 import { provideFederationTrustAnchorReferenceSource } from "../../trust/federation-trust-anchor/adapters/federation-trust-anchor-reference-source.provider.js";
@@ -24,6 +24,7 @@ import { TypeOrmPresentationConfigFederationTrustAnchorReferences } from "./adap
 import { TypeOrmPresentationConfigKeyChainReferences } from "./adapters/typeorm-presentation-config-key-chain-references.js";
 import { TypeOrmPresentationConfigTrustListReferences } from "./adapters/typeorm-presentation-config-trust-list-references.js";
 import { CredentialVerifierFormatRegistry } from "./application/credential-verifier-format-registry.js";
+import { PresentationConfigReferences } from "./application/presentation-config-references.js";
 import { RecordPresentationEvidence } from "./application/record-presentation-evidence.js";
 import { VerifyPresentationResponse } from "./application/verify-presentation-response.js";
 import { MetadataFetchService } from "./configuration/metadata-fetch.service.js";
@@ -70,6 +71,7 @@ export const verifyPresentationResponseProvider: Provider = {
     controllers: [PresentationManagementController],
     providers: [
         PresentationConfigService,
+        PresentationConfigReferences,
         PresentationRegistrationCertificateService,
         MetadataImportService,
         TrustedAuthoritiesService,
@@ -81,9 +83,9 @@ export const verifyPresentationResponseProvider: Provider = {
             TypeOrmPresentationConfigFederationTrustAnchorReferences,
             PresentationConfig,
         ),
-        provideWebhookEndpointReferenceSource(
+        provideWebhookEndpointConfigurationSource(
             PresentationConfig,
-            configurationsOf("presentation"),
+            configurationsOf("PresentationConfig"),
         ),
         provideKeyChainReferenceSource(
             TypeOrmPresentationConfigKeyChainReferences,
@@ -130,6 +132,7 @@ export const verifyPresentationResponseProvider: Provider = {
         RecordPresentationEvidence,
         CredentialVerifierFormatRegistry,
         PresentationConfigService,
+        PresentationConfigReferences,
         PresentationRegistrationCertificateService,
         TrustedAuthoritiesService,
         CredentialChainValidationService,

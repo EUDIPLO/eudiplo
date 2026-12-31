@@ -440,9 +440,13 @@ created through the API or Web Client (`TRUST_LIST_IN_USE`, see
 deleting a federation trust anchor whose entity ID such a configuration still
 names (`FEDERATION_TRUST_ANCHOR_IN_USE`, see
 [Delete a trust anchor](../trust/federation.md#delete-a-trust-anchor)),
-or deleting a key chain that such a configuration names (`KEY_CHAIN_IN_USE`, see
-[Delete a key chain](../trust/keys-and-certificates.md#delete-a-key-chain)). It does
-not block deleting an attribute provider that such a configuration still names.
+or deleting a key chain (`KEY_CHAIN_IN_USE`, see
+[Delete a key chain](../trust/keys-and-certificates.md#delete-a-key-chain)), a
+presentation configuration (`PRESENTATION_CONFIG_IN_USE`, see
+[Delete a configuration](../presentation/configure-verification.md#delete-a-configuration))
+or a webhook endpoint (`WEBHOOK_ENDPOINT_IN_USE`, see
+[Delete an endpoint](../reference/webhooks.md#delete-an-endpoint)) that such a
+configuration names. It does not block deleting an attribute provider that such a configuration still names.
 It needs its own plan and an explicit confirmation:
 
 ```bash

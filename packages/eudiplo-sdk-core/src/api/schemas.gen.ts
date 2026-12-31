@@ -11060,6 +11060,80 @@ export const PresentationConfigUpdateDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const PresentationConfigReferenceDtoSchema = {
+    type: 'object',
+    properties: {
+        kind: {
+            enum: [
+                'OidcClient',
+                'IssuanceConfig',
+                'CredentialConfig',
+                'IssuancePolicy'
+            ],
+            type: 'string',
+            description: 'Kind of configuration that names the presentation config: an OpenID Connect client in a scope, the issuance configuration in an oid4vp authorization server, a credential config in an openid4vp_presentation step of iaeActions, an issuance policy in requiredPresentationConfigId.'
+        },
+        id: {
+            type: 'string',
+            description: 'ID of the configuration. Absent for the issuance configuration, of which a tenant has one, and for configurations the caller may not read.'
+        },
+        description: {
+            type: 'string',
+            description: 'Description of the configuration, or the name of the OpenID Connect client; absent for configurations the caller may not read.'
+        }
+    },
+    required: [
+        'kind'
+    ]
+} as const;
+
+export const PresentationConfigInUseDtoSchema = {
+    type: 'object',
+    properties: {
+        statusCode: {
+            type: 'number',
+            description: 'HTTP status code.',
+            example: 409
+        },
+        timestamp: {
+            type: 'string',
+            description: 'Time of the response.',
+            example: '2026-12-31T12:00:00.000Z'
+        },
+        path: {
+            type: 'string',
+            description: 'Path of the request.',
+            example: '/api/verifier/config/membership-check'
+        },
+        errorCode: {
+            type: 'string',
+            enum: [
+                'PRESENTATION_CONFIG_IN_USE'
+            ],
+            description: 'Configurations still name the presentation config.'
+        },
+        message: {
+            type: 'string',
+            description: 'Names the referencing configurations the caller may read and counts the others.',
+            example: 'Presentation config "membership-check" is still used by 1 OpenID Connect client ("Shop") and 1 credential config ("membership"). Remove these references before deleting the presentation config.'
+        },
+        references: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/PresentationConfigReferenceDto'
+            }
+        }
+    },
+    required: [
+        'statusCode',
+        'timestamp',
+        'path',
+        'errorCode',
+        'message',
+        'references'
+    ]
+} as const;
+
 export const TrustListWalletSolutionSchema = {
     type: 'object',
     properties: {
@@ -11948,6 +12022,79 @@ export const UpdateWebhookEndpointDtoSchema = {
         }
     },
     additionalProperties: false
+} as const;
+
+export const WebhookEndpointReferenceDtoSchema = {
+    type: 'object',
+    properties: {
+        kind: {
+            enum: [
+                'PresentationConfig',
+                'CredentialConfig'
+            ],
+            type: 'string',
+            description: 'Kind of configuration that names the webhook endpoint.'
+        },
+        id: {
+            type: 'string',
+            description: 'ID of the presentation or credential config.'
+        },
+        description: {
+            type: 'string',
+            description: 'Description of the configuration.'
+        }
+    },
+    required: [
+        'kind',
+        'id'
+    ]
+} as const;
+
+export const WebhookEndpointInUseDtoSchema = {
+    type: 'object',
+    properties: {
+        statusCode: {
+            type: 'number',
+            description: 'HTTP status code.',
+            example: 409
+        },
+        timestamp: {
+            type: 'string',
+            description: 'Time of the response.',
+            example: '2026-12-31T12:00:00.000Z'
+        },
+        path: {
+            type: 'string',
+            description: 'Path of the request.',
+            example: '/api/issuer/webhook-endpoints/membership-results'
+        },
+        errorCode: {
+            type: 'string',
+            enum: [
+                'WEBHOOK_ENDPOINT_IN_USE'
+            ],
+            description: 'Configurations still name the webhook endpoint.'
+        },
+        message: {
+            type: 'string',
+            description: 'Names the configurations that use the webhook endpoint.',
+            example: 'Webhook endpoint "membership-results" is still used by 1 presentation config ("membership-check"). Remove these references before deleting the webhook endpoint.'
+        },
+        references: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/WebhookEndpointReferenceDto'
+            }
+        }
+    },
+    required: [
+        'statusCode',
+        'timestamp',
+        'path',
+        'errorCode',
+        'message',
+        'references'
+    ]
 } as const;
 
 export const TrustListCacheStatsDtoSchema = {

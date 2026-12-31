@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
+import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { Session } from "../../src/session/entities/session.entity.js";
 import { FederationTrustAnchorEntity } from "../../src/trust/federation-trust-anchor/entities/federation-trust-anchor.entity.js";
 import { PresentationConfig } from "../../src/verifier/presentations/entities/presentation-config.entity.js";
@@ -142,7 +143,7 @@ describe("Resources shared by issuance and presentation", () => {
             expect(await state()).toEqual(before);
         }
 
-        async function allAccepted(token: string, id: string) {
+        async function changesAccepted(token: string, id: string) {
             await send(token, "patch", `${path}/${id}`, {
                 name: "Renamed",
             }).expect(200);
@@ -150,9 +151,37 @@ describe("Resources shared by issuance and presentation", () => {
                 200,
             );
             await send(token, "post", `${path}/${id}/resume`).expect(200);
+        }
+
+        async function allAccepted(token: string, id: string) {
+            await changesAccepted(token, id);
             await send(token, "delete", `${path}/${id}`).expect(204);
             await send(token, "post", path, body(id)).expect(201);
         }
+
+        /**
+         * The token may change the endpoint; deleting it waits for the
+         * configuration that names it, not for a role.
+         */
+        async function acceptedWhileNamed(token: string, id: string) {
+            await changesAccepted(token, id);
+            const response = await send(
+                token,
+                "delete",
+                `${path}/${id}`,
+            ).expect(409);
+            expect(response.body.errorCode).toBe("WEBHOOK_ENDPOINT_IN_USE");
+        }
+
+        /**
+         * Deletes the endpoint although a configuration names it, as releases
+         * before the reference check did.
+         */
+        const deleteNamed = (id: string) =>
+            app
+                .get(DataSource)
+                .getRepository(WebhookEndpointEntity)
+                .delete({ tenantId: "root", id });
 
         test("one a presentation configuration names needs presentation:manage", async () => {
             await create("results");
@@ -167,12 +196,12 @@ describe("Resources shared by issuance and presentation", () => {
 
             await allRefused(issuer, "results", Role.Presentations);
             for (const token of [verifier, both, admin]) {
-                await allAccepted(token, "results");
+                await acceptedWhileNamed(token, "results");
             }
 
-            // A deleted endpoint is still named: creating it anew decides
+            // A missing endpoint is still named: creating it anew decides
             // where the events go.
-            await send(verifier, "delete", `${path}/results`).expect(204);
+            await deleteNamed("results");
             await refused(
                 send(issuer, "post", path, body("results")),
                 name("results"),
@@ -189,8 +218,16 @@ describe("Resources shared by issuance and presentation", () => {
 
             await allRefused(verifier, "status", Role.Issuances);
             for (const token of [issuer, both, admin]) {
-                await allAccepted(token, "status");
+                await acceptedWhileNamed(token, "status");
             }
+
+            await deleteNamed("status");
+            await refused(
+                send(verifier, "post", path, body("status")),
+                name("status"),
+                Role.Issuances,
+            );
+            await send(issuer, "post", path, body("status")).expect(201);
         });
 
         test("one an offer has named stays with issuance, without its session and when created again", async () => {

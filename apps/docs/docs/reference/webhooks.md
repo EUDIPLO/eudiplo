@@ -88,7 +88,28 @@ In the Web Client, the endpoint's page shows the sides under **Recorded for**, w
 
 If the endpoint is changed by other requests three times in a row while a request records a side, that request answers `409` and can be sent again; a token request or renewal in the same situation succeeds without the endpoint.
 
-The audit log records a side that an offer, a change, a token request or a renewal adds as `webhook_endpoint_updated` with the changed field `sides`, for the client or user that sent the request; a token request or renewal has no caller and is recorded for the system (`Refresh token`). No request removes a recorded side. Deleting the endpoint and creating it again does, with the role of every side that uses it, and it also removes the signing secret and the pause of the endpoint; the new endpoint is recorded for a creator with only one manage role, and for issuance when an offer has named its ID. `sides` is no part of the endpoint's configuration: a request that carries it answers `400`, and a configuration bundle, a single exported document and the [tenant export](tenant-export.md) leave it out, so the endpoints of a tenant restored from them have no recorded side until one of the rules above records it.
+The audit log records a side that an offer, a change, a token request or a renewal adds as `webhook_endpoint_updated` with the changed field `sides`, for the client or user that sent the request; a token request or renewal has no caller and is recorded for the system (`Refresh token`). No request removes a recorded side. Deleting the endpoint, [once no configuration names it](#delete-an-endpoint), and creating it again does, with the role of every side that uses it, and it also removes the signing secret and the pause of the endpoint; the new endpoint is recorded for a creator with only one manage role, and for issuance when an offer has named its ID. `sides` is no part of the endpoint's configuration: a request that carries it answers `400`, and a configuration bundle, a single exported document and the [tenant export](tenant-export.md) leave it out, so the endpoints of a tenant restored from them have no recorded side until one of the rules above records it.
+
+### Delete an endpoint
+
+`DELETE /api/issuer/webhook-endpoints/{id}` answers `409` with `errorCode: "WEBHOOK_ENDPOINT_IN_USE"` while a presentation or credential configuration of the tenant names the endpoint in `webhookEndpointId`, because its webhooks would no longer be sent. The response names the configurations in `message` and lists them in `references`:
+
+```json
+{
+    "statusCode": 409,
+    "timestamp": "2026-12-31T12:00:00.000Z",
+    "path": "/api/issuer/webhook-endpoints/membership-results",
+    "errorCode": "WEBHOOK_ENDPOINT_IN_USE",
+    "message": "Webhook endpoint \"membership-results\" is still used by 1 presentation config (\"membership-check\"). Remove these references before deleting the webhook endpoint.",
+    "references": [
+        { "kind": "PresentationConfig", "id": "membership-check", "description": "Verify a membership name and ID" }
+    ]
+}
+```
+
+Remove the references, or point them to another endpoint, then delete the endpoint. Credential offers, sessions and stored events that name it do not block the delete; [Delivery](#delivery) says what happens to their events. A caller without the role of every side that uses the endpoint gets the `403` [above](#who-may-change-an-endpoint) instead.
+
+A [configuration bundle](../operate/configuration-as-code.md#plan-and-import) or a [config folder](../operate/configuration-as-code.md#provision-tenants-from-a-folder) imported in `replace` mode (`CONFIG_IMPORT_MODE=replace` at startup) deletes an endpoint that it created and no longer contains. Its plan is blocked with `WEBHOOK_ENDPOINT_IN_USE` while a configuration that survives the import names the endpoint: a stored configuration the import neither deletes nor rewrites, or a document of the import with its new content.
 
 ### Where webhooks are referenced
 

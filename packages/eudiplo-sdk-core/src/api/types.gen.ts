@@ -5059,6 +5059,45 @@ export type PresentationConfigUpdateDto = {
     dropUnrequestedClaims?: boolean;
 };
 
+export type PresentationConfigReferenceDto = {
+    /**
+     * Kind of configuration that names the presentation config: an OpenID Connect client in a scope, the issuance configuration in an oid4vp authorization server, a credential config in an openid4vp_presentation step of iaeActions, an issuance policy in requiredPresentationConfigId.
+     */
+    kind: 'OidcClient' | 'IssuanceConfig' | 'CredentialConfig' | 'IssuancePolicy';
+    /**
+     * ID of the configuration. Absent for the issuance configuration, of which a tenant has one, and for configurations the caller may not read.
+     */
+    id?: string;
+    /**
+     * Description of the configuration, or the name of the OpenID Connect client; absent for configurations the caller may not read.
+     */
+    description?: string;
+};
+
+export type PresentationConfigInUseDto = {
+    /**
+     * HTTP status code.
+     */
+    statusCode: number;
+    /**
+     * Time of the response.
+     */
+    timestamp: string;
+    /**
+     * Path of the request.
+     */
+    path: string;
+    /**
+     * Configurations still name the presentation config.
+     */
+    errorCode: 'PRESENTATION_CONFIG_IN_USE';
+    /**
+     * Names the referencing configurations the caller may read and counts the others.
+     */
+    message: string;
+    references: Array<PresentationConfigReferenceDto>;
+};
+
 export type TrustListWalletSolution = {
     /**
      * Name of the wallet solution, published as ServiceName of both services of the entity (ETSI TS 119 602 Table E.3).
@@ -5485,6 +5524,45 @@ export type UpdateWebhookEndpointDto = {
         };
     };
     events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
+};
+
+export type WebhookEndpointReferenceDto = {
+    /**
+     * Kind of configuration that names the webhook endpoint.
+     */
+    kind: 'PresentationConfig' | 'CredentialConfig';
+    /**
+     * ID of the presentation or credential config.
+     */
+    id: string;
+    /**
+     * Description of the configuration.
+     */
+    description?: string;
+};
+
+export type WebhookEndpointInUseDto = {
+    /**
+     * HTTP status code.
+     */
+    statusCode: number;
+    /**
+     * Time of the response.
+     */
+    timestamp: string;
+    /**
+     * Path of the request.
+     */
+    path: string;
+    /**
+     * Configurations still name the webhook endpoint.
+     */
+    errorCode: 'WEBHOOK_ENDPOINT_IN_USE';
+    /**
+     * Names the configurations that use the webhook endpoint.
+     */
+    message: string;
+    references: Array<WebhookEndpointReferenceDto>;
 };
 
 export type TrustListCacheStatsDto = {
@@ -11397,7 +11475,13 @@ export type PresentationManagementControllerDeleteConfigurationErrors = {
      * The tenant has no presentation config with this ID
      */
     404: unknown;
+    /**
+     * OpenID Connect clients, the issuance configuration, credential configs or issuance policies of the tenant still name the presentation config; the response names those the caller may read and counts the others. Sessions do not count
+     */
+    409: PresentationConfigInUseDto;
 };
+
+export type PresentationManagementControllerDeleteConfigurationError = PresentationManagementControllerDeleteConfigurationErrors[keyof PresentationManagementControllerDeleteConfigurationErrors];
 
 export type PresentationManagementControllerDeleteConfigurationResponses = {
     /**
@@ -11714,7 +11798,13 @@ export type WebhookEndpointControllerDeleteErrors = {
      * Webhook endpoint not found
      */
     404: unknown;
+    /**
+     * Presentation or credential configs of the tenant still name the webhook endpoint; the response names them. Offers, sessions and events that name it do not count
+     */
+    409: WebhookEndpointInUseDto;
 };
+
+export type WebhookEndpointControllerDeleteError = WebhookEndpointControllerDeleteErrors[keyof WebhookEndpointControllerDeleteErrors];
 
 export type WebhookEndpointControllerDeleteResponses = {
     /**

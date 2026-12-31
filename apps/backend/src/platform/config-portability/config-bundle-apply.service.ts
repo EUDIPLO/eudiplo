@@ -604,9 +604,15 @@ export class ConfigBundleApplyService {
                 await this.credentialConfigService.delete(tenantId, id);
                 return;
             case "PresentationConfig":
+                // Without the reference check, as for trust lists below: the
+                // plan blocks deleting one a surviving configuration names,
+                // and those this plan deletes go later (lower import phase).
                 await this.presentationConfigService.deletePresentationConfig(
                     id,
                     tenantId,
+                    undefined,
+                    undefined,
+                    { checkReferences: false },
                 );
                 return;
             case "AttributeProvider":
@@ -625,7 +631,15 @@ export class ConfigBundleApplyService {
                 );
                 return;
             case "WebhookEndpoint":
-                await this.webhookEndpointService.delete(tenantId, id);
+                // Without the reference check, as for trust lists: the plan
+                // blocks deleting an endpoint a surviving configuration names.
+                await this.webhookEndpointService.delete(
+                    tenantId,
+                    id,
+                    undefined,
+                    undefined,
+                    { checkReferences: false },
+                );
                 return;
             case "TrustList":
                 // Unlike DELETE /trust-list/{id}, without the reference check:

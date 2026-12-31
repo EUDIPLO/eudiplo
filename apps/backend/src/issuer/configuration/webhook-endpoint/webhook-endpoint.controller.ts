@@ -1,5 +1,6 @@
 import {
     Body,
+    ConflictException,
     Controller,
     Delete,
     Get,
@@ -27,8 +28,10 @@ import {
 import { OUTBOUND_API_KEY_REFUSED_DESCRIPTION } from "../outbound-api-key.openapi.js";
 import { WebhookEndpointReferences } from "./application/webhook-endpoint-references.js";
 import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
+import { WebhookEndpointInUseError } from "./domain/webhook-endpoint-reference.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
 import { UpdateWebhookEndpointDto } from "./dto/update-webhook-endpoint.dto.js";
+import { WebhookEndpointInUseDto } from "./dto/webhook-endpoint-in-use.dto.js";
 import { WebhookEndpointEntity } from "./entities/webhook-endpoint.entity.js";
 import { WebhookEndpointService } from "./webhook-endpoint.service.js";
 import { assertMayChangeWebhookEndpoint } from "./webhook-endpoint-access.js";
@@ -169,13 +172,32 @@ export class WebhookEndpointController {
         description: REFERENCED_BY_OTHER_SIDE_DESCRIPTION,
     })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
+    @ApiResponse({
+        status: 409,
+        type: WebhookEndpointInUseDto,
+        description:
+            "Presentation or credential configs of the tenant still name the webhook endpoint; the response names them. Offers, sessions and events that name it do not count",
+    })
     @HttpCode(204)
     async delete(
         @Param("id") id: string,
         @Token() user: TokenPayload,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
-    ) {
+    ): Promise<void> {
         await assertMayChangeWebhookEndpoint(this.references, user, id);
-        return this.service.delete(user.entity!.id, id, user, requestMeta);
+        try {
+            await this.service.delete(user.entity!.id, id, user, requestMeta);
+        } catch (error) {
+            if (error instanceof WebhookEndpointInUseError) {
+                // The caller manages, and so reads, every side that uses the
+                // endpoint (checked above), so no reference is hidden.
+                throw new ConflictException({
+                    errorCode: "WEBHOOK_ENDPOINT_IN_USE",
+                    message: error.message,
+                    references: error.references,
+                });
+            }
+            throw error;
+        }
     }
 }
