@@ -30,4 +30,6 @@ The language matters mostly to people who change or audit EUDIPLO. Your own syst
 
 Most of the cryptography runs in the native code of Node.js or in your KMS. An exception is the check of mdoc signatures, which uses the JavaScript library [noble-curves](https://github.com/paulmillr/noble-curves). The [load testing](../operate/load-testing.md) page has reference figures and shows how to measure your own deployment, which says more than a comparison of languages.
 
+Those figures are for a light load. At the full rate of the `load` profile, the weekly `mixed` run on the same small reference setup currently misses several of its latency targets, above all when issuing credentials. The cause is being tracked in [issue #2135](https://github.com/EUDIPLO/eudiplo/issues/2135).
+
 Native code is an option for single functions where a measurement shows that JavaScript is the limit. The project already uses native modules, for example to hash client secrets and to talk to an HSM through PKCS#11.
