@@ -306,7 +306,8 @@ export async function packTenantFolder(
     return bundle;
 }
 
-async function resourceFiles(
+/** The files of one resource kind in a tenant folder, relative to it. */
+export async function resourceFiles(
     tenantRoot: string,
     resource: TenantFolderResource,
 ): Promise<string[]> {

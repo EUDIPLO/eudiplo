@@ -1,6 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
-import { ConfigBundleCodec } from "@eudiplo/config-format/config-bundle.js";
+import {
+    type ConfigBundle,
+    ConfigBundleCodec,
+} from "@eudiplo/config-format/config-bundle.js";
 import { atomicWriteFile } from "@eudiplo/config-format/config-io.js";
 import { readStringFlag } from "../../../options.js";
 import {
@@ -11,6 +14,7 @@ import { requestInstance } from "../../../services/instance-request.js";
 import { resolveInstance } from "../../../services/instance-selection.js";
 import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
+import { printable } from "../../shared.js";
 import { buildJsonReport, formatTextReport } from "../validate/report.js";
 import { loadTenantConfigSchemas } from "../validate/schemas.js";
 import { validateTenantDirectory } from "../validate/validator.js";
@@ -21,13 +25,21 @@ import {
     maskFilledValues,
     packTenantFolder,
 } from "./folder-bundle.js";
-import { writeTenantFolder } from "./folder-export.js";
+import { requirementValue, writeTenantFolder } from "./folder-export.js";
+import type { ResourceOwnership } from "./folder-pull.js";
+import { pullFolder } from "./pull.js";
 import { upgradeFile } from "./upgrade.js";
 
 const codec = new ConfigBundleCodec();
 
 type Action =
-    "export" | "plan" | "import" | "upgrade" | "operations" | "recover";
+    | "export"
+    | "pull"
+    | "plan"
+    | "import"
+    | "upgrade"
+    | "operations"
+    | "recover";
 
 export async function runPortabilityCommand(
     action: Action,
@@ -74,6 +86,21 @@ export async function runPortabilityCommand(
             `${JSON.stringify(await response.json(), null, 2)}\n`,
         );
         return 0;
+    }
+    if (action === "pull") {
+        const folder = parsed.positionals[0];
+        if (!folder)
+            throw new Error("Usage: eudiplo config pull <tenant-folder>");
+        if (parsed.flags.all === true && parsed.positionals.length > 1)
+            throw new Error("Use either --all or resource names, not both.");
+        const bundle = await fetchExport(baseUrl, authHeaders, context);
+        return pullFolder(
+            bundle,
+            await fetchOwnership(baseUrl, authHeaders, context),
+            resolve(resolvePath(folder, context)),
+            parsed,
+            context,
+        );
     }
     if (action === "export") {
         const requested =
@@ -278,6 +305,59 @@ async function backendVersion(
 }
 
 /**
+ * The tenant's export as a bundle: fetched as a ZIP, whose paths, checksums
+ * and size limits the codec checks. Prints the warnings of the export.
+ */
+async function fetchExport(
+    baseUrl: string,
+    headers: Record<string, string>,
+    context: CommandContext,
+): Promise<ConfigBundle> {
+    const response = await requestInstance(
+        context,
+        new URL(`${baseUrl}/api/config-bundles/export?format=zip`),
+        { headers },
+    );
+    await assertOk(response);
+    const bundle = codec.decode(Buffer.from(await response.arrayBuffer()));
+    for (const warning of bundle.manifest.warnings)
+        context.stderr.write(
+            `warning ${printable(warning.code)}: ${printable(warning.message)}\n`,
+        );
+    return bundle;
+}
+
+/**
+ * The ownership of the tenant's resources. The export writes a detached
+ * resource as unmanaged, so a pull reads it from this list.
+ */
+async function fetchOwnership(
+    baseUrl: string,
+    headers: Record<string, string>,
+    context: CommandContext,
+): Promise<ResourceOwnership[]> {
+    const response = await requestInstance(
+        context,
+        new URL(`${baseUrl}/api/config-bundles/resources`),
+        { headers },
+    );
+    await assertOk(response);
+    const ownership = await response.json();
+    if (
+        !Array.isArray(ownership) ||
+        ownership.some(
+            (entry) =>
+                typeof entry?.kind !== "string" ||
+                typeof entry.resourceId !== "string",
+        )
+    )
+        throw new Error(
+            "The instance did not answer with the list of resource ownership.",
+        );
+    return ownership;
+}
+
+/**
  * `config export --output <dir>/`: fetch the bundle as a ZIP (the codec checks
  * paths, checksums and size limits) and write it as a tenant folder.
  */
@@ -287,13 +367,7 @@ async function exportFolder(
     output: string,
     context: CommandContext,
 ): Promise<number> {
-    const response = await requestInstance(
-        context,
-        new URL(`${baseUrl}/api/config-bundles/export?format=zip`),
-        { headers },
-    );
-    await assertOk(response);
-    const bundle = codec.decode(Buffer.from(await response.arrayBuffer()));
+    const bundle = await fetchExport(baseUrl, headers, context);
     const { files, assets } = await writeTenantFolder(bundle, output);
     context.stdout.write(
         `Exported tenant ${bundle.manifest.tenant} to ${output}: ${files.size} files, ${assets} images\n`,
@@ -302,8 +376,6 @@ async function exportFolder(
         context.stderr.write(
             `Note: the folder is not named after the tenant (${bundle.manifest.tenant}). The startup import and replace mode use the folder name, so rename it before using it as a tenant folder.\n`,
         );
-    for (const warning of bundle.manifest.warnings)
-        context.stderr.write(`warning ${warning.code}: ${warning.message}\n`);
     const requirements = bundle.manifest.requirements;
     if (requirements.length) {
         context.stdout.write(
@@ -314,14 +386,8 @@ async function exportFolder(
                 files.get(
                     `${requirement.resource.kind}/${requirement.resource.id}`,
                 ) ?? `${requirement.resource.kind}/${requirement.resource.id}`;
-            // 11.0 exports name a secret reference, earlier ones a placeholder.
-            const value =
-                requirement.reference ??
-                (requirement.placeholder
-                    ? `\${${requirement.placeholder}}`
-                    : "private key");
             context.stdout.write(
-                `  ${file} ${requirement.path}: ${value} (${requirement.code})\n`,
+                `  ${file} ${requirement.path}: ${requirementValue(requirement)} (${requirement.code})\n`,
             );
         }
     }
