@@ -154,7 +154,7 @@ Differences from the OpenID4VP flows:
 - Only the first `mso_mdoc` credential of the DCQL query is requested; its `meta.doctype_value` is required. Other credentials, `credential_sets` and `claim_sets` are ignored.
 - Every element is requested with intent to retain `false`, whatever `intent_to_retain` says.
 - Request at least one claim. Without `claims`, EUDIPLO still sends the request with an empty element list, which ISO 18013-5 does not allow, so wallets may reject it.
-- `redirectUri` and `clientIdScheme` from the request are ignored; the configuration's `redirectUri` still applies after a successful presentation.
+- `redirectUri` and `clientIdScheme` from the request are not used; the configuration's `redirectUri` still applies after a successful presentation. A `redirectUri` in the request is still checked, so one that is not an absolute URI answers `400`.
 - The request cannot carry transaction data, so it answers `400` when the request sets `transaction_data` entries, or the configuration has some and the request does not send `"transaction_data": []`. Otherwise the session would complete without the holder authorizing the transaction.
 - `expected_origin` must equal the origin of the page that calls the DC API, because the session transcript is bound to it. The same rules as for `dc-api` apply: it is required unless the configuration's [`allowedOrigins`](configure-verification.md#allowed-origins-digital-credentials-api) lists exactly one origin, and must be one of them when they are set.
 - Elements the wallet does not return are not rejected separately, and `values` constraints are not checked; check the claims in the result.

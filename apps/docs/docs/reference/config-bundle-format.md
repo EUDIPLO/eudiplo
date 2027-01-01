@@ -840,7 +840,7 @@ it contains `${VAR}`: nothing resolves it.
   (in an [outbound field](../operate/secret-references.md#outbound-fields),
   one of the tenant's own variables is refused),
   and `${VAR:default}` there is refused with `SECRET_FIELD_DEFAULT`. A placeholder inside a longer value is stored as text, with the plan
-  warning `PLACEHOLDER_STORED_AS_TEXT`: replace it with the value, or write
+  warning `PLACEHOLDER_STORED_AS_TEXT`, unless the field's own check refuses the text, as for a `redirectUri` of a presentation configuration that starts with a placeholder: replace it with the value, or write
   `$${` to say that you mean the text.
 - **Requests that create or update a resource**, such as
   `POST /api/issuer/webhook-endpoints`, are no files: they store the value as

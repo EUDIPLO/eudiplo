@@ -299,6 +299,76 @@ describe("placeholder text in configuration stored through the API", () => {
         expect((await stored("embedded")).url).toBe(url);
     });
 
+    it.each([
+        [
+            "that is a placeholder and nothing else as SECRET_REQUIRED only",
+            "${SHOP_URL}",
+            [
+                expect.objectContaining({
+                    severity: "required-input",
+                    code: "SECRET_REQUIRED",
+                    path: "/spec/redirectUri",
+                }),
+            ],
+        ],
+        [
+            "with a placeholder inside, which is no absolute URI as text",
+            "${SHOP_URL}/done",
+            [
+                expect.objectContaining({
+                    severity: "error",
+                    code: "CURRENT_SCHEMA_VALIDATION_FAILED",
+                    path: "/spec/redirectUri",
+                    message: "redirectUri must be an absolute URI",
+                }),
+                expect.objectContaining({
+                    severity: "warning",
+                    code: "PLACEHOLDER_STORED_AS_TEXT",
+                    path: "/spec/redirectUri",
+                }),
+            ],
+        ],
+    ])(
+        "blocks a presentation configuration of a bundle with a redirectUri %s",
+        async (_case, redirectUri, issues) => {
+            const plan = await request(http())
+                .post("/config-bundles/plan")
+                .set("Authorization", authorization)
+                .send(
+                    documentsBundle(tenantId, [
+                        {
+                            kind: "PresentationConfig",
+                            id: "redirect",
+                            path: "presentation/redirect.json",
+                            spec: {
+                                id: "redirect",
+                                description: "Redirect with a placeholder",
+                                allowUntrustedIssuers: true,
+                                dcql_query: {
+                                    credentials: [
+                                        {
+                                            id: "pid",
+                                            format: "dc+sd-jwt",
+                                            meta: {
+                                                vct_values: ["urn:eudi:pid:1"],
+                                            },
+                                        },
+                                    ],
+                                },
+                                redirectUri,
+                            },
+                        },
+                    ]),
+                )
+                .expect(201);
+            expect(plan.body.applicable).toBe(false);
+            expect(plan.body.items[0].issues).toEqual(
+                expect.arrayContaining(issues),
+            );
+            expect(plan.body.items[0].issues).toHaveLength(issues.length);
+        },
+    );
+
     it("escapes the ID of a resource like its other values", async () => {
         const id = "${EUDIPLO_PLACEHOLDER_TEXT__API_KEY}";
         await request(http())

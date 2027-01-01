@@ -1005,7 +1005,10 @@ export class Oid4vpService {
                 webhookSent: !!webhook && !processed.publicationFailed,
             });
 
-            //check if a redirect URI is defined and return it to the caller. If so, sendResponse is ignored
+            // A session with a redirect URI answers with the redirect and
+            // ignores sendResponse, also when the URI cannot be used and is
+            // left out: the credentials are then not handed to the caller
+            // instead.
             if (session.redirectUri) {
                 // Per OID4VP spec Section 13.3: include response_code in redirect_uri
                 // so the frontend can use it to confirm the session completed legitimately.

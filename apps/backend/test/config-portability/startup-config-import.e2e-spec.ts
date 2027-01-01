@@ -1678,6 +1678,89 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
+    it("imports nothing of a tenant folder whose presentation file has a redirectUri that cannot be used, also in create mode", async () => {
+        const folder = app.get(ConfigFolderBundleService);
+        const configs = app.get(DataSource).getRepository("PresentationConfig");
+        const file = join(
+            runtimeFolder,
+            "config",
+            "haip",
+            "presentation",
+            "age-over-18.json",
+        );
+        const original = readFileSync(file, "utf8");
+        const document = JSON.parse(original);
+        document.spec.redirectUri = "/done";
+        writeFileSync(file, JSON.stringify(document));
+        // A new file of the same folder, which a partial import would create.
+        const added = join(
+            runtimeFolder,
+            "config",
+            "haip",
+            "presentation",
+            "redirect-blocked-sibling.json",
+        );
+        writeFileSync(
+            added,
+            JSON.stringify({
+                ...JSON.parse(original),
+                spec: {
+                    ...JSON.parse(original).spec,
+                    id: "redirect-blocked-sibling",
+                },
+            }),
+        );
+        try {
+            // The configuration exists since the first start.
+            const error = await folder
+                .applyTenantFolder("haip", "create")
+                .catch((caught: unknown) => caught);
+
+            expect((error as Error).message).toBe(
+                "Configuration bundle has blocking issues",
+            );
+            const plan = await app
+                .get(ConfigBundleService)
+                .plan(
+                    "haip",
+                    folder.buildBundle(
+                        "haip",
+                        join(runtimeFolder, "config", "haip"),
+                    ),
+                    "create",
+                );
+            expect(plan.applicable).toBe(false);
+            expect(
+                plan.items.find(
+                    (item) =>
+                        item.kind === "PresentationConfig" &&
+                        item.id === "age-over-18",
+                )?.issues,
+            ).toEqual([
+                expect.objectContaining({
+                    severity: "error",
+                    code: "CURRENT_SCHEMA_VALIDATION_FAILED",
+                    path: "/spec/redirectUri",
+                    message: "redirectUri must be an absolute URI",
+                }),
+                // Skipping the existing configuration does not lift the error.
+                expect.objectContaining({
+                    severity: "warning",
+                    code: "RESOURCE_EXISTS",
+                }),
+            ]);
+            await expect(
+                configs.findOneBy({
+                    tenantId: "haip",
+                    id: "redirect-blocked-sibling",
+                }),
+            ).resolves.toBeNull();
+        } finally {
+            writeFileSync(file, original);
+            rmSync(added);
+        }
+    });
+
     it("keeps the secret of an unchanged !generate client file across startup imports", async () => {
         const folder = app.get(ConfigFolderBundleService);
         const dataSource = app.get(DataSource);

@@ -673,6 +673,50 @@ describe("Presentation - Direct Post Security (Section 13.3)", () => {
         );
     });
 
+    test("answers without a redirect when the request sets an empty redirectUri over the configured one", async () => {
+        const configured = await request(app.getHttpServer())
+            .get("/verifier/config/pid-no-hook")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        const setRedirect = (redirectUri: string | null) =>
+            request(app.getHttpServer())
+                .patch("/verifier/config/pid-no-hook")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ redirectUri })
+                .expect(200);
+        const decline = async (redirectUri?: string) => {
+            const res = await createPresentationRequest(app, authToken, {
+                response_type: ResponseType.URI,
+                requestId: "pid-no-hook",
+                ...(redirectUri === undefined ? {} : { redirectUri }),
+            }).expect(201);
+            const walletNonce = new URLSearchParams(res.body.uri)
+                .get("request_uri")!
+                .split("/presentations/")[1]
+                .split("/oid4vp")[0];
+            const answer = await request(app.getHttpServer())
+                .post(`/presentations/${walletNonce}/oid4vp`)
+                .trustLocalhost()
+                .send({ error: "access_denied", state: walletNonce })
+                .expect(200);
+            return answer.body;
+        };
+
+        await setRedirect("https://example.com/configured");
+        try {
+            // Control: without a value in the request, the configured one applies.
+            await expect(decline()).resolves.toEqual({
+                redirect_uri:
+                    "https://example.com/configured?error=access_denied",
+            });
+            await expect(decline("")).resolves.toEqual({});
+        } finally {
+            await setRedirect(configured.body.redirectUri ?? null);
+        }
+    });
+
     test.each([
         ["/done", "redirectUri must be an absolute URI"],
         [

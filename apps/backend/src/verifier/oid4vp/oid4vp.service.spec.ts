@@ -316,6 +316,21 @@ describe("OID4VP redirect after an accepted presentation", () => {
             );
         },
     );
+
+    it("does not answer with the credentials when the redirect is unusable and sendResponse is set", async () => {
+        const { service, complete } = createService("/done");
+        vi.mocked(service["verifyPresentation"]).mockResolvedValue([
+            { id: "pid", values: [{ given_name: "Erika" }] },
+        ] as never);
+
+        await expect(
+            service.getResponse(
+                { response: "encrypted", sendResponse: true },
+                "expected",
+            ),
+        ).resolves.toEqual({});
+        expect(complete).toHaveBeenCalledOnce();
+    });
 });
 
 describe("OID4VP decrypted response log", () => {

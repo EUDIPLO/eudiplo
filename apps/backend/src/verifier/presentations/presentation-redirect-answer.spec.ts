@@ -7,7 +7,7 @@ import { presentationRedirectAnswer } from "./presentation-redirect-answer.js";
 
 const session = { id: "session", tenantId: "tenant" };
 
-function answer(redirectUri: string) {
+function answer(redirectUri: unknown) {
     const warn = vi.fn();
     const note = vi.fn();
     const result = runWithLogContext(() => {
@@ -28,6 +28,16 @@ describe("presentationRedirectAnswer", () => {
         });
         expect(warn).not.toHaveBeenCalled();
         expect(note).not.toHaveBeenCalled();
+    });
+
+    it("leaves out a webhook answer that is no string", () => {
+        const { result, warn } = answer(42);
+
+        expect(result).toEqual({});
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+            { sessionId: "session", tenantId: "tenant" },
+            "The redirect is left out: redirectUri must be a string",
+        );
     });
 
     it("leaves an unusable redirect out and says so, without the URI, in both logs", () => {

@@ -12,7 +12,7 @@ import { presentationRedirect } from "./domain/presentation-redirect.js";
 export function presentationRedirectAnswer(
     logger: Pick<PinoLogger, "warn">,
     session: Pick<SessionData, "id" | "tenantId">,
-    redirectUri: string,
+    redirectUri: unknown,
     params: Record<string, string>,
 ): { redirect_uri?: string } {
     const redirect = presentationRedirect(redirectUri, session.id, params);

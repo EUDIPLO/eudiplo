@@ -94,8 +94,22 @@ export class ConfigDocumentValidationService {
                 : document.spec;
         const result = schema.safeParse(value);
         if (result.success) return identityIssues;
+        // A value that is an unresolved `${VAR}` placeholder is reported as
+        // SECRET_REQUIRED, not as an invalid value.
+        const schemaIssues = result.error.issues.filter(
+            (issue) =>
+                !wholePlaceholders?.has(
+                    // As a JSON pointer, which is how the paths are listed.
+                    issue.path
+                        .map(
+                            (key) =>
+                                `/${String(key).replaceAll("~", "~0").replaceAll("/", "~1")}`,
+                        )
+                        .join(""),
+                ),
+        );
         return identityIssues.concat(
-            result.error.issues.map((issue) => ({
+            schemaIssues.map((issue) => ({
                 severity: "error" as const,
                 code: "CURRENT_SCHEMA_VALIDATION_FAILED",
                 path: `/spec/${issue.path.join("/")}`,
