@@ -1,4 +1,11 @@
 /**
+ * Reason for a bearer token that is no JWS in compact form, such as the
+ * opaque access tokens Zitadel issues and Auth0 issues without an audience.
+ */
+export const NOT_A_JWT_MESSAGE =
+    "Access token is not a JWT; with an external identity provider, configure it to issue JWT access tokens";
+
+/**
  * JOSE `typ` values of access tokens: RFC 9068 `at+jwt` and the plain `JWT`
  * most providers still put on theirs, each also with the `application/`
  * prefix. Compared without regard to case (RFC 7515, section 4.1.9).

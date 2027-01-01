@@ -1,6 +1,5 @@
-import { Module, type Provider } from "@nestjs/common";
+import { Global, Module, type Provider } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
-import { PassportModule } from "@nestjs/passport";
 import { OutboundUrlPolicyModule } from "../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
 import { OidcIssuerMetadataLoader } from "./adapters/oidc-issuer-metadata.loader.js";
@@ -35,9 +34,10 @@ export const oidcIssuerMetadataProvider: Provider = {
             : null,
 };
 
+/** Global, as every module with a secured controller needs JwtStrategy for JwtAuthGuard. */
+@Global()
 @Module({
     imports: [
-        PassportModule,
         ConfigModule,
         AuthSettingsModule,
         OutboundUrlPolicyModule,
@@ -52,6 +52,6 @@ export const oidcIssuerMetadataProvider: Provider = {
         AuthService,
     ],
     controllers: [AuthController],
-    exports: [PassportModule, JwtStrategy, JwtService],
+    exports: [JwtStrategy],
 })
 export class AuthModule {}

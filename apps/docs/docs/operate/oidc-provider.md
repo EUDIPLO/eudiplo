@@ -26,11 +26,11 @@ EUDIPLO accepts an access token only when all of this holds:
 | Format | A JWT (three parts). Opaque tokens get `401` "Access token is not a JWT" |
 | Token type | The JWS header has no `typ`, or `JWT` or `at+jwt` (also with the `application/` prefix, in any case), and the token carries no `at_hash`, `c_hash` or `s_hash`, which only ID tokens carry. Otherwise `401` "Not an access token: …" |
 | `iss` | Exactly `OIDC`, including a trailing slash |
-| Signature | A key from the discovery document's `jwks_uri` (or `OIDC_JWKS_URI`), algorithm `OIDC_ALGORITHM` |
+| Signature | A key from the discovery document's `jwks_uri` (or `OIDC_JWKS_URI`), algorithm `OIDC_ALGORITHM`; RSA keys need at least 2048 bits |
 | `aud` | Contains `OIDC_AUDIENCE` |
 | `exp` | Present and in the future |
 | Tenant | The claim named by `OIDC_SUB` (default `tenant_id`) holds an existing tenant ID. Without it, tenant endpoints answer `403` |
-| `iat` | For a tenant that was created with the ID of a deleted one: present and not before that tenant's creation. Otherwise `401` |
+| `iat` | A number if present. For a tenant that was created with the ID of a deleted one: present and not before that tenant's creation. Otherwise `401` |
 | Roles | The claim named by `OIDC_ROLES_CLAIM`, or `roles` / `realm_access.roles` without it, holds [EUDIPLO role names](../reference/roles.md) |
 
 `OIDC_ROLES_CLAIM` is a claim name or a dot path into nested claims
@@ -225,7 +225,7 @@ in the first four rows.
 | `401` "Access token has no expiry" | The provider issues access tokens without `exp` | Give the provider's access tokens a lifetime |
 | `401` "This token was issued before its tenant was created or its delete failed; get a new one" | The tenant ID belonged to a deleted tenant before, and the token is older than the new tenant or has no `iat`; or a delete of the tenant failed after the token was issued | Get a new token. If new tokens get this too, let the provider add `iat` |
 | `401` "The tenant is being deleted" | The tenant's delete runs, or was interrupted | If it stays, send `DELETE /api/tenant/{id}` again; it answers `409` until 10 minutes after the interruption |
-| `401` without a reason | Wrong `aud`, `iss`, key or algorithm | Decode a token and compare it with step 1 |
+| `401` without a reason | Wrong `aud`, `iss`, key or algorithm, or an RSA key under 2048 bits | Decode a token and compare it with step 1, and check the size of the key in the provider's key set |
 | "This endpoint requires a tenant context" | The token has no tenant claim, or the tenant does not exist | Map the claim named by `OIDC_SUB`, and create the tenant |
 | `403` on an endpoint | The roles claim lacks the role, or is not where `OIDC_ROLES_CLAIM` points | Check `GET /api/auth/me`, then the claim mapping |
 | **Login with SSO** returns to the web client with `invalid_request` | The provider does not allow the authorization code grant for this client | Allow it on the provider's client; in Authentik, under **Allowed grant types** |

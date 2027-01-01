@@ -1,26 +1,17 @@
-import {
-    ExecutionContext,
-    Injectable,
-    UnauthorizedException,
-} from "@nestjs/common";
+import { type CanActivate, ExecutionContext, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { AuthGuard } from "@nestjs/passport";
+import { JwtStrategy } from "./jwt.strategy.js";
 import { IS_PUBLIC_KEY } from "./public.decorator.js";
 
-/**
- * Reason for a bearer token that is no JWS in compact form, such as the
- * opaque access tokens Zitadel issues and Auth0 issues without an audience.
- */
-export const NOT_A_JWT_MESSAGE =
-    "Access token is not a JWT; with an external identity provider, configure it to issue JWT access tokens";
-
+/** Requires a valid access token and puts its caller on the request as `user`. */
 @Injectable()
-export class JwtAuthGuard extends AuthGuard("jwt") {
-    constructor(private readonly reflector: Reflector) {
-        super();
-    }
+export class JwtAuthGuard implements CanActivate {
+    constructor(
+        private readonly reflector: Reflector,
+        private readonly jwtStrategy: JwtStrategy,
+    ) {}
 
-    canActivate(context: ExecutionContext) {
+    async canActivate(context: ExecutionContext): Promise<boolean> {
         const isPublic = this.reflector.getAllAndOverride<boolean>(
             IS_PUBLIC_KEY,
             [context.getHandler(), context.getClass()],
@@ -28,31 +19,10 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
         if (isPublic) {
             return true;
         }
-        return super.canActivate(context);
-    }
-
-    handleRequest<TUser>(
-        err: unknown,
-        user: TUser,
-        info: unknown,
-        context: ExecutionContext,
-        status?: unknown,
-    ): TUser {
-        if (!user) {
-            const header: unknown = context.switchToHttp().getRequest()
-                .headers?.authorization;
-            const token =
-                typeof header === "string" && /^bearer /i.test(header)
-                    ? header.slice(7).trim()
-                    : undefined;
-            if (token && token.split(".").length !== 3) {
-                throw new UnauthorizedException(NOT_A_JWT_MESSAGE);
-            }
-            // A reason of the strategy, such as a token of another type.
-            if (!err && info instanceof UnauthorizedException) {
-                throw info;
-            }
-        }
-        return super.handleRequest(err, user, info, context, status);
+        const request = context.switchToHttp().getRequest();
+        request.user = await this.jwtStrategy.authenticate(
+            request.headers.authorization,
+        );
+        return true;
     }
 }
