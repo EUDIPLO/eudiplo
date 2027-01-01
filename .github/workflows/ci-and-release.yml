@@ -241,12 +241,25 @@ jobs:
       - name: Smoke test standalone CLI
         run: ./apps/cli/dist-sea/eudiplo --help
 
-      - name: Build CLI npm bundle
-        run: pnpm --filter @eudiplo/cli build:publish
+      # The scripts the release and pre-release workflows use.
+      - name: Pack the npm packages as for a release
+        run: scripts/pack-npm-packages.sh 0.0.0-ci "$RUNNER_TEMP/npm-packages"
 
-      - name: Pack CLI as it would be published to npm
-        working-directory: apps/cli
-        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - name: Check the npm packages without publishing
+        env:
+          DRY_RUN: 'true'
+        run: scripts/publish-npm-packages.sh "$RUNNER_TEMP/npm-packages" main '0[.]0[.]0-ci'
+
+      - name: Smoke test packed SDK outside the workspace
+        run: |
+          set -euo pipefail
+          extract_dir="$RUNNER_TEMP/sdk-pack-test"
+          mkdir -p "$extract_dir"
+          tar -xzf "$RUNNER_TEMP"/npm-packages/eudiplo-sdk-core-*.tgz -C "$extract_dir"
+          cd "$extract_dir/package"
+          # By package name, so Node.js resolves the "exports" of the package.
+          node -e 'for (const path of ["", "/api"]) require(`@eudiplo/sdk-core${path}`)'
+          node --input-type=module -e 'for (const path of ["", "/api"]) await import(`@eudiplo/sdk-core${path}`)'
 
       - name: Smoke test packed CLI outside the workspace
         # Extracts the exact tarball npm would publish and runs it from
@@ -257,7 +270,7 @@ jobs:
           extract_dir="$RUNNER_TEMP/cli-pack-test"
           rm -rf "$extract_dir"
           mkdir -p "$extract_dir"
-          tar -xzf "$RUNNER_TEMP"/eudiplo-cli-*.tgz -C "$extract_dir"
+          tar -xzf "$RUNNER_TEMP"/npm-packages/eudiplo-cli-*.tgz -C "$extract_dir"
           cd "$extract_dir/package"
           node dist/index.js --help
           init_dir="$RUNNER_TEMP/cli-init-test"

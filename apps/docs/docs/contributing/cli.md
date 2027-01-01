@@ -39,7 +39,7 @@ pnpm --filter @eudiplo/cli build:sea
 apps/cli/dist-sea/eudiplo config validate tenant assets/config/demo
 ```
 
-`build:publish` produces the bundled npm package instead; CI packs it and runs it outside the workspace.
+`build:publish` builds the bundle for npm instead, and `scripts/pack-npm-packages.sh` packs it; CI runs the packed CLI outside the workspace. To pack it locally, see [Building and publishing are separate jobs](./releases.md#building-and-publishing-are-separate-jobs).
 
 ## Bundled assets
 

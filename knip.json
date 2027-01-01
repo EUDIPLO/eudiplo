@@ -19,7 +19,6 @@
       "ignoreDependencies": [
         "@semantic-release/git",
         "@semantic-release/github",
-        "@semantic-release/npm",
         "@codedependant/semantic-release-docker",
         "@noble/hashes",
         "tslib"
@@ -61,6 +60,7 @@
     },
     "apps/cli": {
       "entry": [
+        "scripts/pack-cli.cjs",
         "test/**/*.test.ts"
       ]
     },

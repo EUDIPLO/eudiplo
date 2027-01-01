@@ -35,16 +35,19 @@ There is no alpha or beta channel. The `:main` images carry unreleased database 
 ## Cut a release
 
 1. Check that the *CI / Docker* run for the `main` commit you want to release succeeded. The release workflow refuses commits without one.
-2. In GitHub Actions, run **Versioned Release** (`.github/workflows/release.yml`) on `main`. Before it publishes, the run waits in the *Publish GitHub Release* job until a Maintainer approves the `release` environment; only Maintainers start releases (see [GOVERNANCE.md](https://github.com/EUDIPLO/eudiplo/blob/main/GOVERNANCE.md#reviews-and-merging)). npm only accepts the release from that environment (see [Release credentials](#release-credentials)).
+2. In GitHub Actions, run **Versioned Release** (`.github/workflows/release.yml`) on `main`. Before it publishes, the run waits in the jobs *Publish GitHub Release* and *Publish npm Packages* until a Maintainer approves the `release` environment. One approval covers both, because they start together; only Maintainers start releases (see [GOVERNANCE.md](https://github.com/EUDIPLO/eudiplo/blob/main/GOVERNANCE.md#reviews-and-merging)). npm only accepts the release from that environment (see [Release credentials](#release-credentials)).
 3. For a major version, enter `CONFIRM` in `confirm_major`. Without it the workflow stops after detecting the major bump. It also stops when there are no releasable commits. To deploy documentation-only changes without a release, check `deploy_site_only` instead (see [Documentation](./documentation.md#deployment-and-versions)).
 
 The workflow then:
 
 - determines the next version with a semantic-release dry run,
+- builds and packs `@eudiplo/sdk-core` and `@eudiplo/cli` (`scripts/pack-npm-packages.sh`),
 - builds the standalone CLI for `linux-x64`, `linux-arm64`, `macos-arm64` and `windows-x64`, writes `SHA256SUMS.txt` and a build provenance attestation (`provenance.sigstore.json`),
-- runs semantic-release: sets the SDK and CLI versions, creates the tag `vX.Y.Z` and the GitHub release with the CLI archives, checksums and attestation, and publishes `@eudiplo/sdk-core` and `@eudiplo/cli` to npm with the dist-tag `latest`,
-- promotes the CI images of the released commit (`:sha-<commit>`, by digest) for `eudiplo` and `eudiplo-client` to `:X.Y.Z`, `:X.Y`, `:X` and `:latest` (`scripts/release-docker.sh`, `Dockerfile.release`, `linux/amd64` and `linux/arm64`),
+- runs semantic-release, which creates the tag `vX.Y.Z` and the GitHub release with the CLI archives, checksums and attestation, and promotes the CI images of the released commit (`:sha-<commit>`, by digest) for `eudiplo` and `eudiplo-client` to `:X.Y.Z`, `:X.Y`, `:X` and `:latest` (`scripts/release-docker.sh`, `Dockerfile.release`, `linux/amd64` and `linux/arm64`),
+- publishes the packed `@eudiplo/sdk-core` and `@eudiplo/cli` to npm with the dist-tag `latest`, once the GitHub release exists. Until then, `install.sh` cannot install the new version on platforms without a standalone build, which it serves from npm,
 - builds and deploys the documentation and the website to production (see [Documentation](./documentation.md#deployment-and-versions)).
+
+If *Publish npm Packages* fails after the GitHub release was created, fix the cause and use *Re-run failed jobs* within 30 days, while the packed packages are still stored. The job skips a package that is already on npm with the same content, and the website deploy follows it. The new attempt needs another approval. It uses the workflow and scripts of the released commit, so it only helps when the cause is outside the repository, such as the trusted publisher settings or an npm outage.
 
 Images are never rebuilt from source for a release: the tested CI image is promoted. The one exception is a security rebuild of the latest release, below.
 
@@ -59,7 +62,27 @@ The `release` environment is what makes a release a Maintainer decision. A run o
 | tag `vX.Y.Z`, GitHub release | `GITHUB_TOKEN` | no |
 | `ghcr.io/eudiplo/*:X.Y.Z`, `:latest` | `GITHUB_TOKEN` | no |
 
-npm accepts up to ten trusted publishers per package and checks the workflow file and the environment of the run, not its branch. That is why the pre-releases have their own workflow file: npm can then require the `release` environment for `release.yml` without breaking them. The `npm-prerelease` environment adds the branch check npm lacks. The version check of `release.yml` (*Prepare versioned release*) runs outside the environment, so it runs semantic-release with `EUDIPLO_RELEASE_VERSION_ONLY=true`, which skips the npm plugin's check of publishing rights (`.releaserc.js`).
+npm accepts up to ten trusted publishers per package and checks the workflow file and the environment of the run, not its branch. That is why the pre-releases have their own workflow file: npm can then require the `release` environment for `release.yml` without breaking them. The `npm-prerelease` environment adds the branch check npm lacks. The version check of `release.yml` (*Prepare versioned release*) must not publish anything, so it runs semantic-release with `EUDIPLO_RELEASE_VERSION_ONLY=true`, which keeps only the plugins that determine the version and its notes (`.releaserc.js`).
+
+### Building and publishing are separate jobs
+
+A job with `id-token: write` can request an npm token, and so can every build tool and install script that runs in it. Both workflows therefore build and publish the npm packages in different jobs:
+
+| Job | `id-token: write` | Runs |
+| --- | --- | --- |
+| *Build npm Packages* (both workflows) | no | `pnpm install` for the two packages, the build and `npm pack` (`scripts/pack-npm-packages.sh`) |
+| *Publish npm Pre-release*, *Publish npm Packages* | yes | `npm publish` of the packed tarballs, with the npm that comes with Node.js (`scripts/publish-npm-packages.sh`) |
+| *Attest CLI Binaries* (`release.yml`) | yes, but outside the `release` environment, so npm issues no token | checksums and the attestation of the CLI archives |
+| *Publish GitHub Release* (`release.yml`) | no | semantic-release, installed without install scripts |
+
+Do not add a dependency install, a build or a cache to a job with `id-token: write`. The publish jobs download the tarballs by artifact ID and refuse a `publishConfig` other than `{"access": "public"}`, because npm applies it as its own configuration, and a package name or version the run may not publish: the released version for `latest`, `X.Y.Z-main.<short sha>` with the SHA of the commit for `main`.
+
+To check what would be published, pack locally and run the checks of the publish job without publishing. CI does the same for every pull request. The script changes the version in both `package.json` files, so restore them afterwards:
+
+```bash
+scripts/pack-npm-packages.sh 0.0.0-local /tmp/npm-packages
+DRY_RUN=true scripts/publish-npm-packages.sh /tmp/npm-packages main '0[.]0[.]0-local'
+```
 
 ### Settings a Maintainer changes by hand
 
