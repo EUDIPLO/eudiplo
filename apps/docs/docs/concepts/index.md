@@ -112,3 +112,4 @@ Configuration is stored per tenant in the database. You create it in the web cli
 - [Presentation under the hood](presentation.md): the OID4VP flow and the verification pipeline
 - [Sessions](sessions.md): states, single use and retention
 - [Security model](security-model.md): trust boundaries, tokens, keys and encryption
+- [Technology choices](technology-choices.md): why TypeScript, and its trade-offs

@@ -189,6 +189,7 @@ const sidebars: SidebarsConfig = {
         'concepts/sessions',
         'concepts/event-register',
         'concepts/security-model',
+        'concepts/technology-choices',
       ],
     },
     {
