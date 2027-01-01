@@ -17,50 +17,52 @@ packageExtensions:
     peerDependencies:
       rxjs: '~7.8.2'
 
+# Install scripts that may run. Every package with a script needs an entry, or the
+# install fails. Set false when the package works without it: these three only
+# report analytics (scarf), print a banner (core-js) or a version hint (protobufjs).
 allowBuilds:
-  '@compodoc/compodoc': true
   '@nestjs/core': true
   '@parcel/watcher': true
-  '@scarf/scarf': true
+  '@scarf/scarf': false
   '@swc/core': true
   bcrypt: true
   better-sqlite3: true
   cbor-extract: true
-  core-js: true
+  core-js: false
   cpu-features: true
   esbuild: true
   lmdb: true
   msgpackr-extract: true
   pkcs11js: true
-  protobufjs: true
+  protobufjs: false
   sharp: true
-  sqlite3: true
   ssh2: true
 
 injectWorkspacePackages: true
 
-onlyBuiltDependencies:
-  - '@compodoc/compodoc'
-  - '@nestjs/core'
-  - '@parcel/watcher'
-  - '@scarf/scarf'
-  - '@swc/core'
-  - bcrypt
-  - cbor-extract
-  - cpu-features
-  - esbuild
-  - lmdb
-  - msgpackr-extract
-  - pkcs11js
-  - protobufjs
-  - sharp
-  - sqlite3
-  - ssh2
-
 syncInjectedDepsAfterScripts:
   - build
 
-minimumReleaseAge: 0
+# Do not install versions published less than 7 days ago, including transitive ones.
+# Malicious releases are usually found and removed within days. For an urgent
+# security fix, add the exact version to minimumReleaseAgeExclude and remove the
+# entry once the version is old enough.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  # Security fix from #2132. Remove both after 2027-01-05.
+  - minimatch@11.0.31
+  - '@isaacs/nonrecursive-glob-match@1.1.14'
+
+# Refuse a version with weaker publishing evidence (trusted publisher, provenance)
+# than earlier releases of the package, a common sign of a stolen npm token.
+trustPolicy: no-downgrade
+trustPolicyExclude:
+  # Published in 2024 by the package's only maintainer without the provenance that
+  # 3.6.0 to 4.0.1 had; 5.0.0 and later have it again. Only used by @nestjs/cli.
+  - chokidar@4.0.3
+  # Release of the 7.x line published by hand by a webpack maintainer, while 8.x
+  # uses trusted publishing. Only used by the Docusaurus dev server.
+  - webpack-dev-middleware@7.4.6
 
 overrides:
   # Security fixes for transitive build/documentation dependencies. Restrict each

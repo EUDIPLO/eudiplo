@@ -1,5 +1,10 @@
 name: Dependabot Auto-Approve
 
+# Approves and auto-merges only the npm-dev group of .github/dependabot.yml:
+# minor and patch updates of types, linters and test tools. Everything else (runtime
+# dependencies, majors, security updates, actions and images) waits for a
+# maintainer, because CI does not detect a compromised release.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -9,7 +14,8 @@ permissions: {}
 jobs:
   auto-approve:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    # A re-run keeps github.actor, so check who triggered this run as well.
+    if: github.actor == 'dependabot[bot]' && github.triggering_actor == 'dependabot[bot]'
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
@@ -17,17 +23,44 @@ jobs:
         with:
           github-token: '${{ secrets.AUTO_MERGE_TOKEN }}'
 
-      # Auto-approve all Dependabot updates to reduce friction
-      # CI (including e2e tests) must still pass before merge
-      - name: Auto-approve Dependabot updates
-        run: gh pr review --approve "$PR_URL"
+      # The group name alone is not enough: check every listed update too. The
+      # metadata action verifies only the first commit, so the PR must have exactly
+      # one, and it must still be the commit this run was started for.
+      - name: Check that the update may merge without a review
+        id: policy
         env:
+          GROUP: ${{ steps.metadata.outputs.dependency-group }}
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
+        run: |
+          eligible=false
+          commits="$(gh pr view "$PR_URL" --json commits --jq '[.commits[].oid] | join(" ")')"
+          if [ "$GROUP" = "npm-dev" ] && [ "$commits" = "$HEAD_SHA" ] && jq -e '
+            length > 0 and all(.[];
+              .dependencyType == "direct:development" and
+              (.updateType == "version-update:semver-minor" or
+               .updateType == "version-update:semver-patch"))
+          ' <<< "$UPDATES" > /dev/null; then
+            eligible=true
+          fi
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+          echo "Group '$GROUP', merge without review: $eligible" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Approve the update
+        if: steps.policy.outputs.eligible == 'true'
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
 
-      # Auto-merge all Dependabot PRs after CI passes
-      - name: Enable auto-merge for Dependabot updates
-        run: gh pr merge --auto --squash "$PR_URL"
+      # CI, including the E2E tests, must still pass before the merge.
+      - name: Enable auto-merge
+        if: steps.policy.outputs.eligible == 'true'
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
