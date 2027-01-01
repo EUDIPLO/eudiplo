@@ -1,4 +1,5 @@
-import { cborEncode, Sign1, SignatureAlgorithm } from "@owf/cose";
+import { p256, p384, p521 } from "@noble/curves/nist.js";
+import { cborEncode, KeyType, Sign1, SignatureAlgorithm } from "@owf/cose";
 import { CoseKey } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { exportJWK, generateKeyPair } from "jose";
@@ -136,12 +137,185 @@ describe("mdocContext COSE_Sign1", () => {
                     key: verificationKey,
                     signature,
                     toBeVerified,
+                    // The signed header decides, not what the caller passes.
+                    algorithm: SignatureAlgorithm[keyAlg],
                 }),
             ).rejects.toThrow(
                 `COSE_Sign1 alg ${coseAlg} (${headerAlg}) does not match`,
             );
         },
     );
+
+    describe.each([
+        ["ES256", p256],
+        ["ES384", p384],
+        ["ES512", p521],
+    ] as const)("checking an %s signature", (alg, curve) => {
+        const size = curve.Point.Fn.BYTES;
+
+        /** A valid signature with everything needed to check it. */
+        async function signed() {
+            const { privateKey, verificationKey } = await keysFor(alg);
+            return {
+                key: verificationKey,
+                ...(await signedSigStructure(
+                    alg,
+                    privateKey,
+                    new Map([[1, SignatureAlgorithm[alg]]]),
+                )),
+            };
+        }
+
+        it("accepts a low and a high s", async () => {
+            const input = await signed();
+            const { Fn } = curve.Point;
+            const s = Fn.fromBytes(input.signature.slice(size));
+            const negated = new Uint8Array(input.signature);
+            negated.set(Fn.toBytes(Fn.neg(s)), size);
+
+            // Of s and n - s, one is the high and one the low value.
+            for (const signature of [input.signature, negated]) {
+                await expect(
+                    mdocContext.cose.sign1.verify({ ...input, signature }),
+                ).resolves.toBe(true);
+            }
+        });
+
+        it("checks bytes that are a view of a larger buffer", async () => {
+            // CBOR decoding returns such views.
+            const input = await signed();
+            const view = (bytes: Uint8Array) => {
+                const larger = new Uint8Array(bytes.length + 8).fill(0xff);
+                larger.set(bytes, 4);
+                return larger.subarray(4, 4 + bytes.length);
+            };
+
+            await expect(
+                mdocContext.cose.sign1.verify({
+                    key: input.key,
+                    signature: view(input.signature),
+                    toBeVerified: view(input.toBeVerified),
+                }),
+            ).resolves.toBe(true);
+        });
+
+        it("rejects a changed payload", async () => {
+            const input = await signed();
+            const toBeVerified = new Uint8Array(input.toBeVerified);
+            // The payload is the last element of the Sig_structure.
+            toBeVerified[toBeVerified.length - 1] ^= 1;
+
+            await expect(
+                mdocContext.cose.sign1.verify({ ...input, toBeVerified }),
+            ).resolves.toBe(false);
+        });
+
+        it("rejects the signature of another key", async () => {
+            const input = await signed();
+            const { verificationKey: key } = await keysFor(alg);
+
+            await expect(
+                mdocContext.cose.sign1.verify({ ...input, key }),
+            ).resolves.toBe(false);
+        });
+
+        it.each([
+            ["an empty signature", () => new Uint8Array()],
+            ["a byte too few", (valid: Uint8Array) => valid.slice(0, -1)],
+            [
+                "a byte too many",
+                (valid: Uint8Array) => Uint8Array.from([...valid, 0]),
+            ],
+            [
+                "a DER signature",
+                (valid: Uint8Array) =>
+                    curve.Signature.fromBytes(valid).toBytes("der"),
+            ],
+            ["r and s of zero", () => new Uint8Array(2 * size)],
+        ])("rejects %s", async (_name, change) => {
+            const input = await signed();
+
+            await expect(
+                mdocContext.cose.sign1.verify({
+                    ...input,
+                    signature: change(input.signature),
+                }),
+            ).resolves.toBe(false);
+        });
+
+        it("rejects a key that is not a point on the curve", async () => {
+            const input = await signed();
+            const { x, y } = input.key;
+            const moved = Uint8Array.from(y!);
+            moved[moved.length - 1] ^= 1;
+            const key = CoseKey.create({
+                keyType: KeyType.Ec,
+                curve: input.key.curve,
+                x,
+                y: moved,
+            });
+
+            await expect(
+                mdocContext.cose.sign1.verify({ ...input, key }),
+            ).rejects.toThrow(/Invalid keyData/);
+        });
+
+        // Each of them holds the point that made the signature.
+        it.each([
+            [
+                "coordinates split at the wrong byte",
+                KeyType.Ec,
+                (point: Uint8Array) => [
+                    point.slice(1, size),
+                    point.slice(size),
+                ],
+            ],
+            [
+                "both coordinates in y",
+                KeyType.Ec,
+                (point: Uint8Array) => [new Uint8Array(), point.slice(1)],
+            ],
+            [
+                "the hybrid encoding in the x of an OKP key",
+                KeyType.Okp,
+                (point: Uint8Array) => [
+                    Uint8Array.from([
+                        0x06 | (point[point.length - 1] & 1),
+                        ...point.slice(1),
+                    ]),
+                ],
+            ],
+            [
+                "the compressed encoding in the x of an OKP key",
+                KeyType.Okp,
+                (point: Uint8Array) => [
+                    curve.Point.fromBytes(point).toBytes(true),
+                ],
+            ],
+        ])("rejects a key with %s", async (_name, keyType, encode) => {
+            const input = await signed();
+            const [x, y] = encode(input.key.publicKey);
+            const key = CoseKey.create({
+                keyType,
+                curve: input.key.curve,
+                x,
+                y,
+            });
+
+            await expect(
+                mdocContext.cose.sign1.verify({ ...input, key }),
+            ).rejects.toThrow(/not an EC2 key with/);
+        });
+
+        it("checks the bytes as they are at the call", async () => {
+            const input = await signed();
+            const result = mdocContext.cose.sign1.verify(input);
+            input.signature.fill(0);
+            input.toBeVerified.fill(0);
+
+            await expect(result).resolves.toBe(true);
+        });
+    });
 
     it("verifies a COSE_Sign1 with a fully-specified alg", async () => {
         // @owf/cose accepts -9, -51 and -52 since 0.8, and EUDIPLO's check
