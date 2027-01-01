@@ -73,9 +73,10 @@ A job with `id-token: write` can request an npm token, and so can every build to
 | *Build npm Packages* (both workflows) | no | `pnpm install` for the two packages, the build and `npm pack` (`scripts/pack-npm-packages.sh`) |
 | *Publish npm Pre-release*, *Publish npm Packages* | yes | `npm publish` of the packed tarballs, with the npm that comes with Node.js (`scripts/publish-npm-packages.sh`) |
 | *Attest CLI Binaries* (`release.yml`) | yes, but outside the `release` environment, so npm issues no token | checksums and the attestation of the CLI archives |
+| *Prepare versioned release* (`release.yml`) | no, but `contents: write` before the approval, because semantic-release tests push access even in a dry run | the semantic-release dry run, installed without install scripts |
 | *Publish GitHub Release* (`release.yml`) | no | semantic-release, installed without install scripts |
 
-Do not add a dependency install, a build or a cache to a job with `id-token: write`. The publish jobs download the tarballs by artifact ID and refuse a `publishConfig` other than `{"access": "public"}`, because npm applies it as its own configuration, and a package name or version the run may not publish: the released version for `latest`, `X.Y.Z-main.<short sha>` with the SHA of the commit for `main`.
+Do not add a dependency install, a build or a cache to a job with `id-token: write`. The two semantic-release jobs can write to the repository, so they install only the root tools, without install scripts and without a cache. The publish jobs download the tarballs by artifact ID and refuse a `publishConfig` other than `{"access": "public"}`, because npm applies it as its own configuration, and a package name or version the run may not publish: the released version for `latest`, `X.Y.Z-main.<short sha>` with the SHA of the commit for `main`.
 
 To check what would be published, pack locally and run the checks of the publish job without publishing. CI does the same for every pull request. The script changes the version in both `package.json` files, so restore them afterwards:
 
