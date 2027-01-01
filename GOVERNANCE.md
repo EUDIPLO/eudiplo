@@ -52,7 +52,7 @@ A Maintainer is removed by majority approval of the other Maintainers (charter s
 
 - A pull request needs approval from someone other than its author: a Maintainer, or a Committer who owns the touched area in [CODEOWNERS](CODEOWNERS).
 - While the repository has only one active Maintainer and no Committer for the touched area, that Maintainer may merge their own pull requests once CI passes.
-- Dependabot updates are approved and merged automatically once CI passes (`.github/workflows/dependabot-auto-merge.yml`).
+- Dependabot's minor and patch updates of types, linters and test tools (group `npm-dev`) are approved and merged automatically once CI passes (`.github/workflows/dependabot-auto-merge.yml`). Every other Dependabot update, including security updates, needs a Maintainer's review.
 - Only Maintainers start releases (the `Versioned Release` workflow, see [releases](apps/docs/docs/contributing/releases.md)).
 - Required CI checks, the DCO check and the merge queue apply to everyone.
 

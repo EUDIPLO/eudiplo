@@ -145,12 +145,21 @@ The landing page at eudiplo.com lives in its own repository, [EUDIPLO/website](h
 
 Add a dependency to the package that uses it (`pnpm --filter @eudiplo/backend add <name>`). The root `package.json` only holds tooling shared by several packages.
 
+`pnpm-workspace.yaml` protects every install, including `--frozen-lockfile`, against compromised npm releases:
+
+- `minimumReleaseAge` rejects versions published less than 7 days ago. For an urgent security fix, add the exact version to `minimumReleaseAgeExclude` and remove the entry once the version is old enough. In a terminal, pnpm offers to add the entry for you; decline unless it is such a fix.
+- `trustPolicy: no-downgrade` rejects a version with weaker publishing evidence than earlier releases of the package. Find out why before you add the exact version to `trustPolicyExclude`, and note the reason next to it.
+- `allowBuilds` lists the packages whose install scripts may run. Set a new package to `false` if it works without its script.
+
+Only minor and patch updates in Dependabot's `npm-dev` group (types, linters and test tools, listed in `.github/dependabot.yml`) merge without a review. Do not add a tool there that builds or publishes a release. For every other update, read the changes of security-relevant packages before you approve.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
 | Backend exits with a configuration validation error | A required variable is missing in `apps/backend/.env`; the message names it. |
 | `Cannot find module '@eudiplo/config-format'` or `@eudiplo/sdk-core` | Build the shared packages ([step 2](#2-build-the-shared-packages)). |
+| pnpm fails with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`, `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, `ERR_PNPM_TRUST_DOWNGRADE` or `ERR_PNPM_LOCKFILE_RESOLUTION_VERIFICATION` | A version is too new or has weaker publishing evidence, see [`pnpm-workspace.yaml`](#repository-layout). |
 | Webhook or attribute provider on `localhost` is rejected | Set both `OUTBOUND_URL_ALLOW_*` flags. |
 | The **Build Backend** job or `pnpm sdk:check` reports a stale SDK | Start the backend of your branch, run `pnpm gen:sdk` and commit `packages/eudiplo-sdk-core/src/api`. |
 | `pnpm gen:sdk` fails to fetch the spec | Start the backend first; the generator reads `http://localhost:3000/api/docs-json`. |

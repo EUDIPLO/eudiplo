@@ -27,12 +27,39 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
 
-    # One PR per ecosystem: everything npm lands in a single security PR
-    # and a single version PR.
+    # One security PR and two version PRs. A dependency joins the first group
+    # that matches. dependabot-auto-merge.yml merges only npm-dev without a
+    # review, so list only types, linters and test tools there. Keep out whatever
+    # builds or publishes a release (esbuild, tsup, typescript, semantic-release):
+    # it runs in jobs that can publish to npm. The same goes for tools that bring
+    # install scripts along (testcontainers, through ssh2).
     groups:
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
+      npm-dev:
+        applies-to: version-updates
+        dependency-type: development
+        update-types: ["minor", "patch"]
+        patterns:
+          - "@types/*"
+          - "@biomejs/biome"
+          - "@eslint/js"
+          - "eslint"
+          - "eslint-*"
+          - "typescript-eslint"
+          - "prettier"
+          - "markdownlint-cli"
+          - "knip"
+          - "vitest"
+          - "@vitest/*"
+          - "fast-check"
+          - "@fast-check/vitest"
+          - "@playwright/test"
+          - "supertest"
+          - "nock"
+          - "jsdom"
+          - "monocart-coverage-reports"
       npm-version:
         applies-to: version-updates
         patterns: ["*"]
