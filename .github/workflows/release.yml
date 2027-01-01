@@ -91,9 +91,7 @@ jobs:
         id: version_check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Only the commit analyzer and the release notes generator: the npm
-          # plugin would verify publishing rights, and npm grants them only
-          # to jobs in the `release` environment (publish-release).
+          # Only the commit analyzer and the release notes generator.
           EUDIPLO_RELEASE_VERSION_ONLY: 'true'
         run: |
           echo "Running semantic-release dry-run to detect version bump..."
@@ -175,6 +173,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
+    outputs:
+      linux-x64: ${{ steps.artifact.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.artifact.outputs.linux-arm64 }}
+      macos-arm64: ${{ steps.artifact.outputs.macos-arm64 }}
+      windows-x64: ${{ steps.artifact.outputs.windows-x64 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,6 +235,7 @@ jobs:
           fi
 
       - name: Upload packaged CLI artifact
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-${{ matrix.target }}
@@ -239,37 +243,81 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Only Maintainers start releases (GOVERNANCE.md). Anyone with write access
-  # can dispatch this workflow, so this job waits until a reviewer of the
-  # `release` environment (the eudiplo-maintainers team) approves it, and only
-  # main may use that environment. npm's trusted publisher for this file
-  # requires the environment, so a branch copy of this file cannot publish to
-  # npm. The release tag and the GHCR release tags still use GITHUB_TOKEN,
-  # which is not bound to the environment; see
-  # apps/docs/docs/contributing/releases.md#release-credentials.
-  publish-release:
-    name: Publish GitHub Release
-    needs: [prepare-release, build-cli-release]
+      # Each target sets only its own output of this job.
+      - name: Record the artifact ID
+        id: artifact
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          TARGET: ${{ matrix.target }}
+        run: echo "${TARGET}=${ARTIFACT_ID}" >> "$GITHUB_OUTPUT"
+
+  # Builds the npm packages without the right to publish them; publish-npm
+  # publishes these tarballs.
+  build-npm-packages:
+    name: Build npm Packages
+    needs: prepare-release
     if: needs.prepare-release.outputs.has_release == 'true'
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      contents: write
-      packages: write
-      pull-requests: write
-      actions: read
-      id-token: write
-      attestations: write
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        name: Install pnpm
+        with:
+          run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter "@eudiplo/sdk-core..." --filter "@eudiplo/cli..."
+
+      - name: Build and pack
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.next_version }}
+        run: scripts/pack-npm-packages.sh "$VERSION" npm-packages
+
+      - name: Upload npm packages
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: npm-packages/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+
+  # Attesting needs `id-token: write`, which semantic-release must not have, so
+  # it has its own job. Outside the `release` environment npm gives this job no
+  # token.
+  attest-release:
+    name: Attest CLI Binaries
+    needs: [prepare-release, build-cli-release]
+    if: needs.prepare-release.outputs.has_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      # By ID, not by name: every job of a run can replace an artifact under
+      # its name, but not the one this ID stands for.
       - name: Download packaged CLI artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: cli-*
+          artifact-ids: >-
+            ${{ needs.build-cli-release.outputs.linux-x64 }},${{ needs.build-cli-release.outputs.linux-arm64 }},${{ needs.build-cli-release.outputs.macos-arm64 }},${{ needs.build-cli-release.outputs.windows-x64 }}
           path: release
           merge-multiple: true
 
@@ -282,50 +330,12 @@ jobs:
           echo "Generated checksums:"
           cat release/SHA256SUMS.txt
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        name: Install pnpm
-        with:
-          run_install: false
-
-      - name: Install Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: 'pnpm'
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build config format
-        run: pnpm --filter @eudiplo/config-format build
-
-      - name: Set release version
-        id: release_version
-        run: |
-          echo "version=${{ needs.prepare-release.outputs.next_version }}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify immutable Docker source images
-        run: |
-          docker buildx imagetools inspect "ghcr.io/eudiplo/eudiplo:sha-${GITHUB_SHA}"
-          docker buildx imagetools inspect "ghcr.io/eudiplo/eudiplo-client:sha-${GITHUB_SHA}"
-
       - name: Verify release assets
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.next_version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.prepare-release.outputs.next_version }}"
-
           test -s "release/eudiplo-v${VERSION}-linux-x64.tar.gz"
           test -s "release/eudiplo-v${VERSION}-linux-arm64.tar.gz"
           test -s "release/eudiplo-v${VERSION}-macos-arm64.tar.gz"
@@ -346,12 +356,80 @@ jobs:
           test -s "$ATTESTATION_BUNDLE"
           cp "$ATTESTATION_BUNDLE" release/provenance.sigstore.json
 
+      - name: Upload release assets
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # Only Maintainers start releases (GOVERNANCE.md). Anyone with write access
+  # can dispatch this workflow, so this job waits until a reviewer of the
+  # `release` environment (the eudiplo-maintainers team) approves it, and only
+  # main may use that environment. The release tag and the GHCR release tags
+  # still use GITHUB_TOKEN, which is not bound to the environment; see
+  # apps/docs/docs/contributing/releases.md#release-credentials.
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare-release, build-npm-packages, attest-release]
+    if: needs.prepare-release.outputs.has_release == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.attest-release.outputs.artifact_id }}
+          path: release
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        name: Install pnpm
+        with:
+          run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache: jobs that run install scripts can write it.
+          package-manager-cache: false
+
+      # Only semantic-release and the other root tools, without install scripts.
+      - name: Install release tooling
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter eudiplo-workspace
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify immutable Docker source images
+        run: |
+          docker buildx imagetools inspect "ghcr.io/eudiplo/eudiplo:sha-${GITHUB_SHA}"
+          docker buildx imagetools inspect "ghcr.io/eudiplo/eudiplo-client:sha-${GITHUB_SHA}"
+
       - name: Run semantic-release
         id: semantic_release
         env:
-          EUDIPLO_RELEASE_VERSION: ${{ needs.prepare-release.outputs.next_version }}
+          NEXT_VERSION: ${{ needs.prepare-release.outputs.next_version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_CONFIG_PROVENANCE: true
           DOCKER_REGISTRY_USER: ${{ github.actor }}
           DOCKER_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
           DOCKER_SOURCE_SHA: ${{ github.sha }}
@@ -359,7 +437,6 @@ jobs:
           echo "Running semantic-release with release assets ready..."
           npx semantic-release
 
-          NEXT_VERSION="${{ needs.prepare-release.outputs.next_version }}"
           EXPECTED_TAG="v${NEXT_VERSION}"
           if ! git ls-remote --exit-code --tags origin "refs/tags/${EXPECTED_TAG}" >/dev/null; then
             echo "semantic-release did not publish the expected tag ${EXPECTED_TAG}"
@@ -369,6 +446,85 @@ jobs:
           echo "new_release=true" >> "$GITHUB_OUTPUT"
           echo "version=${EXPECTED_TAG}" >> "$GITHUB_OUTPUT"
 
+  # Publishes the tarballs of build-npm-packages. npm's trusted publisher for
+  # this file requires the `release` environment, so a branch copy of this file
+  # cannot publish to npm. This is the only job that can get an npm token for a
+  # release, so it installs no dependencies and builds nothing.
+  #
+  # It starts together with publish-release, so that one approval of the
+  # environment covers both, and then waits for the GitHub release. If it fails
+  # after that, run the failed job again.
+  publish-npm:
+    name: Publish npm Packages
+    needs: [prepare-release, build-npm-packages, attest-release]
+    if: needs.prepare-release.outputs.has_release == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Wait for the GitHub release
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TAG: v${{ needs.prepare-release.outputs.next_version }}
+        with:
+          retries: 3
+          script: |
+            // publish-release takes about 10 minutes; poll every 15 s for up to 45 minutes.
+            const { owner, repo } = context.repo;
+            const tag = process.env.TAG;
+            for (let attempt = 0; attempt < 180; attempt += 1) {
+              try {
+                const release = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+                core.info(`Found ${release.data.html_url}`);
+                return;
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                owner,
+                repo,
+                run_id: context.runId,
+                attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT),
+              });
+              const job = jobs.find(({ name }) => name === 'Publish GitHub Release');
+              if (job?.conclusion && job.conclusion !== 'success') {
+                core.setFailed(`Publish GitHub Release did not succeed: ${job.conclusion}`);
+                return;
+              }
+
+              await new Promise((resolve) => setTimeout(resolve, 15000));
+            }
+
+            core.setFailed(`Timed out after 45 minutes waiting for the release ${tag}.`);
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+          registry-url: 'https://registry.npmjs.org'
+
+      # By ID, as in attest-release.
+      - name: Download npm packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-npm-packages.outputs.artifact_id }}
+          path: npm-packages
+
+      - name: Publish to npm with latest tag
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.next_version }}
+        run: scripts/publish-npm-packages.sh npm-packages latest "${VERSION//./[.]}"
+
   # Production deploy of the website and documentation: after a published
   # release, or for deploy_site_only. prepare-release only lets the latter pass
   # when no release is pending, so main differs from the latest release only by
@@ -376,11 +532,11 @@ jobs:
   # matches the released code.
   deploy-site:
     name: Deploy Website & Documentation
-    needs: [prepare-release, publish-release]
+    needs: [prepare-release, publish-release, publish-npm]
     if: >-
       !cancelled() &&
       needs.prepare-release.result == 'success' &&
-      (needs.publish-release.result == 'success' || inputs.deploy_site_only)
+      ((needs.publish-release.result == 'success' && needs.publish-npm.result == 'success') || inputs.deploy_site_only)
     permissions:
       contents: read
       packages: write

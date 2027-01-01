@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Syncs the SDK version with the main EUDIPLO release version.
- * Called by semantic-release during the prepare phase.
+ * Called by scripts/pack-npm-packages.sh.
  *
  * Usage: node scripts/sync-sdk-version.js <version>
  */

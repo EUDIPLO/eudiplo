@@ -7,9 +7,10 @@ name: npm Pre-release
 # This is a separate file because npm binds a trusted publisher to a workflow
 # file and, optionally, an environment. With its own file, the trusted
 # publisher of release.yml can require the `release` environment (Maintainer
-# approval) without breaking these pre-releases. This job runs in the
+# approval) without breaking these pre-releases. The publish job runs in the
 # `npm-prerelease` environment, which only main may use, so a branch copy of
-# this file cannot obtain an npm token either. See
+# this file cannot obtain an npm token either. It installs no dependencies: the
+# packages are built in a job that cannot request an npm token. See
 # apps/docs/docs/contributing/releases.md#release-credentials.
 
 on:
@@ -25,13 +26,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  npm-prerelease:
-    name: Publish npm Pre-release
+  build:
+    name: Build npm Packages
     runs-on: ubuntu-latest
-    environment: npm-prerelease
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Wait for successful CI
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -69,6 +70,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
@@ -80,46 +82,58 @@ jobs:
         with:
           node-version: 26
           cache: 'pnpm'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --filter "@eudiplo/sdk-core..." --filter "@eudiplo/cli..."
 
-      - name: Build SDK
-        run: pnpm --filter @eudiplo/sdk-core build
-
-      - name: Build config format
-        run: pnpm --filter @eudiplo/config-format build
-
-      - name: Build CLI
-        run: pnpm --filter @eudiplo/cli build
-
-      - name: Set pre-release version
-        working-directory: packages/eudiplo-sdk-core
+      - name: Build and pack
         env:
           SOURCE_SHA: ${{ github.sha }}
         run: |
           # Same version string as the main Docker images (e.g. 5.1.0-main.abc1234).
-          PRE_VERSION=$(../../scripts/ci-version.sh "$SOURCE_SHA")
-          echo "Publishing version: ${PRE_VERSION}"
-          npm version "${PRE_VERSION}" --no-git-tag-version
-          node ../../apps/cli/scripts/sync-cli-version.cjs "${PRE_VERSION}"
+          PRE_VERSION=$(scripts/ci-version.sh "$SOURCE_SHA")
+          echo "Packing version: ${PRE_VERSION}"
+          scripts/pack-npm-packages.sh "$PRE_VERSION" npm-packages
+
+      - name: Upload npm packages
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: npm-packages/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  npm-prerelease:
+    name: Publish npm Pre-release
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm-prerelease
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+          registry-url: 'https://registry.npmjs.org'
+
+      # By ID, not by name: every job of a run can replace an artifact under
+      # its name, but not the one this ID stands for.
+      - name: Download npm packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: npm-packages
 
       # This job needs no Maintainer approval, so it publishes only versions
       # that cannot be mistaken for a release.
-      - name: Check pre-release versions
-        run: |
-          for package in packages/eudiplo-sdk-core apps/cli; do
-            VERSION=$(node -p "require('./${package}/package.json').version")
-            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-main\.[0-9a-f]+$ ]]; then
-              echo "${package} has version ${VERSION}, expected <release>-main.<short sha>"
-              exit 1
-            fi
-          done
-
-      - name: Publish SDK to npm with main tag
-        working-directory: packages/eudiplo-sdk-core
-        run: npm publish --tag main --access public --provenance
-
-      - name: Publish CLI to npm with main tag
-        run: node apps/cli/scripts/publish-cli.cjs main
+      - name: Publish to npm with main tag
+        run: scripts/publish-npm-packages.sh npm-packages main "[0-9]+\.[0-9]+\.[0-9]+-main\.${GITHUB_SHA:0:7}"

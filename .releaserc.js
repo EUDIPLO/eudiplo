@@ -1,7 +1,10 @@
 // EUDIPLO_RELEASE_VERSION_ONLY=true keeps only the plugins that determine the
 // next version and its notes. The version check of Versioned Release
-// (prepare-release) sets it: the other plugins verify publishing rights in
-// verifyConditions, and npm grants them only in the `release` environment.
+// (prepare-release) sets it, because that job must not publish anything.
+//
+// The npm packages are not published here: semantic-release and its plugins run
+// without the right to request an npm token. The jobs build-npm-packages and
+// publish-npm of release.yml build and publish them.
 const VERSION_ONLY_PLUGINS = new Set([
     '@semantic-release/commit-analyzer',
     '@semantic-release/release-notes-generator',
@@ -38,17 +41,7 @@ const plugins = [
     [
         '@semantic-release/exec',
         {
-            prepareCmd: 'node scripts/sync-sdk-version.js ${nextRelease.version} && node apps/cli/scripts/sync-cli-version.cjs ${nextRelease.version}',
             publishCmd: 'chmod +x scripts/release-docker.sh && DOCKER_RELEASE_VERSION=${nextRelease.version} ./scripts/release-docker.sh',
-        },
-    ],
-    ['@semantic-release/npm', {
-        pkgRoot: 'packages/eudiplo-sdk-core',
-    }],
-    [
-        '@semantic-release/exec',
-        {
-            publishCmd: 'node apps/cli/scripts/publish-cli.cjs latest',
         },
     ],
     ['@semantic-release/github', {

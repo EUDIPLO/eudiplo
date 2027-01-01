@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Syncs the CLI version with the main EUDIPLO release version.
- * Called by semantic-release during the prepare phase.
+ * Called by scripts/pack-npm-packages.sh and the standalone CLI build of release.yml.
  *
  * Usage: node apps/cli/scripts/sync-cli-version.cjs <version>
  */
