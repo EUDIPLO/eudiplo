@@ -272,6 +272,31 @@ describe("Presentation - Webhook Integration", () => {
         expect(nock.isDone()).toBe(true);
     });
 
+    test("an unusable redirectUri of the webhook does not fail the accepted presentation", async () => {
+        const webhookUrl = "http://localhost:8787";
+        const scope = nock(webhookUrl)
+            .post("/unusable-redirect")
+            .reply(200, { redirectUri: "javascript:alert(1)" });
+
+        const { res, submitRes } = await submitPresentation({
+            requestId: "pid-no-hook",
+            credentialId: "pid",
+            webhookUrl: `${webhookUrl}/unusable-redirect`,
+            privateKey: privateIssuerKey,
+            issuerCert,
+        });
+
+        expect(submitRes.response.status).toBe(200);
+        expect(await submitRes.response.json()).toEqual({});
+        expect(scope.isDone()).toBe(true);
+        const session = await request(app.getHttpServer())
+            .get(`/session/${res.body.session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.status).toBe("completed");
+    });
+
     test("webhook with raw token pass-through", async () => {
         // Wir erwarten, dass der Webhook-Body jetzt das Feld 'rawToken' enthält
         nock("http://localhost:8787")

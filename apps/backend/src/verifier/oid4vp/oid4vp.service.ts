@@ -70,6 +70,7 @@ import { TransactionDataBindingError } from "../presentations/domain/transaction
 import { uncheckableTransactionData } from "../presentations/domain/transaction-data-references.js";
 import { IncompletePresentationException } from "../presentations/exceptions/incomplete-presentation.exception.js";
 import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
+import { presentationRedirectAnswer } from "../presentations/presentation-redirect-answer.js";
 import { TrustedAuthoritiesService } from "../presentations/trusted-authorities.service.js";
 import { PresentationAlreadyConsumed } from "./application/complete-presentation-response.js";
 import { FailPresentationResponse } from "./application/fail-presentation-response.js";
@@ -786,14 +787,12 @@ export class Oid4vpService {
             return {};
         }
 
-        const processedRedirectUri = decodeURIComponent(redirectUri).replaceAll(
-            "{sessionId}",
-            session.id,
-        );
-        const separator = processedRedirectUri.includes("?") ? "&" : "?";
-        return {
-            redirect_uri: `${processedRedirectUri}${separator}error=${encodeURIComponent(walletError.error)}${walletError.error_description ? `&error_description=${encodeURIComponent(walletError.error_description)}` : ""}`,
-        };
+        return presentationRedirectAnswer(this.logger, session, redirectUri, {
+            error: walletError.error,
+            ...(walletError.error_description
+                ? { error_description: walletError.error_description }
+                : {}),
+        });
     }
 
     /**
@@ -1006,21 +1005,21 @@ export class Oid4vpService {
                 webhookSent: !!webhook && !processed.publicationFailed,
             });
 
-            //check if a redirect URI is defined and return it to the caller. If so, sendResponse is ignored
+            // A session with a redirect URI answers with the redirect and
+            // ignores sendResponse, also when the URI cannot be used and is
+            // left out: the credentials are then not handed to the caller
+            // instead.
             if (session.redirectUri) {
-                //TODO: not clear with the brackets are encoded
-                // Replace {sessionId} placeholder with actual session ID
-                const processedRedirectUri = decodeURIComponent(
-                    session.redirectUri,
-                ).replaceAll("{sessionId}", session.id);
                 // Per OID4VP spec Section 13.3: include response_code in redirect_uri
                 // so the frontend can use it to confirm the session completed legitimately.
-                const separator = processedRedirectUri.includes("?")
-                    ? "&"
-                    : "?";
-                return {
-                    redirect_uri: `${processedRedirectUri}${separator}response_code=${responseCode}`,
-                };
+                return presentationRedirectAnswer(
+                    this.logger,
+                    session,
+                    session.redirectUri,
+                    {
+                        response_code: responseCode,
+                    },
+                );
             }
 
             if (body.sendResponse) {
@@ -1106,17 +1105,17 @@ export class Oid4vpService {
             // return it with error parameter, while propagating HTTP 400.
             const redirectUri = failure.redirectUri || session.redirectUri;
             if (redirectUri) {
-                const processedRedirectUri = decodeURIComponent(
-                    redirectUri,
-                ).replaceAll("{sessionId}", session.id);
-
-                // Append error query parameter to redirect URI
-                const separator = processedRedirectUri.includes("?")
-                    ? "&"
-                    : "?";
-                throw new BadRequestException({
-                    redirect_uri: `${processedRedirectUri}${separator}error=invalid_request&error_description=${encodeURIComponent(errorMessage)}`,
-                });
+                throw new BadRequestException(
+                    presentationRedirectAnswer(
+                        this.logger,
+                        session,
+                        redirectUri,
+                        {
+                            error: "invalid_request",
+                            error_description: errorMessage,
+                        },
+                    ),
+                );
             }
 
             // Return empty response body (session status indicates failure)

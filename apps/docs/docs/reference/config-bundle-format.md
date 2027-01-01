@@ -180,7 +180,9 @@ refused it). 10.x cannot read v6 files.
 ([DCQL](../presentation/dcql.md#drop-claims-that-were-not-requested)). A v7
 file is a valid v8 file and is migrated unchanged; its results keep every
 presented claim. `eudiplo config upgrade` wraps a bare presentation file with
-the field as v8. 12.0 cannot read v8 files.
+the field as v8. 12.0 cannot read v8 files. EUDIPLO 12.1 also refuses a file of
+any version whose `redirectUri` is not an absolute URI or uses a scheme such as
+`javascript:` ([Fixes in 12.x](../upgrade/12.x-fixes.md#redirect-uris-of-presentations-are-checked-and-stay-encoded)).
 
 **IssuanceConfig v4** came with EUDIPLO 10.0. It adds the optional
 `walletAttestationStatusCheckMode` (`strict`, `best_effort` or `disabled`) to the
@@ -838,7 +840,7 @@ it contains `${VAR}`: nothing resolves it.
   (in an [outbound field](../operate/secret-references.md#outbound-fields),
   one of the tenant's own variables is refused),
   and `${VAR:default}` there is refused with `SECRET_FIELD_DEFAULT`. A placeholder inside a longer value is stored as text, with the plan
-  warning `PLACEHOLDER_STORED_AS_TEXT`: replace it with the value, or write
+  warning `PLACEHOLDER_STORED_AS_TEXT`, unless the field's own check refuses the text, as for a `redirectUri` of a presentation configuration that starts with a placeholder: replace it with the value, or write
   `$${` to say that you mean the text.
 - **Requests that create or update a resource**, such as
   `POST /api/issuer/webhook-endpoints`, are no files: they store the value as

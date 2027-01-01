@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SessionWebhookConfigSchema } from "../../../webhook/webhook.schema.js";
 import { TransactionDataSchema } from "../../presentations/schemas/presentation-config.schema.js";
+import { PresentationRedirectUriSchema } from "../../presentations/schemas/presentation-redirect-uri.schema.js";
 
 export const ResponseType = {
     URI: "uri",
@@ -29,12 +30,9 @@ export const PresentationRequestSchema = z
         webhook: SessionWebhookConfigSchema.optional().describe(
             "Inline webhook override; otherwise the configured webhook is used.",
         ),
-        redirectUri: z
-            .string()
-            .optional()
-            .describe(
-                "Redirect URI after completion; supports the {sessionId} placeholder.",
-            ),
+        redirectUri: PresentationRedirectUriSchema.optional().describe(
+            "Redirect URI after completion, overriding the presentation configuration: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.",
+        ),
         expected_origin: z
             .string()
             .optional()

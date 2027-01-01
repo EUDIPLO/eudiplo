@@ -59,7 +59,8 @@ export class PresentationRequest
     webhook?: SessionWebhookConfig;
 
     /**
-     * Optional redirect URI to which the user-agent should be redirected after the presentation is completed.
+     * Optional redirect URI to which the user-agent should be redirected after the presentation is completed:
+     * an absolute URI, also with an app scheme, but not javascript:, data:, vbscript:, file:, blob: or about:.
      * You can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.
      * @example "https://example.com/callback?session={sessionId}"
      */

@@ -127,6 +127,7 @@ import {
     isPresentationConfigReferenceKind,
     presentationConfigReferenceId,
 } from "../../verifier/presentations/domain/presentation-config-reference.js";
+import { presentationRedirectProblem } from "../../verifier/presentations/domain/presentation-redirect.js";
 import {
     SECRET_REFERENCES,
     type SecretReferences,
@@ -3314,7 +3315,14 @@ export class ConfigBundleService {
                     registration_cert: entity.registration_cert,
                     webhookEndpointId: entity.webhookEndpointId,
                     attached: entity.attached,
-                    redirectUri: entity.redirectUri,
+                    // Stored before it was checked, it may be a URI that an
+                    // import refuses and no presentation uses; the export
+                    // leaves it out.
+                    redirectUri:
+                        entity.redirectUri &&
+                        presentationRedirectProblem(entity.redirectUri)
+                            ? undefined
+                            : entity.redirectUri,
                     accessKeyChainId: entity.accessKeyChainId,
                     // An empty list restricts nothing, like no list.
                     allowedOrigins: entity.allowedOrigins?.length

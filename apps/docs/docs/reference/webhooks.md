@@ -214,6 +214,8 @@ Your webhook may answer with a JSON body containing `redirectUri`. EUDIPLO then 
 { "redirectUri": "https://shop.example.com/checkout/done?order=4711" }
 ```
 
+The URI follows the [same rules as the configured one](../presentation/receive-results.md#same-device-redirect) and may contain `{sessionId}`. With a URI that breaks them the presentation keeps its result, but the wallet gets no redirect at all, also not the configured one; EUDIPLO logs a warning, `The redirect is left out: ...`, and adds it to the [session log](../operate/logging.md#session-logs) if session logs are stored.
+
 Other response fields are ignored. Only an answer to the first attempt can change the redirect, and only while the wallet waits for it: a result that is retried later, or that waits behind earlier events of its endpoint, is delivered without changing the redirect ([Delivery](#delivery)).
 
 ## Notification webhook

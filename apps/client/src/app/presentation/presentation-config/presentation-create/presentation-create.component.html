@@ -328,15 +328,21 @@
                     >
                   </mat-form-field>
 
-                  <mat-form-field>
+                  <mat-form-field subscriptSizing="dynamic">
                     <mat-label>Redirect URI (optional)</mat-label>
                     <input
                       matInput
                       formControlName="redirectUri"
                       placeholder="https://example.com/callback?session={sessionId}"
                     />
+                    @if (form.controls['redirectUri'].hasError('redirectUri')) {
+                      <mat-error>{{
+                        form.controls['redirectUri'].getError('redirectUri')
+                      }}</mat-error>
+                    }
                     <mat-hint>
-                      User will be redirected here after completing the presentation. Use
+                      User will be redirected here after completing the presentation. A complete URI
+                      with its scheme, such as <code>https://</code> or the scheme of your app. Use
                       <code>{{ '{' }}sessionId{{ '}' }}</code> as placeholder for the session ID.
                     </mat-hint>
                   </mat-form-field>

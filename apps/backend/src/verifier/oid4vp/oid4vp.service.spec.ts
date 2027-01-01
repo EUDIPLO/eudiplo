@@ -210,6 +210,129 @@ describe("OID4VP concurrent response handling", () => {
     });
 });
 
+describe("OID4VP redirect after an accepted presentation", () => {
+    const webhook = {
+        url: "https://webhook.example/result",
+        auth: { type: "none" as const },
+    };
+
+    function createService(redirectUri: string | undefined, answer?: unknown) {
+        const session = {
+            id: "session",
+            tenantId: "tenant",
+            walletNonce: "expected",
+            requestId: "presentation",
+            consumed: false,
+            redirectUri,
+            parsedWebhook: answer === undefined ? undefined : webhook,
+            responseEncryptionPrivateJwk: { kty: "oct", k: "secret" },
+        };
+        const warn = vi.fn();
+        const fail = vi.fn();
+        const complete = vi.fn().mockResolvedValue({ result: "success" });
+        const service = Object.assign(
+            Object.create(Oid4vpService.prototype) as Oid4vpService,
+            {
+                resolveSessionByNonce: vi.fn().mockResolvedValue(session),
+                logger: { debug: vi.fn(), warn },
+                traceService: { getSpan: () => undefined },
+                encryptionService: {
+                    decryptJweWithPrivateJwk: vi.fn().mockResolvedValue({
+                        vp_token: { credential: ["vp"] },
+                        state: "expected",
+                    }),
+                },
+                parseAuthorizationResponse: new ParseAuthorizationResponse(),
+                settings: { logDecryptedResponse: false },
+                presentationConfigService: {
+                    getPresentationConfig: vi.fn().mockResolvedValue({}),
+                },
+                verifyPresentation: vi.fn().mockResolvedValue([]),
+                resolveWebhookFromEndpoint: vi
+                    .fn()
+                    .mockResolvedValue(undefined),
+                auditLogger: {
+                    logFlowStart: vi.fn(),
+                    logCredentialVerification: vi.fn(),
+                    logFlowComplete: vi.fn(),
+                    logFlowError: vi.fn(),
+                },
+                processVerifiedPresentation: new ProcessVerifiedPresentation(
+                    new ParseAuthorizationResponse(),
+                    { execute: complete },
+                    { publish: vi.fn().mockResolvedValue(answer) },
+                ),
+                failPresentationResponse: { execute: fail },
+            },
+        );
+        return { service, warn, fail, complete };
+    }
+
+    it("adds the response code before the fragment and keeps the query encoded", async () => {
+        const { service, warn } = createService(
+            "https://client.example/{sessionId}?next=%2Fcart%3Fa%3D1#step",
+        );
+
+        await expect(
+            service.getResponse({ response: "encrypted" }, "expected"),
+        ).resolves.toEqual({
+            redirect_uri: expect.stringMatching(
+                /^https:\/\/client\.example\/session\?next=%2Fcart%3Fa%3D1&response_code=[0-9a-f-]{36}#step$/,
+            ),
+        });
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["a stored URI", "/done", undefined],
+        [
+            "a webhook answer",
+            "https://client.example/done",
+            { redirectUri: "javascript:alert(1)" },
+        ],
+        [
+            "a webhook answer that is no string",
+            "https://client.example/done",
+            { redirectUri: 42 },
+        ],
+    ])(
+        "accepts the presentation without a redirect when %s is unusable",
+        async (_name, redirectUri, answer) => {
+            const { service, warn, fail, complete } = createService(
+                redirectUri,
+                answer,
+            );
+
+            await expect(
+                service.getResponse({ response: "encrypted" }, "expected"),
+            ).resolves.toEqual({});
+            expect(complete).toHaveBeenCalledOnce();
+            expect(fail).not.toHaveBeenCalled();
+            expect(warn).toHaveBeenCalledExactlyOnceWith(
+                { sessionId: "session", tenantId: "tenant" },
+                expect.stringMatching(
+                    /^The redirect is left out: redirectUri must /,
+                ),
+            );
+        },
+    );
+
+    it("does not answer with the credentials when the redirect is unusable and sendResponse is set", async () => {
+        const { service, complete } = createService("/done");
+        vi.mocked(service["verifyPresentation"]).mockResolvedValue([
+            { id: "pid", values: [{ given_name: "Erika" }] },
+        ] as never);
+
+        await expect(
+            service.getResponse(
+                { response: "encrypted", sendResponse: true },
+                "expected",
+            ),
+        ).resolves.toEqual({});
+        expect(complete).toHaveBeenCalledOnce();
+    });
+});
+
 describe("OID4VP decrypted response log", () => {
     it.each([
         ["is written with LOG_OID4VP_DECRYPTED_RESPONSE", true],
@@ -483,6 +606,17 @@ describe("OID4VP wallet error response handling", () => {
             redirect_uri:
                 "https://override.example/declined/session?a=1&error=access_denied",
         });
+    });
+
+    it("answers a declined presentation without an unusable redirect", async () => {
+        const { service, update } = createService({
+            redirectUri: "file:///done",
+        });
+
+        await expect(
+            service.getResponse({ error: "access_denied" }, "expected"),
+        ).resolves.toEqual({});
+        expect(update).toHaveBeenCalledOnce();
     });
 
     it("keeps the failed session and the 200 answer when webhook delivery fails", async () => {
@@ -794,6 +928,21 @@ describe("OID4VP verification failure reporting", () => {
         expect(error.getResponse()).toEqual({
             redirect_uri: `https://override.example/failed?error=invalid_request&error_description=${encodeURIComponent("Presentation validation failed: boom")}`,
         });
+    });
+
+    it("answers a failed verification with 400 and without an unusable redirect", async () => {
+        const { service, publish } = createService(
+            new Error("boom"),
+            "https://client.example/done",
+        );
+        publish.mockResolvedValue({ redirectUri: "/failed" });
+
+        const error = await service
+            .getResponse({ response: "encrypted" }, "expected")
+            .catch((error) => error);
+
+        expect(error.getStatus()).toBe(400);
+        expect(error.getResponse()).toEqual({});
     });
 
     it("keeps the failed session when the failure webhook cannot be delivered", async () => {

@@ -49548,7 +49548,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
             ]
           },
           "redirectUri": {
-            "description": "Optional redirect URI after presentation completion.",
+            "description": "Redirect URI after presentation completion: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.",
             "type": [
               "string",
               "null"

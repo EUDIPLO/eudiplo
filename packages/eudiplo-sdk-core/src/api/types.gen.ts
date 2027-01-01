@@ -4156,7 +4156,8 @@ export type PresentationConfig = {
      */
     attached?: Array<PresentationAttachment> | null;
     /**
-     * Redirect URI to which the user-agent should be redirected after the presentation is completed.
+     * Redirect URI to which the user-agent should be redirected after the presentation is completed:
+     * an absolute URI, also with an app scheme, but not javascript:, data:, vbscript:, file:, blob: or about:.
      * You can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.
      */
     redirectUri?: string | null;
@@ -4702,7 +4703,7 @@ export type PresentationConfigCreateDto = {
         credential_ids?: Array<string>;
     }> | null;
     /**
-     * Optional redirect URI after presentation completion.
+     * Redirect URI after presentation completion: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.
      */
     redirectUri?: string | null;
     /**
@@ -5048,7 +5049,7 @@ export type PresentationConfigUpdateDto = {
         credential_ids?: Array<string>;
     }> | null;
     /**
-     * Optional redirect URI after presentation completion.
+     * Redirect URI after presentation completion: absolute URI with any scheme except javascript, data, vbscript, file, blob and about. {sessionId} is replaced with the session ID; an empty string means no redirect.
      */
     redirectUri?: string | null;
     /**
@@ -8810,7 +8811,8 @@ export type PresentationRequest = {
      */
     requestId: string;
     /**
-     * Optional redirect URI to which the user-agent should be redirected after the presentation is completed.
+     * Optional redirect URI to which the user-agent should be redirected after the presentation is completed:
+     * an absolute URI, also with an app scheme, but not javascript:, data:, vbscript:, file:, blob: or about:.
      * You can use the `{sessionId}` placeholder in the URI, which will be replaced with the actual session ID.
      */
     redirectUri?: string;

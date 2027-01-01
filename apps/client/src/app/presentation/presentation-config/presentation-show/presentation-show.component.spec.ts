@@ -309,6 +309,37 @@ describe('PresentationShowComponent allowed origins', () => {
   });
 });
 
+describe('PresentationShowComponent redirect URI', () => {
+  async function render(redirectUri: string): Promise<string> {
+    await TestBed.configureTestingModule({
+      imports: [PresentationShowComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(PresentationShowComponent);
+    fixture.componentInstance.config = {
+      lifeTime: 300,
+      dcql_query: { credentials: [] },
+      redirectUri,
+    } as never;
+    fixture.detectChanges();
+    return (fixture.nativeElement as HTMLElement).textContent ?? '';
+  }
+
+  it('says that a stored redirect URI the backend no longer uses is left out', async () => {
+    const text = await render('/done');
+    expect(text).toContain('/done');
+    expect(text).toContain('The redirect URI of this config is not used.');
+    expect(text).toContain('(not used)');
+    expect(text).toContain('Not an absolute URI.');
+  });
+
+  it('shows a usable redirect URI without a warning', async () => {
+    const text = await render('myapp://done/{sessionId}');
+    expect(text).toContain('myapp://done/{sessionId}');
+    expect(text).not.toContain('not used');
+  });
+});
+
 describe('PresentationShowComponent registration certificate', () => {
   afterEach(() => {
     vi.restoreAllMocks();

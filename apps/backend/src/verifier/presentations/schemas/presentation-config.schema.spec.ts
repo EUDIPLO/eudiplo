@@ -18,6 +18,39 @@ const basePresentationConfig = {
 };
 
 describe("PresentationConfigCreateSchema", () => {
+    it.each([
+        "https://shop.example/done?session={sessionId}",
+        "com.example.shop://done",
+        "http://shop.example/done",
+        // The client sends an empty field as an empty string.
+        "",
+        null,
+        undefined,
+    ])("accepts the redirectUri %j", (redirectUri) => {
+        expect(
+            PresentationConfigCreateSchema.safeParse({
+                ...basePresentationConfig,
+                redirectUri,
+            }).success,
+        ).toBe(true);
+    });
+
+    it.each([
+        ["/done", "redirectUri must be an absolute URI"],
+        [
+            "javascript:alert(1)",
+            "redirectUri must not use the scheme javascript:",
+        ],
+    ])("rejects the redirectUri %j", (redirectUri, message) => {
+        const result = PresentationConfigCreateSchema.safeParse({
+            ...basePresentationConfig,
+            redirectUri,
+        });
+        expect(result.error?.issues).toEqual([
+            expect.objectContaining({ path: ["redirectUri"], message }),
+        ]);
+    });
+
     it("keeps the purpose and privacy policy with the registration certificate", () => {
         const withCert = (registration_cert: unknown) =>
             PresentationConfigCreateSchema.safeParse({

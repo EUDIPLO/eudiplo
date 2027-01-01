@@ -325,6 +325,84 @@ describe("ConfigDocumentValidationService", () => {
             ).toEqual([]);
         });
 
+        it("reports a redirectUri that cannot be used", () => {
+            const document = presentation([
+                { type: "etsi_tl", values: [{ trustListId: "pid-issuers" }] },
+            ]);
+            expect(
+                service.validate(
+                    {
+                        ...document,
+                        spec: {
+                            ...document.spec,
+                            redirectUri: "javascript:alert(1)",
+                        },
+                    },
+                    undefined,
+                ),
+            ).toEqual([
+                {
+                    severity: "error",
+                    code: "CURRENT_SCHEMA_VALIDATION_FAILED",
+                    path: "/spec/redirectUri",
+                    message: "redirectUri must not use the scheme javascript:",
+                    resource: { kind: "PresentationConfig", id: "pid" },
+                },
+            ]);
+        });
+
+        it.each([
+            [
+                "reports no schema issue for a redirectUri that is a placeholder and nothing else",
+                "${SHOP_URL}",
+                new Set(["/redirectUri"]),
+                [],
+            ],
+            [
+                "reports a redirectUri with a placeholder inside, which is stored as text",
+                "${SHOP_URL}/done",
+                new Set<string>(),
+                [
+                    expect.objectContaining({
+                        code: "CURRENT_SCHEMA_VALIDATION_FAILED",
+                        path: "/spec/redirectUri",
+                        message: "redirectUri must be an absolute URI",
+                    }),
+                ],
+            ],
+        ])("%s", (_name, redirectUri, wholePlaceholders, issues) => {
+            const document = presentation([
+                { type: "etsi_tl", values: [{ trustListId: "pid-issuers" }] },
+            ]);
+            expect(
+                service.validate(
+                    { ...document, spec: { ...document.spec, redirectUri } },
+                    wholePlaceholders,
+                ),
+            ).toEqual(issues);
+        });
+
+        it("reports no schema issue for a placeholder in a field of another type, at its JSON pointer only", () => {
+            const document = presentation([
+                { type: "etsi_tl", values: [{ trustListId: "pid-issuers" }] },
+            ]);
+            const withLifeTime = {
+                ...document,
+                spec: { ...document.spec, lifeTime: "${TTL}" },
+            };
+            expect(
+                service.validate(withLifeTime, new Set(["/lifeTime"])),
+            ).toEqual([]);
+            expect(
+                service.validate(withLifeTime, new Set(["/redirectUri"])),
+            ).toEqual([
+                expect.objectContaining({
+                    code: "CURRENT_SCHEMA_VALIDATION_FAILED",
+                    path: "/spec/lifeTime",
+                }),
+            ]);
+        });
+
         describe("transaction data", () => {
             const withTransactionData = (transaction_data: unknown) => {
                 const document = presentation([

@@ -79,6 +79,7 @@ import {
     verifyWithTrustListAlternatives,
 } from "../presentations/domain/verifier-trust-options.js";
 import { InvalidTrustedAuthoritiesError } from "../presentations/ports/trust-list-ref-resolver.js";
+import { presentationRedirectAnswer } from "../presentations/presentation-redirect-answer.js";
 import { TrustedAuthoritiesService } from "../presentations/trusted-authorities.service.js";
 import {
     buildDeviceRequestCbor,
@@ -805,13 +806,12 @@ export class Iso18013Service {
         });
 
         if (session.redirectUri) {
-            const processedUri = decodeURIComponent(
+            return presentationRedirectAnswer(
+                this.logger,
+                session,
                 session.redirectUri,
-            ).replaceAll("{sessionId}", session.id);
-            const sep = processedUri.includes("?") ? "&" : "?";
-            return {
-                redirect_uri: `${processedUri}${sep}response_code=${responseCode}`,
-            };
+                { response_code: responseCode },
+            );
         }
 
         return {};
