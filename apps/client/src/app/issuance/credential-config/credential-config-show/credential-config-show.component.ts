@@ -1,10 +1,8 @@
-import { Component, type OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, type OnInit, ChangeDetectionStrategy, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
-import { MatChipsModule } from '@angular/material/chips';
-import { MatDividerModule } from '@angular/material/divider';
-import { MatExpansionModule } from '@angular/material/expansion';
+import { MatAccordion, MatExpansionModule } from '@angular/material/expansion';
 import { MatIconModule } from '@angular/material/icon';
 import { MatListModule } from '@angular/material/list';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -20,7 +18,12 @@ import {
   mdocDefaultNamespace,
 } from '@eudiplo/sdk-core';
 import { CredentialConfigService } from '../credential-config.service';
-import { KEY_ATTESTATION_LEVELS } from '../credential-config.types';
+import {
+  IAE_ACTION_TYPES,
+  KEY_ATTESTATION_LEVELS,
+  REUSE_POLICY_METHODS,
+  SD_JWT_TRUST_FORMATS,
+} from '../credential-config.types';
 import { formatLifetime, formatTimeGranularity } from '../../../utils/duration';
 import { StatusListManagementService } from '../../../status-list-management/status-list-management.service';
 import { ConfigDocumentService } from '../../../config-portability/config-document.service';
@@ -44,9 +47,23 @@ interface ClaimFieldRow {
   disclosableLabel: 'Yes' | 'No' | 'N/A' | 'Not configured';
   mandatory: boolean | null;
   typeLabel: string | null;
+  /** The value format of a string claim, as the edit page names it. */
+  formatLabel?: string;
+  /** mDOC namespace the field, or its parent, names; the issuer resolves the others. */
+  namespace?: string;
   displayLabels: string[];
   /** JSON Schema keywords the field adds on top of its type; only fields define them. */
   constraints?: Record<string, unknown>;
+}
+
+/** The credential reuse policy wallets receive, in the words of the edit page. */
+interface ReusePolicySummary {
+  methods: string;
+  batchSize?: number;
+  reissueTriggerUnused?: number;
+  reissueTriggerLifetimeLeft?: number;
+  /** Options after the first, which only the full configuration shows. */
+  furtherOptions: number;
 }
 
 interface SchemaPathInfo {
@@ -64,8 +81,6 @@ interface SchemaPathInfo {
     MatButtonModule,
     MatTooltipModule,
     MatExpansionModule,
-    MatChipsModule,
-    MatDividerModule,
     MatListModule,
     MatTabsModule,
     MatProgressSpinnerModule,
@@ -102,6 +117,9 @@ export class CredentialConfigShowComponent implements OnInit {
   /** True while the configuration is disabled or enabled; the action waits for it. */
   togglingDisabled = false;
 
+  /** The claims of the Claims tab, for Expand all and Collapse all. */
+  @ViewChild(MatAccordion) private readonly claimsAccordion?: MatAccordion;
+
   constructor(
     private readonly credentialConfigService: CredentialConfigService,
     private readonly statusListService: StatusListManagementService,
@@ -137,6 +155,69 @@ export class CredentialConfigShowComponent implements OnInit {
         `user authentication ${label(required.user_authentication)}`,
     ].filter(Boolean);
     return levels.length ? `Required: ${levels.join('; ')}` : 'Required, no level constraints';
+  }
+
+  /** The key chain that signs the credentials, or that the tenant's default one does. */
+  get keyChainLabel(): string {
+    const keyChain = this.config?.keyChain;
+    if (!keyChain) return 'Default key chain';
+    const detail = keyChain.description || keyChain.usageType;
+    return detail ? `${keyChain.id} (${detail})` : keyChain.id;
+  }
+
+  /** How SD-JWT VCs name their issuer for trust; x5c unless the configuration says otherwise. */
+  get trustFormatLabel(): string {
+    const value = (this.config as { sdJwtTrustFormat?: string } | undefined)?.sdJwtTrustFormat;
+    const format = value || 'x5c';
+    return SD_JWT_TRUST_FORMATS.find((option) => option.value === format)?.label ?? format;
+  }
+
+  /** The proof types wallets may send; both when the configuration names none, as on the edit page. */
+  get proofTypesLabel(): string {
+    const configured = (this.config?.config as { proofTypesSupported?: unknown } | undefined)
+      ?.proofTypesSupported;
+    const types =
+      Array.isArray(configured) && configured.length > 0 ? configured : ['attestation', 'jwt'];
+    const labels = new Map([
+      ['jwt', 'JWT'],
+      ['attestation', 'Attestation'],
+    ]);
+    return types.map((type) => labels.get(String(type)) ?? String(type)).join(', ');
+  }
+
+  /** The first option of the published reuse policy, the one the edit page edits; null without a policy. */
+  get reusePolicy(): ReusePolicySummary | null {
+    const policy = (this.config?.config as { credentialReusePolicy?: any } | undefined)
+      ?.credentialReusePolicy;
+    if (!policy) return null;
+    const option = policy.options?.[0] ?? {};
+    const details: string[] = Array.isArray(option.details) ? option.details : [];
+    return {
+      methods:
+        details
+          .map((detail) => REUSE_POLICY_METHODS.find((m) => m.value === detail)?.label ?? detail)
+          .join(', ') || 'None named',
+      batchSize: option.batch_size,
+      reissueTriggerUnused: option.reissue_trigger_unused,
+      reissueTriggerLifetimeLeft: option.reissue_trigger_lifetime_left,
+      furtherOptions: Math.max((policy.options?.length ?? 0) - 1, 0),
+    };
+  }
+
+  /** The steps a person completes before issuance, in order. */
+  get iaeActions(): any[] {
+    return this.config?.iaeActions ?? [];
+  }
+
+  iaeActionLabel(type: string): string {
+    return IAE_ACTION_TYPES.find((option) => option.value === type)?.label ?? type;
+  }
+
+  /** Number of claim source rules; neither page lists them, the JSON does. */
+  get claimSourceRuleCount(): number {
+    return (
+      (this.config?.claimSources as { claims?: unknown[] } | null | undefined)?.claims?.length ?? 0
+    );
   }
 
   get isVctString(): boolean {
@@ -185,6 +266,11 @@ export class CredentialConfigShowComponent implements OnInit {
     return this.walletDisplay[0];
   }
 
+  /** Whether an entry leaves a color to the wallet, which the preview cannot show. */
+  get displayUsesWalletColors(): boolean {
+    return this.walletDisplay.some((display) => !display.background_color || !display.text_color);
+  }
+
   /** Whether the stored entries hold colors or repeated locales wallets do not receive. */
   get displayDropsStoredValues(): boolean {
     return (
@@ -228,7 +314,7 @@ export class CredentialConfigShowComponent implements OnInit {
   }
 
   /**
-   * Entries of the Claims Metadata card: the flattened field definitions when
+   * What `claimFieldRows` starts from: the flattened field definitions when
    * the configuration has `fields` (so type, default value and constraints
    * show), otherwise the configured `claimsMetadata`.
    */
@@ -429,10 +515,6 @@ export class CredentialConfigShowComponent implements OnInit {
       : null;
   }
 
-  getObjectKeys(obj: any): string[] {
-    return obj ? Object.keys(obj) : [];
-  }
-
   formatJsonValue(value: unknown): string {
     if (value === null || value === undefined) {
       return 'null';
@@ -449,27 +531,31 @@ export class CredentialConfigShowComponent implements OnInit {
     }
 
     if (this.fields.length > 0) {
-      return this.flattenedFields
-        .map((field) => {
-          const hasDefaultValue = Object.prototype.hasOwnProperty.call(field, 'defaultValue');
-          return {
-            key: this.pathToKey(field.path),
-            hasDefaultValue,
-            defaultValue: hasDefaultValue ? field.defaultValue : undefined,
-            disclosableLabel: this.isMdocFormat
-              ? 'N/A'
-              : field.disclosable === true
-                ? 'Yes'
-                : field.disclosable === false
-                  ? 'No'
-                  : 'Not configured',
-            mandatory: typeof field.mandatory === 'boolean' ? field.mandatory : null,
-            typeLabel: typeof field.type === 'string' ? field.type : null,
-            displayLabels: this.getDisplayLabels(field.display),
-            constraints: this.constraintsOf(field) ?? undefined,
-          } as ClaimFieldRow;
-        })
-        .sort((a, b) => a.key.localeCompare(b.key));
+      return this.flattenedFields.map((field) => {
+        // As on the edit page, where an empty default value means none.
+        const hasDefaultValue =
+          field.defaultValue !== undefined &&
+          field.defaultValue !== null &&
+          field.defaultValue !== '';
+        return {
+          key: this.pathToKey(field.path),
+          hasDefaultValue,
+          defaultValue: hasDefaultValue ? field.defaultValue : undefined,
+          disclosableLabel: this.isMdocFormat
+            ? 'N/A'
+            : field.disclosable === true
+              ? 'Yes'
+              : field.disclosable === false
+                ? 'No'
+                : 'Not configured',
+          mandatory: typeof field.mandatory === 'boolean' ? field.mandatory : null,
+          typeLabel: typeof field.type === 'string' ? field.type : null,
+          formatLabel: this.formatLabelOf(field),
+          namespace: this.isMdocFormat ? field.namespace || undefined : undefined,
+          displayLabels: this.getDisplayLabels(field.display),
+          constraints: this.constraintsOf(field) ?? undefined,
+        } as ClaimFieldRow;
+      });
     }
 
     const defaults = new Map<string, unknown>();
@@ -838,15 +924,43 @@ export class CredentialConfigShowComponent implements OnInit {
     return [{ path, value }];
   }
 
-  /** A claim path as the card heading shows it, with `*` for array items like the matrix. */
-  claimPathLabel(path: unknown): string {
-    return Array.isArray(path) ? this.pathToKey(path, ' > ') : '';
-  }
-
-  private pathToKey(path: (string | number | null)[], separator = '.'): string {
+  private pathToKey(path: (string | number | null)[]): string {
     return path
       .map((segment) => (segment === null || typeof segment === 'number' ? '*' : String(segment)))
-      .join(separator);
+      .join('.');
+  }
+
+  /**
+   * What a collapsed claim says about itself, as the edit page's claim headers do: type, and
+   * whether it is disclosable, mandatory or constrained or has a default value.
+   */
+  claimSummary(row: ClaimFieldRow): string {
+    return [
+      row.typeLabel,
+      row.disclosableLabel === 'Yes' && 'disclosable',
+      row.mandatory && 'mandatory',
+      row.constraints && 'constraints',
+      row.hasDefaultValue && 'default value',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  expandAllClaims(): void {
+    this.claimsAccordion?.openAll();
+  }
+
+  collapseAllClaims(): void {
+    this.claimsAccordion?.closeAll();
+  }
+
+  /** The label the edit page offers for a claim's value format, or the stored value. */
+  private formatLabelOf(claim: object): string | undefined {
+    const format = (claim as { format?: unknown }).format;
+    if (!format) return undefined;
+    const known = claimFormatOf({ format });
+    if (known) return CLAIM_FORMAT_LABELS[known];
+    return typeof format === 'string' ? format : JSON.stringify(format);
   }
 
   private isRowComplete(row: ClaimFieldRow): boolean {
@@ -875,15 +989,5 @@ export class CredentialConfigShowComponent implements OnInit {
   async downloadConfig(): Promise<void> {
     if (!this.config) return;
     await this.configDocuments.downloadWithFeedback('CredentialConfig', this.config.id);
-  }
-
-  asAny(obj: any) {
-    return obj;
-  }
-
-  /** The label the create page offers for a claim's value format, or the stored value. */
-  claimFormatLabel(format: unknown): string {
-    const known = claimFormatOf({ format });
-    return known ? CLAIM_FORMAT_LABELS[known] : String(format);
   }
 }

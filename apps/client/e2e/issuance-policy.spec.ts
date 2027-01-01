@@ -142,7 +142,7 @@ test('refuses to delete a policy a credential config names, then deletes it', as
 
   // The credential config page links the policy.
   await page.goto('/credential-config/membership');
-  await page.getByRole('tab', { name: /Business Logic/ }).click();
+  await page.getByRole('tab', { name: 'Settings' }).click();
   await expect(page.getByRole('link', { name: policyId, exact: true })).toHaveAttribute(
     'href',
     `/issuance-policies/${policyId}`

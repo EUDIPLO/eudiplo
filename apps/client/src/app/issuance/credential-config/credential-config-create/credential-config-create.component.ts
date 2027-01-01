@@ -68,7 +68,12 @@ import {
   type IssuancePolicy,
   IssuancePolicyService,
 } from '../../issuance-policy/issuance-policy.service';
-import { KEY_ATTESTATION_LEVELS } from '../credential-config.types';
+import {
+  IAE_ACTION_TYPES,
+  KEY_ATTESTATION_LEVELS,
+  REUSE_POLICY_METHODS,
+  SD_JWT_TRUST_FORMATS,
+} from '../credential-config.types';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
 import { credentialSettingsNotInForm } from '../../../config-portability/settings-not-in-form';
@@ -289,7 +294,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
 
   get settingsSummary(): string {
     const value = this.form.getRawValue();
-    return `Lifetime: ${this.formatLifetime(value.lifeTime)} · Times rounded to: ${formatTimeGranularity(value.timeGranularity)} · Signing: ${value.keyChainId || 'Default key chain'} · Holder binding: ${value.keyBinding ? 'On' : 'Off'} · Status management: ${value.statusManagement ? 'On' : 'Off'} · Revoke with wallet unit: ${value.revokeWithWalletUnit ? 'On' : 'Off'} · Trust: ${this.isMdocFormat ? 'mDOC certificate chain' : value.sdJwtTrustFormat} · Proofs: ${value.proofTypesSupported.join(', ')} · Credential reuse: ${value.credentialReusePolicyEnabled ? value.credentialReusePolicyDetails.join(', ') : 'Not configured'}`;
+    return `Lifetime: ${this.formatLifetime(value.lifeTime)} · Times rounded to: ${formatTimeGranularity(value.timeGranularity)} · Signing: ${value.keyChainId || 'Default key chain'} · Key binding: ${value.keyBinding ? 'On' : 'Off'} · Status management: ${value.statusManagement ? 'On' : 'Off'} · Revoke with wallet unit: ${value.revokeWithWalletUnit ? 'On' : 'Off'} · Trust: ${this.isMdocFormat ? 'mDOC certificate chain' : value.sdJwtTrustFormat} · Proofs: ${value.proofTypesSupported.join(', ')} · Credential reuse: ${value.credentialReusePolicyEnabled ? value.credentialReusePolicyDetails.join(', ') : 'Not configured'}`;
   }
 
   keyChains: KeyChainResponseDto[] = [];
@@ -386,6 +391,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   customLifetime = false;
 
   keyAttestationPresets = KEY_ATTESTATION_LEVELS;
+  readonly sdJwtTrustFormats = SD_JWT_TRUST_FORMATS;
+  readonly reusePolicyMethods = REUSE_POLICY_METHODS;
 
   private readonly validateVct = schemaFormValidator(vctSchema);
   private readonly validateConstraintsSchema = schemaFormValidator(claimConstraintsSchema);
@@ -1463,6 +1470,11 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     return !!field.get('constraints')?.value?.trim();
   }
 
+  /** Whether the claim has a default value, which its collapsed header says. */
+  hasDefaultValue(field: AbstractControl): boolean {
+    return String(field.get('defaultValue')?.value ?? '').trim() !== '';
+  }
+
   claimDefaultHint(type: string, format?: ClaimFieldFormat | ''): string {
     switch (type) {
       case 'string':
@@ -1571,15 +1583,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   }
 
   // IAE Actions Management
-  iaeActionTypes = [
-    { value: 'openid4vp_presentation', label: 'OID4VP Presentation', icon: 'verified_user' },
-    { value: 'redirect_to_web', label: 'Redirect to Web', icon: 'open_in_browser' },
-    {
-      value: 'authentic_source_authorization',
-      label: 'Authentic Source Sign-in',
-      icon: 'account_balance',
-    },
-  ];
+  iaeActionTypes = IAE_ACTION_TYPES;
 
   iaeActionTypeLabel(type: string): string {
     return this.iaeActionTypes.find((t) => t.value === type)?.label ?? type;

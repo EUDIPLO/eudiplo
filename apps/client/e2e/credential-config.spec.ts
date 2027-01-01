@@ -128,6 +128,20 @@ test('edits every display entry and keeps all of them on save', async ({ page, r
       { ...display[1], name: 'Mitgliedschaft Plus' },
     ]);
 
+    // The configuration's page has the tabs of the form and previews every entry.
+    await expect(page.getByRole('tab')).toHaveText([
+      /Basics/,
+      /Claims/,
+      /Appearance/,
+      /Settings/,
+      /Versions/,
+    ]);
+    await page.getByRole('tab', { name: /Appearance/ }).click();
+    const previews = page.locator('.preview-card');
+    await expect(previews).toHaveCount(2);
+    await expect(previews.nth(0).locator('.preview-name')).toHaveText('Membership');
+    await expect(previews.nth(1).locator('.preview-name')).toHaveText('Mitgliedschaft Plus');
+
     // Removing the first entry leaves the card of the second one, not a card of the removed one.
     await page.goto(`/credential-config/${id}/edit`);
     await page.getByRole('tab', { name: /Appearance/ }).click();
@@ -408,12 +422,12 @@ test('saves edited claim constraints and keeps untouched ones', async ({ page, r
     await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
 
     // The show page lists each field's constraints, edited and untouched alike.
-    await page.getByRole('tab', { name: /Claims & Disclosure/ }).click();
-    const matrix = page.locator('.claims-matrix');
-    await expect(matrix.locator('.claims-matrix-row', { hasText: 'birthdate' })).toContainText(
+    await page.getByRole('tab', { name: 'Claims' }).click();
+    await page.getByRole('button', { name: 'Expand all' }).click();
+    await expect(page.locator('.claim-panel', { hasText: 'birthdate' })).toContainText(
       '"pattern": "^\\\\d{4}-\\\\d{2}-\\\\d{2}$"'
     );
-    await expect(matrix.locator('.claims-matrix-row', { hasText: 'nationalities' })).toContainText(
+    await expect(page.locator('.claim-panel', { hasText: 'nationalities' }).first()).toContainText(
       '"items"'
     );
 
@@ -780,7 +794,7 @@ test('turns Revoke with Wallet Unit on and off with the settings it needs', asyn
       config: { keyAttestationsRequired: {} },
     });
 
-    await page.getByRole('tab', { name: /Business Logic/ }).click();
+    await page.getByRole('tab', { name: 'Settings' }).click();
     await expect(page.getByText('Required, no level constraints')).toBeVisible();
     await expect(
       page.getByText(
@@ -956,7 +970,9 @@ test('sets what the times of a short-lived credential are rounded to, and clears
     await roundTo.fill('1');
     await page.getByRole('button', { name: 'Save Configuration' }).click();
     await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
+    // The page shows it on Settings, like the form.
     const rounding = page.locator('mat-list-item').filter({ hasText: 'Times Rounded To' });
+    await page.getByRole('tab', { name: 'Settings' }).click();
     await expect(rounding).toContainText('1 second');
     expect(await stored()).toBe(1);
 
@@ -965,6 +981,7 @@ test('sets what the times of a short-lived credential are rounded to, and clears
     await roundTo.fill('');
     await page.getByRole('button', { name: 'Save Configuration' }).click();
     await expect(page).toHaveURL(new RegExp(`/credential-config/${id}$`));
+    await page.getByRole('tab', { name: 'Settings' }).click();
     await expect(rounding).toContainText('1 hour (default)');
     expect(await stored()).toBeNull();
   } finally {
