@@ -1111,6 +1111,17 @@ describe('CredentialConfigCreateComponent', () => {
     expect(byPath('family_name')).not.toHaveProperty('constraints');
   });
 
+  it('says in the claim header whether the claim has a default value', () => {
+    const field = component.createFieldGroup({ path: ['country'], type: 'string' });
+    expect(component.hasDefaultValue(field)).toBe(false);
+
+    field.get('defaultValue')!.setValue('NL');
+    expect(component.hasDefaultValue(field)).toBe(true);
+
+    field.get('defaultValue')!.setValue('  ');
+    expect(component.hasDefaultValue(field)).toBe(false);
+  });
+
   it('saves edited constraints, omits cleared ones and refuses ones that are not an object', () => {
     const field = component.createFieldGroup({
       path: ['code'],

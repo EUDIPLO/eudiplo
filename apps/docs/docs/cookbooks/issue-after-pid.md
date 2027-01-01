@@ -55,7 +55,7 @@ Open **Credential Issuance → Credential Configs**, choose **Create credential 
 
 On **Claims**, add three fields `name`, `member_id` and `tier`, each of type `string`, **Mandatory** and **Selectively Disclosable** on, and leave **Default Value** empty: the attribute provider supplies every claim. On **Settings**, use the same choices as for `membership`: signing key chain `Membership credential signing`, lifetime **1 day**, **Key Binding** on, **Status Management** off and proof type **JWT** only. Choose **Create Configuration**.
 
-**Checkpoint:** the page of `member-pass` opens with VCT `urn:example:member-pass:1` and the three claims.
+**Checkpoint:** the page of `member-pass` opens with VCT `urn:example:member-pass:1`, and its **Claims** tab lists the three claims.
 
 ## Step 2: Add the oid4vp authorization server
 

@@ -11,6 +11,7 @@ import { CredentialConfigShowComponent } from './credential-config-show.componen
 import { renderDownloadButton } from '../../../config-portability/config-document.testing';
 import { CredentialConfigService } from '../credential-config.service';
 import { effectiveRoles } from '../../../services/role-grants';
+import { CLAIM_FORMAT_LABELS } from '../../../utils/claim-formats';
 
 describe('CredentialConfigShowComponent', () => {
   let component: CredentialConfigShowComponent;
@@ -94,19 +95,6 @@ describe('CredentialConfigShowComponent schema metadata', () => {
     expect(page.querySelector('[aria-label="Create schema for this configuration"]')).toBeNull();
   });
 
-  it.each([
-    [null, '1 hour (default)'],
-    [1, '1 second'],
-    [60, '1 minute'],
-    [3600, '1 hour'],
-  ])('shows what the times are rounded to with a granularity of %s', (timeGranularity, text) => {
-    const page = render(['issuance:manage'], { lifeTime: 300, timeGranularity });
-    const row = [...page.querySelectorAll('mat-list-item')].find((item) =>
-      item.textContent?.includes('Times Rounded To')
-    );
-    expect(row?.querySelector('[matListItemLine]')?.textContent?.trim()).toBe(text);
-  });
-
   it('shows the linked schema ID as text', () => {
     const page = render(['issuance:manage', 'registrar:manage'], linked);
 
@@ -116,7 +104,7 @@ describe('CredentialConfigShowComponent schema metadata', () => {
 });
 
 describe('CredentialConfigShowComponent credential features', () => {
-  async function businessLogic(extra: Record<string, unknown>): Promise<string> {
+  async function settingsPage(extra: Record<string, unknown>): Promise<HTMLElement> {
     TestBed.configureTestingModule({
       imports: [CredentialConfigShowComponent],
       providers: [
@@ -136,9 +124,119 @@ describe('CredentialConfigShowComponent credential features', () => {
     } as unknown as CredentialConfig;
     fixture.detectChanges();
     const tabs = await TestbedHarnessEnvironment.loader(fixture).getHarness(MatTabGroupHarness);
-    await tabs.selectTab({ label: /Business Logic/ });
-    return (fixture.nativeElement as HTMLElement).textContent ?? '';
+    await tabs.selectTab({ label: /Settings/ });
+    return fixture.nativeElement as HTMLElement;
   }
+
+  async function businessLogic(extra: Record<string, unknown>): Promise<string> {
+    return (await settingsPage(extra)).textContent ?? '';
+  }
+
+  /** The value of a settings row, by its title. */
+  function row(page: HTMLElement, title: string): string | undefined {
+    const item = [...page.querySelectorAll('mat-list-item')].find(
+      (element) => element.querySelector('[matListItemTitle]')?.textContent?.trim() === title
+    );
+    return item?.querySelector('[matListItemLine]')?.textContent?.replace(/\s+/g, ' ').trim();
+  }
+
+  it.each([
+    [null, '1 hour (default)'],
+    [1, '1 second'],
+    [60, '1 minute'],
+    [3600, '1 hour'],
+  ])(
+    'shows what the times are rounded to with a granularity of %s',
+    async (timeGranularity, text) => {
+      const page = await settingsPage({ lifeTime: 300, timeGranularity });
+      expect(row(page, 'Times Rounded To')).toBe(text);
+    }
+  );
+
+  it('shows the settings of the edit page that are left at their defaults', async () => {
+    const page = await settingsPage({});
+
+    expect(row(page, 'Signing Key Chain')).toBe('Default key chain');
+    expect(row(page, 'Scope')).toBe('None');
+    expect(row(page, 'SD-JWT Trust Format')).toBe('X.509 certificate chain (x5c header)');
+    expect(row(page, 'Single Active Credential')).toBe('Disabled');
+    expect(row(page, 'Supported Proof Types')).toBe('Attestation, JWT');
+    expect(row(page, 'Attribute Provider')).toBe('None');
+    expect(page.textContent).toContain('Not published.');
+    expect(page.textContent).toContain('No interactive authorization required.');
+    expect(page.textContent).not.toContain('Claim Source Rules');
+    expect(page.textContent).not.toContain('Subject Binding');
+  });
+
+  it('shows signing, trust, proof types, reuse policy and claim source rules as configured', async () => {
+    const page = await settingsPage({
+      keyChain: { id: 'signer', usageType: 'attestation' },
+      sdJwtTrustFormat: 'federation',
+      activeCredentials: { enabled: true },
+      claimSources: { claims: [{}, {}] },
+      subjectBinding: { rules: [] },
+      config: {
+        format: 'dc+sd-jwt',
+        scope: 'pid',
+        proofTypesSupported: ['jwt'],
+        credentialReusePolicy: {
+          options: [{ details: ['once_only', 'rotating-batch'], batch_size: 10 }],
+        },
+      },
+    });
+
+    expect(row(page, 'Signing Key Chain')).toBe('signer (attestation)');
+    expect(row(page, 'Scope')).toBe('pid');
+    expect(row(page, 'SD-JWT Trust Format')).toBe('OpenID Federation (iss claim)');
+    expect(row(page, 'Single Active Credential')).toContain('Enabled');
+    expect(row(page, 'Supported Proof Types')).toBe('JWT');
+    expect(row(page, 'Claim Source Rules')).toContain('2 rules');
+    expect(row(page, 'Subject Binding')).toContain('A rule is configured');
+    expect(page.textContent).toContain('Once only, Rotating batch');
+    const batchSize = [...page.querySelectorAll('dt')].find(
+      (term) => term.textContent?.trim() === 'Batch size'
+    );
+    expect(batchSize?.nextElementSibling?.textContent?.trim()).toBe('10');
+    expect(page.textContent).not.toContain('Unused credentials reissue trigger');
+    expect(page.textContent).not.toContain('further option');
+  });
+
+  it('says when the reuse policy has options the page does not show', async () => {
+    const page = await settingsPage({
+      config: {
+        format: 'dc+sd-jwt',
+        credentialReusePolicy: {
+          options: [{ details: ['once_only'] }, { details: ['limited_time'] }],
+        },
+      },
+    });
+    expect(page.textContent?.replace(/\s+/g, ' ')).toContain(
+      '1 further option; see the full configuration below.'
+    );
+  });
+
+  it('shows no trust format for mDOC', async () => {
+    const page = await settingsPage({ config: { format: 'mso_mdoc', docType: 'org.example.1' } });
+    expect(row(page, 'SD-JWT Trust Format')).toBeUndefined();
+  });
+
+  it('lists the interactive authorization steps in order, with a link to the verification config', async () => {
+    const page = await settingsPage({
+      iaeActions: [
+        { type: 'openid4vp_presentation', presentationConfigId: 'pid-check' },
+        { type: 'redirect_to_web', url: 'https://example.com/form', description: 'Fill in' },
+      ],
+    });
+    const steps = [...page.querySelectorAll('.iae-steps li')].map((step) => step.textContent ?? '');
+
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).toContain('Step 1: OID4VP Presentation');
+    expect(steps[1]).toContain('Step 2: Redirect to Web');
+    expect(steps[1]).toContain('https://example.com/form');
+    expect(
+      page.querySelector<HTMLAnchorElement>('a[href="/presentation-config/pid-check"]')
+    ).not.toBeNull();
+  });
 
   it('says when credentials are revoked with their wallet unit', async () => {
     expect(
@@ -160,25 +258,28 @@ describe('CredentialConfigShowComponent credential features', () => {
     const page = await businessLogic({});
     expect(page).toContain('Revoke with Wallet Unit');
     expect(page).not.toContain('Enabled: credentials are revoked');
-    expect(page).toContain('Key AttestationNot required');
+    expect(page).toMatch(/Key Attestation\s*Not required/);
   });
 
   it('shows which authorization servers may authorize the credential', async () => {
-    expect(await businessLogic({})).toContain(
-      'Authorization ServersEvery authorization server of the issuer settings'
+    expect(row(await settingsPage({}), 'Authorization Servers')).toBe(
+      'Every authorization server of the issuer settings'
     );
     TestBed.resetTestingModule();
 
-    expect(await businessLogic({ authorizationServers: ['keycloak', 'pid-login'] })).toContain(
-      'Authorization ServersOnly keycloak, pid-login'
-    );
+    expect(
+      row(
+        await settingsPage({ authorizationServers: ['keycloak', 'pid-login'] }),
+        'Authorization Servers'
+      )
+    ).toBe('Only keycloak, pid-login');
   });
 
   it('links the issuance policy the configuration names', async () => {
-    expect(await businessLogic({})).not.toContain('Issuance Policy');
+    expect(row(await settingsPage({}), 'Issuance Policy')).toBe('None');
     TestBed.resetTestingModule();
 
-    expect(await businessLogic({ policyId: 'qeaa' })).toContain('Issuance Policyqeaa');
+    expect(row(await settingsPage({ policyId: 'qeaa' }), 'Issuance Policy')).toBe('qeaa');
     const link = document.querySelector<HTMLAnchorElement>('a[href="/issuance-policies/qeaa"]');
     expect(link?.textContent?.trim()).toBe('qeaa');
   });
@@ -305,10 +406,14 @@ describe('CredentialConfigShowComponent claim fields', () => {
     },
   ];
 
+  /** The fixture of the last rendered page, for tests that change it afterwards. */
+  let rendered: ComponentFixture<CredentialConfigShowComponent>;
+
   async function renderTab(
     label: RegExp,
     format = 'dc+sd-jwt',
-    display?: object[]
+    display?: object[],
+    claims: object[] = fields
   ): Promise<HTMLElement> {
     TestBed.configureTestingModule({
       imports: [CredentialConfigShowComponent],
@@ -326,122 +431,183 @@ describe('CredentialConfigShowComponent claim fields', () => {
     fixture.componentInstance.config = {
       id: 'pid',
       config: { format, display },
-      fields,
+      fields: claims,
     } as unknown as CredentialConfig;
     fixture.detectChanges();
 
     const tabs = await TestbedHarnessEnvironment.loader(fixture).getHarness(MatTabGroupHarness);
     await tabs.selectTab({ label });
+    rendered = fixture;
     return fixture.nativeElement as HTMLElement;
   }
 
-  function claimCard(page: HTMLElement, path: string): string {
-    const item = Array.from(page.querySelectorAll('.claim-metadata-item')).find(
-      (element) => element.querySelector('.claim-path')?.textContent?.trim() === path
+  /** What a claim's panel says under `label`. */
+  function claimDetail(page: HTMLElement, key: string, label: string): string | undefined {
+    const panel = Array.from(page.querySelectorAll('.claim-panel')).find(
+      (element) => element.querySelector('.claim-path')?.textContent?.trim() === key
     );
-    return item?.textContent ?? '';
+    const term = Array.from(panel?.querySelectorAll('dt') ?? []).find(
+      (element) => element.textContent?.trim() === label
+    );
+    return term?.nextElementSibling?.textContent?.replace(/\s+/g, ' ').trim();
   }
 
-  function matrixRow(page: HTMLElement, key: string): string {
-    const row = Array.from(page.querySelectorAll('.claims-matrix-row')).find(
-      (element) => element.querySelector('.field-path code')?.textContent?.trim() === key
+  function claimPanel(page: HTMLElement, key: string): string {
+    const panel = Array.from(page.querySelectorAll('.claim-panel')).find(
+      (element) => element.querySelector('.claim-path')?.textContent?.trim() === key
     );
-    return row?.textContent ?? '';
+    return panel?.textContent?.replace(/\s+/g, ' ') ?? '';
+  }
+
+  function claimSummary(page: HTMLElement, key: string): string {
+    const panel = Array.from(page.querySelectorAll('.claim-panel')).find(
+      (element) => element.querySelector('.claim-path')?.textContent?.trim() === key
+    );
+    return panel?.querySelector('mat-panel-description')?.textContent?.trim() ?? '';
   }
 
   it('previews a display without description or colors as the wallet default', async () => {
-    const page = await renderTab(/Visual/, 'dc+sd-jwt', [{ name: 'PID', locale: 'en-US' }]);
+    const page = await renderTab(/Appearance/, 'dc+sd-jwt', [{ name: 'PID', locale: 'en-US' }]);
     expect(page.querySelector('.preview-name')?.textContent).toContain('PID');
     expect(page.querySelector('.preview-description')).toBeNull();
     expect(page.querySelector('.preview-note')?.textContent).toContain(
       'Wallets use their own colors where none are set.'
     );
+    expect(page.querySelector('.preview-card')?.textContent).toContain('Wallet default');
   });
 
-  it('previews what wallets receive of entries stored before the color and locale checks', async () => {
-    const page = await renderTab(/Visual/, 'dc+sd-jwt', [
+  it('previews every locale wallets receive of entries stored before the color and locale checks', async () => {
+    const page = await renderTab(/Appearance/, 'dc+sd-jwt', [
       { name: 'PID', locale: 'en-US', background_color: '#12107C', text_color: 'navy' },
       { name: 'PID (copy)', locale: 'en-us' },
-      { name: 'PID', locale: 'de-DE' },
+      { name: 'Ausweis', locale: 'de-DE' },
     ]);
-    expect(page.querySelectorAll('.locale-chips mat-chip')).toHaveLength(2);
+    const previews = [...page.querySelectorAll('.preview-card')];
+    expect(
+      previews.map((preview) => preview.querySelector('.preview-locale')?.textContent)
+    ).toEqual(['en-US', 'de-DE']);
+    expect(previews[1].textContent).toContain('Ausweis');
     expect(page.textContent).toContain('Wallets do not receive some stored colors');
   });
 
   it('shows no default-color note when both colors are set', async () => {
-    const page = await renderTab(/Visual/, 'dc+sd-jwt', [
+    const page = await renderTab(/Appearance/, 'dc+sd-jwt', [
       { name: 'PID', locale: 'en-US', background_color: '#12107C', text_color: '#FFFFFF' },
     ]);
     expect(page.querySelector('.preview-name')).not.toBeNull();
     expect(page.querySelector('.preview-note')).toBeNull();
+    expect(page.querySelector('.preview-card')?.textContent).toContain('#12107C');
+    // The name is also plain text, readable whatever the configured text color is.
+    expect(
+      [...page.querySelectorAll('.preview-card dt')].map((term) => term.textContent?.trim())
+    ).toContain('Display Name');
   });
 
-  it('shows type, default value and constraints of every field, nested children included', async () => {
-    const page = await renderTab(/Visual/);
-
-    const birthdate = claimCard(page, 'birthdate');
-    expect(birthdate).toContain('Type: string');
-    expect(birthdate).toContain('Constraints');
-    expect(birthdate).toContain('"pattern": "^\\\\d{4}-\\\\d{2}-\\\\d{2}$"');
-
-    const country = claimCard(page, 'address > country');
-    expect(country).toContain('Type: string');
-    expect(country).toContain('Default Value');
-    expect(country).toContain('NL');
-    expect(country).toContain('"minLength": 2');
-    expect(country).toContain('Land');
+  it('says that no display is configured', async () => {
+    const page = await renderTab(/Appearance/);
+    expect(page.textContent).toContain('No display configured');
   });
 
-  it('lists nested children with their constraints and display labels in the matrix', async () => {
+  it('lists every field in the order of the configuration, nested children included', async () => {
     const page = await renderTab(/Claims/);
 
-    const birthdate = matrixRow(page, 'birthdate');
-    expect(birthdate).toContain('"pattern"');
-    expect(birthdate).toContain('en-US: Date of birth');
+    expect(
+      [...page.querySelectorAll('.claim-panel .claim-path')].map((path) => path.textContent?.trim())
+    ).toEqual(['birthdate', 'address', 'address.country']);
+  });
 
-    const country = matrixRow(page, 'address.country');
-    expect(country).toContain('NL');
+  it('summarizes each claim in its header', async () => {
+    const page = await renderTab(/Claims/);
+
+    expect(claimSummary(page, 'birthdate')).toBe('string · disclosable · mandatory · constraints');
+    expect(claimSummary(page, 'address')).toBe('object');
+    expect(claimSummary(page, 'address.country')).toBe('string · constraints · default value');
+  });
+
+  it('shows type, default value, constraints and display labels of every field', async () => {
+    const page = await renderTab(/Claims/);
+
+    const birthdate = claimPanel(page, 'birthdate');
+    expect(claimDetail(page, 'birthdate', 'Type')).toBe('string');
+    expect(birthdate).toContain('"pattern": "^\\\\d{4}-\\\\d{2}-\\\\d{2}$"');
+    expect(birthdate).toContain('en-US: Date of birth');
+    expect(claimDetail(page, 'birthdate', 'Default Value')).toBe('None');
+
+    const country = claimPanel(page, 'address.country');
+    expect(claimDetail(page, 'address.country', 'Default Value')).toBe('NL');
+    expect(country).toContain('"minLength": 2');
     expect(country).toContain('"maxLength": 2');
     expect(country).toContain('de-DE: Land');
   });
 
-  it('says on SD-JWT cards whether each claim is disclosable', async () => {
-    const page = await renderTab(/Visual/);
+  it('says on SD-JWT claims whether each is disclosable', async () => {
+    const page = await renderTab(/Claims/);
 
-    expect(claimCard(page, 'birthdate')).toContain('Disclosable');
-    expect(claimCard(page, 'address > country')).toContain('Non-disclosable');
+    expect(claimDetail(page, 'birthdate', 'Selectively Disclosable')).toBe('Yes');
+    expect(claimDetail(page, 'address.country', 'Selectively Disclosable')).toBe('No');
   });
 
-  it('leaves empty constraints out of the card', async () => {
-    expect(claimCard(await renderTab(/Visual/), 'address')).not.toContain('Constraints');
+  it('says that a claim has no constraints when they are empty', async () => {
+    const page = await renderTab(/Claims/);
+
+    expect(claimDetail(page, 'address', 'Constraints')).toBe('None');
+    expect(claimPanel(page, 'address')).not.toContain('{');
   });
 
-  it('leaves empty constraints out of the matrix', async () => {
-    const row = matrixRow(await renderTab(/Claims/), 'address');
+  it('shows the namespace instead of disclosure on mdoc claims', async () => {
+    const page = await renderTab(/Claims/, 'mso_mdoc');
 
-    expect(row).toContain('object');
-    expect(row).not.toContain('{');
-  });
-
-  it('shows no disclosure chip on mdoc claims, where the matrix says N/A', async () => {
-    const page = await renderTab(/Visual/, 'mso_mdoc');
-
-    expect(claimCard(page, 'birthdate')).toContain('Type: string');
-    expect(claimCard(page, 'birthdate')).not.toContain('Disclosable');
-  });
-
-  it('names array items with * in the card heading, as the matrix does', () => {
-    const component = new CredentialConfigShowComponent(
-      ...(Array.from({ length: 7 }, () => ({})) as never as ConstructorParameters<
-        typeof CredentialConfigShowComponent
-      >)
+    // Only a namespace the field names is shown as one; the issuer resolves the others.
+    expect(claimDetail(page, 'birthdate', 'Namespace')).toBe(
+      "None named: the parent's, else the document type's"
     );
-
-    expect(component.claimPathLabel(['tags', null])).toBe('tags > *');
-    expect(component.claimPathLabel(['address', 'country'])).toBe('address > country');
+    expect(claimPanel(page, 'birthdate')).not.toContain('Disclosable');
+    expect(claimSummary(page, 'birthdate')).toBe('string · mandatory · constraints');
   });
 
-  it('shows the JSON Schema when a nested child leaves a matrix cell empty', () => {
+  it('opens and closes all claims at once', async () => {
+    const page = await renderTab(/Claims/);
+    const expanded = () => page.querySelectorAll('.claim-panel.mat-expanded').length;
+    const button = (name: string) =>
+      [...page.querySelectorAll<HTMLButtonElement>('.claims-actions button')].find((b) =>
+        b.textContent?.includes(name)
+      );
+
+    expect(expanded()).toBe(0);
+    button('Expand all')?.click();
+    rendered.detectChanges();
+    expect(expanded()).toBe(3);
+    button('Collapse all')?.click();
+    rendered.detectChanges();
+    expect(expanded()).toBe(0);
+  });
+
+  it('shows the namespace an mdoc claim names, and names array items with *', async () => {
+    const page = await renderTab(/Claims/, 'mso_mdoc', undefined, [
+      { path: ['given_name'], type: 'string', namespace: 'org.example.ns' },
+      { path: ['tags'], type: 'array', children: [{ path: [null], type: 'string' }] },
+    ]);
+
+    expect(
+      [...page.querySelectorAll('.claim-panel .claim-path')].map((path) => path.textContent?.trim())
+    ).toEqual(['given_name', 'tags', 'tags.*']);
+    expect(claimDetail(page, 'given_name', 'Namespace')).toBe('org.example.ns');
+  });
+
+  it('shows the value format of a claim, and what a claim leaves open', async () => {
+    const page = await renderTab(/Claims/, 'dc+sd-jwt', undefined, [
+      { path: ['birthdate'], type: 'string', format: 'date' },
+    ]);
+
+    expect(claimDetail(page, 'birthdate', 'Value format')).toBe(CLAIM_FORMAT_LABELS.date);
+    expect(claimDetail(page, 'birthdate', 'Mandatory')).toBe('Not set');
+    expect(claimDetail(page, 'birthdate', 'Selectively Disclosable')).toBe('Not configured');
+
+    TestBed.resetTestingModule();
+    expect(claimDetail(await renderTab(/Claims/), 'birthdate', 'Value format')).toBeUndefined();
+  });
+
+  it('shows the JSON Schema when a claim leaves type, mandatory or disclosure open', () => {
     const component = new CredentialConfigShowComponent(
       ...(Array.from({ length: 7 }, () => ({})) as never as ConstructorParameters<
         typeof CredentialConfigShowComponent

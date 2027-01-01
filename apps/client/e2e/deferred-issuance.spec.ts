@@ -176,7 +176,7 @@ test('a client with only issuance:offer sees the queue but cannot approve', asyn
 test('the credential configuration shows that it requires approval', async ({ page }) => {
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
   await page.goto('/credential-config/membership');
-  await page.getByRole('tab', { name: 'Business Logic' }).click();
+  await page.getByRole('tab', { name: 'Settings' }).click();
   await expect(
     page.getByText('A person approves every credential before it is issued')
   ).toBeVisible();

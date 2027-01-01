@@ -74,7 +74,7 @@ Choose **Continue**.
 3. Under **Credential Features**, turn **Status Management** off and set **Supported Proof Types** to **JWT** only. **Key Binding** has no effect on mDOCs; the wallet always sends a proof and the mDOC is always bound to its device key.
 4. Choose **Continue**, check the review, and choose **Create Configuration**.
 
-**Checkpoint:** the page of `membership-mdoc` shows **Document Type (docType)** `org.example.membership.1`, and **Claims by Namespace** lists both claims under `org.example.membership.1`. The issuer metadata publishes the claim paths with the namespace first:
+**Checkpoint:** the page of `membership-mdoc` shows **Document Type (docType)** `org.example.membership.1`, and on the **Claims** tab, **Expand all** shows the **Namespace** `org.example.membership.1` for both claims. The issuer metadata publishes the claim paths with the namespace first:
 
 ```bash
 curl -s https://YOUR-HTTPS-HOST/.well-known/openid-credential-issuer/issuers/membership-demo \

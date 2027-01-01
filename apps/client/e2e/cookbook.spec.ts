@@ -604,7 +604,7 @@ test('issue after review cookbook', async ({ page }) => {
     await expect(page.getByRole('switch', { name: /^Four Eyes/ })).not.toBeChecked();
     await page.getByRole('button', { name: 'Save Configuration' }).click();
     await expect(page).toHaveURL(/\/credential-config\/membership$/);
-    await page.getByRole('tab', { name: 'Business Logic' }).click();
+    await page.getByRole('tab', { name: 'Settings' }).click();
     await expect(
       page.getByText('A person approves every credential before it is issued')
     ).toBeVisible();

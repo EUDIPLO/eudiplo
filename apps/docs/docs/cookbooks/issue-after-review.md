@@ -36,7 +36,7 @@ Open **Credential Issuance → Credential Configs → membership** and choose **
 
 From now on, every `membership` credential waits until one person approves it. Credentials already in wallets are not affected.
 
-**Checkpoint:** on the configuration's page, the tab **Business Logic** shows **Approval**: "A person approves every credential before it is issued".
+**Checkpoint:** on the configuration's page, the tab **Settings** shows **Approval**: "A person approves every credential before it is issued".
 
 ## Step 2: Create the reviewer's client
 
