@@ -152,6 +152,18 @@ export and, like it, exports the tenant: each run, also with `--check`, adds a
   and left as it is. A changed file gets the `$schema` of the instance, so a
   newer instance moves it to the newer format version; a changed `kms.json`
   without `$schema` is written as a document with one.
+- **What differs.** A field the instance holds and the file leaves out is
+  shown as `(absent) -> value`: a value set in the web client, or a default
+  the instance stores, such as `skewSeconds`. A field unset on the instance
+  and left out of the file is no difference. One the file sets and the
+  instance has unset becomes `null` where the export writes `null`, and is
+  removed otherwise; whether `null` or a missing field clears the stored
+  value depends on the kind
+  ([plan actions](../reference/config-bundle-format.md#import-modes-and-plan-actions)).
+  A changed file is written with two spaces and keeps the key order of the
+  file, with new keys after them. A value whose JSON text is longer than 120
+  characters, such as a certificate, is shortened, with a note when two
+  shortened values only differ further on.
 - **Images.** An image in `images/` that is new or differs is part of the
   pull, except when you name resources.
 - **Confirmation.** The command asks for each file. `--yes` writes all of

@@ -18,7 +18,10 @@ import {
     stableConfigJson,
 } from "@eudiplo/config-format/config-values.js";
 import { secretFieldValues } from "@eudiplo/config-format/secret-fields.js";
-import { TENANT_FOLDER_IMAGES } from "@eudiplo/config-format/tenant-folder.js";
+import {
+    compareCodePoints,
+    TENANT_FOLDER_IMAGES,
+} from "@eudiplo/config-format/tenant-folder.js";
 import { printable } from "../../shared.js";
 import { readSecretFieldPlaceholders } from "../secret-fields.js";
 import { folderResources, resourceFiles } from "./folder-bundle.js";
@@ -152,6 +155,92 @@ function* stringLeaves(
             );
 }
 
+/**
+ * `value` without the `null` properties that `like`, the file, leaves out.
+ * The export writes an unset field as `null`; for a field the file does not
+ * name either, that is no difference. A `null` stays where the file names
+ * the field: on import it clears the value, while a field left out keeps
+ * the stored one. An element of an array that is `null` stays; the fields of
+ * an element that is an object are treated like any other.
+ */
+function withoutNewNulls<T>(value: T, like: unknown): T {
+    if (Array.isArray(value)) {
+        const items = Array.isArray(like) ? like : [];
+        return value.map((item, index) =>
+            withoutNewNulls(item, items[index]),
+        ) as T;
+    }
+    if (!value || typeof value !== "object") return value;
+    const file: Json =
+        like && typeof like === "object" && !Array.isArray(like)
+            ? (like as Json)
+            : {};
+    const isEmptyObject = (item: unknown) =>
+        !!item &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        Object.keys(item).length === 0;
+    return Object.fromEntries(
+        Object.entries(value)
+            .filter(([key, item]) => item !== null || Object.hasOwn(file, key))
+            .map(([key, item]) => [key, withoutNewNulls(item, file[key])])
+            // An object of unset fields only, which the file leaves out too.
+            .filter(
+                ([key, item]) =>
+                    Object.hasOwn(file, key as string) ||
+                    !isEmptyObject(item) ||
+                    isEmptyObject((value as Json)[key as string]),
+            ),
+    ) as T;
+}
+
+/**
+ * `value` with the keys of each object in the order `like` has them, new
+ * keys after them in code-point order, so that a changed file differs from
+ * the one in Git only where its values do.
+ */
+function orderedLike(value: unknown, like: unknown): unknown {
+    if (Array.isArray(value)) {
+        const items = Array.isArray(like) ? like : [];
+        return value.map((item, index) => orderedLike(item, items[index]));
+    }
+    if (!value || typeof value !== "object") return value;
+    const source = value as Json;
+    const known =
+        like && typeof like === "object" && !Array.isArray(like)
+            ? (like as Json)
+            : {};
+    const keys = [
+        ...Object.keys(known).filter((key) => Object.hasOwn(source, key)),
+        ...Object.keys(source)
+            .filter((key) => !Object.hasOwn(known, key))
+            .sort(compareCodePoints),
+    ];
+    return Object.fromEntries(
+        keys.map((key) => [key, orderedLike(source[key], known[key])]),
+    );
+}
+
+/**
+ * A changed file as text: the envelope in the order a new file has
+ * (`$schema`, `metadata`, `spec`), the keys below it in the order of the
+ * file ({@link orderedLike}).
+ */
+function serializeLike(document: Json, file: Json): string {
+    const { $schema, metadata, spec } = document;
+    return `${JSON.stringify(
+        {
+            $schema,
+            ...(metadata && Object.keys(metadata).length
+                ? { metadata: orderedLike(metadata, file.metadata) }
+                : {}),
+            spec: orderedLike(spec, file.spec),
+        },
+        null,
+        2,
+    )}\n`;
+}
+
 const within = (path: string, parents: string[]): boolean =>
     parents.some((parent) => path === parent || path.startsWith(`${parent}/`));
 
@@ -243,7 +332,7 @@ function mergeDocument(
         ...(local.metadata !== undefined || Object.keys(metadata).length
             ? { metadata }
             : {}),
-        spec: structuredClone(exported.spec),
+        spec: withoutNewNulls(exported.spec, local.spec),
     };
 
     const kept: string[] = [];
@@ -416,7 +505,9 @@ function planExisting(
         replaced: merged.replaced,
         ...(state === "unchanged"
             ? {}
-            : { contents: serializeForFolder(merged.document) }),
+            : {
+                  contents: serializeLike(merged.document, existing.document),
+              }),
     };
 }
 
@@ -505,6 +596,7 @@ export async function planPull(
                   changes: [],
                   kept: [] as string[],
                   replaced: [],
+                  // A new file is what a folder export writes.
                   contents: serializeForFolder(exported),
               };
         items.push({

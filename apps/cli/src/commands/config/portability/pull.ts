@@ -16,8 +16,22 @@ import {
     type ResourceOwnership,
 } from "./folder-pull.js";
 
-const shown = (value: unknown): string =>
-    value === undefined ? "(absent)" : printable(JSON.stringify(value));
+/**
+ * Longest value a diff line shows in full, counted on its JSON text; a
+ * certificate is far longer.
+ */
+const MAX_SHOWN = 120;
+
+function shown(value: unknown): { text: string; shortened: boolean } {
+    if (value === undefined) return { text: "(absent)", shortened: false };
+    const text = printable(JSON.stringify(value));
+    return text.length > MAX_SHOWN
+        ? {
+              text: `${text.slice(0, MAX_SHOWN)}… (${text.length} characters)`,
+              shortened: true,
+          }
+        : { text, shortened: false };
+}
 
 function describe(item: PullItem, context: CommandContext): void {
     const detached = item.detached ? ", detached" : "";
@@ -25,10 +39,18 @@ function describe(item: PullItem, context: CommandContext): void {
         ? ` (${printable(item.resource)}${detached})`
         : "";
     context.stdout.write(`${printable(item.file)}: ${item.state}${origin}\n`);
-    for (const change of item.changes)
+    for (const change of item.changes) {
+        const before = shown(change.before);
+        const after = shown(change.after);
+        // Two long values that differ only past what is shown.
+        const note =
+            before.shortened && before.text === after.text
+                ? " (the values differ further on)"
+                : "";
         context.stdout.write(
-            `  ${printable(change.path)}: ${shown(change.before)} -> ${shown(change.after)}\n`,
+            `  ${printable(change.path)}: ${before.text} -> ${after.text}${note}\n`,
         );
+    }
     for (const path of item.kept)
         context.stdout.write(
             `  ${printable(path)}: local value kept; the instance does not export it\n`,

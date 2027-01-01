@@ -190,6 +190,183 @@ describe("config pull <tenant-folder>", () => {
         expect(await read("presentation/other.json")).toEqual(other);
     });
 
+    it("takes a field the export writes as null for one the file leaves out", async () => {
+        resources[0].spec = {
+            id: "age-check",
+            description: "file",
+            redirectUri: null,
+            dcql_query: { credentials: [{ id: "pid", meta: null }] },
+        };
+        resources[0].generation = 1;
+        const file = local("PresentationConfig", {
+            id: "age-check",
+            description: "file",
+            dcql_query: { credentials: [{ id: "pid" }] },
+        });
+        await put("presentation/age-check.json", file);
+
+        expect(await pull({ check: true })).toBe(0);
+        resources[1].spec = { id: "other", redirectUri: null };
+        expect(await pull({ yes: true }, "PresentationConfig/other")).toBe(0);
+
+        expect(await read("presentation/age-check.json")).toEqual(file);
+        // A new file is what a folder export writes.
+        expect((await read("presentation/other.json")).spec).toEqual({
+            id: "other",
+            redirectUri: null,
+        });
+    });
+
+    it("keeps the key order of the file, so that only changed lines differ", async () => {
+        resources[0].spec = {
+            description: "edited in the client",
+            id: "age-check",
+            added: true,
+            dcql_query: { credentials: [{ format: "dc+sd-jwt", id: "pid" }] },
+        };
+        resources[0].generation = 1;
+        const text = (description: string, added: string) =>
+            `{
+  "$schema": "${schemaUrl("PresentationConfig")}",
+  "spec": {
+    "id": "age-check",
+    "description": "${description}",
+    "dcql_query": {
+      "credentials": [
+        {
+          "id": "pid",
+          "format": "dc+sd-jwt"
+        }
+      ]
+    }${added}
+  }
+}
+`;
+        await put("presentation/age-check.json", text("file", ""));
+
+        expect(await pull({ yes: true })).toBe(0);
+
+        expect(
+            await readFile(join(root, "presentation/age-check.json"), "utf8"),
+        ).toBe(text("edited in the client", ',\n    "added": true'));
+    });
+
+    it("leaves a file that writes an unset field as null, as a folder export does", async () => {
+        resources[0].spec = { id: "age-check", redirectUri: null };
+        resources[0].generation = 1;
+        const text = `${JSON.stringify(
+            local("PresentationConfig", { id: "age-check", redirectUri: null }),
+        )}\n`;
+        await put("presentation/age-check.json", text);
+
+        expect(await pull({ check: true })).toBe(0);
+        expect(await pull({ yes: true })).toBe(0);
+
+        expect(
+            await readFile(join(root, "presentation/age-check.json"), "utf8"),
+        ).toBe(text);
+    });
+
+    it("writes null for a field the file holds and the instance has unset, which clears it on import", async () => {
+        resources[0].spec = { id: "age-check", redirectUri: null };
+        await put(
+            "presentation/age-check.json",
+            local("PresentationConfig", {
+                id: "age-check",
+                redirectUri: "https://a.example",
+            }),
+        );
+
+        expect(await pull({ yes: true })).toBe(0);
+
+        expect(output.stdout).toContain(
+            '  /spec/redirectUri: "https://a.example" -> null',
+        );
+        expect((await read("presentation/age-check.json")).spec).toEqual({
+            id: "age-check",
+            redirectUri: null,
+        });
+    });
+
+    it("writes raised metadata before the spec of a file that had none", async () => {
+        resources[0].spec = { id: "age-check", b: 1, a: 2 };
+        await put(
+            "presentation/age-check.json",
+            local("PresentationConfig", { id: "age-check" }),
+        );
+
+        expect(await pull({ yes: true })).toBe(0);
+
+        expect(
+            await readFile(join(root, "presentation/age-check.json"), "utf8"),
+        ).toBe(
+            `${JSON.stringify(
+                {
+                    $schema: schemaUrl("PresentationConfig"),
+                    metadata: { generation: 4 },
+                    // New keys in code-point order after those of the file.
+                    spec: { id: "age-check", a: 2, b: 1 },
+                },
+                null,
+                2,
+            )}\n`,
+        );
+    });
+
+    it("says so when two long values differ only past what it shows", async () => {
+        resources[0].spec = {
+            id: "age-check",
+            description: `${"x".repeat(500)}b`,
+        };
+        resources[0].generation = 1;
+        await put(
+            "presentation/age-check.json",
+            local("PresentationConfig", {
+                id: "age-check",
+                description: `${"x".repeat(500)}a`,
+            }),
+        );
+
+        expect(await pull({ check: true })).toBe(1);
+
+        expect(output.stdout).toContain(
+            "… (503 characters) (the values differ further on)\n",
+        );
+    });
+
+    it("takes an object of unset fields only for one the file leaves out", async () => {
+        resources[0].spec = {
+            id: "age-check",
+            display: { logo: null },
+            claims: {},
+        };
+        resources[0].generation = 1;
+        const file = local("PresentationConfig", {
+            id: "age-check",
+            claims: {},
+        });
+        await put("presentation/age-check.json", file);
+
+        expect(await pull({ check: true })).toBe(0);
+    });
+
+    it("shortens a long value in the diff", async () => {
+        resources[0].spec = { id: "age-check", description: "x".repeat(500) };
+        await put(
+            "presentation/age-check.json",
+            local("PresentationConfig", {
+                id: "age-check",
+                description: "file",
+            }),
+        );
+
+        expect(await pull({ check: true })).toBe(1);
+
+        expect(output.stdout).toContain(
+            `  /spec/description: "file" -> "${"x".repeat(119)}… (502 characters)`,
+        );
+    });
+
     it("finds the file of a resource by its ID, not by its name", async () => {
         await put(
             "presentation/checks.json",
@@ -371,7 +548,7 @@ describe("config pull <tenant-folder>", () => {
 
         expect(await pull({ check: true })).toBe(1);
 
-        expect(output.stdout).toContain('"[redacted]" -> "[redacted]"');
+        expect(output.stdout).toContain('"[redacted]" -> "[redacted]"\n');
         expect(output.stdout + output.stderr).not.toContain("-secret");
     });
 
