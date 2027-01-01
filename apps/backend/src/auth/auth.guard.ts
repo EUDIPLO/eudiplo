@@ -1,6 +1,6 @@
 import { type CanActivate, ExecutionContext, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { JwtStrategy } from "./jwt.strategy.js";
+import { AccessTokenAuthenticator } from "./access-token-authenticator.js";
 import { IS_PUBLIC_KEY } from "./public.decorator.js";
 
 /** Requires a valid access token and puts its caller on the request as `user`. */
@@ -8,7 +8,7 @@ import { IS_PUBLIC_KEY } from "./public.decorator.js";
 export class JwtAuthGuard implements CanActivate {
     constructor(
         private readonly reflector: Reflector,
-        private readonly jwtStrategy: JwtStrategy,
+        private readonly authenticator: AccessTokenAuthenticator,
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -16,13 +16,12 @@ export class JwtAuthGuard implements CanActivate {
             IS_PUBLIC_KEY,
             [context.getHandler(), context.getClass()],
         );
-        if (isPublic) {
-            return true;
+        if (!isPublic) {
+            const request = context.switchToHttp().getRequest();
+            request.user = await this.authenticator.authenticate(
+                request.headers.authorization,
+            );
         }
-        const request = context.switchToHttp().getRequest();
-        request.user = await this.jwtStrategy.authenticate(
-            request.headers.authorization,
-        );
         return true;
     }
 }

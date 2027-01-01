@@ -1,8 +1,10 @@
 import {
     createHmac,
+    createPublicKey,
     generateKeyPairSync,
     type KeyObject,
     sign as signBytes,
+    verify as verifyBytes,
 } from "node:crypto";
 import {
     Controller,
@@ -27,6 +29,7 @@ import {
     vi,
 } from "vitest";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
+import { AccessTokenAuthenticator } from "./access-token-authenticator.js";
 import { JwtAuthGuard } from "./auth.guard.js";
 import { AUTH_SETTINGS, readAuthSettings } from "./auth-settings.js";
 import { CLIENTS_PROVIDER } from "./client/client.provider.js";
@@ -90,6 +93,7 @@ async function appWith(
         controllers: [ProbeController],
         providers: [
             JwtStrategy,
+            { provide: AccessTokenAuthenticator, useExisting: JwtStrategy },
             { provide: ConfigService, useValue: config },
             {
                 provide: AUTH_SETTINGS,
@@ -196,7 +200,10 @@ describe("Access token check", () => {
             ["a tab", (t: string) => `Bearer\t${t}`],
             ["text after the token", (t: string) => `Bearer ${t} more`],
         ])("reads the token with %s", async (_, header) => {
-            await call(app, header(await hs256(claims))).expect(200);
+            expect(await call(app, header(await hs256(claims)))).toHaveProperty(
+                "status",
+                200,
+            );
         });
 
         it.each([
@@ -304,21 +311,25 @@ describe("Access token check", () => {
         });
 
         it("accepts a token up to the second before it expires and from the second it starts", async () => {
-            await bearer(
-                app,
-                await hs256({ ...claims, nbf: NOW, exp: NOW + 1 }),
-            ).expect(200);
+            expect(
+                await bearer(
+                    app,
+                    await hs256({ ...claims, nbf: NOW, exp: NOW + 1 }),
+                ),
+            ).toHaveProperty("status", 200);
         });
 
         it("does not check the audience or the typ header", async () => {
-            await bearer(
-                app,
-                await sign(
-                    secret,
-                    { alg: "HS256", typ: "logout+jwt" },
-                    { ...claims, aud: "anything" },
+            expect(
+                await bearer(
+                    app,
+                    await sign(
+                        secret,
+                        { alg: "HS256", typ: "logout+jwt" },
+                        { ...claims, aud: "anything" },
+                    ),
                 ),
-            ).expect(200);
+            ).toHaveProperty("status", 200);
         });
 
         it("names the reason why the token's client is refused", async () => {
@@ -343,7 +354,10 @@ describe("Access token check", () => {
         it("answers 500, not 401, when the client lookup fails", async () => {
             getClientById.mockRejectedValue(new Error("db down"));
 
-            await bearer(app, await hs256(claims)).expect(500);
+            expect(await bearer(app, await hs256(claims))).toHaveProperty(
+                "status",
+                500,
+            );
         });
     });
 
@@ -411,7 +425,8 @@ describe("Access token check", () => {
                         { alg, kid: "key-1" },
                         externalClaims,
                     );
-                    await bearer(app, token).expect(
+                    expect(await bearer(app, token)).toHaveProperty(
+                        "status",
                         alg === algorithm ? 200 : 401,
                     );
                 }
@@ -456,22 +471,23 @@ describe("Access token check", () => {
             });
 
             it("accepts an audience list that contains the configured one", async () => {
-                await bearer(
-                    app,
-                    await rs256({
-                        ...externalClaims,
-                        aud: ["account", AUDIENCE],
-                    }),
-                ).expect(200);
+                expect(
+                    await bearer(
+                        app,
+                        await rs256({
+                            ...externalClaims,
+                            aud: ["account", AUDIENCE],
+                        }),
+                    ),
+                ).toHaveProperty("status", 200);
             });
 
             it.each(["JWT", "at+jwt", "application/AT+JWT"])(
                 "accepts the typ header %s",
                 async (typ) => {
-                    await bearer(
-                        app,
-                        await rs256(externalClaims, { typ }),
-                    ).expect(200);
+                    expect(
+                        await bearer(app, await rs256(externalClaims, { typ })),
+                    ).toHaveProperty("status", 200);
                 },
             );
 
@@ -566,36 +582,40 @@ describe("Access token check", () => {
                     { alg: "RS256" },
                     externalClaims,
                 );
-                await bearer(app, token).expect(200);
+                expect(await bearer(app, token)).toHaveProperty("status", 200);
 
                 answerKeys(
                     jwk(rsa.publicKey, "key-1"),
                     jwk(foreign.publicKey, "key-2"),
                 );
                 vi.setSystemTime((NOW + 30) * 1000);
-                await bearer(
-                    app,
-                    await rs256(
-                        externalClaims,
-                        { kid: "key-2" },
-                        foreign.privateKey,
+                expect(
+                    await bearer(
+                        app,
+                        await rs256(
+                            externalClaims,
+                            { kid: "key-2" },
+                            foreign.privateKey,
+                        ),
                     ),
-                ).expect(200);
+                ).toHaveProperty("status", 200);
                 const response = await bearer(app, token).expect(401);
                 expect(response.body).toEqual(GENERIC_REFUSAL);
             });
 
             it("treats a kid that is no string as absent", async () => {
-                await bearer(
-                    app,
-                    await rs256(externalClaims, { kid: 1 }),
-                ).expect(200);
+                expect(
+                    await bearer(app, await rs256(externalClaims, { kid: 1 })),
+                ).toHaveProperty("status", 200);
             });
 
             it("finds the keys by kid alone, whatever alg the key set names", async () => {
                 answerKeys(jwk(rsa.publicKey, "key-1", { alg: "RS512" }));
 
-                await bearer(app, await rs256()).expect(200);
+                expect(await bearer(app, await rs256())).toHaveProperty(
+                    "status",
+                    200,
+                );
             });
 
             it("names the reason for a token of another type before it looks up the key", async () => {
@@ -651,7 +671,10 @@ describe("Access token check", () => {
             it("answers 500, not 401, when the client lookup fails", async () => {
                 getClientById.mockRejectedValue(new Error("db down"));
 
-                await bearer(app, await rs256()).expect(500);
+                expect(await bearer(app, await rs256())).toHaveProperty(
+                    "status",
+                    500,
+                );
             });
         },
     );
@@ -661,25 +684,32 @@ describe("Access token check", () => {
      * the tokens.
      */
     describe("tokens and keys the specifications do not allow", () => {
-        const weak = generateKeyPairSync("rsa", { modulusLength: 1024 });
+        /**
+         * A 1024-bit RSA key and its signature of `externalClaims`, made once:
+         * the tests create no weak key. Its private key was not kept.
+         */
+        const weak = createPublicKey({
+            key: {
+                kty: "RSA",
+                e: "AQAB",
+                n: "vV23XUvhbn2vhojAtIkKwEh2_9dDB3uLYQNSVI1dtLScESZhmTkSo6oIBAKiDljWRVfTnbtuq-ajjDSYZiMFjeFzg7gNmbAA7oEdEWzkJ3I8YskoVuwQNUwBqPJV3V69QQfRyT_rC88zfZuXCB9ftalNinqflYN6iprdbf2R7Hs",
+            },
+            format: "jwk",
+        });
+        const weakInput = `${b64({ alg: "RS256", kid: "weak" })}.${b64(externalClaims)}`;
+        const weakSignature =
+            "jAdCHC0QFmZ2j3TXAENI3Ch4_jx5Zv_AXEewDp7amR-sHQPCvEeYLZpMdGKsC2kDX4kEQye5RgIjtx98PNxDdn8e6TbCXCT2mQo3LKqDvQ6wizJSRcNpWWBHJsMzDxPBKNhpePd5NG_lYlDECswkprzXnwiC2P1nj63AAYbZHvA";
         const claims = JSON.stringify(externalClaims);
 
         /** Signs with node:crypto what jose refuses to sign. */
-        const rs256 = (
-            payload: string | Buffer,
-            header: object = {},
-            key = rsa.privateKey,
-        ) => {
+        const rs256 = (payload: string | Buffer, header: object = {}) => {
             const input = `${b64({ alg: "RS256", kid: "key-1", ...header })}.${Buffer.from(payload as string).toString("base64url")}`;
-            return `${input}.${signBytes("sha256", Buffer.from(input), key).toString("base64url")}`;
+            return `${input}.${signBytes("sha256", Buffer.from(input), rsa.privateKey).toString("base64url")}`;
         };
 
         beforeEach(async () => {
             outbound.get.mockReset();
-            answerKeys(
-                jwk(rsa.publicKey, "key-1"),
-                jwk(weak.publicKey, "weak"),
-            );
+            answerKeys(jwk(rsa.publicKey, "key-1"), jwk(weak, "weak"));
             app = await modes.keycloak("RS256");
         });
         afterEach(() => app.close());
@@ -687,7 +717,10 @@ describe("Access token check", () => {
         it("warns the operator about the short key", async () => {
             const warn = vi.spyOn(Logger.prototype, "warn");
 
-            await bearer(app, rs256(claims)).expect(200);
+            expect(await bearer(app, rs256(claims))).toHaveProperty(
+                "status",
+                200,
+            );
 
             expect(warn.mock.calls).toEqual([
                 [expect.stringContaining("'weak'")],
@@ -695,8 +728,27 @@ describe("Access token check", () => {
             warn.mockRestore();
         });
 
+        it("refuses an RSA key under 2048 bits although the signature is valid", async () => {
+            expect(
+                verifyBytes(
+                    "sha256",
+                    Buffer.from(weakInput),
+                    weak,
+                    Buffer.from(weakSignature, "base64url"),
+                ),
+            ).toBe(true);
+
+            const response = await bearer(app, `${weakInput}.${weakSignature}`);
+
+            expect(response.status).toBe(401);
+            expect(response.body).toEqual(GENERIC_REFUSAL);
+        });
+
         it("signs valid tokens here", async () => {
-            await bearer(app, rs256(claims)).expect(200);
+            expect(await bearer(app, rs256(claims))).toHaveProperty(
+                "status",
+                200,
+            );
         });
 
         it.each([
@@ -721,10 +773,6 @@ describe("Access token check", () => {
                 "a critical header that is not understood",
                 () => rs256(claims, { crit: ["x"], x: 1 }),
             ],
-            [
-                "an RSA key under 2048 bits",
-                () => rs256(claims, { kid: "weak" }, weak.privateKey),
-            ],
         ])("refuses %s", async (_, token) => {
             const response = await bearer(app, token()).expect(401);
 
@@ -741,14 +789,16 @@ describe("Access token check", () => {
         afterEach(() => app.close());
 
         it("does not check the audience", async () => {
-            await bearer(
-                app,
-                await sign(
-                    rsa.privateKey,
-                    { alg: "RS256", kid: "key-1" },
-                    { ...externalClaims, aud: "account" },
+            expect(
+                await bearer(
+                    app,
+                    await sign(
+                        rsa.privateKey,
+                        { alg: "RS256", kid: "key-1" },
+                        { ...externalClaims, aud: "account" },
+                    ),
                 ),
-            ).expect(200);
+            ).toHaveProperty("status", 200);
         });
     });
 });

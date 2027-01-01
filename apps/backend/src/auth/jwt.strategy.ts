@@ -12,6 +12,7 @@ import {
     jwtVerify,
 } from "jose";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
+import type { AccessTokenAuthenticator } from "./access-token-authenticator.js";
 import { jwksFetcher } from "./adapters/jwks-fetcher.js";
 import { JwksKeySet } from "./adapters/jwks-key-set.js";
 import {
@@ -107,7 +108,7 @@ function bearerToken(authorization: string | undefined): string | undefined {
 
 /** Checks the access tokens of the management API and resolves their caller. */
 @Injectable()
-export class JwtStrategy {
+export class JwtStrategy implements AccessTokenAuthenticator {
     /** The external provider, or undefined for the built-in server. */
     private readonly external?: ExternalAuthSettings;
     private readonly verification: TokenVerification;
@@ -134,11 +135,6 @@ export class JwtStrategy {
         }
     }
 
-    /**
-     * The caller a request's `Authorization` header stands for. Throws
-     * UnauthorizedException when the token is missing or refused; other
-     * errors, such as a failed client lookup, pass through.
-     */
     async authenticate(
         authorization: string | undefined,
     ): Promise<TokenPayload> {

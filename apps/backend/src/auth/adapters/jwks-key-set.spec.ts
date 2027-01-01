@@ -168,10 +168,11 @@ describe("JwksKeySet", () => {
     });
 
     it("reports RSA keys under 2048 bits", async () => {
-        const rsaJwk = (kid: string, modulusLength: number) => ({
-            ...generateKeyPairSync("rsa", { modulusLength }).publicKey.export({
-                format: "jwk",
-            }),
+        // Only the size of the modulus counts here, so no key pair is made.
+        const rsaJwk = (kid: string, bits: number) => ({
+            kty: "RSA",
+            e: "AQAB",
+            n: Buffer.alloc(bits / 8, 0xff).toString("base64url"),
             kid,
         });
         const { keySet, onShortKey } = setup([
