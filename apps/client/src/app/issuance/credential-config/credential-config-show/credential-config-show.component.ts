@@ -178,11 +178,11 @@ export class CredentialConfigShowComponent implements OnInit {
       ?.proofTypesSupported;
     const types =
       Array.isArray(configured) && configured.length > 0 ? configured : ['attestation', 'jwt'];
-    return types
-      .map((type) =>
-        type === 'jwt' ? 'JWT' : type === 'attestation' ? 'Attestation' : String(type)
-      )
-      .join(', ');
+    const labels = new Map([
+      ['jwt', 'JWT'],
+      ['attestation', 'Attestation'],
+    ]);
+    return types.map((type) => labels.get(String(type)) ?? String(type)).join(', ');
   }
 
   /** The first option of the published reuse policy, the one the edit page edits; null without a policy. */
@@ -959,7 +959,8 @@ export class CredentialConfigShowComponent implements OnInit {
     const format = (claim as { format?: unknown }).format;
     if (!format) return undefined;
     const known = claimFormatOf({ format });
-    return known ? CLAIM_FORMAT_LABELS[known] : String(format);
+    if (known) return CLAIM_FORMAT_LABELS[known];
+    return typeof format === 'string' ? format : JSON.stringify(format);
   }
 
   private isRowComplete(row: ClaimFieldRow): boolean {
