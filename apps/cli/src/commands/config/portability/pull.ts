@@ -20,8 +20,9 @@ const shown = (value: unknown): string =>
     value === undefined ? "(absent)" : printable(JSON.stringify(value));
 
 function describe(item: PullItem, context: CommandContext): void {
+    const detached = item.detached ? ", detached" : "";
     const origin = item.resource
-        ? ` (${printable(item.resource)}${item.detached ? ", detached" : ""})`
+        ? ` (${printable(item.resource)}${detached})`
         : "";
     context.stdout.write(`${printable(item.file)}: ${item.state}${origin}\n`);
     for (const change of item.changes)
@@ -39,6 +40,71 @@ function describe(item: PullItem, context: CommandContext): void {
 }
 
 /**
+ * A pull writes into an existing folder of the token's tenant, with no link
+ * that leaves it.
+ */
+async function assertTenantFolder(
+    tenantRoot: string,
+    tenant: string,
+): Promise<void> {
+    const info = await stat(tenantRoot).catch(() => undefined);
+    if (!info?.isDirectory())
+        throw new Error(
+            `Tenant folder not found: ${tenantRoot}. To write a new folder, use eudiplo config export --output <dir>/.`,
+        );
+    // The startup import takes the tenant from the folder name; a pull into
+    // another tenant's folder would overwrite that tenant's files.
+    if (basename(tenantRoot) !== tenant)
+        throw new Error(
+            `The folder is named ${basename(tenantRoot)}, but the token belongs to tenant ${printable(tenant)}. Pull into the folder of that tenant.`,
+        );
+    await assertFolderContained(tenantRoot);
+}
+
+/** Asks for each file and writes the ones confirmed. */
+async function writeItems(
+    pending: PullItem[],
+    tenantRoot: string,
+    parsed: ParsedArgs,
+    context: CommandContext,
+): Promise<PullItem[]> {
+    const written: PullItem[] = [];
+    for (const item of pending) {
+        const agreed = await confirm(
+            `${item.state === "new" ? "Write" : "Overwrite"} ${printable(item.file)}?`,
+            "config pull",
+            parsed,
+            context,
+        );
+        if (!agreed || item.contents === undefined) continue;
+        const target = join(tenantRoot, ...item.file.split("/"));
+        await mkdir(dirname(target), { recursive: true });
+        await atomicWriteFile(target, item.contents);
+        written.push(item);
+    }
+    return written;
+}
+
+/** What is left to do with the files a pull wrote. */
+function reportWritten(written: PullItem[], context: CommandContext): void {
+    const required = written.flatMap((item) =>
+        item.required.map((entry) => ({ file: item.file, ...entry })),
+    );
+    if (required.length)
+        context.stdout.write(
+            `${required.length} value(s) to supply before these files can be imported:\n`,
+        );
+    for (const entry of required)
+        context.stdout.write(
+            `  ${printable(entry.file)} ${printable(entry.path)}: ${printable(entry.value)} (${printable(entry.code)})\n`,
+        );
+    if (written.some((item) => item.detached))
+        context.stdout.write(
+            'Detached resources stay detached. Once the instance\'s CONFIG_FOLDER holds these files, reattach them (Reset to file under Settings > Config Portability) to make them file-managed again. A reattach gives a client with "secret": "!generate" a new secret and a key chain with "type": "regenerate" new keys.\n',
+        );
+}
+
+/**
  * `config pull <tenant-folder>`: shows how the instance's configuration
  * differs from the files of a tenant folder and, after a confirmation per
  * file, writes the instance's version into the folder.
@@ -50,18 +116,7 @@ export async function pullFolder(
     parsed: ParsedArgs,
     context: CommandContext,
 ): Promise<number> {
-    const info = await stat(tenantRoot).catch(() => undefined);
-    if (!info?.isDirectory())
-        throw new Error(
-            `Tenant folder not found: ${tenantRoot}. To write a new folder, use eudiplo config export --output <dir>/.`,
-        );
-    // The startup import takes the tenant from the folder name; a pull into
-    // another tenant's folder would overwrite that tenant's files.
-    if (basename(tenantRoot) !== bundle.manifest.tenant)
-        throw new Error(
-            `The folder is named ${basename(tenantRoot)}, but the token belongs to tenant ${printable(bundle.manifest.tenant)}. Pull into the folder of that tenant.`,
-        );
-    await assertFolderContained(tenantRoot);
+    await assertTenantFolder(tenantRoot, bundle.manifest.tenant);
 
     const resources = parsed.positionals.slice(1);
     const all = parsed.flags.all === true;
@@ -101,39 +156,11 @@ export async function pullFolder(
         return check && pending.length ? 1 : 0;
     }
 
-    const written: PullItem[] = [];
-    for (const item of pending) {
-        const agreed = await confirm(
-            `${item.state === "new" ? "Write" : "Overwrite"} ${printable(item.file)}?`,
-            "config pull",
-            parsed,
-            context,
-        );
-        if (!agreed) continue;
-        const target = join(tenantRoot, ...item.file.split("/"));
-        await mkdir(dirname(target), { recursive: true });
-        await atomicWriteFile(target, item.contents!);
-        written.push(item);
-    }
+    const written = await writeItems(pending, tenantRoot, parsed, context);
     context.stdout.write(
         `${written.length} written, ${pending.length - written.length} skipped, ${unchanged} unchanged\n`,
     );
 
-    const required = written.flatMap((item) =>
-        item.required.map((entry) => ({ file: item.file, ...entry })),
-    );
-    if (required.length) {
-        context.stdout.write(
-            `${required.length} value(s) to supply before these files can be imported:\n`,
-        );
-        for (const entry of required)
-            context.stdout.write(
-                `  ${printable(entry.file)} ${printable(entry.path)}: ${printable(entry.value)} (${printable(entry.code)})\n`,
-            );
-    }
-    if (written.some((item) => item.detached))
-        context.stdout.write(
-            'Detached resources stay detached. Once the instance\'s CONFIG_FOLDER holds these files, reattach them (Reset to file under Settings > Config Portability) to make them file-managed again. A reattach gives a client with "secret": "!generate" a new secret and a key chain with "type": "regenerate" new keys.\n',
-        );
+    reportWritten(written, context);
     return 0;
 }

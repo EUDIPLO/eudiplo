@@ -77,6 +77,20 @@ interface LocalDocument {
     bare: boolean;
 }
 
+interface LocalFolder {
+    documents: Map<string, LocalDocument>;
+    /** Every file of the folder's layout, in lower case. */
+    taken: Set<string>;
+    /** Why a file was not read, by its path in lower case. */
+    unread: Map<string, { file: string; reason: string }>;
+}
+
+/** What a file is to a pull, given whether it exists and equals the export. */
+const stateOf = (exists: boolean, same: boolean): PullItem["state"] => {
+    if (!exists) return "new";
+    return same ? "unchanged" : "changed";
+};
+
 const sha256 = (value: Buffer): string =>
     createHash("sha256").update(value).digest("hex");
 
@@ -142,63 +156,58 @@ const within = (path: string, parents: string[]): boolean =>
     parents.some((parent) => path === parent || path.startsWith(`${parent}/`));
 
 /**
+ * The document of a folder file of `kind`, a bare file (a `kms.json`)
+ * wrapped. Throws the reason when the file is no document of that kind.
+ */
+async function readLocalDocument(
+    tenantRoot: string,
+    file: string,
+    kind: ConfigResourceKind,
+): Promise<{ document: ConfigFile; bare: boolean }> {
+    const parsed = JSON.parse(await readFile(join(tenantRoot, file), "utf8"));
+    const bare = !isConfigDocument(parsed);
+    if (bare && !acceptsBareConfigFile(kind))
+        throw new Error(
+            "no document envelope; run eudiplo config upgrade first",
+        );
+    const document = bare
+        ? (wrapBare(kind, parsed, file) as ConfigFile)
+        : (parsed as ConfigFile);
+    const found = normalizeDocument(document).kind;
+    if (found !== kind) throw new Error(`contains ${found}, expected ${kind}`);
+    return { document, bare };
+}
+
+/**
  * The documents of a tenant folder by `<Kind>/<id>`. A file is found by the
  * ID in its spec, not by its name, as the startup import reads it. A file
  * that cannot be read as a document of its kind is reported and its path is
  * remembered, so that no pulled resource is written over it.
  */
-async function localDocuments(tenantRoot: string): Promise<{
-    documents: Map<string, LocalDocument>;
-    /** Every file of the folder's layout, in lower case. */
-    taken: Set<string>;
-    /** Why a file was not read, by its path in lower case. */
-    unread: Map<string, { file: string; reason: string }>;
-}> {
+async function localDocuments(tenantRoot: string): Promise<LocalFolder> {
     const documents = new Map<string, LocalDocument>();
     const taken = new Set<string>();
     const unread = new Map<string, { file: string; reason: string }>();
-    for (const resource of folderResources()) {
-        for (const file of await resourceFiles(tenantRoot, resource)) {
-            taken.add(file.toLowerCase());
-            try {
-                const parsed = JSON.parse(
-                    await readFile(join(tenantRoot, file), "utf8"),
-                );
-                const document: ConfigFile | undefined = isConfigDocument(
-                    parsed,
-                )
-                    ? parsed
-                    : acceptsBareConfigFile(resource.kind)
-                      ? (wrapBare(resource.kind, parsed, file) as ConfigFile)
-                      : undefined;
-                if (!document)
-                    throw new Error(
-                        "no document envelope; run eudiplo config upgrade first",
-                    );
-                const { kind } = normalizeDocument(document);
-                if (kind !== resource.kind)
-                    throw new Error(
-                        `contains ${kind}, expected ${resource.kind}`,
-                    );
-                const key = keyOf(kind, resourceId(document));
-                if (documents.has(key))
-                    throw new Error(
-                        `${key} is also in ${documents.get(key)!.file}`,
-                    );
-                documents.set(key, {
-                    file,
-                    document,
-                    bare: !isConfigDocument(parsed),
-                });
-            } catch (error) {
-                unread.set(file.toLowerCase(), {
-                    file,
-                    reason:
-                        error instanceof SyntaxError
-                            ? "invalid JSON"
-                            : (error as Error).message,
-                });
-            }
+    const files: { file: string; kind: ConfigResourceKind }[] = [];
+    for (const resource of folderResources())
+        for (const file of await resourceFiles(tenantRoot, resource))
+            files.push({ file, kind: resource.kind });
+    for (const { file, kind } of files) {
+        taken.add(file.toLowerCase());
+        try {
+            const read = await readLocalDocument(tenantRoot, file, kind);
+            const key = keyOf(kind, resourceId(read.document));
+            const other = documents.get(key);
+            if (other) throw new Error(`${key} is also in ${other.file}`);
+            documents.set(key, { file, ...read });
+        } catch (error) {
+            unread.set(file.toLowerCase(), {
+                file,
+                reason:
+                    error instanceof SyntaxError
+                        ? "invalid JSON"
+                        : (error as Error).message,
+            });
         }
     }
     return { documents, taken, unread };
@@ -224,7 +233,7 @@ function mergeDocument(
     env: Record<string, string | undefined>,
     tenantId: string,
 ): Pick<PullItem, "kept" | "replaced"> & { document: Json } {
-    const metadata: Json = { ...(local.metadata ?? {}) };
+    const metadata: Json = { ...local.metadata };
     const generation = exported.metadata?.generation ?? 1;
     if (generation > (metadata.generation ?? 1))
         metadata.generation = generation;
@@ -244,6 +253,31 @@ function mergeDocument(
             kept.push(path);
     }
 
+    const replaced = restorePlaceholders(
+        kind,
+        document,
+        local,
+        kept,
+        env,
+        tenantId,
+    );
+    return { document, kept, replaced };
+}
+
+/**
+ * Puts the placeholders of the file back into `document` where, filled from
+ * `env`, they give what the instance holds.
+ *
+ * @returns every placeholder of the file that did not survive
+ */
+function restorePlaceholders(
+    kind: ConfigResourceKind,
+    document: Json,
+    local: Json,
+    kept: string[],
+    env: Record<string, string | undefined>,
+    tenantId: string,
+): PullItem["replaced"] {
     // A kms.json has no escaped form.
     const escaped = kind !== "KmsConfig";
     // The file as the instance was given it: a whole ${NAME} in a secret
@@ -256,27 +290,27 @@ function mergeDocument(
         .value as Json;
     for (const [path, raw] of stringLeaves(local.spec, "/spec")) {
         const value = valueAt(filled, path);
-        if (value === raw || within(path, kept)) continue;
-        if (valueAt(document, path) === value) setAt(document, path, raw);
+        const restorable = value !== raw && !within(path, kept);
+        if (restorable && valueAt(document, path) === value)
+            setAt(document, path, raw);
     }
 
-    // Every placeholder of the file, filled in or not, that did not survive.
-    const replaced: PullItem["replaced"] = [];
-    const seen = new Set<string>();
+    // Every placeholder of the file, filled in or not.
+    const pointers = new Map<string, string>();
     for (const { path, placeholder } of readConfigFileValues(
         read.spec,
         escaped ? "resolve" : "none",
-    ).placeholders) {
-        const pointer = `/spec${path}`;
-        if (seen.has(pointer) || within(pointer, kept)) continue;
-        seen.add(pointer);
-        if (
-            stableConfigJson(valueAt(document, pointer)) !==
-            stableConfigJson(valueAt(local, pointer))
+    ).placeholders)
+        if (!pointers.has(`/spec${path}`))
+            pointers.set(`/spec${path}`, placeholder);
+    return [...pointers]
+        .filter(
+            ([pointer]) =>
+                !within(pointer, kept) &&
+                stableConfigJson(valueAt(document, pointer)) !==
+                    stableConfigJson(valueAt(local, pointer)),
         )
-            replaced.push({ path: pointer, placeholder });
-    }
-    return { document, kept, replaced };
+        .map(([path, placeholder]) => ({ path, placeholder }));
 }
 
 function selected(
@@ -310,6 +344,115 @@ function selected(
 }
 
 /**
+ * Where a resource without a local file is written: the path the export
+ * names. Refuses a path that holds something else, which a pull never
+ * replaces.
+ */
+async function newFilePath(
+    tenantRoot: string,
+    local: LocalFolder,
+    file: string,
+    key: string,
+): Promise<string> {
+    if (local.taken.has(file.toLowerCase())) {
+        // The warnings are printed after the plan, which this ends.
+        const reason = local.unread.get(file.toLowerCase())?.reason;
+        const why = reason ? ` (${reason})` : "";
+        throw new Error(
+            `${file} exists, but does not hold ${printable(key)}${why}. Fix or move the file, then pull again.`,
+        );
+    }
+    // Whatever else is there, such as a symbolic link, which the folder's
+    // files do not include.
+    const other = await lstat(join(tenantRoot, ...file.split("/"))).catch(
+        () => undefined,
+    );
+    if (other)
+        throw new Error(
+            `${file} exists, but is not a file that holds ${printable(key)}. Fix or move it, then pull again.`,
+        );
+    return file;
+}
+
+/** What a pull does with one exported document that has a local file. */
+function planExisting(
+    kind: ConfigResourceKind,
+    exported: Json,
+    existing: LocalDocument,
+    requirementPaths: string[],
+    env: Record<string, string | undefined>,
+    tenantId: string,
+): Pick<PullItem, "state" | "changes" | "kept" | "replaced" | "contents"> {
+    const merged = mergeDocument(
+        kind,
+        exported,
+        existing.document,
+        requirementPaths,
+        env,
+        tenantId,
+    );
+    // A bare file has no version of its own: one that differs only in the
+    // version it was wrapped with stays as it is.
+    const compared = existing.bare
+        ? { ...merged.document, $schema: existing.document.$schema }
+        : merged.document;
+    const scope = { type: "tenant" as const, tenantId };
+    // The secret fields of both sides, so that no value of one is shown even
+    // where the export lists no requirement for it.
+    const sensitive = [existing.document.spec, merged.document.spec].flatMap(
+        (spec) =>
+            secretFieldValues(kind, spec, scope).map((field) =>
+                field.at.join("."),
+            ),
+    );
+    const state = stateOf(
+        true,
+        stableConfigJson(existing.document) === stableConfigJson(compared),
+    );
+    return {
+        state,
+        changes: configChanges(existing.document, compared, sensitive),
+        kept: merged.kept,
+        replaced: merged.replaced,
+        ...(state === "unchanged"
+            ? {}
+            : { contents: serializeForFolder(merged.document) }),
+    };
+}
+
+/** What a pull does with one image of the export. */
+async function planImage(
+    tenantRoot: string,
+    asset: ConfigBundle["assets"][number],
+): Promise<PullItem> {
+    if (!asset.path.startsWith(`${TENANT_FOLDER_IMAGES}/`))
+        throw new Error(
+            `Unexpected asset path in export: ${printable(asset.path)}`,
+        );
+    const data = Buffer.from(asset.data, "base64");
+    const current = await readFile(
+        join(tenantRoot, ...asset.path.split("/")),
+    ).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+    });
+    const state = stateOf(
+        current !== undefined,
+        current !== undefined && sha256(current) === sha256(data),
+    );
+    return {
+        file: asset.path,
+        state,
+        changes: [],
+        kept: [],
+        replaced: [],
+        required: [],
+        detached: false,
+        ...(state === "unchanged" ? {} : { contents: data }),
+    };
+}
+
+/**
  * Compares an export with a tenant folder and says what a pull would write.
  * Nothing is written and no local file is ever removed: a resource deleted on
  * the instance keeps its file.
@@ -328,7 +471,6 @@ export async function planPull(
     const warnings = [...local.unread.values()].map(
         ({ file, reason }) => `${file}: not compared: ${reason}`,
     );
-    const scope = { type: "tenant" as const, tenantId: basename(tenantRoot) };
     const wanted = selected(bundle, ownership, selection, warnings);
     const detached = new Set(
         ownership
@@ -340,7 +482,7 @@ export async function planPull(
 
     for (const exported of bundle.documents as Json[]) {
         const { kind } = normalizeDocument(exported);
-        const id = resourceId(exported as any);
+        const id = resourceId(exported as ConfigFile);
         const key = keyOf(kind, id);
         if (!wanted.has(key)) continue;
         const requirements = bundle.manifest.requirements.filter(
@@ -349,70 +491,31 @@ export async function planPull(
                 requirement.resource.id === id,
         );
         const existing = local.documents.get(key);
-        const file = existing?.file ?? paths.get(key)!;
-        if (!existing && local.taken.has(file.toLowerCase())) {
-            // The warnings are printed after the plan, which this ends.
-            const reason = local.unread.get(file.toLowerCase())?.reason;
-            throw new Error(
-                `${file} exists, but does not hold ${printable(key)}${reason ? ` (${reason})` : ""}. Fix or move the file, then pull again.`,
-            );
-        }
-        // Whatever else is at the path of a new file, such as a symbolic
-        // link, which the folder's files do not include, is not replaced.
-        if (
-            !existing &&
-            (await lstat(join(tenantRoot, ...file.split("/"))).catch(
-                () => undefined,
-            ))
-        )
-            throw new Error(
-                `${file} exists, but is not a file that holds ${printable(key)}. Fix or move it, then pull again.`,
-            );
-        const merged = existing
-            ? mergeDocument(
+        const planned = existing
+            ? planExisting(
                   kind,
                   exported,
-                  existing.document,
+                  existing,
                   requirements.map((requirement) => requirement.path),
                   env,
-                  scope.tenantId,
+                  basename(tenantRoot),
               )
-            : { document: exported, kept: [], replaced: [] };
-        // The secret fields of both sides, so that no value of one is shown
-        // even where the export lists no requirement for it.
-        // A bare file has no version of its own: one that differs only in
-        // the version it was wrapped with stays as it is.
-        const compared =
-            existing?.bare === true
-                ? { ...merged.document, $schema: existing.document.$schema }
-                : merged.document;
-        const changes = existing
-            ? configChanges(
-                  existing.document,
-                  compared,
-                  [existing.document.spec, merged.document.spec].flatMap(
-                      (spec) =>
-                          secretFieldValues(kind, spec, scope).map((field) =>
-                              field.at.join("."),
-                          ),
-                  ),
-              )
-            : [];
-        const state = !existing
-            ? "new"
-            : stableConfigJson(existing.document) === stableConfigJson(compared)
-              ? "unchanged"
-              : "changed";
+            : {
+                  state: "new" as const,
+                  changes: [],
+                  kept: [] as string[],
+                  replaced: [],
+                  contents: serializeForFolder(exported),
+              };
         items.push({
             resource: key,
-            file,
-            state,
-            changes,
-            kept: merged.kept,
-            replaced: merged.replaced,
+            file:
+                existing?.file ??
+                (await newFilePath(tenantRoot, local, paths.get(key)!, key)),
+            ...planned,
             required: requirements
                 .filter(
-                    (requirement) => !merged.kept.includes(requirement.path),
+                    (requirement) => !planned.kept.includes(requirement.path),
                 )
                 .map((requirement) => ({
                     path: requirement.path,
@@ -420,41 +523,12 @@ export async function planPull(
                     value: requirementValue(requirement),
                 })),
             detached: detached.has(key),
-            ...(state === "unchanged"
-                ? {}
-                : { contents: serializeForFolder(merged.document) }),
         });
     }
 
     // Images belong to no resource, so a pull of named resources leaves them.
     if (!selection.resources.length)
-        for (const asset of bundle.assets) {
-            if (!asset.path.startsWith(`${TENANT_FOLDER_IMAGES}/`))
-                throw new Error(
-                    `Unexpected asset path in export: ${printable(asset.path)}`,
-                );
-            const data = Buffer.from(asset.data, "base64");
-            const current = await readFile(
-                join(tenantRoot, ...asset.path.split("/")),
-            ).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === "ENOENT") return undefined;
-                throw error;
-            });
-            const state = !current
-                ? "new"
-                : sha256(current) === sha256(data)
-                  ? "unchanged"
-                  : "changed";
-            items.push({
-                file: asset.path,
-                state,
-                changes: [],
-                kept: [],
-                replaced: [],
-                required: [],
-                detached: false,
-                ...(state === "unchanged" ? {} : { contents: data }),
-            });
-        }
+        for (const asset of bundle.assets)
+            items.push(await planImage(tenantRoot, asset));
     return { items, warnings };
 }
