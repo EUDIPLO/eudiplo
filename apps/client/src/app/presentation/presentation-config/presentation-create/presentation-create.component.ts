@@ -18,6 +18,7 @@ import {
 import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../../common/focus-if-lost.util';
 import { firstFieldWithError, focusFieldToFix } from '../../../common/field-to-fix.util';
 import { httpUrlValidator } from '../../../utils/http-url-validator';
+import { presentationRedirectUriValidator } from '../presentation-redirect-uri';
 import {
   AbstractControl,
   FormArray,
@@ -255,7 +256,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
           this.takenIds.has(control.value) ? { taken: true } : null,
       ]),
       description: new FormControl(undefined, [Validators.required]),
-      redirectUri: new FormControl(undefined),
+      redirectUri: new FormControl(undefined, [presentationRedirectUriValidator]),
       allowedOrigins: new FormControl('', [allowedOriginsValidator]),
       accessKeyChainId: new FormControl(undefined),
       dcql_query: new FormControl(undefined, [
@@ -387,6 +388,9 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
             this.form.get('id')?.disable();
             this.create = false;
           }
+          // A value stored before the rule existed shows its error when Settings opens.
+          const redirectUri = this.form.controls['redirectUri'];
+          if (redirectUri.invalid) redirectUri.markAsTouched();
           // The retry removed the error card with its focused Retry button.
           if (retrying) {
             focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement);

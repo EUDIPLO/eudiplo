@@ -19,6 +19,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { PresentationConfig } from '@eudiplo/sdk-core';
 import { PresentationManagementService } from '../presentation-management.service';
+import { presentationRedirectUriProblem } from '../presentation-redirect-uri';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
 import {
@@ -214,6 +215,11 @@ export class PresentationShowComponent implements OnInit {
   readonly issuerTrustLabels = ISSUER_TRUST_LABELS;
 
   readonly allowOveraskingLabel = ALLOW_OVERASKING_LABEL;
+
+  /** Why the stored redirect URI is left out of the answer to the wallet, or null when it is used. */
+  get redirectUriProblem(): string | null {
+    return presentationRedirectUriProblem(this.config?.redirectUri);
+  }
 
   /** Value of the `allowOverasking` row: the opt-in only acts on a registration certificate. */
   get allowOveraskingValue(): string {

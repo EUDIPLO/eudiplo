@@ -69,6 +69,38 @@ test('Allow overasking warns on the form and is shown on the saved config', asyn
   await expect(page.locator('.hero-meta .badge', { hasText: 'Overasking allowed' })).toHaveCount(0);
 });
 
+test('an incomplete redirect URI is reported at the field and saved once it is complete', async ({
+  page,
+}) => {
+  test.skip(
+    !hasAuthCredentials,
+    'Set E2E_TENANT_CLIENT_ID and E2E_TENANT_CLIENT_SECRET for tenant flow tests.'
+  );
+  test.skip(!resolvedE2EConfig.useBuild, 'Needs the demo tenant of build mode.');
+
+  await page.goto('/presentation-config/pid/copy');
+  const id = page.getByRole('textbox', { name: 'ID', exact: true });
+  await expect(id).toHaveValue(/^pid-copy(-\d+)?$/);
+  const configId = `redirect-${Date.now()}`;
+  await id.fill(configId);
+
+  await page.getByRole('tab', { name: '3. Settings' }).click();
+  const redirect = page.getByRole('textbox', { name: 'Redirect URI (optional)' });
+  await redirect.fill('/done');
+  await page.getByRole('button', { name: 'Create Verification Config' }).click();
+  await expect(page).toHaveURL(/\/presentation-config\/pid\/copy$/);
+  await expect(page.getByText('Not an absolute URI. Write the complete URI')).toBeVisible();
+
+  await redirect.fill('https://shop.example/done?session={sessionId}');
+  await page.getByRole('button', { name: 'Create Verification Config' }).click();
+  await expect(page).toHaveURL(new RegExp(`/presentation-config/${configId}$`));
+  const shown = page
+    .locator('dt', { hasText: 'Redirect URI' })
+    .locator('xpath=following-sibling::dd[1]');
+  await expect(shown).toContainText('https://shop.example/done?session={sessionId}');
+  await expect(shown).not.toContainText('not used');
+});
+
 test('dropping claims the query did not request is saved and can be turned off again', async ({
   page,
 }) => {

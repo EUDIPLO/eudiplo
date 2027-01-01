@@ -83,6 +83,17 @@
             </span>
           </p>
         }
+        @if (redirectUriProblem; as problem) {
+          <p class="untrusted-warning" role="note">
+            <mat-icon aria-hidden="true">warning</mat-icon>
+            <span>
+              <strong>The redirect URI of this config is not used.</strong>
+              {{ problem }} Wallets get no redirect unless the request or the webhook answer sets
+              one. Correct the value in the config, or in its file if the config is managed by a
+              config folder.
+            </span>
+          </p>
+        }
         @if (config.description) {
           <p class="hero-description">{{ config.description }}</p>
         }
@@ -225,6 +236,9 @@
                     <dt>Redirect URI</dt>
                     <dd>
                       <code>{{ config.redirectUri }}</code>
+                      @if (redirectUriProblem) {
+                        (not used)
+                      }
                     </dd>
                   </div>
                 }

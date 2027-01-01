@@ -1055,6 +1055,32 @@ describe('Verification config editor', () => {
     expect(control.hasError('tooManyOrigins')).toBe(true);
   });
 
+  it.each([
+    ['/done', 'Not an absolute URI.'],
+    ['shop.example/done', 'Not an absolute URI.'],
+    ['javascript:alert(1)', 'The scheme javascript: is not allowed.'],
+  ])('refuses the redirect URI %s at the field and does not save', (value, message) => {
+    fill();
+    const control = component.form.get('redirectUri')!;
+    control.setValue(value);
+    expect(control.getError('redirectUri')).toContain(message);
+    component.activeStep = 3;
+    component.createOrUpdatePresentation();
+    expect(service.createConfiguration).not.toHaveBeenCalled();
+    expect(component.activeStep).toBe(2);
+  });
+
+  it.each([
+    '',
+    'https://shop.example/done?s={sessionId}#step',
+    'myapp://done',
+    'http://localhost:4200/done',
+  ])('accepts the redirect URI "%s"', (value) => {
+    const control = component.form.get('redirectUri')!;
+    control.setValue(value);
+    expect(control.valid).toBe(true);
+  });
+
   it('refuses allowed origins that are not origins', () => {
     fill();
     const control = component.form.get('allowedOrigins')!;
