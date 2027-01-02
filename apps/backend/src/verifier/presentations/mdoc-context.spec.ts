@@ -257,7 +257,7 @@ describe("mdocContext COSE_Sign1", () => {
 
             await expect(
                 mdocContext.cose.sign1.verify({ ...input, key }),
-            ).rejects.toThrow(/Invalid keyData/);
+            ).rejects.toMatchObject({ name: "DataError" });
         });
 
         // Each of them holds the point that made the signature.

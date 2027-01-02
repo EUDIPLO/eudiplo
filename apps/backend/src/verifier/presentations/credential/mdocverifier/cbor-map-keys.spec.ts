@@ -23,7 +23,7 @@ import { MdocverifierService } from "./mdocverifier.service.js";
 const hex = (value: string) =>
     new Uint8Array(Buffer.from(value.replaceAll(" ", ""), "hex"));
 
-describe("MdocverifierService with a map that repeats a key", () => {
+describe("MdocverifierService with a changed presentation", () => {
     const docType = "eu.europa.ec.eudi.pid.1";
     const namespace = "eu.europa.ec.eudi.pid.1";
     const algorithm = { name: "ECDSA", namedCurve: "P-256" };
@@ -241,10 +241,13 @@ describe("MdocverifierService with a map that repeats a key", () => {
         );
     };
 
-    const verify = (presentation: Uint8Array) => {
+    const verify = (
+        presentation: Uint8Array,
+        transcript: SessionTranscript = sessionTranscript,
+    ) => {
         return newService().verify(
             Buffer.from(presentation).toString("base64url"),
-            { protocol: "iso-18013-7", sessionTranscript },
+            { protocol: "iso-18013-7", sessionTranscript: transcript },
             {
                 trustListSource: { lotes: [], tenantId: "tenant-a" },
                 policy: { revocation: { enabled: false } },
@@ -266,6 +269,43 @@ describe("MdocverifierService with a map that repeats a key", () => {
         const result = await verify(await withIssuerAuth({}));
 
         expect(result).toMatchObject({ verified: true });
+    });
+
+    it("reports an IssuerAuth signature of the wrong length as an invalid signature", async () => {
+        const { signature } = issuerAuthOf(vp).issuerAuth;
+
+        const result = await verify(
+            replaced(
+                vp,
+                byteString(signature),
+                cborEncode(signature.slice(0, -1)),
+            ),
+        );
+
+        expect(result).toMatchObject({
+            verified: false,
+            failureType: "signature_invalid",
+        });
+        expect(result.claims).toEqual({});
+    });
+
+    it("reports a DeviceSignature made for another nonce as an invalid signature", async () => {
+        const otherTranscript = await SessionTranscript.forOid4Vp(
+            {
+                clientId: "x509_san_dns:eudiplo.example",
+                responseUri: "https://eudiplo.example/response",
+                nonce: "another nonce",
+            },
+            mdocContext,
+        );
+
+        const result = await verify(vp, otherTranscript);
+
+        expect(result).toMatchObject({
+            verified: false,
+            failureType: "signature_invalid",
+        });
+        expect(result.claims).toEqual({});
     });
 
     it("refuses an IssuerAuth whose protected header repeats alg, although the signature covers it", async () => {
