@@ -5,10 +5,14 @@ import {
     UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { PassportStrategy } from "@nestjs/passport";
-import { decodeProtectedHeader } from "jose";
-import { ExtractJwt, type SecretOrKeyProvider, Strategy } from "passport-jwt";
+import {
+    decodeProtectedHeader,
+    type JWTVerifyGetKey,
+    type JWTVerifyOptions,
+    jwtVerify,
+} from "jose";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
+import type { AccessTokenAuthenticator } from "./access-token-authenticator.js";
 import { jwksFetcher } from "./adapters/jwks-fetcher.js";
 import { JwksKeySet } from "./adapters/jwks-key-set.js";
 import {
@@ -23,6 +27,7 @@ import {
     idTokenClaimRefusal,
     keycloakClientRefusal,
     keycloakTokenTypeRefusal,
+    NOT_A_JWT_MESSAGE,
 } from "./domain/access-token-shape.js";
 import { claimValue, roleNames } from "./domain/token-claims.js";
 import { ACCESS_TOKEN_LIFETIME_SECONDS } from "./jwt.service.js";
@@ -87,12 +92,26 @@ export function externalTokenChecks(
     };
 }
 
+/** The key and the checks of a token's signature and registered claims. */
+interface TokenVerification {
+    getKey: JWTVerifyGetKey;
+    options: JWTVerifyOptions;
+}
+
 const jwksLogger = new Logger("JwksKeySet");
 
+/** The token of a `Bearer` header; the scheme is not case-sensitive (RFC 7235, section 2.1). */
+function bearerToken(authorization: string | undefined): string | undefined {
+    const [scheme, token] = authorization?.trim().split(/\s+/, 2) ?? [];
+    return scheme?.toLowerCase() === "bearer" ? token : undefined;
+}
+
+/** Checks the access tokens of the management API and resolves their caller. */
 @Injectable()
-export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
+export class JwtStrategy implements AccessTokenAuthenticator {
     /** The external provider, or undefined for the built-in server. */
     private readonly external?: ExternalAuthSettings;
+    private readonly verification: TokenVerification;
 
     constructor(
         configService: ConfigService,
@@ -104,31 +123,73 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
         issuerMetadata: OidcIssuerMetadata | null,
         outboundUrlPolicy: OutboundUrlPolicyService,
     ) {
-        super(
-            settings.mode === "builtin"
-                ? JwtStrategy.getIntegratedOAuth2Config(configService)
-                : JwtStrategy.getExternalOIDCConfig(
-                      externalTokenChecks(settings, issuerMetadata),
-                      outboundUrlPolicy,
-                  ),
-        );
-        if (settings.mode !== "builtin") {
+        if (settings.mode === "builtin") {
+            this.verification =
+                JwtStrategy.integratedVerification(configService);
+        } else {
             this.external = settings;
+            this.verification = JwtStrategy.externalVerification(
+                externalTokenChecks(settings, issuerMetadata),
+                outboundUrlPolicy,
+            );
         }
     }
 
-    // Override authenticate to add debugging
-    authenticate(req: any, options?: any) {
-        return super.authenticate(req, {
-            ...options,
-            failWithError: true, // This will throw errors instead of just returning 401
-        });
+    async authenticate(
+        authorization: string | undefined,
+    ): Promise<TokenPayload> {
+        const token = bearerToken(authorization);
+        if (!token) {
+            throw new UnauthorizedException();
+        }
+        if (token.split(".").length !== 3) {
+            throw new UnauthorizedException(NOT_A_JWT_MESSAGE);
+        }
+        if (this.external) {
+            JwtStrategy.assertAccessTokenType(token);
+        }
+        return this.validate(await this.verify(token));
     }
 
-    private static getExternalOIDCConfig(
+    /** The claims of a token that passes the signature, issuer, audience and time checks. */
+    private async verify(token: string): Promise<InternalTokenPayload> {
+        const { getKey, options } = this.verification;
+        try {
+            const { payload } = await jwtVerify<InternalTokenPayload>(
+                token,
+                getKey,
+                options,
+            );
+            return payload;
+        } catch {
+            // The caller learns no reason, also not that the key is unknown.
+            throw new UnauthorizedException();
+        }
+    }
+
+    /**
+     * Refuses a token whose JWS header names another type than an access
+     * token before its key is looked up, so that ID, logout and other tokens
+     * of the provider fail with the reason even when they carry the audience.
+     */
+    private static assertAccessTokenType(token: string) {
+        let header: { typ?: unknown };
+        try {
+            header = decodeProtectedHeader(token);
+        } catch {
+            // A header that cannot be read fails in the signature check.
+            return;
+        }
+        const refusal = accessTokenTypeRefusal(header);
+        if (refusal) {
+            throw new UnauthorizedException(refusal);
+        }
+    }
+
+    private static externalVerification(
         checks: ExternalTokenChecks,
         outboundUrlPolicy: OutboundUrlPolicyService,
-    ) {
+    ): TokenVerification {
         const keySet = new JwksKeySet({
             jwksUri: checks.jwksUri,
             fetcher: jwksFetcher(outboundUrlPolicy, checks.trustedOrigins),
@@ -136,83 +197,37 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
                 jwksLogger.warn(
                     `Could not fetch the key set of the identity provider: ${error instanceof Error ? error.message : String(error)}`,
                 ),
+            onShortKey: (kid) =>
+                jwksLogger.warn(
+                    `The RSA key '${kid ?? "(no kid)"}' of the identity provider has under 2048 bits, so tokens signed with it are refused`,
+                ),
         });
-        const keyProvider: SecretOrKeyProvider = (
-            _request,
-            rawJwtToken,
-            done,
-        ) => {
-            let kid: string | undefined;
-            try {
-                const header = decodeProtectedHeader(rawJwtToken as string);
-                kid = typeof header.kid === "string" ? header.kid : undefined;
-            } catch {
-                // A token whose header cannot be read names no key; it fails
-                // in the signature check with the generic reason.
-            }
-            keySet.getKey(kid).then(
-                (key) => done(null, key),
-                (error: unknown) =>
-                    done(
-                        error instanceof Error
-                            ? error
-                            : new Error(
-                                  "Could not get the signing key from the identity provider",
-                              ),
-                    ),
-            );
-        };
         return {
-            secretOrKeyProvider:
-                JwtStrategy.refusingOtherTokenTypes(keyProvider),
-            jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-            algorithms: checks.algorithms,
-            issuer: checks.issuer,
-            ...(checks.audience && { audience: checks.audience }),
+            getKey: ({ kid }) =>
+                keySet.getKey(typeof kid === "string" ? kid : undefined),
+            options: {
+                algorithms: checks.algorithms,
+                issuer: checks.issuer,
+                // An unset audience is not checked.
+                audience: checks.audience || undefined,
+            },
         };
     }
 
-    /**
-     * Refuses a token whose JWS header names another type than an access
-     * token before its key is looked up, so that ID, logout and other tokens
-     * of the provider fail even when they carry the audience. The guard
-     * answers with the reason.
-     */
-    private static refusingOtherTokenTypes(
-        keyProvider: SecretOrKeyProvider,
-    ): SecretOrKeyProvider {
-        return (request, rawJwtToken, done) => {
-            let header: { typ?: unknown } | undefined;
-            try {
-                header = decodeProtectedHeader(rawJwtToken as string);
-            } catch {
-                // Malformed tokens fail in the signature check, as before.
-            }
-            const refusal = header && accessTokenTypeRefusal(header);
-            if (refusal) {
-                return done(new UnauthorizedException(refusal));
-            }
-            return keyProvider(request, rawJwtToken, done);
-        };
-    }
-
-    private static getIntegratedOAuth2Config(
+    private static integratedVerification(
         configService: ConfigService,
-    ): any {
-        const config = {
-            secretOrKey: configService.get("MASTER_SECRET"),
-            jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-            algorithms: ["HS256"], // Using symmetric key for integrated OAuth2
-            ignoreExpiration: false, // Ensure tokens expire
+    ): TokenVerification {
+        const secret = new TextEncoder().encode(
+            configService.getOrThrow<string>("MASTER_SECRET"),
+        );
+        return {
+            getKey: () => secret,
+            options: {
+                algorithms: ["HS256"],
+                // Checked only when JWT_ISSUER is configured.
+                issuer: configService.get<string>("JWT_ISSUER") || undefined,
+            },
         };
-
-        // Add issuer validation only if JWT_ISSUER is configured
-        const issuer = configService.get("JWT_ISSUER");
-        if (issuer) {
-            (config as any).issuer = issuer;
-        }
-
-        return config;
     }
 
     /**

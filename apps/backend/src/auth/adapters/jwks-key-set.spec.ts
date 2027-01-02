@@ -16,6 +16,7 @@ function setup(initialKeys: unknown[]) {
     let keys = initialKeys;
     const fetcher = vi.fn(async () => ({ keys }));
     const onFetchError = vi.fn();
+    const onShortKey = vi.fn();
     const keySet = new JwksKeySet({
         jwksUri: "https://idp.example/jwks",
         fetcher,
@@ -24,11 +25,13 @@ function setup(initialKeys: unknown[]) {
         cooldownMs: 30_000,
         now: () => time,
         onFetchError,
+        onShortKey,
     });
     return {
         keySet,
         fetcher,
         onFetchError,
+        onShortKey,
         advance: (ms: number) => {
             time += ms;
         },
@@ -41,7 +44,9 @@ function setup(initialKeys: unknown[]) {
 describe("JwksKeySet", () => {
     it("answers a known kid from the fetched set", async () => {
         const { keySet, fetcher } = setup([jwk("a")]);
-        await expect(keySet.getKey("a")).resolves.toContain("BEGIN PUBLIC KEY");
+        await expect(keySet.getKey("a")).resolves.toMatchObject({
+            type: "public",
+        });
         await keySet.getKey("a");
         expect(fetcher).toHaveBeenCalledTimes(1);
     });
@@ -120,11 +125,10 @@ describe("JwksKeySet", () => {
         const first = { ...jwk("a"), use: undefined };
         const { keySet } = setup([first, jwk("a")]);
         const { createPublicKey } = await import("node:crypto");
-        expect(await keySet.getKey("a")).toBe(
-            createPublicKey({ key: first as never, format: "jwk" })
-                .export({ type: "spki", format: "pem" })
-                .toString(),
-        );
+        const key = await keySet.getKey("a");
+        expect(
+            key.equals(createPublicKey({ key: first as never, format: "jwk" })),
+        ).toBe(true);
     });
 
     it("refuses a response whose keys are not a list", async () => {
@@ -161,6 +165,25 @@ describe("JwksKeySet", () => {
         await expect(several.keySet.getKey(undefined)).rejects.toThrow(
             /names no key/,
         );
+    });
+
+    it("reports RSA keys under 2048 bits", async () => {
+        // Only the size of the modulus counts here, so no key pair is made.
+        const rsaJwk = (kid: string, bits: number) => ({
+            kty: "RSA",
+            e: "AQAB",
+            n: Buffer.alloc(bits / 8, 0xff).toString("base64url"),
+            kid,
+        });
+        const { keySet, onShortKey } = setup([
+            rsaJwk("short", 1024),
+            rsaJwk("long", 2048),
+            jwk("ec"),
+        ]);
+
+        await keySet.getKey("long");
+
+        expect(onShortKey.mock.calls).toEqual([["short"]]);
     });
 
     it("skips encryption and unusable keys", async () => {

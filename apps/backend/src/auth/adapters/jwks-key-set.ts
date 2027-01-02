@@ -1,4 +1,4 @@
-import { createPublicKey } from "node:crypto";
+import { createPublicKey, type KeyObject } from "node:crypto";
 
 /** How long a fetched key set is used before it is fetched again. */
 const DEFAULT_MAX_AGE_MS = 10 * 60_000;
@@ -10,6 +10,8 @@ const DEFAULT_MAX_AGE_MS = 10 * 60_000;
 const DEFAULT_MAX_STALE_MS = 60 * 60_000;
 /** Minimum time between two fetches, whatever the tokens ask for. */
 const DEFAULT_COOLDOWN_MS = 30_000;
+/** Minimum size of an RSA signing key (RFC 7518, sections 3.3 and 3.5); jose refuses shorter ones. */
+const MIN_RSA_BITS = 2048;
 
 interface JwksKeySetOptions {
     jwksUri: string;
@@ -20,6 +22,8 @@ interface JwksKeySetOptions {
     now?: () => number;
     /** Called when a fetch fails; the last key set that could be read stays in use. */
     onFetchError?: (error: unknown) => void;
+    /** Called at each fetch for an RSA key too short to verify tokens with. */
+    onShortKey?: (kid: string | undefined) => void;
 }
 
 /**
@@ -38,7 +42,7 @@ export class JwksKeySet {
     private readonly maxStaleMs: number;
     private readonly cooldownMs: number;
     private readonly now: () => number;
-    private keys = new Map<string | undefined, string>();
+    private keys = new Map<string | undefined, KeyObject>();
     private fetchedAt = Number.NEGATIVE_INFINITY;
     private attemptedAt = Number.NEGATIVE_INFINITY;
     private inflight?: Promise<void>;
@@ -51,10 +55,10 @@ export class JwksKeySet {
     }
 
     /**
-     * The PEM public key for `kid`. A token without `kid` gets the only key
+     * The public key for `kid`. A token without `kid` gets the only key
      * of the set; with several keys it is refused.
      */
-    async getKey(kid: string | undefined): Promise<string> {
+    async getKey(kid: string | undefined): Promise<KeyObject> {
         const stale = this.now() - this.fetchedAt >= this.maxAgeMs;
         if ((stale || !this.find(kid)) && this.mayFetch()) {
             try {
@@ -76,7 +80,7 @@ export class JwksKeySet {
         return key;
     }
 
-    private find(kid: string | undefined): string | undefined {
+    private find(kid: string | undefined): KeyObject | undefined {
         if (this.now() - this.fetchedAt >= this.maxStaleMs) return undefined;
         if (kid !== undefined) return this.keys.get(kid);
         return this.keys.size === 1
@@ -102,12 +106,17 @@ export class JwksKeySet {
     private async fetch(): Promise<void> {
         this.attemptedAt = this.now();
         const { keys } = await this.options.fetcher(this.options.jwksUri);
-        const signingKeys = new Map<string | undefined, string>();
+        const signingKeys = new Map<string | undefined, KeyObject>();
         for (const jwk of Array.isArray(keys) ? keys : []) {
-            const pem = signingKeyPem(jwk);
+            const key = signingKey(jwk);
             const kid = jwkKid(jwk);
             // The first key of a kid wins, as with jwks-rsa.
-            if (pem && !signingKeys.has(kid)) signingKeys.set(kid, pem);
+            if (!key || signingKeys.has(kid)) continue;
+            signingKeys.set(kid, key);
+            const bits = key.asymmetricKeyDetails?.modulusLength;
+            if (bits !== undefined && bits < MIN_RSA_BITS) {
+                this.options.onShortKey?.(kid);
+            }
         }
         if (signingKeys.size === 0) {
             throw new Error(
@@ -123,16 +132,14 @@ function jwkKid(jwk: { kid?: unknown }): string | undefined {
     return typeof jwk.kid === "string" ? jwk.kid : undefined;
 }
 
-/** The PEM of a public signing key (RSA, EC or OKP), or undefined for any other key. */
-function signingKeyPem(jwk: unknown): string | undefined {
+/** A public signing key (RSA, EC or OKP), or undefined for any other key. */
+function signingKey(jwk: unknown): KeyObject | undefined {
     if (typeof jwk !== "object" || jwk === null) return undefined;
     const { use, kty } = jwk as { use?: unknown; kty?: unknown };
     if (use !== undefined && use !== "sig") return undefined;
     if (kty !== "RSA" && kty !== "EC" && kty !== "OKP") return undefined;
     try {
-        return createPublicKey({ key: jwk as never, format: "jwk" })
-            .export({ type: "spki", format: "pem" })
-            .toString();
+        return createPublicKey({ key: jwk as never, format: "jwk" });
     } catch {
         return undefined;
     }
