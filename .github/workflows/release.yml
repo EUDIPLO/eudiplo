@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      # semantic-release tests push access (git push --dry-run), also in a dry run.
       contents: write
     outputs:
       has_release: ${{ steps.version_check.outputs.has_release }}
@@ -81,11 +82,13 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: 'pnpm'
-          registry-url: 'https://registry.npmjs.org'
+          # No cache: jobs that run install scripts can write it.
+          package-manager-cache: false
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      # Only semantic-release and the other root tools, without install scripts:
+      # this job can write to the repository before a Maintainer approves.
+      - name: Install release tooling
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter eudiplo-workspace
 
       - name: Check for major version bump
         id: version_check
