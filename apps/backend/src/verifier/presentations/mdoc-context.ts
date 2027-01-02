@@ -1,5 +1,5 @@
 import { p256, p384, p521 } from "@noble/curves/nist.js";
-import { Curve, cborDecode, coseKeyToJwkClaim } from "@owf/cose";
+import { Curve, cborDecode, coseKeyToJwkClaim, KeyType } from "@owf/cose";
 import { hex } from "@owf/identity-common";
 import { CoseKey, type MdocContext } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
@@ -45,8 +45,7 @@ function signingAlgForKey(key: CoseKey): KmsSigningAlg {
 /**
  * The `alg` (label 1) of the protected header inside a COSE Sig_structure
  * `["Signature1", body_protected, external_aad, payload]` (RFC 9052 §4.4).
- * @owf/mdoc does not pass the algorithm when it checks a DeviceSignature,
- * so the signed bytes are the one place that always carries it.
+ * Read from the signed bytes, so that it is the one the signature covers.
  */
 function protectedAlgOf(toBeVerified: Uint8Array): unknown {
     let protectedHeaders: unknown;
@@ -362,6 +361,26 @@ const privateKeyOf = (key: CoseKey): Uint8Array => {
 };
 
 /**
+ * The uncompressed point of an EC2 key. `CoseKey.publicKey` joins the
+ * coordinates without checking them, so it also returns a point for
+ * coordinates of another length, or whatever encoding the `x` of an OKP key
+ * holds.
+ */
+const publicKeyOf = (key: CoseKey, alg: KmsSigningAlg): Uint8Array => {
+    const { crv, coordinateSize } = SIGNING_ALG_SPECS[alg];
+    if (
+        key.keyType !== KeyType.Ec ||
+        key.x?.length !== coordinateSize ||
+        key.y?.length !== coordinateSize
+    ) {
+        throw new Error(
+            `COSE key is not an EC2 key with ${crv} coordinates of ${coordinateSize} bytes`,
+        );
+    }
+    return key.publicKey;
+};
+
+/**
  * Everything @owf/mdoc needs except `fetch`, for signing, session transcripts
  * and issuance. Verifying a presented mDOC fetches the status list or
  * identifier list named in its MSO, and has to use {@link withFetch} with a
@@ -397,21 +416,34 @@ export const mdocContext: Omit<MdocContext, "fetch"> = {
                 });
             },
             verify: async (input) => {
-                const { signature, key, toBeVerified } = input;
-                // The signed protected header decides, even where @owf/mdoc
-                // passes `algorithm`: for a DeviceSignature it passes none.
+                const { key } = input;
+                // Copied before the first await, so that the header read here
+                // is the one whose signature is checked.
+                const signature = toBuffer(input.signature);
+                const toBeVerified = toBuffer(input.toBeVerified);
+                // The signed protected header decides, not the `algorithm`
+                // the caller may pass.
                 const alg = algForCoseAlgAndKey(
                     protectedAlgOf(toBeVerified),
                     key,
                 );
-                // lowS is needed after upgrade of @noble/curves to keep existing tests passing
-                return NOBLE_CURVES[alg].verify(
+                const { crv, hash } = SIGNING_ALG_SPECS[alg];
+                // Rejects a key that is not a point on the curve.
+                const publicKey = await webCrypto.subtle.importKey(
+                    "raw",
+                    toBuffer(publicKeyOf(key, alg)),
+                    { name: "ECDSA", namedCurve: crv },
+                    false,
+                    ["verify"],
+                );
+                // Native code outside the event loop. Like ECDSA itself, it
+                // accepts a high `s`; a signature of another length than the
+                // curve's r || s is false.
+                return webCrypto.subtle.verify(
+                    { name: "ECDSA", hash },
+                    publicKey,
                     signature,
                     toBeVerified,
-                    key.publicKey,
-                    {
-                        lowS: false,
-                    },
                 );
             },
         },
